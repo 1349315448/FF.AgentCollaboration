@@ -8,7 +8,6 @@ import { NavigationName } from "./NavigationName";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 import { ProjectKnowledgeDialog } from "../dialogs/ProjectKnowledgeDialog";
 import { knowledgeUiLocal } from "../../services/knowledge";
-import { openGroupCollaboration } from "../../services/permanentGroups";
 
 // A selected path opens on page load. Remounting its parent preserves later user choices.
 const touchedBranches = new Set<string>();
@@ -52,8 +51,6 @@ function TopicBranch({topic}:{topic:Topic}) {
       {unread>0 && <span className="tag-inbox" title={unread+" 条待处理"}>{unread}</span>}
       <small className="tree-total">{online}/{members.length+remotes.length}</small>
       <span className="tree-actions">
-        {topic.status==="active"&&topic.leaderWindowId&&<button type="button" title="协作分享"
-          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"invite"})}>协作分享</button>}
         <button type="button" onClick={()=>navigation.archiveTopic(topic.id)}>{topic.status==="finished"?"重开":"归档"}</button>
         {topic.status==="finished"&&<button type="button" className="delete-topic" onClick={()=>navigation.removeTopic(topic.id)}>删除</button>}
       </span>
@@ -112,13 +109,11 @@ export function ProjectRail() {
     window.addEventListener("ff:project-settings",open);
     return ()=>window.removeEventListener("ff:project-settings",open);
   },[]);
-  const all=[...totals.values()].reduce((sum,t)=>({working:sum.working+t.working,idle:sum.idle+t.idle,offline:sum.offline+t.offline}),{working:0,idle:0,offline:0});
   return <aside className="project-sidebar" aria-label="项目">
     <div id="project-rail">
       <div className="project-tools"><strong>项目</strong><button type="button" className="text-button" id="add-project" aria-label="打开项目文件夹" disabled={!snapshot}>＋ 项目</button></div>
       <nav id="project-tabs" aria-label="项目、小组与 Agent"><ul>{snapshot?.projects.map(path=><ProjectBranch key={projectKey(path)} path={path} total={totals.get(projectKey(path))!} onSettings={()=>setSettingsPath(path)}
         topics={snapshot.topics.filter(t=>projectKey(t.project)===projectKey(path))}/>)}</ul></nav>
-      <div className="project-states" title="本地 Agent 状态汇总"><span data-activity="working">工作 <b>{all.working}</b></span><span data-activity="idle">空闲 <b>{all.idle}</b></span><span data-activity="offline">离线 <b>{all.offline}</b></span></div>
       <footer className="brand">
         <button type="button" className="icon-button" id="open-settings" title="工作台配置与环境检测" aria-label="工作台配置与环境检测"><WorkspaceIcon name="settings"/></button>
         <PlatformUpdates version={version}/>

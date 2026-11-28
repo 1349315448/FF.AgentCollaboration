@@ -16,7 +16,7 @@ internal sealed partial class WorkbenchStore
     }
 
     private InboxItem QueueGroupMessage(GroupRouteMember target,ChatOrigin actor,string post,string text,
-        string[] paths,string? replyTo=null,bool expectsReply=false,bool? final=null,bool supersede=false)
+        string[] paths,string? replyTo=null,bool expectsReply=false,bool? final=null,bool supersede=false,bool temporary=false)
     {
         var link=Group(target.Link);
         var grant=Grant(link.Id);
@@ -43,7 +43,7 @@ internal sealed partial class WorkbenchStore
                 )
                 """,link.Id);
         }
-        var files=QueueGroupFiles(id,post,paths);
+        var files=QueueGroupFiles(id,post,paths,temporary);
         var packet=new GroupPacket(id,actor.Id==InboxItem.ChatUser?null:actor.Id,recipient,text,replyTo,expectsReply,final,files);
         Exec("""
             INSERT INTO fed_group_mail(id,link,post,incoming,packet,target,sender,delivery)
@@ -53,12 +53,12 @@ internal sealed partial class WorkbenchStore
         return new(id,target.Key,actor.Name,text,paths,null,null,"queued");
     }
 
-    private GroupFileRef[] QueueGroupFiles(string packet,string post,string[] paths)
+    private GroupFileRef[] QueueGroupFiles(string packet,string post,string[] paths,bool temporary)
     {
         if (paths.Length==0) return [];
         if (paths.Length>20) throw new WorkbenchError("每条消息最多附带 20 个文件");
         var queued=Read("""
-            SELECT count(*),coalesce(sum(length(f.content)),0) FROM fed_send_file f
+            SELECT count(*),coalesce(sum(coalesce(f.disk_size,length(f.content))),0) FROM fed_send_file f
             WHERE f.dispatch IN (
                 SELECT id FROM fed_outbox WHERE state IN ('awaiting_user','pending','sending')
                 UNION ALL SELECT id FROM fed_group_mail WHERE delivery='pending'
@@ -72,12 +72,12 @@ internal sealed partial class WorkbenchStore
             string name=SafePeerName(ChatUploadPath(post,path)?originalName[3..]:originalName);
             using var stream=ProjectFileBrowser.OpenVerified(path);
             size+=stream.Length;
-            if (size>ChatUploadLimit || size+queued.Bytes>100L*1024*1024 || files.Count+queued.Count>=250)
+            if (size>(temporary?TemporaryChatLimit:ChatUploadLimit) || size+queued.Bytes>2L*TemporaryChatLimit || files.Count+queued.Count>=250)
                 throw new WorkbenchError("待发送附件已达到上限");
-            var bytes=PeerAttachmentBytes(stream,name,CancellationToken.None).GetAwaiter().GetResult();
             string id=Guid.NewGuid().ToString("N");
-            Exec("INSERT INTO fed_send_file VALUES($p0,$p1,$p2,$p3)",id,packet,name,bytes);
-            files.Add(new(id,name));
+            StageGroupFile(id,name,stream);
+            Exec("INSERT INTO fed_send_file(id,dispatch,name,content,disk_size,temporary) VALUES($p0,$p1,$p2,X'',$p3,$p4)",id,packet,name,stream.Length,temporary);
+            files.Add(new(id,name,temporary));
         }
         return files.ToArray();
     }
@@ -186,7 +186,7 @@ internal sealed partial class WorkbenchStore
                 WHERE f.owner=$p0 AND f.id=$p1 AND p.message=$p2 AND p.sender IS $p3 AND p.recipient IS $p4
                 """,r=>(Name:r.GetString(0),Bytes:r.GetInt64(1)),link.Id,WorkbenchInput.Id(file.Id),
                 id,packet.Sender,packet.Recipient).SingleOrDefault();
-            if (upload.Name!=file.Name || (bytes+=upload.Bytes)>ChatUploadLimit)
+            if (upload.Name!=file.Name || (bytes+=upload.Bytes)>(packet.Files.All(part=>part.Temporary)?TemporaryChatLimit:ChatUploadLimit))
                 throw new FederationException(409,"invalid_upload");
             return BindPeerFile(link.Id,file.Id,id);
         }).ToArray();
@@ -297,7 +297,7 @@ internal sealed partial class WorkbenchStore
         {
             if (receipt==null || receipt.Delivery is not ("accepted" or "delivered" or "ignored" or "delivery_uncertain" or
                  "blocked" or "upload_disabled" or "quota_exceeded" or "attachment_failed") ||
-                receipt.Work is not (null or "queued" or "working" or "need_info" or "completed" or "replied"))
+                receipt.Work is not (null or "queued" or "working" or "replying" or "need_info" or "completed" or "replied"))
                 throw new FederationException(400,"invalid_group_receipt");
             var id=WorkbenchInput.Id(receipt.Id);
             if (Exec("""
@@ -337,16 +337,51 @@ internal sealed partial class WorkbenchStore
             throw new FederationException(409,"upload_id_conflict");
     });
 
-    internal (string Name,byte[] Bytes) GroupOutboundFile(string id,string token,string node,string file)
+    private string GroupOutbox => Path.Combine(root,"federation-outbox");
+
+    private void StageGroupFile(string id,string name,FileStream input)
+    {
+        if (name.EndsWith(".md",StringComparison.OrdinalIgnoreCase))
+        {
+            PeerAttachmentBytes(input,name,CancellationToken.None).GetAwaiter().GetResult();
+            input.Position=0;
+        }
+        StorageDirectories.CreatePrivateDirectory(GroupOutbox);
+        using var guard=WorkspaceDirectoryGuard.Open(GroupOutbox);
+        string path=Path.Combine(GroupOutbox,id);
+        using var file=guard.Create(path);
+        input.CopyTo(file);
+    }
+
+    internal Stream OpenGroupFile(string id,byte[]? legacyContent) => legacyContent!=null
+        ? new MemoryStream(legacyContent,writable:false)
+        : ProjectFileBrowser.OpenVerified(Path.Combine(GroupOutbox,WorkbenchInput.Id(id)));
+
+    private GroupOutgoingFile[] OutgoingGroupFiles(string dispatch) => Read("""
+        SELECT id,name,CASE WHEN disk_size IS NULL THEN content END FROM fed_send_file WHERE dispatch=$p0 ORDER BY rowid
+        """,r=>new GroupOutgoingFile(r.GetString(0),r.GetString(1),r.IsDBNull(2)?null:(byte[])r[2]),dispatch).ToArray();
+
+    private void CleanGroupOutbox()
+    {
+        if (!Directory.Exists(GroupOutbox)) return;
+        using var guard=WorkspaceDirectoryGuard.Open(GroupOutbox);
+        foreach (string path in Directory.EnumerateFiles(GroupOutbox))
+            if (Guid.TryParseExact(Path.GetFileName(path),"N",out _) &&
+                File.GetLastWriteTimeUtc(path)<DateTime.UtcNow.AddMinutes(-30) &&
+                !Read("SELECT 1 FROM fed_send_file WHERE id=$p0",_=>true,Path.GetFileName(path)).Any())
+                guard.Delete(path);
+    }
+
+    internal (string Name,Stream Content,bool Temporary) GroupOutboundFile(string id,string token,string node,string file)
     {
         var link=AuthorizeGroup(id,token,node);
         var item=Read("""
-            SELECT f.name,f.content,m.packet FROM fed_send_file f JOIN fed_group_mail m ON m.id=f.dispatch
+            SELECT f.name,CASE WHEN f.disk_size IS NULL THEN f.content END,m.packet FROM fed_send_file f JOIN fed_group_mail m ON m.id=f.dispatch
             WHERE f.id=$p0 AND m.link=$p1 AND m.incoming=0 AND m.delivery='pending' AND m.checked>0
-            """,r=>(Name:r.GetString(0),Bytes:(byte[])r[1],Packet:GroupDecode<GroupPacket>(r.GetString(2))),WorkbenchInput.Id(file),id).SingleOrDefault();
+            """,r=>(Name:r.GetString(0),Bytes:r.IsDBNull(1)?null:(byte[])r[1],Packet:GroupDecode<GroupPacket>(r.GetString(2))),WorkbenchInput.Id(file),id).SingleOrDefault();
         if (item.Name==null) throw new FederationException(404,"file_expired");
         if (OutboundGroupDenial(link,LocalGroupRoster(link,Grant(link.Id)),item.Packet!)!=null)
             throw new FederationException(403,"upload_disabled");
-        return (item.Name,item.Bytes);
+        return (item.Name,OpenGroupFile(file,item.Bytes),item.Packet!.Files.Single(part=>part.Id==file).Temporary);
     }
 }

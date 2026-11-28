@@ -23,11 +23,13 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
         var workers = new Dictionary<string, Task>();
         var groupWorkers = new Dictionary<string,Task>();
         Task pairingMaintenance=Task.CompletedTask;
+        Task presence=Task.CompletedTask;
         DateTime nextCleanup = DateTime.MinValue;
         try
         {
             await startup.Ready.WaitAsync(ct);
             pairingMaintenance=MaintainRtcPairs(ct);
+            presence=TrackPresence(ct);
             while (!ct.IsCancellationRequested)
             {
                 foreach (var id in workers.Where(p => p.Value.IsCompleted).Select(p => p.Key).ToArray())
@@ -81,7 +83,13 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        finally { await Task.WhenAll(workers.Values.Concat(groupWorkers.Values).Append(pairingMaintenance)); }
+        finally { await Task.WhenAll(workers.Values.Concat(groupWorkers.Values).Append(pairingMaintenance).Append(presence)); }
+    }
+
+    private async Task TrackPresence(CancellationToken ct)
+    {
+        try { await rtc.TrackPresence(ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task MaintainRtcPairs(CancellationToken ct)
@@ -95,7 +103,7 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
         catch(OperationCanceledException) when(ct.IsCancellationRequested) { }
     }
 
-    private HttpClient Connect(RemoteConnection remote)
+    private HttpClient Connect(RemoteConnection remote,TimeSpan? timeout=null)
     {
         bool tunnel = remote.Endpoint.StartsWith("rtc://", StringComparison.Ordinal);
         var handler = new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false,
@@ -103,7 +111,7 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
         handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, _) => cert != null &&
             string.Equals(cert.GetCertHashString(HashAlgorithmName.SHA256), remote.Pin, StringComparison.OrdinalIgnoreCase);
         return new HttpClient(handler) { BaseAddress = new Uri((tunnel ? "https://127.0.0.1" : remote.Endpoint) +
-            "/api/federation/"), Timeout = TimeSpan.FromSeconds(8) };
+            "/api/federation/"), Timeout = timeout ?? TimeSpan.FromSeconds(8) };
     }
 
     private async Task SendHumanChat(WorkbenchStore db,HumanChatDispatch item,CancellationToken ct)
@@ -234,8 +242,19 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
                 using var upload = Request(HttpMethod.Post, "attachment-uploads", remote.Token);
                 upload.Headers.Add("X-FF-Upload-Key", item.Id);
                 upload.Headers.Add("X-FF-File-Name", Uri.EscapeDataString(item.Name));
-                upload.Content = new ByteArrayContent(item.Content);
-                using var uploaded = await client.SendAsync(upload, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (item.Content==null) upload.Headers.Add("X-FF-Streamed","1");
+                if (item.Temporary) upload.Headers.Add("X-FF-Temporary","1");
+                using var fileClient=Connect(remote,TimeSpan.FromMinutes(10));
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromMinutes(10));
+                if (item.Temporary && remote.Endpoint.StartsWith("rtc://",StringComparison.Ordinal))
+                {
+                    await using var content=db.OpenGroupFile(item.Id,item.Content);
+                    await rtc.UploadFileRelay(remote.Id,false,item.Id,content,deadline.Token);
+                    upload.Headers.Add("X-FF-Relay-File",item.Id);
+                }
+                else upload.Content=new StreamContent(db.OpenGroupFile(item.Id,item.Content));
+                using var uploaded = await fileClient.SendAsync(upload,HttpCompletionOption.ResponseHeadersRead,deadline.Token);
                 var metadata = await Read<JsonElement>(uploaded, ct);
                 attachments.Add(WorkbenchInput.Id(metadata.GetProperty("uploadId").GetString()));
             }
@@ -292,10 +311,16 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
                 {
                     if (remote.Detached)
                     {
-                        using var withdraw = Request(HttpMethod.Put,"contacts",remote.Token,Array.Empty<AdvertisedContact>());
+                        using var withdraw = Request(HttpMethod.Post,"application/withdraw",remote.Claim);
                         using var withdrawn = await client.SendAsync(withdraw,ct);
-                        if (withdrawn.StatusCode is not (HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.Gone))
-                            withdrawn.EnsureSuccessStatusCode();
+                        if (withdrawn.StatusCode==HttpStatusCode.NotFound)
+                        {
+                            // 仍在运行的老工作台仅支持清除回信联系人。
+                            using var legacy = Request(HttpMethod.Put,"contacts",remote.Token,Array.Empty<AdvertisedContact>());
+                            using var result = await client.SendAsync(legacy,ct);
+                            if (result.StatusCode!=HttpStatusCode.Forbidden) result.EnsureSuccessStatusCode();
+                        }
+                        else withdrawn.EnsureSuccessStatusCode();
                         using var store = Store();
                         store.ContactsPublished(id,false);
                         return;

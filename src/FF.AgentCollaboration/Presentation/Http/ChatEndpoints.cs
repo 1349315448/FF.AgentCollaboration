@@ -47,7 +47,7 @@ internal static class ChatEndpoints
         chat.MapPost("", async (string id,HttpRequest request,CancellationToken ct) =>
         {
             var bodySize = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
-            if (bodySize is { IsReadOnly:false }) bodySize.MaxRequestBodySize = WorkbenchStore.ChatUploadLimit + 1024 * 1024;
+            if (bodySize is { IsReadOnly:false }) bodySize.MaxRequestBodySize = WorkbenchStore.TemporaryChatLimit + 1024 * 1024;
             string topic = WorkbenchInput.Id(id);
             ChatInput? input;
             var uploads = new List<ChatUpload>();
@@ -55,6 +55,12 @@ internal static class ChatEndpoints
             {
                 if (request.HasFormContentType)
                 {
+                    if (request.HttpContext.Features.Get<IFormFeature>()?.Form==null)
+                        request.HttpContext.Features.Set<IFormFeature>(new FormFeature(request,new FormOptions
+                        {
+                            MultipartBodyLengthLimit=WorkbenchStore.TemporaryChatLimit,
+                            ValueLengthLimit=760_000
+                        }));
                     var form = await request.ReadFormAsync(ct);
                     if (form["message"].ToString().Length > 760_000 || form.Files.Count > 20)
                         throw new WorkbenchError("附件或消息超过上限");

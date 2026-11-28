@@ -289,8 +289,16 @@ internal sealed partial class WorkbenchStore
         RecheckGroupInbox(Group(id),Grant(id));
     });
 
-    private void StopGroupLink(string id,string status)
+    private void StopGroupLink(string id,string status,bool remote=false)
     {
+        var grant=Grant(id);
+        var link=Group(id);
+        if(grant.Status=="approved" && status=="revoked" && link.RemoteStatus=="approved")
+        {
+            string group=link.Remote.Name;
+            string text=remote?$"{link.User} 已解除「{group}」与你的小组协作。":$"已解除与「{group}」的小组协作。";
+            Mail(link.Topic,"permission",id,InboxItem.ChatUser,remote?link.User:"协作平台",text);
+        }
         WithdrawPeerInbox(id);
         Exec("UPDATE fed_grant SET status=$p1 WHERE id=$p0",id,status);
         Exec("UPDATE fed_group_mail SET delivery='blocked' WHERE link=$p0 AND incoming=0 AND delivery='pending'",id);
@@ -322,7 +330,7 @@ internal sealed partial class WorkbenchStore
                OR peer_upload!=$p5 OR ($p6 IS NOT NULL AND token IS NOT $p6) OR seen<=unixepoch()-12)
             """,link.Id,user,packed,status,quota==null?null:GroupEncode(quota),upload,token)>0;
         if (!change) Exec("UPDATE fed_group_link SET seen=unixepoch() WHERE id=$p0",link.Id);
-        if (status is "revoked" or "rejected") StopGroupLink(link.Id,status);
+        if (status is "revoked" or "rejected") StopGroupLink(link.Id,status,remote:true);
         else if (change) RecheckGroupInbox(Group(link.Id),Grant(link.Id));
         return change;
     }

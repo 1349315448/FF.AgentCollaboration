@@ -45,8 +45,14 @@ internal static class WorkbenchMcp
             }
         },
         new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. If a reply was requested send the final result with send_to_agent and replyTo instead of completed.",
-            inputSchema=new { type="object", properties=new { messageId=new {type="string"}, status=new {type="string", @enum=new[]{"working","need_info","completed"}} },
+            inputSchema=new { type="object", properties=new { messageId=new {type="string"}, status=new {type="string", @enum=new[]{"working","replying","need_info","completed"}} },
                 required=new[]{"messageId","status"}, additionalProperties=false } },
+        new { name=CollaborationTools.ContinueSession, description="Check the current conversation's observed context usage or schedule a safe continuation of this Agent's own conversation. Prefer native compaction. Use the real context usage reported by this CLI, not subscription quota. Omit usagePercent only when the engine explicitly reports that context is exhausted. Include a handoff summary only when scheduling.",
+            inputSchema=new {type="object",properties=new {
+                usagePercent=new {type="number",minimum=0,maximum=100},
+                nativeCompaction=new {type="string",@enum=new[]{"untried","compacted","failed","unavailable","context_limit"}},
+                summary=new {type="string",maxLength=12000},knowledgePath=new {type="string",maxLength=512}},
+                additionalProperties=false} },
         new { name=CollaborationTools.ResumeAfterRestart, description="Save a task for this Agent's current session. The user must select it for an update or restart. It is delivered only after the new host confirms that operation. Calling again replaces this Agent's unassigned draft.",
             inputSchema=new {type="object",properties=new {message=new {type="string",maxLength=4000}},
                 required=new[]{"message"},additionalProperties=false} },
@@ -168,7 +174,7 @@ internal static class WorkbenchMcp
             }
             string result = Call(root, grant, name, input, ObserveIdentity, port);
             if (port.HasValue && name is CollaborationTools.Send or CollaborationTools.FinishTopic or CollaborationTools.ReportTask or
-                CollaborationTools.ProposeTeam or CollaborationTools.ShowExternalApproval or CollaborationTools.SendPeerFiles or CollaborationTools.UpdateTeam or CollaborationTools.ResumeAfterRestart)
+                CollaborationTools.ProposeTeam or CollaborationTools.ShowExternalApproval or CollaborationTools.SendPeerFiles or CollaborationTools.UpdateTeam or CollaborationTools.ResumeAfterRestart or CollaborationTools.ContinueSession)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/api/events/wake");
                 request.Headers.Add("X-FF-Notify", "1");
@@ -190,6 +196,7 @@ internal static class WorkbenchMcp
                 (state.DedicatedReader(caller.Id) ? "当前是专用审阅会话。按来信授权审阅并回信，通过回信交付记录。" : "") +
                 "首次处理本话题团队分工或交接时，调用 read_team_skill 读取当前职责手册。" +
                 "需要查询、记录项目知识或索取澄清时，按需调用 read_knowledge_skill。" +
+                "CLI 有明确的上下文用量或耗尽提示时，优先使用原生压缩。仍不足时读协作手册，通过 continue_session 提交当前会话的交接。" +
                 "协作收件通过 receive_message 进入当前会话。收到信件编号时调用该工具领取，空结果表示已由其他调用领取或已撤回。" +
                 "用 @名称 或 @话题/名称 寻址。长文通过 document 传 Markdown 路径，message 用简短摘要。" +
                 "向本机用户交付图片、视频、文档、发布包或链接时，用 send_to_agent 向 @工作台用户 发一条清单：文件放 files，完整 HTTP(S) 网址写进 message。只有网址也要发。群聊交办时关联原 MSG_ID，CLI 直接交办时省略 replyTo。跨端按原授权回信。" +
@@ -270,6 +277,27 @@ internal static class WorkbenchMcp
                         throw new WorkbenchError(body.Length==0?"当前 Agent 无权更新工作台":JsonNode.Parse(body)?["error"]?.GetValue<string>()??"更新请求失败");
                     return body;
                 }
+            case CollaborationTools.ContinueSession:
+                if (state.DedicatedReader(caller.Id))
+                    throw new WorkbenchError("专用审阅会话不能自动接续",WorkbenchFailure.Forbidden);
+                decimal? usage=(decimal?)input["usagePercent"];
+                string? compaction=(string?)input["nativeCompaction"];
+                if (usage is <0 or >100 || compaction is not (null or "untried" or "compacted" or "failed" or "unavailable" or "context_limit"))
+                    throw new WorkbenchError("请填写当前 CLI 实际观察到的上下文用量");
+                if (usage==null && compaction!="context_limit") return """{"status":"usage_unknown"}""";
+                if (usage<80) return """{"status":"continue_current"}""";
+                if (usage<90) return """{"status":"checkpoint"}""";
+                if (compaction is null or "untried") return """{"status":"prefer_native_compaction"}""";
+                string summary=WorkbenchInput.Text((string?)input["summary"],"新会话交接摘要",12000);
+                string? knowledgePath=(string?)input["knowledgePath"];
+                if (knowledgePath!=null)
+                {
+                    var checkpoint=WorkbenchKnowledge.Read(state,caller.Project,knowledgePath,caller);
+                    if (checkpoint.Frontmatter.Scope!="agent" || checkpoint.Frontmatter.AgentId!=caller.Id)
+                        throw new WorkbenchError("请提供自己的知识库交接记录",WorkbenchFailure.Forbidden);
+                    knowledgePath=checkpoint.Path;
+                }
+                return JsonSerializer.Serialize(new {id=state.ScheduleSessionContinuation(grant,summary,knowledgePath),status="awaiting_idle"});
             case CollaborationTools.ResumeAfterRestart:
                 return JsonSerializer.Serialize(new { id=state.SaveRestartTask(grant,WorkbenchInput.Text((string?)input["message"],"恢复任务",4000)),
                     status="awaiting_restart" });

@@ -41,3 +41,9 @@ description: 在 FF.Agent 工作台查找项目知识、读取话题计划及个
 {"name":"send_to_agent","arguments":{"target":"@发件人","replyTo":"aabbccdd","finalReply":false,"message":"请补充受影响的项目、页面入口和预期结果。"}}
 {"name":"report_task_status","arguments":{"messageId":"aabbccdd","status":"working"}}
 ```
+
+## 会话接续检查点
+
+上下文用量达到约 80% 时，可用 `kb_write` 把当前目标、已完成事项、未提交的改动、待办和待回复消息编号写成个人记忆。用日期和任务名建立独立记录。接续时把该记录的路径作为 `continue_session` 的 `knowledgePath`。
+
+完整的原生会话记录由工作台保管。个人检查点写可执行的摘要，团队总计划只更新进度和需要共享的链接。优先沿用项目已有的知识库，保留它的入口供下一会话查阅。

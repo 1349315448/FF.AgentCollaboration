@@ -26,6 +26,20 @@ class WorkbenchEngineFixture
             Console.WriteLine("{\"id\":2,\"result\":" + File.ReadAllText("codex-history.fixture") + "}");
             return 0;
         }
+        if (File.Exists("continuation.fixture"))
+        {
+            if (request.Contains("\"thread/read\""))
+            {
+                Console.WriteLine("{\"id\":2,\"result\":{\"thread\":{\"turns\":[{\"id\":\"fixture turn\",\"items\":[]}]}}}");
+                return 0;
+            }
+            if (request.Contains("\"thread/archive\""))
+            {
+                File.AppendAllText("session-archives.txt",request+Environment.NewLine);
+                Console.WriteLine("{\"id\":2,\"result\":{}}");
+                return 0;
+            }
+        }
         if (!request.Contains("\"account/rateLimits/read\"")) return 1;
         string limits = File.ReadAllText(Environment.GetEnvironmentVariable("LX_TEST_QUOTA"));
         Console.WriteLine("{\"id\":2,\"result\":{\"rateLimits\":" + limits + "}}");

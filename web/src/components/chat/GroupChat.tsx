@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { request } from "../../services/api";
 import { navigation, peerPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
-import { approvedGroupRecipients } from "../../services/permanentGroups";
+import { approvedGroupRecipients, openGroupCollaboration } from "../../services/permanentGroups";
 import { NavigationName } from "../layout/NavigationName";
+import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
 import { ChatThread } from "./ChatThread";
 import { chatTargets, groupLinks, mergePosts, position, type ChatPost, type ChatPresence } from "./chatModel";
@@ -32,7 +33,7 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
     const older=data.length===40 && earliest ? displayedRef.current.filter(post=>position(post)<position(earliest)):[];
     const refresh=older.filter(post=>post.receipts.some(r=>!r.acknowledged &&
       (["pending","writing","sending","accepted","delivery_uncertain"].includes(r.delivery)||
-       ["queued","received","working","need_info"].includes(r.work??"")))).map(post=>post.id);
+       ["queued","received","working","replying","need_info"].includes(r.work??"")))).map(post=>post.id);
     const batches:Promise<ChatPost[]>[]=[];
     for(let offset=0;offset<refresh.length;offset+=40)
       batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{signal}));
@@ -113,6 +114,12 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
           <NavigationName className="current-topic-title" title={topic.name} onRename={()=>navigation.editTopic(topic.id)}>{topic.name}</NavigationName>
         </div>
       </div>
+      {topic.status==="active"&&<div className="chat-collaboration-actions">
+        <button type="button" className="icon-button" title="小组合作管理" aria-label="小组合作管理"
+          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}><WorkspaceIcon name="network"/></button>
+        <button type="button" className="text-button" disabled={!topic.leaderWindowId}
+          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"invite"})}>邀请小组合作</button>
+      </div>}
     </header>
     <ChatThread topic={topic.id} posts={displayed} busy={loading} hasOlder={more&&displayed.length>=40} targets={targets}
       loadOlder={()=>void loadOlder()} applications={applications} groupApplications={groupApplications}

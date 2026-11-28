@@ -22,7 +22,10 @@ function Receipts({post}:{post:ChatPost}) {
   const [open,setOpen]=useState(false);
   const received=post.receipts.filter(r=>r.delivery==="delivered"&&!r.acknowledged).length;
   if (!post.receipts.length) return null;
-  const done=post.receipts.filter(r=>r.work==="completed"||r.work==="replied").length;
+  const activeWork = ["working","replying","need_info","completed","replied"].flatMap(state=>{
+    const count=post.receipts.filter(r=>r.work===state).length;
+    return count ? [{label:workLabels[state],count}] : [];
+  });
   const pending=post.receipts.some(r=>["pending","writing","sending","accepted"].includes(r.delivery)&&!r.acknowledged);
   const summary = post.receipts.length===1 && !received
     ? (post.receipts[0].acknowledged?"已忽略":deliveryLabels[post.receipts[0].delivery]??"投递失败")
@@ -31,7 +34,7 @@ function Receipts({post}:{post:ChatPost}) {
   return <div className="chat-receipts">
     <button className="text-button chat-receipt-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
       <span className="chat-receipt-count" key={received} aria-live="polite" data-received={received>0}>{received>0?"✓ ":""}{summary}</span>
-      {done>0 && <span> · 已完成 {done}/{post.receipts.length}</span>}
+      {activeWork.map(({label,count})=><span key={label}> · {label}{post.receipts.length>1?" "+count+"/"+post.receipts.length:""}</span>)}
       {failed>0 && post.receipts.length>1 && <span> · {failed} 条需核对</span>}
       <span aria-hidden="true">{open?" ▴":" ▾"}</span>
     </button>
@@ -81,7 +84,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
 }) {
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map(targets.map(target=>[target.key,target.name]));
-  const references=targets.filter(target=>target.kind==="agent").map(target=>"#"+target.name.slice(1));
+  const references=targets.map(target=>"#"+target.name.slice(1));
   for(const post of posts) for(const receipt of post.receipts) quoted.set(receipt.id,post);
   function locate(post:ChatPost,file:Attachment) {
     if(file.project && file.path) window.dispatchEvent(new CustomEvent("ff:locate-file",{detail:{project:file.project,path:file.path}}));
@@ -128,12 +131,14 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
             status={post.kind==="group-application"?groupApplications.get(post.application)?.status:applications.get(post.application)} notice={notice}/>}
           {post.attachments.length>0&&<div className="chat-attachments">{post.attachments.map(file=>{
             const route=attachmentRoute(topic,post.id,file.key);
+            const expired=file.expiresAt!=null && file.expiresAt*1000<=Date.now();
+            if(expired) return <div className="chat-attachment" key={file.key}><span className="chat-attachment-name">{file.name} · 已过期</span></div>;
             return <div className="chat-attachment" key={file.key}>
               {raster.test(file.name)&&<button type="button" className="chat-image" aria-label={"预览 "+file.name}
                 onClick={()=>locate(post,file)}><img loading="lazy" src={"/api"+route+"?view=inline"} alt={file.name}/></button>}
               <button type="button" className="chat-attachment-name" title={file.path??file.name}
                 onClick={()=>locate(post,file)}><WorkspaceIcon name="docs"/><span>{file.name}</span></button>
-              <div className="chat-attachment-tools"><a download={file.name} href={"/api"+route}>下载</a></div>
+              <div className="chat-attachment-tools"><button type="button" className="text-button" onClick={()=>locate(post,file)}>立即查看</button><a download={file.name} href={"/api"+route}>立即下载</a></div>
             </div>;
           })}</div>}
           <Receipts post={post}/>

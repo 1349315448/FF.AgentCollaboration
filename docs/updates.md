@@ -18,6 +18,8 @@
 | `Updates:ManifestUrl` | 受信任的 HTTPS 发布清单地址。省略时使用本项目 GitHub Releases 的 `ff-acp-update.json`。 |
 | `Updates:AdminKeyHash` | 信令服务器验证远程维护操作时使用的密钥摘要。 |
 | `Signaling:PairingsPath` | 信令持久化配对文件，默认 `data/signaling-pairings.json`。单个信令宿主使用一份文件，服务账号需要写权限。 |
+| `Signaling:FileRelayPath` | 临时附件存储，默认 `data/file-relay`。服务账号需要写权限。上传中和已完成分别放在 `uploading` 和 `ready/日期`。 |
+| `Signaling:FileRelayMaxMiB` / `Signaling:FileRelayQuotaMiB` | 中转单文件上限和全局磁盘配额，默认分别为 1024 MiB 和 2048 MiB。文件上传成功后 24 小时到期。 |
 
 信令服务升级会短暂重启，客户端使用现有配对重连。保留原信令配置、证书、公钥指纹和配对文件。首次启用自动续票需要更新两端工作台及信令服务。已经过期且从未完成续接登记的旧关系仍需用新邀请迁移一次。
 
@@ -62,4 +64,4 @@ python scripts/sign_update.py release-input.json /secure/path/release-private.pe
 {"action":"apply","version":"1.0.3","mode":"idle"}
 ```
 
-`action=restart` 用于原版本重启。默认等待已知安全的终端状态。正在输入、审批或宿主无法确认终端状态时，管理员可以在版本弹窗取消安排。Agent 更新只关联自己的待恢复说明。
+`action=restart` 用于原版本重启。MCP 请求默认等待已知安全的终端状态，并关联当前 Agent 的待恢复说明。版本弹窗提供用户主动检查和立即更新。

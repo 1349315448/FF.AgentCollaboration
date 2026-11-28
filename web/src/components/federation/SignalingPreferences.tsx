@@ -1,6 +1,7 @@
 import {useEffect, useState} from "react";
 import {request} from "../../services/api";
 import type {ReleaseStatus} from "../layout/PlatformUpdates";
+import {WorkspaceIcon} from "../layout/WorkspaceIcon";
 import "./federation.css";
 
 interface IceServer { url:string; username:string|null; hasCredential:boolean }
@@ -19,6 +20,7 @@ const path = "/peers/signaling/settings";
 
 export function SignalingPreferences() {
   const [saved,setSaved] = useState<Settings>();
+  const [revealed,setRevealed] = useState(false);
   const [origin,setOrigin] = useState("");
   const [fingerprint,setFingerprint] = useState("");
   const [key,setKey] = useState("");
@@ -44,6 +46,7 @@ export function SignalingPreferences() {
     let load:AbortController|undefined;
     function toggled() {
       load?.abort();
+      setRevealed(false);
       setKey("");
       setRemoveKey(false);
       setRelease(undefined);
@@ -93,12 +96,17 @@ export function SignalingPreferences() {
   function editIce(index:number, field:keyof IceDraft, value:string) {
     setIceServers(rows=>rows.map((row,i)=>i===index?{...row,credential:"",[field]:value}:row));
   }
-  return <section className="fed-fields"><h3>信令服务器</h3>
-    <label>服务地址<input type="url" maxLength={512} placeholder="https://203.0.113.10:5190" spellCheck={false}
+  const maskType=revealed?"text":"password";
+  return <section className="fed-fields signaling-settings" aria-labelledby="signaling-settings-title">
+    <div className="fed-row signaling-settings-heading"><h3 id="signaling-settings-title">信令服务器</h3>
+      <button type="button" className="icon-button" title={revealed?"隐藏信令信息":"显示信令信息"}
+        aria-label={revealed?"隐藏信令信息":"显示信令信息"} aria-pressed={revealed} onClick={()=>setRevealed(value=>!value)}>
+        <WorkspaceIcon name={revealed?"eye":"eyeOff"}/></button></div>
+    <label>服务地址<input type={maskType} inputMode="url" autoComplete="off" maxLength={512} placeholder="https://203.0.113.10:5190" spellCheck={false}
       value={origin} disabled={!saved||busy} onChange={e=>setOrigin(e.target.value)}/></label>
-    <label>公钥指纹<input placeholder="可粘贴服务器控制台的整行指纹" spellCheck={false}
+    <label>公钥指纹<input type={maskType} autoComplete="off" placeholder="可粘贴服务器控制台的整行指纹" spellCheck={false}
       value={fingerprint} disabled={!saved||busy} onChange={e=>setFingerprint(e.target.value)}/></label>
-    <label>签发密钥（仅生成链接的一端填写）<input type="password" maxLength={512} autoComplete="new-password"
+    <label>签发密钥（仅生成链接的一端填写）<input type={maskType} maxLength={512} autoComplete="new-password"
       placeholder={saved?.hasSigningKey ? "已保存，留空保留" : "填写信令服务器的签发密钥"}
       value={key} disabled={!saved||busy||removeKey} onChange={e=>setKey(e.target.value)}/></label>
     {saved?.hasSigningKey && <div className="fed-row"><label className="fed-row">
@@ -110,12 +118,12 @@ export function SignalingPreferences() {
       const savedPassword = savedIce.some(server=>server.url === row.url.trim() && server.username === row.username.trim() && server.hasCredential);
       return <fieldset className="fed-ice-server fed-fields" key={index} disabled={busy}>
         <legend>服务器 {index+1}</legend>
-        <label>STUN / TURN 地址<input value={row.url} maxLength={512} spellCheck={false}
+        <label>STUN / TURN 地址<input type={maskType} autoComplete="off" value={row.url} maxLength={512} spellCheck={false}
           placeholder="turn:relay.example.com:3478?transport=tcp" onChange={e=>editIce(index,"url",e.target.value)}/></label>
         {turn && <>
-          <label>TURN 用户名<input value={row.username} maxLength={512} autoComplete="off"
+          <label>TURN 用户名<input type={maskType} value={row.username} maxLength={512} autoComplete="off"
             onChange={e=>editIce(index,"username",e.target.value)}/></label>
-          <label>TURN 密码<input type="password" value={row.credential} maxLength={512} autoComplete="new-password"
+          <label>TURN 密码<input type={maskType} value={row.credential} maxLength={512} autoComplete="new-password"
             placeholder={savedPassword?"已保存，留空保留":undefined} onChange={e=>editIce(index,"credential",e.target.value)}/></label>
         </>}
         <button type="button" className="text-button" onClick={()=>setIceServers(rows=>rows.filter((_,i)=>i!==index))}>移除此服务器</button>
@@ -141,7 +149,7 @@ export function SignalingPreferences() {
     <small role="status">{feedback}</small>
     {configured&&!dirty&&<details className="fed-ice-options">
       <summary>信令服务更新 {release?.current&&" · v"+release.current}</summary>
-      <label>信令维护密钥<input type="password" autoComplete="off" maxLength={64} value={maintenanceKey} onChange={e=>setMaintenanceKey(e.target.value)}/></label>
+      <label>信令维护密钥<input type={maskType} autoComplete="new-password" maxLength={64} value={maintenanceKey} onChange={e=>setMaintenanceKey(e.target.value)}/></label>
       <button type="button" className="button" disabled={busy||!!updateId} onClick={()=>perform(async()=>{
         setRelease(await request<ReleaseStatus>(path+"/updates",{headers:{"X-FF-Update-Key":maintenanceKey.trim()}}));
       })}>检查信令更新</button>

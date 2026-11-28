@@ -272,10 +272,21 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         }
     }
 
+    internal async Task<System.Text.Json.Nodes.JsonNode> ExportThread(string session,CancellationToken ct)
+    {
+        await Start(null,ct);
+        return await ReadThread(session,ct);
+    }
+
+    private async Task<System.Text.Json.Nodes.JsonNode> ReadThread(string session,CancellationToken ct)
+    {
+        var response=await Rpc.Request("thread/read",new {threadId=session,includeTurns=true},ct);
+        return response["thread"] ?? throw new IOException("无法读取原会话记录");
+    }
+
     internal async Task<int> CountCodexInputs(string session, string eventId, CancellationToken ct)
     {
-        var response = await Rpc.Request("thread/read", new { threadId = session, includeTurns = true }, ct);
-        return response["thread"]!["turns"]!.AsArray().SelectMany(turn => turn!["items"]!.AsArray()).Count(item =>
+        return (await ReadThread(session,ct))["turns"]!.AsArray().SelectMany(turn => turn!["items"]!.AsArray()).Count(item =>
             (string?)item?["type"] == "userMessage" && ((string?)item?["clientId"] == eventId ||
             item?["content"]?.AsArray().Any(part => ((string?)part?["text"])?.StartsWith($"[LX-EVENT:{eventId}]", StringComparison.Ordinal) == true) == true));
     }

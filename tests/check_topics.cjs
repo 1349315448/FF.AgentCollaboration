@@ -72,6 +72,53 @@ async function run() {
   try {
     const context = await browser.newContext({viewport:{width:1460,height:940}});
     const page = await context.newPage();
+    if (process.argv.includes("--continuation")) {
+      const project=path.join(root,"one");
+      fs.writeFileSync(path.join(project,"continuation.fixture"),"");
+      fs.writeFileSync(path.join(project,"native-prompt.fixture"),"empty-codex");
+      const post=async(route,data)=>{
+        const response=await page.request.post(base+"/api"+route,{data});
+        assert(response.ok(),await response.text());return response.json();
+      };
+      const topic=await post("/topics",{name:"长会话测试",project});
+      const agent=await post("/windows",{topic:topic.id,name:"接续",engine:"codex",newSession:true});
+      sql("UPDATE windows SET grant_hash=?,auto_receive=0 WHERE id=?",crypto.createHash("sha256").update(token).digest("hex").toUpperCase(),agent.id);
+      await page.goto(base);
+      const tree=page.locator('[data-nav-topic="'+topic.id+'"]');
+      await tree.waitFor();
+      const expand=tree.locator('.tree-arrow[aria-expanded="false"]');
+      if (await expand.count()) await expand.click();
+      await tree.locator(".member-name").filter({hasText:"接续"}).click();
+      await page.waitForFunction(id=>window.panes?.get?.(id)?.view.inputReady,agent.id);
+      assert.equal(mcp("continue_session",{usagePercent:80}).status,"checkpoint");
+      assert.equal(mcp("continue_session",{usagePercent:92}).status,"prefer_native_compaction");
+      const pane=page.locator('[data-window="'+agent.id+'"]');
+      await pane.locator(".xterm-helper-textarea").focus();
+      await page.keyboard.type("original unfinished draft");
+      await page.waitForFunction(id=>!panes.get(id).view.inputReady && panes.get(id).lastPrompt?.prompt.editableText==="original unfinished draft",agent.id);
+      const args={usagePercent:95,nativeCompaction:"compacted",summary:"Continue only the remaining verification."};
+      const job=mcp("continue_session",args);
+      assert.equal(job.status,"awaiting_idle");
+      assert.equal(mcp("continue_session",args).id,job.id);
+      await pane.getByText("等待空闲后接续",{exact:true}).waitFor();
+      assert.equal(sql("SELECT session FROM windows WHERE id=?",agent.id)[0][0],agent.session);
+      assert.equal(logLines("one","session-archives.txt").length,0);
+      await page.evaluate(id=>panes.get(id).socket.send(Uint8Array.of(21)),agent.id);
+      await until(()=>sql("SELECT stage FROM session_continuation WHERE id=?",job.id)[0][0]==="archived","continued session archived",35000);
+      const [[old,next,title]]=sql("SELECT old_session,new_session,title FROM session_continuation WHERE id=?",job.id);
+      assert.equal(old,agent.session);
+      assert.notEqual(next,old);
+      assert.equal(title,"长会话测试 · 接续 · 02");
+      assert.equal(sql("SELECT session FROM windows WHERE id=?",agent.id)[0][0],next);
+      assert.equal(sql("SELECT state FROM inbox WHERE id=?",job.id)[0][0],"delivered");
+      assert.equal(logLines("one","accepted.txt").filter(line=>line.includes(job.id.slice(0,8))).length,1);
+      assert(logLines("one","session-archives.txt").some(line=>line.includes(old)));
+      const backup=JSON.parse(fs.readFileSync(path.join(root,"state","session-backups",agent.id,job.id+".json"),"utf8"));
+      assert.equal(backup.OldSession,old);
+      assert.equal(backup.history.turns[0].id,"fixture turn");
+      console.log("PASS native-compaction gate, draft protection, private backup, single continuation and native archive");
+      return;
+    }
     if (process.argv.includes("--manual-draft")) {
       const project = path.join(root,"one");
       const post = async (route,data) => {
@@ -285,9 +332,7 @@ async function run() {
       assert.equal(logLines("third","terminal-pids.txt").length,2);
       console.log("PASS signed-out wake failure retains the queue; an authorized resend starts one process and delivers both messages");
       await page.locator('.topic-choice[data-topic="'+topic.id+'"]').click();
-      const pin=page.locator('[data-window="'+source.id+'"] .set-primary');
-      if (!await pin.isVisible()) await page.locator('[data-window="'+source.id+'"] .pane-more').click();
-      await pin.click();
+      await page.evaluate(id=>{layout.primaryWindowId=id;renderLayout();},source.id);
       await page.setViewportSize({width:1280,height:900});
       if (await page.locator("#inspector-shell").isHidden()) await page.locator("#toggle-inspector").click();
       const divider=page.locator("#inspector-divider"), bounds=await divider.boundingBox();
@@ -602,9 +647,7 @@ async function run() {
     assert(await page.evaluate(() => window.effects.filter(e => e.classes.includes("pane-flight")).length) > flightCount);
     assert(await page.locator("#collapsed-panes").isHidden());
     await page.emulateMedia({reducedMotion:"no-preference"});
-    const pin = pane(first).locator(".set-primary");
-    if (!await pin.isVisible()) await pane(first).locator(".pane-more").click();
-    await pin.click();
+    await page.evaluate(id=>{layout.primaryWindowId=id;renderLayout();},first);
     const pinnedBox = await paneBounds(first);
     await fold(middle);
     await settleLayout();
@@ -926,7 +969,7 @@ async function run() {
       return p.term === beforeCollapse.term && p.socket === beforeCollapse.socket &&
         p.socket.readyState === WebSocket.OPEN && document.activeElement === p.term.textarea;
     }, left));
-    await clickTool(left, ".set-primary");
+    await page.evaluate(id=>{layout.primaryWindowId=id;renderLayout();},left);
     assert(await header.locator(".primary-mark").isVisible());
     await page.waitForFunction(id => layout.primaryWindowId === id, left);
     assert(await toggle.isHidden());
@@ -1590,6 +1633,8 @@ async function run() {
     assert(await menu.isHidden());
     // 独立测量比手机屏宽更窄的分栏，确保被收纳的开关仍操作该窗格。
     await pane(overflowId).evaluate(el => { el.style.width = "180px"; });
+    await menu.locator(".pane-preferences").waitFor({state:"attached"});
+    assert.equal(await menu.locator(".pane-preferences .pane-approval, .pane-preferences .auto-receive, .pane-preferences .receive-mode").count(),3);
     await more.click();
     const receiveOverflow = menu.locator(".auto-receive input");
     const previousReceive = await receiveOverflow.isChecked();
@@ -1609,7 +1654,8 @@ async function run() {
     });
     assert.deepEqual(scrollStyles, [["6px", "rgba(255, 255, 255, 0.24)"], ["6px", "rgba(255, 255, 255, 0.16)"]]);
     await page.setViewportSize({width:719,height:780});
-    await footer.locator(".terminal-actions > .set-primary").waitFor();
+    assert.equal(await footer.locator(".terminal-actions > .set-primary").count(),0);
+    await footer.locator(".terminal-actions > .pane-preferences").waitFor({state:"attached"});
     assert.equal(await menu.locator("button,label").count(), 1);
     assert(await menu.isHidden());
     assert(await footer.evaluate(el => {

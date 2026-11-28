@@ -26,10 +26,10 @@ internal sealed partial class WorkbenchStore
     }
 
     internal List<AdvertisedContact> AdvertisedContacts(string remote) => Read("""
-        SELECT b.key,w.name,w.online,w.id FROM fed_contact_binding b JOIN windows w ON w.id=b.agent AND w.topic_id=b.topic
+        SELECT b.key,w.name,w.online,w.id,t.name FROM fed_contact_binding b JOIN windows w ON w.id=b.agent AND w.topic_id=b.topic
         JOIN topics t ON t.id=b.topic WHERE b.remote=$p0 AND w.closed=0 AND t.status='active'
         AND t.leader_window_id=w.id ORDER BY b.key
-        """,r=>new AdvertisedContact(r.GetString(0),r.GetString(1),r.GetBoolean(2),ScopedContactId(remote,r.GetString(3))),remote);
+        """,r=>new AdvertisedContact(r.GetString(0),r.GetString(1),r.GetBoolean(2),ScopedContactId(remote,r.GetString(3)),r.GetString(4)),remote);
 
     internal string? SenderContactKey(string remote,string agent) =>
         Read("SELECT key FROM fed_contact_binding WHERE remote=$p0 AND agent=$p1",r=>r.GetString(0),remote,agent).SingleOrDefault();
@@ -48,21 +48,22 @@ internal sealed partial class WorkbenchStore
             string key = WorkbenchInput.Id(contact.Key);
             stale.Remove(key);
             Exec("""
-                INSERT INTO fed_return_contact(id,grant_id,key,name,online,sender)
-                SELECT $p4,$p0,$p1,$p2,$p3,$p5 WHERE NOT EXISTS(SELECT 1 FROM fed_denied_sender WHERE grant_id=$p0 AND sender=$p5)
-                ON CONFLICT(grant_id,key) DO UPDATE SET name=excluded.name,online=excluded.online,sender=excluded.sender
+                INSERT INTO fed_return_contact(id,grant_id,key,name,online,sender,group_name)
+                SELECT $p4,$p0,$p1,$p2,$p3,$p5,$p6 WHERE NOT EXISTS(SELECT 1 FROM fed_denied_sender WHERE grant_id=$p0 AND sender=$p5)
+                ON CONFLICT(grant_id,key) DO UPDATE SET name=excluded.name,online=excluded.online,sender=excluded.sender,group_name=excluded.group_name
                 """,grant,key,WorkbenchInput.AgentName(contact.Name),contact.Online,ScopedContactId(grant,key),
-                contact.SenderKey == null ? null : WorkbenchInput.Id(contact.SenderKey));
+                contact.SenderKey == null ? null : WorkbenchInput.Id(contact.SenderKey),
+                contact.GroupName==null?null:WorkbenchInput.Text(contact.GroupName,"小组名称",160));
         }
         foreach (string key in stale) Exec("DELETE FROM fed_return_contact WHERE grant_id=$p0 AND key=$p1",grant,key);
     });
 
     internal List<ReturnContact> ReturnContacts(string? window=null) => Read("""
         SELECT c.id,g.window_id,c.name,g.name,c.online AND g.streams>0,
-               g.paused=0 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.'||g.window_id AND value='1'),c.sender IS NOT NULL,g.id,g.streams>0
+               g.paused=0 AND NOT EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.'||g.window_id AND value='1'),c.sender IS NOT NULL,g.id,g.streams>0,c.group_name
         FROM fed_return_contact c JOIN fed_grant g ON g.id=c.grant_id JOIN fed_share s ON s.window_id=g.window_id
         WHERE g.status='approved' AND ($p0 IS NULL OR g.window_id=$p0) ORDER BY c.name,c.id
-        """,r=>new ReturnContact(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetBoolean(4),r.GetBoolean(5),r.GetBoolean(6),r.GetString(7),r.GetBoolean(8)),window);
+        """,r=>new ReturnContact(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetBoolean(4),r.GetBoolean(5),r.GetBoolean(6),r.GetString(7),r.GetBoolean(8),Optional(r,9)),window);
 
     internal void RemoveReturnContact(string window, string contactId) => Atomic(() =>
     {
@@ -75,6 +76,7 @@ internal sealed partial class WorkbenchStore
         Exec("INSERT INTO fed_denied_sender VALUES($p0,$p1)",contact.Grant,contact.Sender);
         Exec("DELETE FROM fed_return_contact WHERE grant_id=$p0 AND sender=$p1",contact.Grant,contact.Sender);
         string notice = $"@{contact.Provider} 已移除 @{contact.Name} 的协作请求权限。";
+        Mail(Window(window).TopicId,"permission",contact.Grant,InboxItem.ChatUser,"协作平台",notice);
         Exec("INSERT INTO fed_event(grant_id,id,kind,request_id,body) VALUES($p0,lower(hex(randomblob(16))),'contact-removed',$p1,$p2)",
             contact.Grant,contact.Sender,notice);
     });

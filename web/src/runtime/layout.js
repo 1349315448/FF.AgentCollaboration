@@ -301,10 +301,6 @@ function layoutPanes(moving = null) {
     toggle.title = collapsed ? "展开终端" : "收起终端窗格";
     toggle.textContent = collapsed ? "⤢ 展开" : "⤡ 缩小";
     const isPrimary = id === primary;
-    if (pane.primaryButton.hidden !== code) {
-      pane.primaryButton.hidden = code;
-      pane.toolbarWidth = null;
-    }
     toggle.hidden = code ? !collapsed : false;
     const title = el.querySelector(".tile-name");
     const titleAction = code ? "Agent 设置" : focused === id ? "恢复平铺" : "聚焦终端";
@@ -313,11 +309,6 @@ function layoutPanes(moving = null) {
     if (code) title.removeAttribute("aria-pressed");
     else title.setAttribute("aria-pressed", String(focused === id));
     el.querySelector(".primary-mark").hidden = !isPrimary;
-    const primaryLabel = isPrimary ? "取消主对话" : "设为主对话";
-    if (pane.primaryButton.textContent !== primaryLabel) {
-      pane.primaryButton.textContent = primaryLabel;
-      pane.toolbarWidth = null;
-    }
     if (refit && !collapsed) refitPanes.push(pane);
   });
   if (moving && !reducedMotion.matches) {
@@ -445,35 +436,29 @@ function animatePaneLayout(before, moving, deferredIds = [], deferredRefits = []
   flight.oncancel = () => completeStage(true);
 }
 
-function togglePrimary(pane) {
-  if (layout.workspaceMode === "code") return;
-  const id = pane.agent.id;
-  layout.primaryWindowId = layout.primaryWindowId === id ? null : id;
-  saveLayout();
-  renderLayout();
-}
-
 function fitPaneToolbar(pane) {
-  const {actions, more, moreMenu, toolbarItems} = pane;
-  const available = actions.clientWidth;
-  if (!available || available === pane.toolbarWidth) return;
+  const {actions, more, moreMenu, toolbarItems, preferences} = pane;
+  const notice = actions.querySelector(".continuation-status");
+  const gap = pane.toolbarGap ?? (pane.toolbarGap = parseFloat(getComputedStyle(actions).columnGap) || 0);
+  const available = actions.clientWidth - (notice ? gap : 0);
+  if (available <= 0 || available === pane.toolbarWidth) return;
   pane.toolbarWidth = available;
   const focused = document.activeElement;
   const hadMenuFocus = moreMenu.contains(focused);
   if (moreMenu.matches(":popover-open")) moreMenu.hidePopover();
-  // 把上一轮收纳的尾部控件放回原位，按当前字体与实际文案测量。
-  if (moreMenu.childElementCount > 0) {
-    for (const item of toolbarItems) {
-      if (item.parentElement === moreMenu) actions.insertBefore(item, more);
-    }
+  // 用同一份控件测量宽度，展开后恢复原来的位置和操作顺序。
+  let anchor = notice ?? more;
+  for (let index = toolbarItems.length - 1; index >= 0; index--) {
+    const item = toolbarItems[index];
+    if (item.parentElement === moreMenu) actions.insertBefore(item, anchor);
+    anchor = item;
   }
-  const gap = pane.toolbarGap ?? (pane.toolbarGap = parseFloat(getComputedStyle(actions).columnGap) || 0);
+  const priority = toolbarItems.filter(item => item !== preferences).concat(preferences);
   let used = more.offsetWidth;
-  const widths = toolbarItems.map(item => item.offsetWidth);
-  for (let index = 0; index < widths.length; index++) {
-    used += widths[index] + gap;
+  for (let index = 0; index < priority.length; index++) {
+    used += priority[index].offsetWidth + gap;
     if (used > available) {
-      moreMenu.prepend(...toolbarItems.slice(index));
+      moreMenu.prepend(...priority.slice(index));
       break;
     }
   }
@@ -631,4 +616,4 @@ function attachDivider(divider, area, resize) {
   });
 }
 
-export { applySplitRatio, attachLayoutControls, fitPaneToolbar, focusAgent, isLayoutAnimating, layoutKey, narrow, readLayout, renderLayout, saveLayout, setLayoutProbe, togglePaneFocus, togglePrimary };
+export { applySplitRatio, attachLayoutControls, fitPaneToolbar, focusAgent, isLayoutAnimating, layoutKey, narrow, readLayout, renderLayout, saveLayout, setLayoutProbe, togglePaneFocus };

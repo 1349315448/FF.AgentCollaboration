@@ -71,29 +71,30 @@ internal sealed partial class WorkbenchStore
         """, id, peer.NodeName, peer.AgentName, peer.Status, connected && peer.Online, connected, peer.Token, peer.NodeId,
         peer.Status == "approved" && peer.Quota != null ? JsonSerializer.Serialize(peer.Quota) : null,peer.GroupName,peer.Engine) > 0);
 
-    internal bool RemoteFailure(string id, string reason, string? status = null) => Exec("""
+    internal bool RemoteFailure(string id, string reason, string? status = null) => WithRemoteDecision(id,status,()=>Exec("""
         UPDATE fed_remote SET online=0,connected=0,status=coalesce($p2,status),error=$p1
         WHERE id=$p0 AND (online OR connected OR error IS NOT $p1 OR ($p2 IS NOT NULL AND status!=$p2))
-        """, id, reason, status) > 0;
+        """, id, reason, status) > 0);
 
     internal bool RemoteApplicationRejected(string id) =>
-        WithRemoteDecision(id,"rejected",()=>RemoteFailure(id,"rejected","rejected"));
+        RemoteFailure(id,"rejected","rejected");
 
     private bool WithRemoteDecision(string id,string? status,Func<bool> update)
     {
-        if (status is not ("approved" or "rejected")) return update();
+        if (status is not ("approved" or "rejected" or "revoked")) return update();
         bool changed=false;
         Atomic(()=>{
-            bool awaiting=Read("SELECT 1 FROM fed_remote WHERE id=$p0 AND status IN ('applying','pending')",_=>true,id).Any();
+            string? previous=Read("SELECT status FROM fed_remote WHERE id=$p0", r=>r.GetString(0), id).SingleOrDefault();
             changed=update();
-            if (!changed || !awaiting) return;
+            if (!changed || (status=="revoked"?previous!="approved":previous is not ("applying" or "pending"))) return;
             foreach (var link in Read("""
                 SELECT t.topic,r.name,r.agent FROM fed_remote_topic t JOIN fed_remote r ON r.id=t.remote WHERE t.remote=$p0
                 """,r=>(Topic:r.GetString(0),Name:r.GetString(1),Agent:r.GetString(2)),id))
             {
                 string source=string.IsNullOrWhiteSpace(link.Name)?link.Agent:link.Name;
                 Mail(link.Topic,"permission",id,InboxItem.ChatUser,source,
-                    $"{source} 已{(status=="approved"?"同意":"拒绝")}你与 @{link.Agent} 的 Agent 协作申请。");
+                    status=="revoked"?$"{source} 已关闭与你的 @{link.Agent} 协作权限。":
+                        $"{source} 已{(status=="approved"?"同意":"拒绝")}你与 @{link.Agent} 的 Agent 协作申请。");
             }
         });
         return changed;
@@ -106,8 +107,13 @@ internal sealed partial class WorkbenchStore
         {
             Exec("DELETE FROM fed_contact_binding WHERE remote=$p0 AND topic=$p1",id,topic);
             teamChanged = Exec("DELETE FROM team_remote_members WHERE remote_id=$p0 AND topic_id=$p1",id,topic) > 0;
-            Exec("DELETE FROM fed_remote_topic WHERE remote=$p0 AND topic=$p1", id, topic);
-            Exec("UPDATE fed_remote SET online=0,connected=0 WHERE id=$p0 AND NOT EXISTS(SELECT 1 FROM fed_remote_topic WHERE remote=$p0)", id);
+            if(Exec("DELETE FROM fed_remote_topic WHERE remote=$p0 AND topic=$p1", id, topic)==0) return;
+            var remote=Read("SELECT name,agent,status FROM fed_remote WHERE id=$p0",r=>(Name:r.GetString(0),Agent:r.GetString(1),Status:r.GetString(2)),id).Single();
+            if(remote.Status=="approved")
+            {
+                Mail(topic,"permission",id,InboxItem.ChatUser,"协作平台",$"已移除 @{remote.Agent} · {remote.Name} 的协作。");
+                Exec("UPDATE fed_remote SET online=0,connected=0,contacts_published=1 WHERE id=$p0 AND NOT EXISTS(SELECT 1 FROM fed_remote_topic WHERE remote=$p0)",id);
+            }
         });
         return teamChanged;
     }

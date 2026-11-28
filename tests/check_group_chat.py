@@ -85,6 +85,9 @@ def check(exe, case):
         first=next(r for r in post["receipts"] if r["target"]==member)["id"]
         db.execute("UPDATE inbox SET state='delivered' WHERE id=?",(first,))
         db.commit()
+        replying=mcp(exe,root,member_grant,"report_task_status",messageId=first,status="replying")
+        assert not replying.get("isError"), replying
+        assert next(r for p in history(team) if p["id"]==post["id"] for r in p["receipts"] if r["id"]==first)["work"]=="replying"
         assert [r["delivery"] for r in next(p for p in history(team) if p["id"]==post["id"])["receipts"]].count("delivered")==1
         reply=mcp(exe,root,member_grant,"send_to_agent",target="@工作台用户",message="开发完成",replyTo=first)
         assert not reply.get("isError"), reply
@@ -466,7 +469,7 @@ def check_permanent(exe, case):
             fixture_file=new_id()
             db.execute("""INSERT INTO fed_file(id,owner,node,retry,name,relative,size,digest,created,bound)
                        VALUES(?,?,?,?,'占用.txt','占用.txt',?,'fixture',?,?)""",
-                       (fixture_file,link,requester_node,new_id(),50*1024*1024,int(time.time()),new_id()))
+                       (fixture_file,link,requester_node,new_id(),250*1024*1024,int(time.time()),new_id()))
         assert http(right,f"/api/topics/{b}/chat",{"text":"附件满","targets":[left_target],"files":["接口.txt"]})[0]==200
         until(lambda:posts(right,b),lambda rows:any(post["text"]=="附件满" and
             post["receipts"][0]["delivery"]=="attachment_failed" for post in rows))
@@ -512,6 +515,8 @@ def check_permanent(exe, case):
         until(lambda:links(left),lambda rows:any(row["id"]==new["id"] and row["status"]=="revoked" for row in rows))
         assert http(right,"/api/peers/groups/"+link,{"members":[],"policy":policy("revoke")},"PUT")[0]==204
         until(lambda:links(left),lambda rows:any(row["id"]==link and row["status"]=="revoked" for row in rows))
+        for url,topic in ((left,a),(right,b)):
+            assert len([post for post in posts(url,topic) if post["kind"]=="permission" and "已解除" in post["text"]])==1
         assert any(post["text"]=="跨端讨论" for post in posts(left,a))
         assert any(post["text"]=="已核对接口" for post in posts(right,b))
         print("PASS permanent group mutual approval, member isolation, both directions, attachments, correlated replies, quotas, pause and revoke")

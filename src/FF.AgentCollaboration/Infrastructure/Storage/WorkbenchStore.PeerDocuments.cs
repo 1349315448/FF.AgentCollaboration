@@ -11,7 +11,7 @@ internal sealed partial class WorkbenchStore
     internal const int PeerFileLimit = 1024 * 1024;
     internal const int PeerBinaryLimit = 20 * 1024 * 1024;
     private static readonly HashSet<string> PeerExtensions = new(
-        [".md", ".txt", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".zip"],
+        [".md", ".txt", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".pdf", ".mp4", ".webm", ".mov", ".zip", ".gz"],
         StringComparer.OrdinalIgnoreCase);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private string PeerDirectory => Path.Combine(root, "federation-inbox");
@@ -75,8 +75,52 @@ internal sealed partial class WorkbenchStore
 
     internal PeerUpload SavePeerFile(string owner, string node, string retry, string fileName, byte[] bytes, Action authorize)
     {
-        string name = SafePeerName(fileName), key = WorkbenchInput.Id(retry), id = Guid.NewGuid().ToString("N");
-        string digest = Convert.ToHexString(SHA256.HashData(bytes));
+        string digest=Convert.ToHexString(SHA256.HashData(bytes));
+        return SavePeerFile(owner,node,retry,fileName,bytes.Length,digest,authorize,
+            (guard,partial)=>{ using var output=guard.Create(partial);output.Write(bytes); });
+    }
+
+    internal async Task<PeerUpload> ReceiveGroupFile(string owner,string node,string retry,string name,Stream input,
+        Action authorize,CancellationToken ct,bool temporary=false)
+    {
+        StorageDirectories.CreatePrivateDirectory(PeerDirectory);
+        using var guard=WorkspaceDirectoryGuard.Open(PeerDirectory);
+        string staged=Path.Combine(PeerDirectory,Guid.NewGuid().ToString("N")+".upload");
+        try
+        {
+            long length=0;
+            using var hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using(var output=guard.Create(staged))
+            {
+                if (name.EndsWith(".md",StringComparison.OrdinalIgnoreCase))
+                {
+                    var markdown=await PeerAttachmentBytes(input,name,ct);
+                    await output.WriteAsync(markdown,ct);
+                    hash.AppendData(markdown);
+                    length=markdown.Length;
+                }
+                else
+                {
+                    var buffer=new byte[65536];
+                    int read;
+                    while ((read=await input.ReadAsync(buffer,ct))>0)
+                    {
+                        if ((length+=read)>(temporary?TemporaryChatLimit:ChatUploadLimit)) throw new FederationException(413,"file_too_large");
+                        await output.WriteAsync(buffer.AsMemory(0,read),ct);
+                        hash.AppendData(buffer,0,read);
+                    }
+                }
+            }
+            return SavePeerFile(owner,node,retry,name,length,Convert.ToHexString(hash.GetHashAndReset()),authorize,
+                (target,partial)=>guard.PublishTo(staged,target,partial),group:true,temporary:temporary);
+        }
+        finally { guard.Delete(staged); }
+    }
+
+    private PeerUpload SavePeerFile(string owner,string node,string retry,string fileName,long length,string digest,Action authorize,
+        Action<WorkspaceDirectoryGuard,string> write,bool group=false,bool temporary=false)
+    {
+        string name=SafePeerName(fileName),key=WorkbenchInput.Id(retry),id=Guid.NewGuid().ToString("N");
         var now = DateTimeOffset.UtcNow;
         string relative = Path.Combine(WorkbenchInput.Id(node), now.ToString("yyyy-MM-dd"),
             $"{now:yyyyMMdd-HHmmss}-{id[..8]}-{name}");
@@ -97,10 +141,11 @@ internal sealed partial class WorkbenchStore
             if (count.Item1 >= 100 || count.Item2 >= 20) throw new FederationException(429, "upload_rate_limited");
             var usage = Read("SELECT coalesce(sum(size),0),coalesce(sum(CASE WHEN node=$p0 THEN size END),0) FROM fed_file",
                 r => (r.GetInt64(0), r.GetInt64(1)), node).Single();
-            if (usage.Item1 + bytes.Length > 500L * PeerFileLimit || usage.Item2 + bytes.Length > 50L * PeerFileLimit)
+            if (usage.Item1 + length > (temporary?2L*TemporaryChatLimit:500L*PeerFileLimit) ||
+                usage.Item2 + length > (temporary?TemporaryChatLimit:(group?250L:50L)*PeerFileLimit))
                 throw new FederationException(507, "storage_quota_exceeded");
-            Exec("INSERT INTO fed_file(id,owner,node,retry,name,relative,size,digest,created) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8)",
-                id, owner, node, key, name, relative, bytes.Length, digest, seconds);
+            Exec("INSERT INTO fed_file(id,owner,node,retry,name,relative,size,digest,created,expires_at) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9)",
+                id, owner, node, key, name, relative, length, digest, seconds,temporary?seconds+86400:null as long?);
             Exec("INSERT INTO fed_upload_rate VALUES($p0,$p1)", node, seconds);
         });
         Atomic(() =>
@@ -112,9 +157,9 @@ internal sealed partial class WorkbenchStore
             using var guard = WorkspaceDirectoryGuard.Open(folder);
             if (File.Exists(path)) return;
             string partial = path + ".part";
-            File.Delete(partial);
-            using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None)) output.Write(bytes);
-            File.Move(partial, path);
+            guard.Delete(partial);
+            write(guard,partial);
+            guard.Publish(partial,path,replace:false);
         });
         return new PeerUpload(id, "federation-inbox/" + relative.Replace(Path.DirectorySeparatorChar, '/'));
     }
@@ -124,7 +169,7 @@ internal sealed partial class WorkbenchStore
         id = WorkbenchInput.Id(id);
         string relative = Read("""
             SELECT relative FROM fed_file WHERE owner=$p0 AND id=$p1 AND
-            (bound=$p2 OR (bound IS NULL AND created>unixepoch()-1800))
+            (expires_at IS NULL OR expires_at>unixepoch()) AND (bound=$p2 OR (bound IS NULL AND created>unixepoch()-1800))
             """, r => r.GetString(0), owner, WorkbenchInput.Id(id), message).SingleOrDefault() ?? throw new FederationException(409, "invalid_upload");
         string path = PeerPath(relative);
         if (!File.Exists(path)) throw new FederationException(410, "file_expired");
@@ -156,7 +201,23 @@ internal sealed partial class WorkbenchStore
 
     internal void CleanPeerFiles()
     {
-        const string expiredCondition = "(created<=unixepoch()-2592000 OR (bound IS NULL AND created<=unixepoch()-1800))";
+        CleanGroupOutbox();
+        foreach (var id in Read("SELECT substr(key,11) FROM settings WHERE key GLOB 'chat_temp.*' AND CAST(value AS INTEGER)<=unixepoch()",r=>r.GetString(0)))
+        {
+            string directory=ChatUploadDirectory(id);
+            if (!Directory.Exists(directory)) continue;
+            using var guard=WorkspaceDirectoryGuard.Open(directory);
+            foreach (string file in Directory.EnumerateFiles(directory)) guard.Delete(file);
+        }
+        if (Directory.Exists(PeerDirectory))
+        {
+            using var guard=WorkspaceDirectoryGuard.Open(PeerDirectory);
+            foreach (string candidate in Directory.EnumerateFiles(PeerDirectory,"*.upload"))
+                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(candidate),"N",out _) &&
+                    File.GetLastWriteTimeUtc(candidate)<DateTime.UtcNow.AddHours(-1))
+                    guard.Delete(candidate);
+        }
+        const string expiredCondition = "(expires_at<=unixepoch() AND size>0 OR created<=unixepoch()-2592000 OR (bound IS NULL AND created<=unixepoch()-1800))";
         var expired = Read("SELECT id,relative FROM fed_file WHERE " + expiredCondition,
             r => (r.GetString(0), r.GetString(1)));
         foreach (var (id, relative) in expired)
@@ -172,7 +233,11 @@ internal sealed partial class WorkbenchStore
                         using var guard = WorkspaceDirectoryGuard.Open(folder);
                         File.Delete(path); File.Delete(path + ".part");
                     }
-                    Exec("DELETE FROM fed_file WHERE id=$p0", id);
+                    // Retain the name and expiration for a previously delivered attachment card.
+                    if (Exec("""
+                        UPDATE fed_file SET size=0 WHERE id=$p0 AND bound IS NOT NULL AND
+                            expires_at<=unixepoch() AND created>unixepoch()-2592000
+                        """,id)==0) Exec("DELETE FROM fed_file WHERE id=$p0",id);
                 });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or WorkbenchError)

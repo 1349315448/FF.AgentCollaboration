@@ -4,7 +4,7 @@ import { framedInputBounds } from "./framedPrompt.js";
 import { manualInboxDelivery } from "./manualDraft.js";
 import { byId, feedback } from "./dom.js";
 import { openFiles } from "./files.js";
-import { fitPaneToolbar, focusAgent, isLayoutAnimating, renderLayout, saveLayout, togglePaneFocus, togglePrimary } from "./layout.js";
+import { fitPaneToolbar, focusAgent, isLayoutAnimating, renderLayout, saveLayout, togglePaneFocus } from "./layout.js";
 import { finishPicker, labelMentionButton, mentionChord, mentionPicker, openPeers, picking } from "./mentions.js";
 import { activityLabels } from "../services/navigation";
 import { showPreview } from "./preview.js";
@@ -46,10 +46,11 @@ function makePane(agent) {
   };
   const actions = element.querySelector(".terminal-actions"), more = actions.querySelector(".pane-more");
   const moreMenu = actions.querySelector(".pane-more-menu");
+  const preferences = actions.querySelector(".pane-preferences");
   more.popoverTargetElement = moreMenu;
-  const toolbarItems = Array.from(actions.children).filter(item => item !== more && item.matches("button, label, .receive-controls"));
-  const pane = { root, slot, agent, element, term, fit, surface, actions, more, moreMenu, toolbarItems,
-    primaryButton:actions.querySelector(".set-primary"), generation:undefined, revision:0 };
+  const toolbarItems = Array.from(actions.children).filter(item => item !== more && item.matches("button, .pane-preferences"));
+  const pane = { root, slot, agent, element, term, fit, surface, actions, more, moreMenu, toolbarItems, preferences,
+    generation:undefined, revision:0 };
   const reading = surface.querySelector(".reading-toggle");
   const scrollableEngine = ["qwen","codebuddy","qoder"].includes(agent.engine);
   function setReading(active) {
@@ -158,7 +159,6 @@ function makePane(agent) {
   menu.addEventListener("toggle", event => {
     if (event.newState === "open") loadShortcuts(pane, menu);
   });
-  element.querySelector(".set-primary").addEventListener("click", () => togglePrimary(pane));
   element.querySelector(".pane-sessions").addEventListener("click", () => openPaneSessions(pane));
   const title = element.querySelector(".terminal-title");
   title.onclick = event => {
@@ -283,6 +283,7 @@ function updatePane(pane, view) {
     powerAction: pane.presentation?.powerAction,
     status: activity === "offline" ? "未启动" : activity === "waiting" ? "待处理" : activityLabels[activity],
     exitText: !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
+    continuation: view.continuation,
     caption: message ? prefix + "来自 @" + message.from + " 的" + label + receipt + (inbox.length > 1 ? " · " + inbox.length + " 条" : "") : "",
     inboxState: message?.state, inboxCount: inbox.length, ignoreCount: inbox.filter(canIgnore).length, canIgnore: !!message && canIgnore(message)
   });

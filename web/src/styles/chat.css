@@ -24,7 +24,10 @@
 .chat-heading-title,.chat-composer-tools {
   display:flex;align-items:center;gap:8px;
 }
-.chat-heading {flex:none;display:flex;min-height:34px;padding:5px 12px;border-bottom:1px solid var(--line-soft)}
+.chat-heading {flex:none;display:flex;align-items:center;gap:8px;min-height:34px;padding:5px 12px;border-bottom:1px solid var(--line-soft)}
+.chat-heading-main {flex:1;min-width:0}
+.chat-collaboration-actions {display:flex;align-items:center;flex:none;gap:4px}
+.chat-collaboration-actions button {font-size:11px;white-space:nowrap}
 .chat-heading-title {min-width:0}
 .chat-heading-title .current-topic-title {font-size:13px}
 .chat-message time,.chat-message header small,.chat-composer-tools label {color:var(--muted);font-size:11px}

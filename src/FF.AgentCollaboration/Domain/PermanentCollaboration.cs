@@ -11,7 +11,7 @@ internal sealed record GroupView(string Id, string Topic, string Status, bool Re
     GroupRouteMember[] Recipients, string MemberMode, string? SuggestedMember, long? ExpiresAt, bool NeedsInvitation);
 internal sealed record GroupRouteMember(string Key, string Link, string Window, string Name, string Topic, string User,
     string? Engine, bool Leader, bool Online);
-internal sealed record GroupFileRef(string Id, string Name);
+internal sealed record GroupFileRef(string Id, string Name, bool Temporary=false);
 internal sealed record GroupFileRoute(string Message,string? Sender,string? Recipient);
 internal sealed record GroupPacket(string Id, string? Sender, string? Recipient, string Text, string? ReplyTo,
     bool ExpectsReply, bool? FinalReply, GroupFileRef[] Files);

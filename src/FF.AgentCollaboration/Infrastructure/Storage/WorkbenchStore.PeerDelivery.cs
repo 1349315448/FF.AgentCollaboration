@@ -31,7 +31,7 @@ internal sealed partial class WorkbenchStore
         ), receipts AS MATERIALIZED (
             SELECT m.*, i.work_state, i.acknowledged, i.state AS local_delivery, o.state AS dispatch,
                    (SELECT substr(e.body,6) FROM fed_received e WHERE e.remote=m.target AND e.request_id=m.task_id
-                    AND e.kind='receipt' AND e.body IN ('work:queued','work:working','work:need_info','work:completed','work:replied')
+                    AND e.kind='receipt' AND e.body IN ('work:queued','work:working','work:replying','work:need_info','work:completed','work:replied')
                     ORDER BY e.seq DESC LIMIT 1) AS remote_work,
                    (SELECT substr(e.body,10) FROM fed_received e WHERE e.remote=m.target AND e.request_id=m.task_id
                     AND e.kind='receipt' AND e.body IN ('delivery:pending','delivery:writing','delivery:delivered','delivery:delivery_uncertain','delivery:ignored')

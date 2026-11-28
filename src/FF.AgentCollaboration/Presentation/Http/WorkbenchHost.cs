@@ -109,7 +109,7 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton(services => new FederationClient(startup, events, services.GetRequiredService<RtcTransport>()));
         builder.Services.AddHostedService(services => services.GetRequiredService<FederationClient>());
         builder.Services.AddSingleton(_ => new SessionCatalog(startup));
-        builder.Services.AddSingleton(services => new Workbench(startup, services.GetRequiredService<SessionCatalog>(), services.GetRequiredService<ILogger<Workbench>>(), events));
+        builder.Services.AddSingleton(services => new Workbench(startup, services.GetRequiredService<SessionCatalog>(), services.GetRequiredService<ILogger<Workbench>>(), events, services.GetRequiredService<RtcTransport>()));
         builder.Services.AddHostedService(services => services.GetRequiredService<Workbench>());
         await using var app = builder.Build();
         var rtc = app.Services.GetRequiredService<RtcTransport>();

@@ -106,6 +106,7 @@ internal sealed partial class TerminalSession : IDisposable
     internal Func<string, CancellationToken, Task>? Enqueue { get; init; }
     private bool unsubmittedNewSession;
     internal bool CanReopenEmpty { get { lock (outputLock) return unsubmittedNewSession; } }
+    internal bool HasKeyboardInput { get { lock (outputLock) return keyboardVersion!=0; } }
     // 调用方在终端释放前注销等待。登录 CLI 可能先退出，ConPTY 的输出管道仍然打开。
     internal Task WaitForExitAsync(CancellationToken ct) => process.WaitForExitAsync(ct);
     internal uint? ExitCode

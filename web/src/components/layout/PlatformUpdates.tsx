@@ -7,67 +7,77 @@ export interface ReleaseStatus {
   notes?:string|null;
   configured:boolean;
   managed:boolean;
-  progress:{phase:string;error?:string};
+  progress:{phase:string;error?:string;downloadedBytes?:number;totalBytes?:number|null};
   last?:{id:string;status:string;version:string};
 }
-interface RestartTask {id:string;name:string;body:string;assigned:boolean}
-interface PlatformStatus {release:ReleaseStatus;tasks:RestartTask[]}
+interface PlatformStatus {release:ReleaseStatus;tasks:{id:string;assigned:boolean}[]}
+
+const phaseText:Record<string,string>={
+  downloading:"正在下载安装包…",verifying:"正在校验安装包…",installing:"正在安装…",
+  waiting:"等待 Agent 空闲…",restarting:"正在重启工作台…"
+};
+const megabytes=(bytes:number)=>(bytes/(1024*1024)).toLocaleString("zh-CN",{maximumFractionDigits:1});
 
 export function PlatformUpdates({version}:{version:string}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [state,setState]=useState<PlatformStatus>();
-  const [selected,select]=useState<string[]>([]);
   const [running,setRunning]=useState<string>();
   const [feedback,setFeedback]=useState("");
   const [checking,setChecking]=useState(false);
   const release=state?.release;
+  const phase=release?.progress.phase;
+  const updating=!!running || !!phase && Object.hasOwn(phaseText,phase);
 
   useEffect(()=>{void request<PlatformStatus>("/updates").then(setState).catch(()=>{});},[]);
 
   useEffect(()=>{
-    if(!running)return;
-    const timer=window.setInterval(()=>{
-      void request<PlatformStatus>("/updates/progress").then(next=>{
+    if(!updating)return;
+    const control=new AbortController();
+    let timer:number|undefined;
+    async function poll(){
+      try{
+        const next=await request<PlatformStatus>("/updates/progress",{signal:control.signal});
+        if(control.signal.aborted)return;
         setState(previous=>({release:{...next.release,available:previous?.release.available,notes:previous?.release.notes},tasks:next.tasks}));
-        if(next.release.last?.id===running){
-          if(next.release.last.status==="applied")window.location.reload();
-          else {setFeedback("启动检查失败，已恢复原版。未投递的任务仍可选择。");setRunning(undefined);}
+        if(running && next.release.last?.id===running){
+          if(next.release.last.status==="applied"){window.location.reload();return;}
+          setFeedback("启动检查失败，已恢复原版。");setRunning(undefined);return;
         }
-        if(["failed","cancelled"].includes(next.release.progress.phase)){
-          setFeedback(next.release.progress.error??(next.release.progress.phase==="cancelled"?"已取消安排":"更新失败"));
-          setRunning(undefined);
-        }
-      }).catch(()=>{setFeedback("正在等待工作台重新连接…");});
-    },1500);
-    return ()=>window.clearInterval(timer);
-  },[running]);
+        setFeedback("");
+        if(["failed","cancelled"].includes(next.release.progress.phase))setRunning(undefined);
+      }catch{
+        if(!control.signal.aborted)setFeedback("正在等待工作台重新连接…");
+      }
+      if(!control.signal.aborted)timer=window.setTimeout(poll,1000);
+    }
+    void poll();
+    return ()=>{control.abort();window.clearTimeout(timer);};
+  },[running,updating]);
 
   async function check(){
     setChecking(true);setFeedback("");
-    try {
-      const next=await request<PlatformStatus>("/updates");
-      setState(next);
-      select(next.tasks.filter(task=>!task.assigned).map(task=>task.id));
-    }catch(error){setFeedback((error as Error).message);}
+    try{setState(await request<PlatformStatus>("/updates"));}
+    catch(error){setFeedback((error as Error).message);}
     finally{setChecking(false);}
   }
 
-  async function start(action:"apply"|"restart",mode:"idle"|"now"){
+  async function start(){
     setChecking(true);setFeedback("");
     try{
       const next=await request<{id:string}>("/updates",{method:"POST",body:{
-        action,mode,version:action==="apply"?release?.available:undefined,tasks:selected
+        action:"apply",mode:"now",version:release?.available,tasks:state?.tasks.filter(task=>!task.assigned).map(task=>task.id)
       }});
       setRunning(next.id);
     }catch(error){setFeedback((error as Error).message);}
     finally{setChecking(false);}
   }
 
-  const busy=!!running||checking;
-  const phase=release?.progress.phase;
+  const busy=updating||checking;
+  const downloaded=release?.progress.downloadedBytes??0,total=release?.progress.totalBytes??0;
+  const percent=total>0?Math.min(100,Math.floor(downloaded/total*100)):undefined;
   return <>
-    <button type="button" className="text-button brand-version platform-version" aria-label={"软件版本 "+version} title={release?.available?"有可用更新":"检查更新与重启"}
-      onClick={()=>{dialog.current?.showModal();void check();}}>
+    <button type="button" className="text-button brand-version platform-version" aria-label={"软件版本 "+version} title={release?.available?"有可用更新":"检查更新"}
+      onClick={()=>{dialog.current?.showModal();if(!busy)void check();}}>
       {release?.available&&<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" aria-label="有可用更新"><path d="M8 12V3m-4 4 4-4 4 4" strokeWidth="1.5"/></svg>}
       {version}
     </button>
@@ -77,32 +87,21 @@ export function PlatformUpdates({version}:{version:string}) {
       <div className="dialog-body fed-fields">
         <p>{version}{release?.available&&<strong> → v{release.available}</strong>}</p>
         {release?.notes&&<p className="platform-update-notes">{release.notes}</p>}
-        {release&&!release.managed&&<small>使用支持更新的启动器打开工作台后可应用更新或重启。</small>}
+        {release&&!release.managed&&<small>请使用支持更新的启动器打开工作台。</small>}
         {release&&!release.configured&&<small>请先在安装目录配置发布公钥。</small>}
-        {!!state?.tasks.length&&<fieldset className="fed-fields"><legend>启动完成后恢复</legend>
-          {state.tasks.map(task=><label className="fed-row" key={task.id} title={task.body}>
-            <input type="checkbox" disabled={busy} checked={selected.includes(task.id)}
-              onChange={e=>select(previous=>e.target.checked?[...previous,task.id]:previous.filter(id=>id!==task.id))}/>
-            <span>@{task.name} {task.body}{task.assigned?"（待重新确认）":""}</span>
-          </label>)}
-        </fieldset>}
-        <small role="status">{feedback||release?.progress.error||(running?(phase==="waiting"?"等待 Agent 空闲":
-          phase==="restarting"?"正在重启工作台…":"正在下载并检查更新…"):checking?"正在检查版本…":"")}</small>
+        {phase==="downloading"&&<div className="platform-download-progress">
+          <progress aria-label="安装包下载进度" max={100} value={percent}/>
+          <small>{total>0?`${megabytes(downloaded)} / ${megabytes(total)} MB · ${percent}%`:`${megabytes(downloaded)} MB`}</small>
+        </div>}
+        <small role="status">{feedback||release?.progress.error||(phase&&phaseText[phase])||
+          (running?"正在准备更新…":checking?"正在检查版本…":"")}</small>
       </div>
       <footer className="dialog-footer">
-        <button type="button" className="text-button" disabled={checking} onClick={()=>void check()}>重新检查</button>
-        {(phase==="waiting"||phase==="downloading")&&<button type="button" className="button"
-          onClick={()=>{void request("/updates/cancel",{method:"POST"}).then(()=>{
-            setRunning(undefined);
-            setFeedback("已取消安排");
-          }).catch(error=>setFeedback(error.message));}}>取消安排</button>}
-        {release?.managed&&<button type="button" className="button" disabled={busy} onClick={()=>void start("restart","idle")}>空闲后重启</button>}
-        {release?.managed&&release.available&&<>
-          <button type="button" className="button" disabled={busy} onClick={()=>void start("apply","idle")}>空闲后更新</button>
-          <button type="button" className="button primary" disabled={busy} onClick={()=>{
-            if(window.confirm("现在更新会关闭正在运行的终端。确认继续？"))void start("apply","now");
-          }}>现在更新</button>
-        </>}
+        <button type="button" className="text-button" disabled={busy} onClick={()=>void check()}>重新检查</button>
+        <button type="button" className="button primary" disabled={busy||!release?.managed||!release?.available} onClick={()=>{
+          const pending=state?.tasks.filter(task=>!task.assigned).length??0;
+          if(window.confirm("更新会重启工作台并关闭正在运行的终端。"+(pending?"重启后将恢复 "+pending+" 条已登记的任务。":"")+"确认继续？"))void start();
+        }}>立即更新</button>
       </footer>
     </dialog>
   </>;

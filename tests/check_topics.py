@@ -58,7 +58,7 @@ def verify(exe, case):
         knowledge_test = "--knowledge" in sys.argv
         expanded_test = "--expanded" in sys.argv or "--queued-receipt" in sys.argv
         if expanded_test: os.environ["CODEX_HOME"]=str(case / "receipt-home")
-        scoped = "--routing" in sys.argv or "--manual-draft" in sys.argv or buddy_inbox_test or expanded_test or create_test or delivery_test or inspector_test or git_test or mcp_test or skills_test or knowledge_test
+        scoped = any(flag in sys.argv for flag in ("--routing","--manual-draft","--continuation")) or buddy_inbox_test or expanded_test or create_test or delivery_test or inspector_test or git_test or mcp_test or skills_test or knowledge_test
         with host(exe, state, case / "one" if scoped else None, knowledge=knowledge, initialize=scoped) as url:
             if "--routing" in sys.argv:
                 check_routing(url,case)
@@ -67,7 +67,7 @@ def verify(exe, case):
                 "check_inspector.cjs" if inspector_test else "check_create.cjs" if create_test else "check_topics.cjs")
             # Individual assertions retain their deadlines. The full suite runs eight engines sequentially,
             # including 16 native restarts and five authenticated round trips between terminals.
-            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--buddy-inbox", "--manual-draft") if flag in sys.argv]
+            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--buddy-inbox", "--manual-draft", "--continuation") if flag in sys.argv]
             subprocess.run(["node", script, url, exe, case, *flags], check=True, timeout=200 if scoped else 720)
 
 

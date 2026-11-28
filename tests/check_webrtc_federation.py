@@ -237,6 +237,47 @@ def verify(dll, exe, bridge, root, ui, relay_only):
             assert get(provider)["grants"][0]["status"] == "pending"
         assert http(provider, "/api/peers/grants/" + grant["id"], {"action": "approve"}, "PUT")[0] == 200
         until(lambda: get(requester)["remotes"], lambda records: records and records[0]["connected"])
+        if "--files" in sys.argv:
+            room_id=urlsplit(link).path.split("/")[-1]
+            def credential(data):
+                with closing(sqlite3.connect(data/"workbench.sqlite")) as db:
+                    return json.loads(db.execute("SELECT value FROM settings WHERE key=?",("rtc_room."+room_id,)).fetchone()[0])
+            until(lambda:http(requester,"/api/state")[1]["federation"]["presence"],lambda values:values.get(capsule["id"])=="online")
+            until(lambda:http(provider,"/api/state")[1]["federation"]["presence"],lambda values:values.get(grant["id"])=="online")
+            content=b"temporary attachment travels through signaling"
+            (work/"relay.txt").write_bytes(content)
+            assert http(requester,f"/api/topics/{q}/chat",{"text":"临时附件","targets":[capsule["id"]],
+                "temporary":True,"files":["relay.txt"]})[0]==200
+            route=f"/api/topics/{p}/chat"
+            post=until(lambda:next((row for row in http(provider,route)[1] if row["text"]=="来自工作台用户：临时附件"),{}),
+                       lambda item:bool(item.get("attachments")))
+            attachment=post["attachments"][0]
+            assert int(time.time()) < attachment["expiresAt"] <= int(time.time())+86400
+            from urllib.request import urlopen
+            with urlopen(provider+f"{route}/{post['id']}/attachments/{attachment['key']}") as response:
+                assert response.read()==content
+            published=list((root/"data"/"file-relay"/"ready").glob("*/*.blob"))
+            assert len(published)==1 and published[0].read_bytes()==content
+            file_id=published[0].name.split("-")[1]
+            def fetch(ticket):
+                with closing(HTTPSConnection("127.0.0.1",urlsplit(origin).port,context=ssl._create_unverified_context())) as probe:
+                    probe.request("GET",f"/api/signaling/v1/rooms/{room_id}/files/{file_id}",
+                                  headers={"Authorization":"Bearer "+ticket})
+                    response=probe.getresponse()
+                    return response.status,response.read()
+            assert fetch(new_id()*2)[0]==401
+            assert fetch(credential(remote)["resumeTicket"])[0]==404
+            assert fetch(credential(local)["resumeTicket"])==(200,content)
+            os.utime(published[0],(time.time()-86401,time.time()-86401))
+            assert fetch(credential(local)["resumeTicket"])[0]==404
+            unpair=f"/api/peers/remotes/{capsule['id']}?topic={q}"
+            assert http(requester,unpair,method="DELETE")[0]==204
+            def notices(url,topic):
+                return [row for row in http(url,f"/api/topics/{topic}/chat")[1] if row["kind"]=="permission" and "已移除" in row["text"]]
+            until(lambda:notices(provider,p),bool)
+            assert len(notices(provider,p))==len(notices(requester,q))==1
+            print("PASS authenticated heartbeat, temporary attachment relay, recipient-only download, expiration and revocation notices")
+            return
         if not relay_only:
             assert observed.is_set(), "the WebRTC workers did not use the STUN server configured in the database"
         else:

@@ -66,7 +66,8 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         c.Items["peerNode"] = WorkbenchInput.Id(c.Request.Headers["X-FF-Node-Id"]);
         c.Items["peerName"] = FederationPolicy.Name(Uri.UnescapeDataString(c.Request.Headers["X-FF-Node-Name"].ToString()));
         int bodyLimit = c.GetEndpoint()?.Metadata.GetMetadata<UploadBody>() is { } upload
-            ? (upload.Attachments ? WorkbenchStore.PeerBinaryLimit : WorkbenchStore.PeerFileLimit)
+            ? ((upload.Group || upload.Attachments && c.Request.Headers["X-FF-Streamed"]=="1") ? (c.Request.Headers["X-FF-Temporary"]=="1"?WorkbenchStore.TemporaryChatLimit:WorkbenchStore.ChatUploadLimit)
+                : upload.Attachments ? WorkbenchStore.PeerBinaryLimit : WorkbenchStore.PeerFileLimit)
             : c.GetEndpoint()?.Metadata.GetMetadata<GroupExchangeBody>()!=null ? 131072 : 65536;
         if (c.Request.ContentLength > bodyLimit) throw new FederationException(413, "body_too_large");
         var size = c.Features.Get<IHttpMaxRequestBodySizeFeature>();
@@ -83,7 +84,7 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         local.MapGet("/mail/{seq:long}/document", (long seq) => { using var db = Store(); return Results.Bytes(db.MailDocument(seq), "text/plain; charset=utf-8"); });
         local.MapGet("/mail/{seq:long}/attachments", (long seq) => { using var db = Store(); return db.MailAttachments(seq); });
         local.MapGet("/mail/{seq:long}/attachments/{id}", (long seq, string id) =>
-        { using var db = Store(); var file = db.MailAttachment(seq, id); return Results.File(file.Bytes, "application/octet-stream", file.Name); });
+        { using var db = Store(); var file = db.MailAttachment(seq, id); return Results.File(file.Content,"application/octet-stream",file.Name,enableRangeProcessing:true); });
         local.MapGet("/attachment-approvals", () => { using var db = Store(); return db.AttachmentApprovals(); });
         local.MapPost("/attachment-approvals/{id}", (string id, AttachmentDecision body) =>
         { using var db = Store(); db.DecideAttachment(id, body.Action); return Results.NoContent(); });
@@ -241,6 +242,13 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
             return reply;
         });
         wire.MapGet("/application", (HttpContext c) => { using var db = Store(); return db.ClaimPeer(Token(c), Node(c)); });
+        wire.MapPost("/application/withdraw", (HttpContext c) =>
+        {
+            using var db=Store();
+            db.WithdrawAgentCollaboration(Token(c),Node(c));
+            events.Changed();
+            return Results.NoContent();
+        });
         wire.MapPost("/messages", (HttpContext c, PeerMessage input) =>
         {
             using var db = Store();
@@ -288,17 +296,24 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
             if (changed) events.Changed();
             return result;
         }).WithMetadata(new GroupExchangeBody());
-        wire.MapGet("/groups/{id}/files/{file}",(HttpContext c,string id,string file)=>
+        wire.MapGet("/groups/{id}/files/{file}",async (HttpContext c,string id,string file)=>
         {
             using var db=Store();
             var item=db.GroupOutboundFile(id,Token(c),Node(c),file);
-            return Results.File(item.Bytes,"application/octet-stream",item.Name);
+            if (item.Temporary && RtcListener(c))
+            {
+                await using var content=item.Content;
+                await rtc.UploadFileRelay(id,true,file,content,c.RequestAborted);
+                c.Response.Headers["X-FF-Relay-File"]=file;
+                return Results.NoContent();
+            }
+            return Results.File(item.Content,"application/octet-stream",item.Name);
         });
         wire.MapPost("/groups/{id}/files",(Func<HttpContext,string,Task<IResult>>)UploadGroupFile)
-            .WithMetadata(new UploadBody(true));
+            .WithMetadata(new UploadBody(true,Group:true));
     }
 
-    private sealed record UploadBody(bool Attachments);
+    private sealed record UploadBody(bool Attachments,bool Group=false);
     private sealed record GroupExchangeBody;
     private sealed record GroupLaunch(string TopicId,string Link,string Purpose,GroupSelection Selection);
     private sealed record SignalUpdate(string? AdminKey,string? Version);
@@ -316,8 +331,12 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
             Actor("X-FF-Group-Sender"),Actor("X-FF-Group-Recipient"));
         void Check() => db.CheckGroupUpload(id,token,node,route);
         Check();
-        var bytes=await WorkbenchStore.PeerAttachmentBytes(c.Request.Body,name,c.RequestAborted);
-        var receipt=db.SavePeerFile(id,node,c.Request.Headers["X-FF-Upload-Key"].ToString(),name,bytes,Check);
+        string retry=WorkbenchInput.Id(c.Request.Headers["X-FF-Upload-Key"].ToString());
+        bool temporary=c.Request.Headers["X-FF-Temporary"]=="1";
+        Task<PeerUpload> Receive(Stream stream) => db.ReceiveGroupFile(id,node,retry,name,stream,Check,c.RequestAborted,temporary);
+        var receipt=c.Request.Headers["X-FF-Relay-File"]==retry && temporary && RtcListener(c)
+            ? await rtc.ReadFileRelay(id,true,retry,Receive,c.RequestAborted)
+            : await Receive(c.Request.Body);
         db.StageGroupUpload(id,route,receipt.UploadId);
         return Results.Ok(receipt);
     }
@@ -331,12 +350,20 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         if (!attachments && !filename.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
             throw new FederationException(415, "markdown_required");
         string safe = WorkbenchStore.SafePeerName(filename);
-        var bytes = await WorkbenchStore.PeerAttachmentBytes(c.Request.Body, safe, c.RequestAborted);
+        string retry=c.Request.Headers["X-FF-Upload-Key"].FirstOrDefault() ?? Guid.NewGuid().ToString("N");
         try
         {
-            var receipt = db.SavePeerFile(owner, node, c.Request.Headers["X-FF-Upload-Key"].FirstOrDefault() ?? Guid.NewGuid().ToString("N"),
-                safe, bytes, () => db.UploadOwner(token, node));
-            return Results.Ok(receipt);
+            void Authorize() => db.UploadOwner(token,node);
+            if (attachments && c.Request.Headers["X-FF-Streamed"]=="1")
+            {
+                bool temporary=c.Request.Headers["X-FF-Temporary"]=="1";
+                Task<PeerUpload> Receive(Stream input)=>db.ReceiveGroupFile(owner,node,retry,safe,input,Authorize,c.RequestAborted,temporary);
+                return Results.Ok(c.Request.Headers["X-FF-Relay-File"]==retry && temporary && RtcListener(c)
+                    ? await rtc.ReadFileRelay(owner,false,retry,Receive,c.RequestAborted)
+                    : await Receive(c.Request.Body));
+            }
+            var bytes=await WorkbenchStore.PeerAttachmentBytes(c.Request.Body,safe,c.RequestAborted);
+            return Results.Ok(db.SavePeerFile(owner,node,retry,safe,bytes,Authorize));
         }
         catch (FederationException e) when (e.Status is 429 or 507)
         {

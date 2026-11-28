@@ -3,7 +3,8 @@ using FF.AgentCollaboration.Domain;
 namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed record GroupPeerConnection(RemoteConnection Transport,GroupApplication? Application,bool Revoking);
-internal sealed record GroupPush(GroupExchange Exchange,OutgoingAttachment[] Files);
+internal sealed record GroupOutgoingFile(string Id,string Name,byte[]? LegacyContent);
+internal sealed record GroupPush(GroupExchange Exchange,GroupOutgoingFile[] Files);
 
 internal sealed partial class WorkbenchStore
 {
@@ -79,7 +80,7 @@ internal sealed partial class WorkbenchStore
         GroupPacket? packet=ready?GroupQueued(link,roster):null;
         var receipts=GroupReceipts(id,track);
         if (next!=null) receipts=[..receipts,next];
-        var files=packet==null?[]:OutgoingAttachments(packet.Id).ToArray();
+        var files=packet==null?[]:OutgoingGroupFiles(packet.Id);
         return new(new(roster,PeerQuota.From(grant),grant.AllowUpload,grant.Status=="revoked",
             packet,GroupTracking(id),receipts),files);
     }
@@ -91,7 +92,7 @@ internal sealed partial class WorkbenchStore
         Atomic(()=>{
             var link=AuthorizeGroup(id,token,node);
             var grant=Grant(id);
-            if (pull.Revoke && grant.Status=="approved") { StopGroupLink(id,"revoked"); updated=true; }
+            if (pull.Revoke && grant.Status=="approved") { StopGroupLink(id,"revoked",remote:true); updated=true; }
             if (grant.Status!="approved" || pull.Revoke)
             {
                 result=new(GroupStatus(link,Grant(id)),null,[],[]);

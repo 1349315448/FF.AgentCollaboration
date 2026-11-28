@@ -80,12 +80,13 @@ export function CooperationTree({topic,members}:{topic:Topic;members:WindowView[
     const owners=!group.requester&&group.memberMode==="selected"&&group.members.length ? group.members : undefined;
     const status=group.status==="approved" ? (group.connected?"暂无参与成员":"成员未同步") : groupStates[group.status];
     cooperations.push({id:group.id,label,people:people.length?people:null,
-      status:group.needsInvitation || (group.status==="approved"&&!group.connected)?groupConnectionLabel(group):people.length?undefined:status,owners,open});
+      status:group.needsInvitation || (group.status==="approved"&&!group.connected)?groupConnectionLabel(group,snapshot?.federation?.presence?.[group.id]):people.length?undefined:status,owners,open});
   }
+  const contacts:Cooperation[]=[];
   for(const contact of snapshot?.federation?.contacts??[]) {
     if(!members.some(view=>view.agent.id===contact.windowId))continue;
     const open=()=>viewReturnContact(contact.id);
-    cooperations.push({id:contact.grantId??contact.id,label:contact.nodeName,owners:[contact.windowId],open,
+    contacts.push({id:contact.id,label:[contact.nodeName,contact.groupName].filter(Boolean).join(" · "),open,
       people:<Person id={contact.id} name={contact.name} activity={contact.online?"idle":"offline"}
         status={peerPresence(contact.online,contact.connected)} open={open}/>});
   }
@@ -98,7 +99,8 @@ export function CooperationTree({topic,members}:{topic:Topic;members:WindowView[
   const branches=cooperations.filter(item=>!item.owners);
   const active=topic.status==="active";
   return <ul className="tree-members"><Branch name="本组成员" link="own" action={active&&
-    <button type="button" id={selectedTopicId===topic.id?"new-agent":undefined} className="tree-add" onClick={()=>navigation.addAgent(topic.id)}>＋Agent</button>}>{own}</Branch>
+    <button type="button" id={selectedTopicId===topic.id?"new-agent":undefined} className="tree-add" onClick={()=>navigation.addAgent(topic.id)}>＋Agent</button>}>{own}{contacts.map(item=><li key={item.id} data-loan-link={item.id}>
+      <CooperationLink item={item}/><ul>{item.people}</ul></li>)}</Branch>
     <Branch name="协作小组" link="partners" action={active&&
       <button type="button" className="tree-add" onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"join"})}>＋协作小组</button>}>{branches.map(item=>
       item.people ? <Branch key={item.id} name={item.label} link={item.id} status={item.status}>{item.people}</Branch> :

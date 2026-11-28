@@ -26,7 +26,7 @@ internal sealed partial class WorkbenchStore
 
     internal string ReportTask(string grant, string reference, string status)
     {
-        if (status is not ("working" or "need_info" or "completed")) throw new WorkbenchError("协作状态应为 working、need_info 或 completed");
+        if (status is not ("working" or "replying" or "need_info" or "completed")) throw new WorkbenchError("协作状态应为 working、replying、need_info 或 completed");
         Atomic(() =>
         {
             var task = ReceivedTaskFor(Caller(grant).Id,reference);

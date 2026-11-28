@@ -57,11 +57,12 @@ async function checkInvite(context, provider, requesterUrl, requesterGroup) {
   const requester=await context.newPage();
   await open(requester,requesterUrl,requesterGroup);
 
-  await row(provider,group).hover();
-  await row(provider,group).getByRole("button",{name:"协作分享",exact:true}).click();
+  await chat(provider).getByRole("button",{name:"邀请小组合作",exact:true}).click();
   await panel(provider).getByLabel("合作用途").fill("常驻接口审阅");
   assert.equal(await panel(provider).getByLabel("本组参与成员范围").count(),0);
-  await panel(provider).getByRole("button",{name:"复制小组邀请"}).click();
+  await panel(provider).getByLabel("连接方式").selectOption("direct");
+  await panel(provider).getByRole("button",{name:"生成小组邀请"}).click();
+  await panel(provider).getByRole("button",{name:"复制链接"}).click();
   await panel(provider).getByText(/邀请已复制/).waitFor();
   const invite=await provider.evaluate(()=>window.copiedGroupInvite);
   assert.equal(new URL(invite).searchParams.get("ffGroup"),"甲组");
@@ -311,6 +312,14 @@ async function run() {
       await panel.getByRole("button",{name:"关闭小组合作"}).click();
       await input.fill("@甲组组员");
       await chat.getByRole("option",{name:/@甲组组员/}).waitFor();
+      await input.fill("#");
+      await chat.getByRole("option",{name:/^#.* · 用户.*甲组/}).click();
+      const reference=(await input.inputValue()).trimEnd();
+      assert.match(reference,/^#.+ · 用户$/);
+      await input.press("Enter");
+      const quotedUser=chat.locator(".chat-message").filter({hasText:reference});
+      await quotedUser.locator(".chat-reference").waitFor();
+      assert.equal(await quotedUser.locator(".chat-receipts").count(),0);
       assert.deepEqual(errors,[]);
       console.log("PASS Chromium permanent group tree, fixed row height, @ selector and Base marker");
       return;
@@ -366,6 +375,31 @@ async function run() {
     const options=await chat.getByRole("option").allTextContents();
     const onlineIndex=options.findIndex(item=>item.includes("@开发"));
     assert(onlineIndex>=0 && onlineIndex<options.findIndex(item=>item.includes("@离线成员")),options.join(" / "));
+    const pickerStyle=await page.addStyleTag({content:"#chat-recipients {max-height:56px}"});
+    await page.mouse.move(0,0);
+    for(const marker of ["@","#"]) {
+      await input.fill(marker);
+      const list=chat.getByRole("listbox");
+      const choices=list.getByRole("option");
+      await choices.last().waitFor();
+      const activeVisible=()=>list.evaluate(node=>{
+        const option=node.querySelector('[aria-selected="true"]');
+        const top=node.getBoundingClientRect().top+node.clientTop;
+        const row=option.getBoundingClientRect();
+        return row.top>=top-1 && row.bottom<=top+node.clientHeight+1;
+      });
+      await input.press("ArrowUp");
+      assert.equal(await choices.last().getAttribute("aria-selected"),"true");
+      assert(await activeVisible(),marker+" last option stays visible when wrapping up");
+      await input.press("ArrowDown");
+      assert.equal(await choices.first().getAttribute("aria-selected"),"true");
+      assert(await activeVisible(),marker+" first option stays visible when wrapping down");
+      await input.press("ArrowDown");
+      assert(await activeVisible(),marker+" next option stays visible when navigating down");
+      assert(await input.evaluate(field=>document.activeElement===field));
+    }
+    await pickerStyle.evaluate(style=>style.remove());
+    await input.fill("@");
     const animation=lamp=>lamp.evaluate(node=>[getComputedStyle(node).animationName,getComputedStyle(node).animationDuration]);
     assert.deepEqual(await animation(chat.getByRole("option", {name:/@开发/}).locator(".nav-dot")),["agent-breathe","0.65s"]);
     assert.deepEqual(await animation(post("开发完成").locator(".chat-sender-status .nav-dot")),["agent-breathe","0.65s"]);

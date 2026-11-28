@@ -55,7 +55,8 @@ description: 在 FF.Agent 工作台使用窗口专属 MCP 查找协作者、交�
 | `update_team_context` | 当前组长可传 `goal` 更新小组目标，或传 `roles` 数组更新本组成员职责。每项含 `agentId` 和 `role`。 | `{"status":"updated"}` |
 | `send_peer_files` | 用于受限协助。新消息传远程 `target` 和 `message`，追加附件传原 `attachTo` ID。常驻协作通过 `send_to_agent` 的 `document` 发送 Markdown，普通文件可由工作台用户直接发送，或在 Agent 已获本机发文件授权时通过 `files` 发送。 | `awaiting_user` 时提醒用户核对接收方和文件。`queued` 表示已入队。 |
 | `show_external_collaboration_approval` | `applicationId` 是系统通知给出的完整编号，只能打开本窗口收到的待审申请。 | `status: "awaiting_user"`。请让用户在工作台决定。 |
-| `report_task_status` | 必填 messageId、status，两者为字符串。status 可取 working、need_info 或 completed，作用于本窗口实际收到的任务。 | 返回当前状态，如 `{"status":"need_info"}` |
+| `continue_session` | 使用 CLI 实际显示的上下文占用。80% 起保存个人检查点，90% 起优先用原生压缩。复测仍高、压缩失败或引擎明确达到极限时，可传交接摘要和自己的知识库路径，请平台在空闲时接续。 | `awaiting_idle`、`checkpoint`、`prefer_native_compaction` 等 |
+| `report_task_status` | 必填 messageId、status，两者为字符串。status 可取 working、replying、need_info 或 completed。准备回信时可上报 replying，作用于本窗口实际收到的任务。 | 返回当前状态，如 `{"status":"need_info"}` |
 | `read_handoff_doc` | 必填字符串 pathOrId，使用实际 HANDOFF_DOC 路径、完整编号或唯一的 8 位 MSG_ID。 | Markdown 正文 |
 | `receive_message` | 可传通知内的完整 messageId 和 channelReceipt。空参数领取本窗口最早可接收的消息。 | 含 id、message 的信封，或 null |
 | `finish_topic` | 必填字符串 summary，最多 2000 字符。仅在获准结束当前话题时调用。 | 含 id、status、summary 的对象 |

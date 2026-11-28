@@ -106,17 +106,21 @@ internal sealed partial class WorkbenchStore
         """,r=>new ChatReceipt(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),r.GetBoolean(5)),
         message,topic,origin).ToArray();
 
-    private sealed record ChatFileEntry(string Key,string Name,string FullPath);
+    private sealed record ChatFileEntry(string Key,string Name,string? FullPath,long? ExpiresAt=null);
 
     private ChatFileEntry[] ChatFiles(ChatRow row,string topic)
     {
         if (row.Peer is long seq) return PeerChatFiles(seq,topic);
         if (row.GroupIncoming) return Read("""
-            SELECT part.key,f.name,f.relative FROM fed_group_mail m JOIN json_each(m.packet,'$.files') part
-            JOIN fed_file f ON f.id=json_extract(part.value,'$.id') AND f.owner=m.link AND f.bound=m.id
+            SELECT part.key,coalesce(f.name,json_extract(part.value,'$.name')),f.relative,f.expires_at,
+                   coalesce(json_extract(part.value,'$.temporary'),0)
+            FROM fed_group_mail m JOIN json_each(m.packet,'$.files') part
+            LEFT JOIN fed_file f ON f.id=json_extract(part.value,'$.id') AND f.owner=m.link AND f.bound=m.id
             WHERE m.id=$p0 AND m.incoming=1 ORDER BY part.key
             """,r=>new ChatFileEntry(r.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture),r.GetString(1),
-                PeerPath(r.GetString(2))),row.Id).ToArray();
+                r.IsDBNull(2)?null:PeerPath(r.GetString(2)),r.IsDBNull(3)?(r.GetBoolean(4)?0:null):r.GetInt64(3)),row.Id)
+            .Where(file=>file.FullPath!=null || file.ExpiresAt!=null).ToArray();
+        long? expires=long.TryParse(FedSetting("chat_temp."+row.Id),out long until)?until:null;
         string[] files = row.Files;
         if (row.Kind != "post")
         {
@@ -127,24 +131,24 @@ internal sealed partial class WorkbenchStore
         {
             string name = Path.GetFileName(path);
             return new ChatFileEntry(index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                ChatUploadPath(row.Id,path) ? name[3..] : name,path);
+                ChatUploadPath(row.Id,path) ? name[3..] : name,path,ChatUploadPath(row.Id,path)?expires:null);
         }).ToArray();
     }
 
     private ChatFileEntry[] PeerChatFiles(long seq,string topic) => Read("""
-        SELECT f.id,f.name,f.relative FROM fed_mail m JOIN fed_mail_file l ON l.seq=m.seq JOIN fed_file f ON f.id=l.file_id
+        SELECT f.id,f.name,f.relative,f.expires_at FROM fed_mail m JOIN fed_mail_file l ON l.seq=m.seq JOIN fed_file f ON f.id=l.file_id
         WHERE m.seq=$p0 AND m.topic=$p1
         UNION ALL
-        SELECT f.id,f.name,f.relative FROM fed_mail m JOIN fed_attachment a ON a.local=m.task_id JOIN fed_file f ON f.id=a.file
+        SELECT f.id,f.name,f.relative,f.expires_at FROM fed_mail m JOIN fed_attachment a ON a.local=m.task_id JOIN fed_file f ON f.id=a.file
         WHERE m.seq=$p0 AND m.topic=$p1 AND m.kind='incoming'
-        """,r=>new ChatFileEntry(r.GetString(0),r.GetString(1),PeerPath(r.GetString(2))),seq,topic).ToArray();
+        """,r=>new ChatFileEntry(r.GetString(0),r.GetString(1),PeerPath(r.GetString(2)),r.IsDBNull(3)?null:r.GetInt64(3)),seq,topic).ToArray();
 
     private static ChatAttachment Attachment(ChatFileEntry file,string? project)
     {
-        string? relative = project == null ? null : Path.GetRelativePath(project,file.FullPath);
+        string? relative = project == null || file.FullPath==null ? null : Path.GetRelativePath(project,file.FullPath);
         if (relative == ".." || relative?.StartsWith(".." + Path.DirectorySeparatorChar,StringComparison.Ordinal) == true ||
             relative != null && Path.IsPathRooted(relative)) relative = null;
-        return new(file.Name,file.Key,relative == null ? null : project,relative?.Replace(Path.DirectorySeparatorChar,'/'));
+        return new(file.Name,file.Key,relative == null ? null : project,relative?.Replace(Path.DirectorySeparatorChar,'/'),file.ExpiresAt);
     }
 
     internal (string Path,string Name) ChatFile(string topic,string message,string key)
@@ -153,6 +157,8 @@ internal sealed partial class WorkbenchStore
             ?? throw new WorkbenchError("消息不在这个小组",WorkbenchFailure.Forbidden);
         var file = ChatFiles(row,topic).FirstOrDefault(file => file.Key == key)
             ?? throw new WorkbenchError("附件已不可用",WorkbenchFailure.NotFound);
+        if (file.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds() || file.FullPath==null)
+            throw new WorkbenchError("临时附件已过期",WorkbenchFailure.NotFound);
         string path = file.FullPath;
         if (row.Peer != null || row.GroupIncoming || ChatUploadPath(row.Id,path)) { TopicArchive.CheckPath(path); return (path,file.Name); }
         if (row.Kind != "post" && Preview(row.Id).Document is string doc && ProjectFolders.Same(path,doc))

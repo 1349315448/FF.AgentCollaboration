@@ -31,8 +31,8 @@ internal sealed record RemoteApplication(string TopicId, string Link, string Pur
     internal bool ContactSelected { get; private set; }
 }
 internal sealed record ContactBinding(string TopicId, string? AgentId);
-internal sealed record AdvertisedContact(string Key, string Name, bool Online, string? SenderKey = null);
-internal sealed record ReturnContact(string Id, string WindowId, string Name, string NodeName, bool Online, bool CanMention, bool CanRemove, string GrantId, bool Connected);
+internal sealed record AdvertisedContact(string Key, string Name, bool Online, string? SenderKey = null,string? GroupName=null);
+internal sealed record ReturnContact(string Id, string WindowId, string Name, string NodeName, bool Online, bool CanMention, bool CanRemove, string GrantId, bool Connected,string? GroupName=null);
 internal sealed record PeerQuota(string Mode, int? Limit, long? Remaining, bool Paused, long? ResetsAt)
 {
     internal static PeerQuota From(PeerGrant grant) =>
@@ -43,7 +43,7 @@ internal sealed record PeerSession(string Id, string Status, string NodeId, stri
 internal sealed record PeerEvent(long Id, string Kind, string RequestId, string Text, string? DocumentId = null, string? FileName = null, bool? FinalReply = null, string? ChatTo = null);
 internal sealed record PeerMail(long Seq, string TopicId, string Kind, string Source, string Target, string Label, string Text, string CreatedAt, bool HasDocument, string? WorkState, string? DeliveryState, int AttachmentCount);
 internal sealed record PeerDispatch(string Id, string Remote, string Window, string Text, string? FileName, byte[]? Content, bool ExpectsReply, string? AttachTo);
-internal sealed record OutgoingAttachment(string Id, string Name, byte[] Content);
+internal sealed record OutgoingAttachment(string Id,string Name,byte[]? Content,bool Temporary=false);
 internal sealed record PeerAttachmentApproval(string Id, string AgentId, string AgentName, string Recipient, string[] Files, string? Original);
 internal sealed record PeerUpload(string UploadId, string PathHint);
 internal sealed record PeerGrant(string Id, string WindowId, string NodeId, string NodeName, string Ip, string Purpose,
@@ -55,7 +55,7 @@ internal sealed record RemoteConnection(string Id, string WindowId, string Endpo
     string Claim, string? Token, string Status, string Purpose, long Cursor, bool Detached);
 internal sealed record FederationSummary(IReadOnlyList<PeerGrant> Grants, IReadOnlyList<RemoteCapsule> Remotes,
     IReadOnlyList<string> SharedWindows, IReadOnlyList<PeerMail> Mail, IReadOnlyList<ReturnContact> Contacts,
-    IReadOnlyList<string> RequestedReviews, IReadOnlyList<PeerAttachmentApproval> AttachmentApprovals, IReadOnlyList<GroupView> Groups);
+    IReadOnlyList<string> RequestedReviews, IReadOnlyList<PeerAttachmentApproval> AttachmentApprovals, IReadOnlyList<GroupView> Groups, IReadOnlyDictionary<string,string>? Presence=null);
 
 internal sealed class FederationException(int status, string code, object? details = null) : Exception(code)
 {

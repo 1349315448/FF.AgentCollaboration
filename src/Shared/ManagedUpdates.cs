@@ -13,7 +13,7 @@ internal sealed record UpdateAsset(string Product,string Rid,string Url,string S
 internal sealed record UpdateRelease(string Version,string Notes,UpdateAsset[] Assets);
 internal sealed record SignedUpdate(string Payload,string Signature);
 internal sealed record UpdateRequest(string Action,string? Version,string? Mode,string[]? Tasks);
-internal sealed record UpdateProgress(string Phase,string? Error=null);
+internal sealed record UpdateProgress(string Phase,string? Error=null,long DownloadedBytes=0,long? TotalBytes=null);
 internal sealed record UpdateStatus(string Current,string? Available,string? Notes,bool Managed,bool Configured,UpdateProgress Progress,UpdateResult? Last);
 internal sealed class UpdateFailure(string message) : Exception(message);
 
@@ -162,16 +162,21 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
             using(var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct))
             {
                 response.EnsureSuccessStatusCode();
+                long? total=response.Content.Headers.ContentLength;
+                if(total>ArchiveLimit)throw new UpdateFailure("更新包超过大小限制");
+                progress=new("downloading",TotalBytes:total);
                 await using var input=await response.Content.ReadAsStreamAsync(ct);
                 await using var output=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None);
-                await CopyBounded(input,output,ArchiveLimit,ct);
+                await CopyBounded(input,output,ArchiveLimit,ct,bytes=>progress=new("downloading",DownloadedBytes:bytes,TotalBytes:total));
             }
+            progress=new("verifying");
             await using(var data=File.OpenRead(archive))
             {
                 byte[] actual=await SHA256.HashDataAsync(data,ct);
                 if(!CryptographicOperations.FixedTimeEquals(expected,actual))
                     throw new UpdateFailure("发布包内容未通过校验");
             }
+            progress=new("installing");
             Directory.CreateDirectory(staging);
             if(OperatingSystem.IsWindows())await UnpackZip(archive,staging,ct);
             else await UnpackTar(archive,staging,ct);
@@ -241,7 +246,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         return path;
     }
 
-    private static async Task<long> CopyBounded(Stream input,Stream output,long max,CancellationToken ct)
+    private static async Task<long> CopyBounded(Stream input,Stream output,long max,CancellationToken ct,Action<long>? report=null)
     {
         var buffer=new byte[64*1024];
         long total=0;
@@ -250,6 +255,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
             total+=count;
             if(total>max)throw new UpdateFailure("更新包超过大小限制");
             await output.WriteAsync(buffer.AsMemory(0,count),ct);
+            report?.Invoke(total);
         }
         return total;
     }

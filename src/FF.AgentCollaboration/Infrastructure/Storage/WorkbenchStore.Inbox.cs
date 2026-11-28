@@ -315,7 +315,11 @@ internal sealed partial class WorkbenchStore
         SELECT {InboxColumns} FROM inbox WHERE rowid IN (
             SELECT min(i.rowid) FROM inbox AS i JOIN windows AS w ON w.id=i.target JOIN topics t ON t.id=i.topic_id AND t.status='active'
             WHERE i.state='pending' AND i.acknowledged=0 AND w.closed=0 AND w.online=1
-            AND (w.auto_receive=1 OR i.native_offer='manual') GROUP BY i.target
+            AND (w.auto_receive=1 OR i.native_offer='manual' OR EXISTS(SELECT 1 FROM session_continuation j WHERE j.id=i.id AND j.stage='handoff'))
+            AND NOT EXISTS(SELECT 1 FROM session_continuation j WHERE j.window_id=w.id AND j.id!=i.id
+                AND (j.stage='starting' OR j.stage='handoff' AND NOT EXISTS(
+                    SELECT 1 FROM inbox handoff WHERE handoff.id=j.id AND handoff.state='delivered')))
+            GROUP BY i.target
         ) ORDER BY rowid
         """, ReadInboxItem());
     // 授权领取与送达分开。发给 CLI 的通知只包含编号，已撤回、停用或跨窗的消息始终不可领取。
@@ -384,6 +388,11 @@ internal sealed partial class WorkbenchStore
 
     private bool ClaimPending(InboxItem item)
     {
+        if (Read("""
+            SELECT 1 FROM session_continuation WHERE window_id=$p0 AND
+                (stage='starting' OR stage='handoff' AND id!=$p1 AND NOT EXISTS(
+                    SELECT 1 FROM inbox handoff WHERE handoff.id=session_continuation.id AND handoff.state='delivered'))
+            """,_=>true,item.Target,item.Id).Any()) return false;
         if (item.Source=="peer-mailbox" && !GroupTerminalAllowed(item))
         {
             Exec("UPDATE inbox SET acknowledged=1,wake_requested=0 WHERE id=$p0 AND state='pending'",item.Id);

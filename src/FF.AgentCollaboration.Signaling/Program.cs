@@ -41,6 +41,11 @@ var helper = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows()
 var rooms = new InvitationRooms(origin, TimeProvider.System, File.Exists(helper) ? helper : null,
     app.Services.GetRequiredService<StunBindingService>(),
     Path.GetFullPath(builder.Configuration["Signaling:PairingsPath"] ?? "data/signaling-pairings.json",builder.Environment.ContentRootPath));
+const long MiB=1024*1024;
+var fileRelay=new SignalingFileRelay(rooms,
+    Path.GetFullPath(builder.Configuration["Signaling:FileRelayPath"] ?? "data/file-relay",builder.Environment.ContentRootPath),
+    Math.Clamp(builder.Configuration.GetValue("Signaling:FileRelayMaxMiB",1024),1,1024)*MiB,
+    Math.Clamp(builder.Configuration.GetValue("Signaling:FileRelayQuotaMiB",2048),1,65536)*MiB);
 if (!File.Exists(helper)) app.Logger.LogWarning("缺少 WebRTC 组件，内置 TURN 中继不可用");
 app.Use(async (context, next) =>
 {
@@ -119,6 +124,10 @@ api.MapPost("/rooms/{id:guid}/renew", (Guid id,HttpContext context) =>
     context.Response.Headers["X-FF-Rtc-Closed-By"]=closed.Value?"host":"guest";
     return Results.StatusCode(410);
 });
+api.MapPost("/rooms/{id:guid}/presence", (Guid id,HttpRequest request) =>
+    rooms.Heartbeat(id,SignalingSocket.Bearer(request)) is bool online ? Results.Ok(new {online}) : Results.Unauthorized());
+api.MapPost("/rooms/{id:guid}/files/{file:guid}",(Guid id,Guid file,HttpContext c)=>fileRelay.Upload(id,file,c));
+api.MapGet("/rooms/{id:guid}/files/{file:guid}",fileRelay.Download);
 api.MapDelete("/rooms/{id:guid}/pair", (Guid id,HttpRequest request) =>
     rooms.Unpair(id,SignalingSocket.Bearer(request)) ? Results.NoContent() : Results.Unauthorized());
 api.MapGet("/rooms/{id:guid}/connect", (Guid id, HttpContext context) =>
@@ -131,7 +140,9 @@ Console.WriteLine("FF_SIGNALING " + app.Urls.First());
 if (certificate != null)
     Console.WriteLine("FF_SIGNALING_SPKI_SHA256 " + certificate.Pin);
 var renewal = certificate?.Maintain(app.Logger, app.Lifetime.ApplicationStopping);
+var relayCleanup=fileRelay.Maintain(app.Lifetime.ApplicationStopping);
 await app.WaitForShutdownAsync();
+await relayCleanup;
 if (renewal != null) await renewal;
 
 bool IsUpdateAdmin(HttpRequest request)

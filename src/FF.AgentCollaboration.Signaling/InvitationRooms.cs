@@ -22,6 +22,31 @@ internal sealed class InvitationRooms(Uri origin, TimeProvider clock, string? tu
     private readonly Dictionary<Guid, Room> rooms = new();
     private readonly Dictionary<Guid, RoomPair> pairs = LoadPairs(pairingsPath);
 
+    private readonly Dictionary<Guid, (DateTimeOffset Host, DateTimeOffset Guest)> activity = [];
+
+    internal bool? PairedRole(Guid id,string? resumeTicket)
+    {
+        lock(gate) return Role(id,resumeTicket);
+    }
+
+    private bool? Role(Guid id,string? resumeTicket)
+    {
+        if (!pairs.TryGetValue(id,out var pair) || pair.ClosedAt != null) return null;
+        return Matches(pair.Host,resumeTicket) ? true : Matches(pair.Guest,resumeTicket) ? false : null;
+    }
+
+    internal bool? Heartbeat(Guid id,string? resumeTicket)
+    {
+        lock (gate)
+        {
+            if (Role(id,resumeTicket) is not bool host) return null;
+            var seen=activity.GetValueOrDefault(id);
+            var now=clock.GetUtcNow();
+            activity[id]=host ? (now,seen.Guest) : (seen.Host,now);
+            return (host ? seen.Guest : seen.Host)>now.AddSeconds(-15);
+        }
+    }
+
     internal Invitation? Issue(InvitationTarget target)
     {
         lock (gate)
@@ -111,6 +136,7 @@ internal sealed class InvitationRooms(Uri origin, TimeProvider clock, string? tu
             pairs[id]=pair with {ClosedAt=clock.GetUtcNow(),ClosedByHost=host};
             try { SavePairs(); }
             catch { pairs[id]=pair; throw; }
+            activity.Remove(id);
             if(rooms.TryGetValue(id,out var room))
             {
                 room.Blocked=true;

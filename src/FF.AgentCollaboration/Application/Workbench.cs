@@ -12,7 +12,7 @@ using FF.AgentCollaboration.Infrastructure.Terminal;
 namespace FF.AgentCollaboration.Application;
 
 // [01、04] 工作台持有原生终端实例。SQLite 中的消息在写入管道之前认领。
-internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events) : BackgroundService
+internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events, RtcTransport rtc) : BackgroundService
 {
     private string Root => startup.Root;
     private readonly ConcurrentDictionary<string, TerminalSession> terminals = new();
@@ -26,12 +26,15 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     {
         using var state = new WorkbenchStore(Root);
         var pendingMcps = state.McpRevisions();
+        var continuations=state.SessionContinuations().ToDictionary(job=>job.Window,job=>job.Stage);
         var windows = state.Windows().Select(agent =>
         {
             terminals.TryGetValue(agent.Id, out var terminal);
             var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
             return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
-                inputReady, activity, state.Inbox(agent.Id), wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id), terminal?.NativeInbox == true || terminal?.Enqueue != null);
+                inputReady, activity, state.Inbox(agent.Id), wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
+                terminal?.NativeInbox == true || terminal?.Enqueue != null,
+                backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id));
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var topics = state.Topics().Select(topic =>
@@ -45,7 +48,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         var (current, projects) = state.ProjectList(topics.Select(t => t.Project).Concat(windows.Select(w => w.Agent.Project)));
         if (topicId != null && !topics.Any(topic => topic.Id == topicId)) topicId = null;
         return new(current, projects, topics, windows, topicId, topicId == null ? [] : state.Timeline(topicId, recent),
-            state.MentionShortcut(), state.RecentHandoffs(), state.FederationSummary(),
+            state.MentionShortcut(), state.RecentHandoffs(), state.FederationSummary() with { Presence=rtc.Presence() },
             projects.Distinct(ProjectFolders.Comparer).ToDictionary(path => path, state.KnowledgeMode, ProjectFolders.Comparer),
             state.PendingTeamProposals(), state.GroupPairs(), BuildVersion);
     }
@@ -313,7 +316,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     }
 
     private async Task<AgentWindow> Open(WorkbenchStore state, AgentWindow window, CancellationToken ct, string? forkSource = null,
-        bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false)
+        bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false, SessionContinuation? continuation = null)
     {
         if (updatingEngines.ContainsKey(window.Engine)) throw new WorkbenchError("此引擎正在更新，请稍后打开", WorkbenchFailure.Conflict);
         using var engine = Engine.Create(window.Engine, window.Project);
@@ -323,7 +326,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         string? newTitle = null;
         if (window.Session == null)
         {
-            newTitle = state.Topic(window.TopicId).Name + "-" + window.Name;
+            newTitle = continuation?.Title ?? state.Topic(window.TopicId).Name + "-" + window.Name;
             window = window with { SessionTitle = newTitle };
             if (engine.CreatesSessionBeforeLaunch)
             {
@@ -410,7 +413,16 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         if (previous != null)
         {
             if (restartingForSettings && previous.Online)
-                await previous.CloseForSettingsChange(() => state.Offline(window.Id), reopeningEmpty, ct);
+                await previous.CloseForSettingsChange(() =>
+                {
+                    if (continuation!=null)
+                    {
+                        if (!previous.CanDeliver(true) || previous.ViewState().Activity!="idle")
+                            throw new WorkbenchError("需要等当前会话空闲后接续",WorkbenchFailure.Conflict);
+                        state.StartContinuation(continuation,window.Session!);
+                    }
+                    else state.Offline(window.Id);
+                }, reopeningEmpty, ct);
             else
             {
                 state.Offline(window.Id);
@@ -741,6 +753,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 version = current;
                 var windows = state.Windows().ToDictionary(w => w.Id);
                 if (state.ReconcileNativeClaims() > 0) events.RefreshPages();
+                await ContinueSessions(state,stoppingToken);
                 if (await state.CheckPeerAudits(id=>terminals.TryGetValue(id,out var t)?t.ViewState().Activity:"offline",stoppingToken))
                     events.RefreshPages();
                 foreach (var window in windows.Values)
@@ -757,7 +770,15 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                     if (!terminal.Online) continue;
                     try
                     {
-                        if (terminal.Enqueue != null)
+                        if (state.IsContinuationHandoff(entry.Id))
+                        {
+                            if (!terminal.CanDeliver(true)) continue;
+                            if (terminal.Enqueue!=null) await EnqueueNative(state,terminal,entry,false,false,stoppingToken);
+                            else if (terminal.NativeInbox && entry.NativeOffer==null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
+                            else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
+                                await DeliverCompatible(state,terminal,entry,false,false,stoppingToken);
+                        }
+                        else if (terminal.Enqueue != null)
                         {
                             if (terminal.MayEnqueue(recipient.ReceiveMode == "immediate"))
                                 await EnqueueNative(state, terminal, entry, true, recipient.ReceiveMode == "immediate", stoppingToken);

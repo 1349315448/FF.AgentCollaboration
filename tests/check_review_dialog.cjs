@@ -13,28 +13,40 @@ async function verifyShare(page, url) {
     });
   });
   await page.route("**/api/peers/windows/*", route => route.fulfill({
-    json: { enabled: true, link: directLink, rtc: rtcBlockReason === null, rtcBlockReason }
+    json: { enabled: true, permissionMode:"read_only", dedicatedReadOnly:false, link: directLink, rtc: rtcBlockReason === null, rtcBlockReason }
   }));
   await page.route("**/api/peers/windows/*/signaling-invitation", route => {
     issued++;
     return route.fulfill({ json: { link: rtcLink } });
   });
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  const share = page.getByRole("button", { name: "分享", exact: true });
+  const share = page.getByRole("button", { name: "外部协作已开启", exact: true });
+  const state=await (await page.request.get(url+"/api/state")).json();
+  const assigned=state.windows.find(window=>state.federation.sharedWindows.includes(window.agent.id)).agent;
+  const tree=page.locator('[data-nav-topic="'+assigned.topicId+'"]');
+  const expand=tree.locator('.tree-arrow[aria-expanded="false"]');
+  await tree.waitFor();
+  if (await expand.count()) await expand.click();
+  const member=tree.locator('[data-agent="'+assigned.id+'"] .member-name');
+  await member.click();
   const dialog = page.locator("#federation-dialog[open]");
-  const direct = dialog.getByRole("button", { name: "直接连接", exact: true });
-  const rtc = dialog.getByRole("button", { name: "跨内网连接", exact: true });
+  const connection = dialog.getByLabel("连接方式");
+  const rtcDisabled = () => connection.locator('option[value="rtc"]').evaluate(option=>option.disabled);
+  const generate = dialog.getByRole("button", { name: "生成分享链接" });
+  const copy = dialog.getByRole("button", { name: "复制链接", exact: true });
   const copied = () => page.evaluate(() => window.copiedLinks);
 
   await share.click();
   await dialog.getByText("未配置信令服务器", { exact: true }).waitFor();
-  assert.equal(await rtc.isDisabled(), true);
-  const left = await direct.boundingBox(), right = await rtc.boundingBox();
-  assert(left && right && right.x > left.x && Math.abs(left.y - right.y) < 1 && Math.abs(left.width - right.width) < 1);
+  assert.equal(await rtcDisabled(), true);
+  assert.equal(await generate.isDisabled(), true);
   assert.deepEqual(await copied(), []);
   assert.equal(issued, 0);
-  await direct.click();
-  await dialog.getByText("已复制直接连接链接", { exact: true }).waitFor();
+  await connection.selectOption("direct");
+  await generate.click();
+  assert.deepEqual(await copied(), []);
+  await copy.click();
+  await dialog.getByText("已复制分享链接",{exact:true}).waitFor();
   assert.deepEqual(await copied(), [directLink]);
   await dialog.getByRole("button", { name: "关闭", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
@@ -48,7 +60,7 @@ async function verifyShare(page, url) {
     rtcBlockReason = reason;
     await share.click();
     await dialog.getByText(message, { exact: true }).waitFor();
-    assert.equal(await rtc.isDisabled(), true);
+    assert.equal(await rtcDisabled(), true);
     assert.equal(await dialog.getByText("未配置信令服务器", { exact: true }).count(), 0);
     await dialog.getByRole("button", { name: "关闭", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -56,11 +68,15 @@ async function verifyShare(page, url) {
 
   rtcBlockReason = null;
   await share.click();
-  await rtc.waitFor();
-  assert.equal(await rtc.isEnabled(), true);
+  await connection.waitFor();
+  assert.equal(await rtcDisabled(), false);
   assert.deepEqual(await copied(), [directLink]);
-  await rtc.click();
-  await dialog.getByText("已复制跨内网链接，15 分钟内可领取", { exact: true }).waitFor();
+  await connection.selectOption("rtc");
+  await generate.click();
+  await dialog.getByLabel("分享链接",{exact:true}).waitFor();
+  assert.deepEqual(await copied(), [directLink]);
+  await copy.click();
+  await dialog.getByText("已复制分享链接",{exact:true}).waitFor();
   assert.equal(issued, 1);
   assert.deepEqual(await copied(), [directLink, rtcLink]);
   console.log("PASS Chromium share chooser, disabled signaling, and explicit clipboard actions");
@@ -70,10 +86,17 @@ async function verifySignalingSettings(page, url) {
   await page.goto(url, { waitUntil: "domcontentloaded" });
   await page.locator("#open-settings").click();
   const dialog = page.locator("#settings-dialog[open]");
+  await dialog.getByRole("button",{name:"协作连接",exact:true}).click();
   const field = dialog.getByLabel("签发密钥（仅生成链接的一端填写）");
   const fingerprint = dialog.getByLabel("公钥指纹", { exact: true });
   const save = dialog.getByRole("button", { name: "保存信令设置", exact: true });
-  await dialog.getByLabel("服务地址", { exact: true }).fill(process.env.FF_TEST_SIGNAL_ORIGIN);
+  const address = dialog.getByLabel("服务地址", { exact: true });
+  assert.equal(await address.getAttribute("type"),"password");
+  assert.equal(await fingerprint.getAttribute("type"),"password");
+  assert.equal(await field.getAttribute("type"),"password");
+  await dialog.getByRole("button",{name:"显示信令信息"}).click();
+  assert.equal(await address.getAttribute("type"),"text");
+  await address.fill(process.env.FF_TEST_SIGNAL_ORIGIN);
   const consoleLine = "FF_SIGNALING_SPKI_SHA256  " + process.env.FF_TEST_SIGNAL_PIN;
   await fingerprint.click();
   await page.keyboard.insertText(consoleLine);
@@ -85,6 +108,11 @@ async function verifySignalingSettings(page, url) {
   await dialog.getByLabel("TURN 用户名", { exact: true }).fill("relay-user");
   const relayPassword = dialog.getByLabel("TURN 密码", { exact: true });
   await relayPassword.fill(process.env.FF_TEST_TURN_PASSWORD);
+  assert.equal(await relayPassword.getAttribute("type"),"text");
+  await dialog.getByRole("button",{name:"隐藏信令信息"}).click();
+  for(const secureField of [address,fingerprint,field,relayPassword,dialog.getByLabel("TURN 用户名",{exact:true}),dialog.getByLabel("STUN / TURN 地址",{exact:true})])
+    assert.equal(await secureField.getAttribute("type"),"password");
+  await dialog.getByRole("button",{name:"显示信令信息"}).click();
   await save.click();
   await dialog.getByText("已保存信令设置", { exact: true }).waitFor();
   assert.equal(await field.inputValue(), "");
@@ -99,6 +127,10 @@ async function verifySignalingSettings(page, url) {
     new URL(response.url()).pathname === "/api/peers/signaling/settings" && response.request().method() === "GET" && response.ok());
   await page.locator("#open-settings").click();
   await reload;
+  await dialog.getByRole("button",{name:"协作连接",exact:true}).click();
+  assert.equal(await address.getAttribute("type"),"password");
+  assert.equal(await fingerprint.getAttribute("type"),"password");
+  assert.equal(await relayPassword.getAttribute("type"),"password");
   await dialog.getByRole("button", { name: "测试信令连接", exact: true }).waitFor();
   await page.waitForFunction(pin => document.querySelector('input[placeholder="可粘贴服务器控制台的整行指纹"]')?.value === pin,
     process.env.FF_TEST_SIGNAL_PIN.toUpperCase());

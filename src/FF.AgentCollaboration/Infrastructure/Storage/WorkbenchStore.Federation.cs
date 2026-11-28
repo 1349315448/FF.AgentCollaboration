@@ -80,6 +80,14 @@ internal sealed partial class WorkbenchStore
             Exec("ALTER TABLE fed_incoming ADD COLUMN contact_key TEXT");
         if (!Read("PRAGMA table_info(fed_return_contact)", r => r.GetString(1)).Contains("sender"))
             Exec("ALTER TABLE fed_return_contact ADD COLUMN sender TEXT");
+        if (!Read("PRAGMA table_info(fed_file)",r=>r.GetString(1)).Contains("expires_at"))
+            Exec("ALTER TABLE fed_file ADD COLUMN expires_at INTEGER");
+        if (!Read("PRAGMA table_info(fed_send_file)",r=>r.GetString(1)).Contains("disk_size"))
+            Exec("ALTER TABLE fed_send_file ADD COLUMN disk_size INTEGER");
+        if (!Read("PRAGMA table_info(fed_send_file)",r=>r.GetString(1)).Contains("temporary"))
+            Exec("ALTER TABLE fed_send_file ADD COLUMN temporary INTEGER NOT NULL DEFAULT 0");
+        if (!Read("PRAGMA table_info(fed_return_contact)",r=>r.GetString(1)).Contains("group_name"))
+            Exec("ALTER TABLE fed_return_contact ADD COLUMN group_name TEXT");
         if (!Read("PRAGMA table_info(fed_request)", r => r.GetString(1)).Contains("sender"))
             Exec("ALTER TABLE fed_request ADD COLUMN sender TEXT");
         if (!Read("PRAGMA table_info(fed_remote)",r=>r.GetString(1)).Contains("contacts_published"))
@@ -130,18 +138,21 @@ internal sealed partial class WorkbenchStore
     internal string? FedSetting(string key) => Read("SELECT value FROM settings WHERE key=$p0", r => r.GetString(0), key).SingleOrDefault();
     internal List<string> RtcRooms() => Read("SELECT value FROM settings WHERE key GLOB 'rtc_room.*'", r => r.GetString(0));
     internal void DeleteRtcRoom(string id) => Exec("DELETE FROM settings WHERE key='rtc_room.'||$p0",id);
-    internal void RevokeRtcRemote(string room,bool group,string id) => Atomic(()=>
+    internal void RevokeRtcRemote(string room,bool group,string id)
     {
         string endpoint="rtc://"+room;
         if(group)
         {
-            if(!Read("SELECT 1 FROM fed_group_link WHERE id=$p0 AND endpoint=$p1",_=>true,id,endpoint).Any())return;
-            StopGroupLink(id,"revoked");
-            Exec("UPDATE fed_group_link SET peer_status='revoked',seen=0 WHERE id=$p0",id);
+            Atomic(()=>
+            {
+                if(!Read("SELECT 1 FROM fed_group_link WHERE id=$p0 AND endpoint=$p1",_=>true,id,endpoint).Any())return;
+                StopGroupLink(id,"revoked",remote:true);
+                Exec("UPDATE fed_group_link SET peer_status='revoked',seen=0 WHERE id=$p0",id);
+            });
         }
         else if(Read("SELECT 1 FROM fed_remote WHERE id=$p0 AND endpoint=$p1",_=>true,id,endpoint).Any())
             RemoteFailure(id,"对端已撤销协作","revoked");
-    });
+    }
     internal string AuthorizeRtcBinding(string token,string node,string window,string? group)
     {
         if(group==null)
@@ -214,7 +225,11 @@ internal sealed partial class WorkbenchStore
     {
         foreach (var pending in Read("SELECT id FROM fed_grant WHERE window_id=$p0 AND kind='agent' AND status='pending'", r => r.GetString(0), id))
             ClearPeerReview(pending);
-        foreach (var grant in Read("SELECT id FROM fed_grant WHERE window_id=$p0 AND kind='agent'", r => r.GetString(0), id)) WithdrawPeerInbox(grant);
+        foreach (var grant in Read($"SELECT {GrantFields} FROM fed_grant WHERE window_id=$p0 AND kind='agent' AND status='approved'",GrantView,id))
+        {
+            RecordAgentRevocation(grant,false);
+            WithdrawPeerInbox(grant.Id);
+        }
         Exec("DELETE FROM fed_share WHERE window_id=$p0", id);
         Exec("UPDATE fed_grant SET status='revoked',token_hash=NULL,salt=NULL WHERE window_id=$p0 AND kind='agent' AND status IN ('approved','pending')", id);
     }
@@ -280,6 +295,7 @@ internal sealed partial class WorkbenchStore
         {
             string before = decision.Action == "reject" ? "pending" : "approved";
             if (grant.Status != before) throw new FederationException(409, "invalid_transition");
+            if (before=="approved") RecordAgentRevocation(grant,false);
             WithdrawPeerInbox(id);
             Exec("UPDATE fed_grant SET status=$p1,salt=NULL,token_hash=NULL WHERE id=$p0", id, before == "pending" ? "rejected" : "revoked");
             return;
@@ -365,6 +381,26 @@ internal sealed partial class WorkbenchStore
         });
         return session;
     }
+
+    private void RecordAgentRevocation(PeerGrant grant,bool remote)
+    {
+        var target=Read("SELECT topic_id,name FROM windows WHERE id=$p0",r=>(Topic:r.GetString(0),Name:r.GetString(1)),grant.WindowId).SingleOrDefault();
+        if(target.Topic==null) return;
+        string text=remote?$"{grant.NodeName} 已移除与 @{target.Name} 的协作。":$"已关闭 {grant.NodeName} 与 @{target.Name} 的协作权限。";
+        Mail(target.Topic,"permission",grant.Id,InboxItem.ChatUser,remote?grant.NodeName:"协作平台",text);
+    }
+
+    internal void WithdrawAgentCollaboration(string claim,string node) => Atomic(() =>
+    {
+        string id=Read("SELECT id FROM fed_grant WHERE claim_hash=$p0 AND node=$p1 AND kind='agent'",r=>r.GetString(0),Hash(claim),node)
+            .SingleOrDefault() ?? throw new FederationException(403,"invalid_claim");
+        var grant=Grant(id);
+        if(grant.Status is not ("approved" or "pending")) return;
+        if(grant.Status=="approved") RecordAgentRevocation(grant,true);
+        ClearPeerReview(id);
+        WithdrawPeerInbox(id);
+        Exec("UPDATE fed_grant SET status='revoked',salt=NULL,token_hash=NULL WHERE id=$p0",id);
+    });
 
     internal string AuthorizePeer(string token, string node) => Read("""
         SELECT g.id FROM fed_grant g JOIN fed_share s ON s.window_id=g.window_id

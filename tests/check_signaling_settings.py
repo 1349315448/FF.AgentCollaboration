@@ -73,6 +73,7 @@ def verify(dll, exe, root, ui):
             with closing(sqlite3.connect(data / "workbench.sqlite")) as db:
                 db.execute("INSERT INTO windows(id,name,engine,project,topic_id) VALUES(?, 'Signal Agent','codex',?,?)",
                            (window, str(project), topic))
+                db.execute("UPDATE topics SET leader_window_id=? WHERE id=?",(window,topic))
                 db.commit()
             share = "/api/peers/windows/" + window
             assert http(url, share, {"enabled": True}, "PUT")[1]["rtc"]

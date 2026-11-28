@@ -7,6 +7,12 @@ import { knowledgeUiLocal } from "../../services/knowledge";
 import { TopicNavigation } from "./TopicNavigation";
 import { WorkspaceIcon } from "./WorkspaceIcon";
 
+const agentStatuses = [
+  { activity: "working", label: "工作" },
+  { activity: "idle", label: "空闲" },
+  { activity: "offline", label: "离线" }
+] as const;
+
 function press(id: string) { document.getElementById(id)?.click(); }
 
 function showInspector(section: "files" | "docs" | "changes") {
@@ -15,9 +21,15 @@ function showInspector(section: "files" | "docs" | "changes") {
 }
 
 export function TopBar() {
-  const {snapshot, topic} = useWorkbench();
+  const {snapshot, topic, totals} = useWorkbench();
   const menu = useRef<HTMLElement>(null);
   const project = topic?.project ?? snapshot?.project;
+  const counts = { working: 0, idle: 0, offline: 0 };
+  for (const total of totals.values()) {
+    counts.working += total.working;
+    counts.idle += total.idle;
+    counts.offline += total.offline;
+  }
 
   function closeMenus(except?: HTMLDetailsElement) {
     menu.current?.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(details=>{
@@ -85,6 +97,12 @@ export function TopBar() {
         </div>
       </details>
     </nav>
+    <div className="agent-status-summary" role="group" aria-label="本地 Agent 状态汇总">
+      {agentStatuses.map(({activity, label}) => <span key={activity} data-activity={activity}
+        data-empty={counts[activity] === 0} title={`${label} ${counts[activity]}`}>
+        <span className="nav-dot" aria-hidden="true"/>{counts[activity]}
+      </span>)}
+    </div>
     <TopicNavigation />
     <button id="toggle-inspector" className="icon-button" type="button" aria-controls="inspector-shell"
       aria-label="切换右侧文件栏" aria-keyshortcuts="Control+Alt+B" title="切换右侧文件栏（Ctrl+Alt+B）"><WorkspaceIcon name="panel"/></button>

@@ -1,12 +1,17 @@
 #federation-dialog { width:min(440px,92vw); }
 #peer-mailbox-icon,.remote-capsule { display:inline-flex; position:relative; }
 #federation-dialog fieldset { border:0; margin:0; max-height:70vh; overflow:auto; min-width:0; }
-.fed-share-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.fed-share-option { display:grid; align-content:start; gap:6px; }
-.fed-share-option .button { min-height:32px; justify-content:center; }
-.fed-share-option small { text-align:center; overflow-wrap:anywhere; }
-#federation-dialog .fed-share-feedback { margin:0; padding:0 14px 14px; }
+#federation-dialog[data-provider=true] { width:min(620px,92vw); }
+.fed-invitation,.fed-authorization-list { display:grid; gap:8px; border-top:1px solid var(--line); padding-top:10px; }
+.fed-authorization-list table { width:100%; border-collapse:collapse; }
+.fed-authorization-list th,.fed-authorization-list td { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); }
+.fed-authorization-list td:first-child { overflow-wrap:anywhere; }
+.fed-authorization-list td small { display:block; }
+.fed-authorization-list .text-button[aria-pressed=true] { color:var(--text); font-weight:600; }
 .fed-fields,.fed-grant { display:grid; gap:9px; }
+.signaling-settings-heading { justify-content:space-between; }
+.signaling-settings-heading h3 { margin:0; }
+.signaling-settings input::-ms-reveal { display:none; }
 .fed-fields label:not(.fed-row) { display:grid; gap:4px; }
 .fed-ice-heading { margin:4px 0 0; }
 .fed-ice-server { min-width:0; margin:0; padding:9px 10px; border:1px solid var(--line); border-radius:5px; }

@@ -50,7 +50,9 @@ internal sealed partial class WorkbenchStore
         SELECT w.id FROM windows w JOIN topics t ON t.id=w.topic_id
         WHERE w.closed=0 AND t.status='active' AND (w.auto_start=1 OR EXISTS(
             SELECT 1 FROM restart_tasks r WHERE r.operation=$p0 AND r.released=0 AND r.window_id=w.id
-            AND r.engine=w.engine AND r.session=w.session))
+            AND r.engine=w.engine AND r.session=w.session) OR EXISTS(
+            SELECT 1 FROM session_continuation j WHERE j.window_id=w.id AND j.stage IN ('queued','starting','handoff')
+                AND j.engine=w.engine AND (j.old_session=w.session OR j.new_session=w.session)))
         ORDER BY w.rowid
         """,r=>r.GetString(0),operation).ToArray();
 

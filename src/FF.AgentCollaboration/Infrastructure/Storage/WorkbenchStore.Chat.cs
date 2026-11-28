@@ -130,7 +130,8 @@ internal sealed partial class WorkbenchStore
         Exec("INSERT INTO chat_delivery(id,post,topic,target,name,remote) VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
             id,post,topic,target,name,remote);
 
-    internal const int ChatUploadLimit = 20 * 1024 * 1024;
+    internal const int ChatUploadLimit = 200 * 1024 * 1024;
+    internal const int TemporaryChatLimit = 1024 * 1024 * 1024;
     internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads)
     {
         string body = string.IsNullOrWhiteSpace(input.Text) && ((input.Files?.Length ?? 0) + uploads.Length > 0)
@@ -138,11 +139,15 @@ internal sealed partial class WorkbenchStore
         string[] targets = (input.Targets ?? []).Select(WorkbenchInput.Id).Distinct().ToArray();
         string[] files = input.Files ?? [];
         if (targets.Length > 50 || files.Length + uploads.Length > 20) throw new WorkbenchError("每条消息最多 50 位收件人及 20 个附件");
-        if (uploads.Sum(file => file.Content.Length) > ChatUploadLimit) throw new WorkbenchError("单条消息上传上限为 20 MiB");
+        long uploadedBytes=uploads.Sum(file=>file.Content.Length);
+        if (uploadedBytes > (input.Temporary?TemporaryChatLimit:ChatUploadLimit))
+            throw new WorkbenchError("普通附件上限 200 MiB。请确认使用临时传输，单条临时附件上限 1 GiB。");
         string post = Guid.NewGuid().ToString("N");
         var created = new List<string>();
         try
         {
+            if (Topic(topicId).Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
+            string[] uploaded = uploads.Select((file,index) => WriteChatUpload(post,file,index,created)).ToArray();
             Atomic(() =>
             {
                 var topic = Topic(topicId);
@@ -155,12 +160,11 @@ internal sealed partial class WorkbenchStore
                 foreach (var agent in local)
                     if (!GroupRoute(topic,InboxItem.ChatUser,Topic(agent.TopicId),agent.Id) || DedicatedReader(agent.Id))
                         throw new WorkbenchError("只能选择本组成员或获准合作的成员",WorkbenchFailure.Forbidden);
-                if (targets.Any(remotes.ContainsKey) && attachments.Length + uploads.Length != 0)
-                    throw new WorkbenchError("跨端附件请由 Agent 使用已授权的文件发送入口");
                 if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploads.Length != 0 || body.Length > 8000))
                     throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
-                string[] uploaded = uploads.Select((file,index) => WriteChatUpload(post,file,index,created)).ToArray();
                 SaveChat(post,source,body,[..attachments,..uploaded]);
+                if (input.Temporary && uploads.Length>0)
+                    SetFedSetting("chat_temp."+post,DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? hint = input.RequestReply
                     ? $"请用 {CollaborationTools.Send} 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
                     : null;
@@ -170,9 +174,9 @@ internal sealed partial class WorkbenchStore
                     LinkChat(item.Id,post,agent.TopicId,agent.Id,agent.Name);
                 }
                 foreach (var remote in targets.Where(remotes.ContainsKey).Select(id => remotes[id]))
-                    QueueChatRemote(post,topic,remote,body,input.RequestReply);
+                    QueueChatRemote(post,topic,remote,body,input.RequestReply,[..attachments,..uploaded],input.Temporary);
                 foreach (string id in targets.Where(groups.ContainsKey))
-                    QueueGroupMessage(groups[id],source,post,body,[..attachments,..uploaded],expectsReply:input.RequestReply);
+                    QueueGroupMessage(groups[id],source,post,body,[..attachments,..uploaded],expectsReply:input.RequestReply,temporary:input.Temporary);
                 if (input.HumanPeer != null) QueueHumanChat(post,topic,input.HumanPeer,body);
             });
             return post;
@@ -205,7 +209,7 @@ internal sealed partial class WorkbenchStore
         return path;
     }
 
-    private void QueueChatRemote(string post, WorkbenchTopic topic, RemoteCapsule remote, string body, bool reply)
+    private void QueueChatRemote(string post, WorkbenchTopic topic, RemoteCapsule remote, string body, bool reply,string[] files,bool temporary)
     {
         string id = Guid.NewGuid().ToString("N");
         string text = "来自工作台用户：" + body;
@@ -219,6 +223,7 @@ internal sealed partial class WorkbenchStore
         }
         Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
             id,remote.Id,InboxItem.ChatUser,text,filename,data,reply);
+        QueueGroupFiles(id,post,files,temporary);
         Mail(topic.Id,"outgoing",InboxItem.ChatUser,remote.Id,remote.AgentName + " · " + remote.NodeName,text,taskId:id);
         LinkChat(id,post,topic.Id,remote.Id,remote.AgentName,true);
     }

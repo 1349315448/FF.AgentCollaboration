@@ -29,6 +29,8 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         internal Credential Credential { get; } = credential;
         internal SignalingTrust Trust { get; } = trust;
         internal volatile RtcWorker? Worker;
+        internal volatile Dictionary<string,string> Presence = [];
+
         internal volatile Receipt Lease = new(credential.Ticket,credential.ExpiresAt);
         internal readonly CancellationTokenSource Stop = new();
     }
@@ -240,6 +242,86 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
             catch (Exception error) when (!ct.IsCancellationRequested && error is HttpRequestException or IOException or OperationCanceledException)
             { /* 保留待撤销引用，下次检查再通知信令。 */ }
         }
+    }
+
+    internal Dictionary<string,string> Presence() => sessions.Values.SelectMany(session=>session.Presence)
+        .GroupBy(entry=>entry.Key).ToDictionary(group=>group.Key,group=>group.Any(entry=>entry.Value=="online")?"online":group.First().Value);
+
+    internal async Task TrackPresence(CancellationToken ct)
+    {
+        using var cadence = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        do
+        {
+            using var db = new WorkbenchStore(startup.Root);
+            var checks = sessions.Values.Select(session=>(Session:session,Room:LoadRoom(db,session.Credential.Room)))
+                .Where(check=>check.Room?.Bindings is {Length:>0}).ToArray();
+            await Task.WhenAll(checks.Select(check=>UpdatePresence(check.Session,check.Room!,ct)));
+        }
+        while (await cadence.WaitForNextTickAsync(ct));
+    }
+
+    private async Task UpdatePresence(Session session,Credential room,CancellationToken ct)
+    {
+        string status = "unavailable";
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(4));
+        try
+        {
+            using var response=await CallSignal(session.Trust, room, "presence", HttpMethod.Post, null, timeout.Token);
+            if (response.IsSuccessStatusCode)
+            {
+                var presence=await response.Content.ReadFromJsonAsync<PresenceReceipt>(timeout.Token);
+                if (presence != null) status = presence.Online ? "online" : "offline";
+            }
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is HttpRequestException or IOException or OperationCanceledException or JsonException)
+        { }
+        var before=session.Presence;
+        var after=room.Bindings!.ToDictionary(binding=>binding.Id,_=>status);
+        if (after.Count==before.Count && after.All(pair=>before.GetValueOrDefault(pair.Key)==pair.Value)) return;
+        session.Presence=after;
+        events.RefreshPages();
+    }
+
+    private sealed record PresenceReceipt(bool Online);
+
+    private Session? FileRelay(string id,bool group)
+    {
+        using var db=new WorkbenchStore(startup.Root);
+        return sessions.Values.FirstOrDefault(session =>
+            LoadRoom(db,session.Credential.Room)?.Bindings?.Any(binding=>binding.Group==group && binding.Id==id && binding.Confirmed)==true &&
+            db.RtcBindingActive(session.Credential.Room,session.Credential.Host,group,id));
+    }
+
+    internal async Task UploadFileRelay(string id,bool group,string file,Stream input,CancellationToken ct)
+    {
+        var session=FileRelay(id,group) ?? throw new FederationException(409,"relay_requires_pairing");
+        using var client=session.Trust.CreateClient();
+        client.Timeout=TimeSpan.FromMinutes(10);
+        using var request=FileRelayRequest(session,file,HttpMethod.Post);
+        request.Content=new StreamContent(input);
+        using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
+        if (!response.IsSuccessStatusCode)
+            throw new FederationException((int)response.StatusCode,"relay_upload_failed");
+    }
+
+    internal async Task<T> ReadFileRelay<T>(string id,bool group,string file,Func<Stream,Task<T>> receive,CancellationToken ct)
+    {
+        var session=FileRelay(id,group) ?? throw new FederationException(409,"relay_requires_pairing");
+        using var client=session.Trust.CreateClient();
+        using var request=FileRelayRequest(session,file,HttpMethod.Get);
+        using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
+        if (!response.IsSuccessStatusCode)
+            throw new FederationException((int)response.StatusCode,"relay_download_failed");
+        await using var content=await response.Content.ReadAsStreamAsync(ct);
+        return await receive(content);
+    }
+
+    private static HttpRequestMessage FileRelayRequest(Session session,string file,HttpMethod method)
+    {
+        var request=new HttpRequestMessage(method,"rooms/"+session.Credential.Room+"/files/"+WorkbenchInput.Id(file));
+        request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",session.Credential.ResumeTicket);
+        return request;
     }
 
     private SignalingTrust Require(SignalingSettings.Configuration values) => HasBridge && values.Trust() is { } trust
