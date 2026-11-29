@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Engines;
+using FF.AgentCollaboration.Infrastructure.Files;
 
 namespace FF.AgentCollaboration.Infrastructure.Storage;
 
@@ -23,6 +24,19 @@ internal sealed partial class WorkbenchStore
             Headers=JsonSerializer.Deserialize<Dictionary<string,string?>>(r.GetString(6))!,
             Env=JsonSerializer.Deserialize<Dictionary<string,string?>>(r.GetString(7))!,Scope=r.GetString(8),ProjectPath=Optional(r,9),
             Engines=JsonSerializer.Deserialize<string[]>(r.GetString(10))!,Enabled=r.GetBoolean(11),UpdatedAt=r.GetString(12) });
+
+    internal void PublishManagedMcpIndex()
+    {
+        string directory = Plugins.PluginLayout.Under(DataDirectory, "mcp");
+        TopicArchive.CheckPath(directory);
+        StorageDirectories.CreatePrivateDirectory(directory);
+        // 可查阅的插件清单只包含元数据。连接参数、凭据和可执行命令仍由数据库管理。
+        var entries = ManagedMcps().Select(mcp => new
+        {
+            mcp.Id, mcp.Name, mcp.Transport, mcp.Enabled, mcp.Scope, mcp.ProjectPath, mcp.Engines
+        });
+        TopicArchive.Publish(Path.Combine(directory, "managed.json"), JsonSerializer.Serialize(entries), overwrite: true);
+    }
 
     internal List<ManagedMcp> SaveMcps(IReadOnlyList<ManagedMcp> inputs, string? editId = null)
     {
@@ -53,6 +67,7 @@ internal sealed partial class WorkbenchStore
                 saved.Add(m.Masked());
             }
             if(changes.Count>0) MarkMcpChange(prior,changes);
+            PublishManagedMcpIndex();
         });
         return saved;
     }
@@ -62,6 +77,7 @@ internal sealed partial class WorkbenchStore
         if (previous.UpdatedAt!=revision) throw new WorkbenchError("MCP 已变更，请刷新",WorkbenchFailure.Conflict);
         Exec("DELETE FROM managed_mcps WHERE id=$p0",id);
         MarkMcpChange(previous,[]);
+        PublishManagedMcpIndex();
     });
 
     private void MarkMcpChange(ManagedMcp? previous, IReadOnlyList<ManagedMcp> next)

@@ -55,6 +55,10 @@ class TopicTerminalFixture
 
     static void Main(string[] args)
     {
+        bool cursorCli = File.Exists("native-prompt.fixture") && File.ReadAllText("native-prompt.fixture").Trim() == "cursor";
+        if (cursorCli && args.SequenceEqual(new[] {"status"})) { Console.WriteLine("Login successful"); return; }
+        if (cursorCli && args.SequenceEqual(new[] {"create-chat"})) { Console.WriteLine("12345678-0123-4567-89ab-0123456789ab"); return; }
+        if (cursorCli && args.Contains("--help")) { Console.WriteLine("--plugin-dir <path>"); return; }
         if (args.Length > 0 && args[0] == "queue")
         {
             if (!File.Exists("queue.fixture")) { Environment.ExitCode = 2; return; }
@@ -178,13 +182,22 @@ class TopicTerminalFixture
                     "\r\n──────────────────────────\r\n? for shortcuts";
                 cursor = "3;" + Math.Min(40, 3 + draft.Length);
             }
-            Console.Write("\x1b[?2004h\x1b[H\x1b[2J" + content + (approval ? "\r\nEnter to select" : "") + "\x1b[" + cursor + "H");
+            if (cursorCli)
+            {
+                string above = approval ? "Run this command? Enter to confirm" :
+                    busy ? "⠋ Thinking 1.06k tokens" : "Previous reply: Enter to confirm";
+                content = above + "\r\n→ " + (draft.Length > 0 ? draft : "\x1b[90mAdd a follow-up\x1b[39m") +
+                    (busy ? "                ctrl+c to stop" : "") + "\r\n\r\nGrok 4.7 256K · MAX · 83.6%\r\n~/Desktop/project";
+                cursor = "2;" + Math.Min(40, 3 + draft.Length);
+            }
+            Console.Write("\x1b[?2004h\x1b[H\x1b[2J" + content + (approval && !cursorCli ? "\r\nEnter to select" : "") + "\x1b[" + cursor + "H");
         };
         draw();
         int key;
         while ((key = input.Read()) != -1)
         {
             if (key == 9) { File.AppendAllText("approval-key.txt", "Tab\n"); continue; }
+            if (cursorCli && key == 16) { approval = true; draw(); continue; }
             if (key == 27)
             {
                 // Consume CSI and OSC as packets; the log distinguishes live replies from stale replay replies.

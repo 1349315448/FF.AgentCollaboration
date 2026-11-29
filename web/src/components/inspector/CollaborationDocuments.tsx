@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import DocPreview from "./DocPreview";
 import { knowledgeUiLocal, type KnowledgeMode } from "../../services/knowledge";
+import { openResourceManager } from "../dialogs/ResourceManager";
 
 const KnowledgeBrowser = lazy(()=>import("./KnowledgeBrowser"));
 
@@ -15,6 +16,8 @@ export default function CollaborationDocuments({project,topic,revision,initial,m
       <button type="button" aria-pressed={!showKnowledge} onClick={()=>setShowKnowledge(false)}>交接文档</button>
       <button type="button" aria-pressed={showKnowledge} disabled={!knowledgeUiLocal}
         title={knowledgeUiLocal?undefined:"请在工作台主机上浏览知识库"} onClick={()=>setShowKnowledge(true)}>知识库</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="resource-dialog" onClick={()=>openResourceManager("Skills")}>Skills</button>
+      <button type="button" aria-haspopup="dialog" aria-controls="resource-dialog" onClick={()=>openResourceManager("MCP")}>MCP</button>
     </div>
     <div className="knowledge-area" hidden={showKnowledge}>
       <DocPreview project={project} topic={topic} revision={revision} initial={initial}/>

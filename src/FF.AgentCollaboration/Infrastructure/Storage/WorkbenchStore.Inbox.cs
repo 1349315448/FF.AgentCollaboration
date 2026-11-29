@@ -88,11 +88,11 @@ internal sealed partial class WorkbenchStore
 
     private InboxItem EnqueueLocal(ChatOrigin source, AgentWindow target, string message, IReadOnlyList<string> files,
         string? returnHint, string? document, bool supersedePrevious, string? parent, bool finalReply, List<string> createdDocuments,
-        IReadOnlyList<string>? uploaded = null)
+        IReadOnlyList<string>? uploaded = null, string? messageId = null)
     {
         string? reference = document == null ? null : ProjectMarkdown(source.Project, Topic(source.Topic).Folder, document);
         string[] attachments = files.Select(file => ProjectFolders.Attachment(source.Project,file)).Concat(uploaded ?? []).ToArray();
-        string id = Guid.NewGuid().ToString("N");
+        string id = messageId ?? Guid.NewGuid().ToString("N");
         string summary = message;
         bool longMessage = reference == null && Encoding.UTF8.GetByteCount(message) > 2048;
         string? managedReference = null;
@@ -118,7 +118,7 @@ internal sealed partial class WorkbenchStore
             INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested,work_state,reply_to,final_reply)
             VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,'pending',$p8,$p9,CURRENT_TIMESTAMP,$p10,$p11,$p12,$p13)
             """, id, source.Id, target.Id, source.Name, summary, JsonSerializer.Serialize(attachments), longMessage, returnHint,
-            managedReference ?? reference, target.TopicId, target.AutoReceive && Topic(target.TopicId).Status == "active", parent == null ? "queued" : null, parent, parent == null ? null : (bool?)finalReply);
+            managedReference ?? reference, target.TopicId, source.Id != InboxItem.PaneUser && target.AutoReceive && Topic(target.TopicId).Status == "active", parent == null ? "queued" : null, parent, parent == null ? null : (bool?)finalReply);
         return new(id, target.Id, source.Name, summary, attachments, longMessage ? createdDocuments[^1] : reference, returnHint, "pending")
         { ProjectDocument = reference != null, Source = source.Id, QueueHint = QueueHint(target), ReplyTo = parent, FinalReply = parent == null ? null : finalReply };
     }
@@ -315,13 +315,13 @@ internal sealed partial class WorkbenchStore
         SELECT {InboxColumns} FROM inbox WHERE rowid IN (
             SELECT min(i.rowid) FROM inbox AS i JOIN windows AS w ON w.id=i.target JOIN topics t ON t.id=i.topic_id AND t.status='active'
             WHERE i.state='pending' AND i.acknowledged=0 AND w.closed=0 AND w.online=1
-            AND (w.auto_receive=1 OR i.native_offer='manual' OR EXISTS(SELECT 1 FROM session_continuation j WHERE j.id=i.id AND j.stage='handoff'))
+            AND (w.auto_receive=1 OR i.source=$p0 OR i.native_offer='manual' OR EXISTS(SELECT 1 FROM session_continuation j WHERE j.id=i.id AND j.stage='handoff'))
             AND NOT EXISTS(SELECT 1 FROM session_continuation j WHERE j.window_id=w.id AND j.id!=i.id
                 AND (j.stage='starting' OR j.stage='handoff' AND NOT EXISTS(
                     SELECT 1 FROM inbox handoff WHERE handoff.id=j.id AND handoff.state='delivered')))
             GROUP BY i.target
         ) ORDER BY rowid
-        """, ReadInboxItem());
+        """, ReadInboxItem(), InboxItem.PaneUser);
     // 授权领取与送达分开。发给 CLI 的通知只包含编号，已撤回、停用或跨窗的消息始终不可领取。
     internal bool OfferNativeMessage(InboxItem item, string mode) => Exec("""
         UPDATE inbox SET native_offer=$p2,native_offered_at=unixepoch() WHERE id=$p0 AND target=$p1 AND state='pending' AND acknowledged=0

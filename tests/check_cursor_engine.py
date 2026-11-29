@@ -96,7 +96,7 @@ def verify(executable, case):
             else:
                 assert "--model" not in args, args
             plugin = Path(args[args.index("--plugin-dir") + 1])
-            assert plugin.parent.resolve() == (state / "engine-profiles" / window["id"]).resolve(), plugin
+            assert plugin.parent.resolve() == (state / "plugins/mcp" / window["id"]).resolve(), plugin
             assert json.loads((plugin / ".cursor-plugin/plugin.json").read_text(encoding="utf-8"))["name"] == "ff-agent-collaboration"
             config = (plugin / "mcp.json").read_text(encoding="utf-8")
             servers = json.loads(config)["mcpServers"]

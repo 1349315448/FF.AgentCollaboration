@@ -1,6 +1,6 @@
 # FF.AgentCollaboration
 
-当前工作台版本 **Base v1.0.5**。
+当前工作台版本 **Base v1.0.9**。
 
 [下载 Windows x64 和 macOS Intel x64 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/latest) · [Linux、Apple Silicon 和信令服务下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
 
@@ -20,7 +20,7 @@
 
 浏览器默认打开 `http://127.0.0.1:5186`。使用期间保持控制台打开，按 `Ctrl+C` 停止。
 
-1. **初始化。** 第一次启动时，选择数据库、话题归档和交接文档的目录。默认保存在 `workbench-data` 下。
+1. **初始化。** 第一次启动时，选择缓存位置，默认是当前项目根目录。数据库和 `handoffs/` 位于所选目录，话题归档由各项目的知识库管理。
 2. **打开项目。** 点左侧「＋ 项目」选择代码目录，再点项目行上的「＋」创建小组，例如「接口联调」。
 3. **打开终端。** 在「Agent → 添加 Agent」中取名并选择一个 CLI。按提示登录后，选择新建或恢复会话。只需安装你要用的引擎。
 
@@ -34,10 +34,12 @@
 dotnet publish src/FF.AgentCollaboration/FF.AgentCollaboration.csproj -c Release -r linux-x64 --self-contained true
 ```
 
+工作台发布到固定的 `output/<运行时>/`，同时生成 `output/FF.AgentCollaboration-<运行时>.zip`。例如在上方命令中使用 `-r win-x64`，即可更新 `output/win-x64/` 和 `output/FF.AgentCollaboration-win-x64.zip`。重复发布覆盖同一位置。
+
 从 Windows 复制 Linux 或 macOS 目录后，如文件没有执行权限，在目标电脑执行：
 
 ```sh
-chmod +x FF.AgentCollaboration FF.AgentCollaboration.Pty FF.AgentCollaboration.WebRtc
+chmod +x FF.AgentCollaboration FF.AgentCollaboration.Pty plugins/webrtc/FF.AgentCollaboration.WebRtc
 ./FF.AgentCollaboration workbench
 ```
 

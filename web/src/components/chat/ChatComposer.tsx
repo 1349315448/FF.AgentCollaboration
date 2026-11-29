@@ -1,16 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { request } from "../../services/api";
-import { activityLabels } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { type ChatTarget } from "./chatModel";
 import { ChatMarkedText } from "./ChatMarkedText";
+import { EmojiPicker, MemberPicker } from "./ComposerPicker";
 
 type Marker = "@"|"#";
 interface Mention { start:number; target:ChatTarget; marker:Marker }
 const mentionText=(mention:Mention)=>mention.marker+mention.target.name.slice(1);
 export interface ChatDraft { text:string; mentions:Mention[]; files:File[] }
 export const emptyDraft = ():ChatDraft => ({text:"",mentions:[],files:[]});
-const emojis = ["👍","✅","👀","🙌","🎉","💡","🚀","🧪","⚠️","🔧","📝","🙏","😊","🤔","💬","📎"];
 const limitBytes = 200 * 1024 * 1024;
 const temporaryLimit = 1024 * 1024 * 1024;
 
@@ -35,7 +34,6 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
-  const recipientList = useRef<HTMLDivElement>(null);
   const edit = useRef<{text:string; start:number} | null>(null);
   const compositionStart = useRef<number|null>(null);
   const caret = useRef<number|null>(null);
@@ -49,7 +47,7 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
   const human = recipients.find(choice=>choice.kind==="human");
   const search=match?.marker===pickerMarker?match.term.toLocaleLowerCase():"";
   const matches = targets.filter(choice=>(pickerMarker==="#" || !human&&(!recipients.length||choice.kind!=="human")) &&
-    [choice.name,choice.engine,choice.detail].join(" ").toLocaleLowerCase().includes(search));
+    [choice.name,choice.engine,choice.detail,choice.project].join(" ").toLocaleLowerCase().includes(search));
 
   useEffect(()=>{
     const field=input.current!;
@@ -153,14 +151,6 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
       else {
         const next=(active+matches.length+(event.key==="ArrowDown"?1:-1))%matches.length;
         setActive(next);
-        const list=recipientList.current;
-        const option=list?.children.item(next);
-        if (!list || !option) return;
-        const top=list.getBoundingClientRect().top+list.clientTop;
-        const bottom=top+list.clientHeight;
-        const row=option.getBoundingClientRect();
-        if (row.top<top) list.scrollTop-=top-row.top;
-        else if (row.bottom>bottom) list.scrollTop+=row.bottom-bottom;
       }
     } else if (event.key==="Enter") {
       event.preventDefault();
@@ -173,46 +163,39 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
     {draft.files.length>0 && <div className="chat-chips" aria-label="待发送的附件">{draft.files.map((file,index)=>
       <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
         update({...draft,files:draft.files.filter((_,i)=>i!==index)})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}</div>}
-    <div className="chat-editor" data-highlight={draft.mentions.length>0&&!composing}>
-      <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
-        <ChatMarkedText text={draft.text} marks={draft.mentions.map(mention=>({start:mention.start,text:mentionText(mention)}))}/>
-        {draft.text.endsWith("\n")&&"\u200b"}
+    <div className="chat-compose-box">
+      <div className="chat-editor" data-highlight={draft.mentions.length>0&&!composing}>
+        <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
+          <ChatMarkedText text={draft.text} marks={draft.mentions.map(mention=>({start:mention.start,text:mentionText(mention)}))}/>
+          {draft.text.endsWith("\n")&&"\u200b"}
+        </div>
+        <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
+        maxLength={120000} placeholder={disabled?"此小组已归档":"@ 选收件人 · # 引用成员"} value={draft.text}
+        aria-expanded={!!pickerMarker} aria-controls={pickerMarker?"chat-recipients":undefined}
+        onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
+        onCompositionEnd={()=>setComposing(false)}
+        onScroll={event=>{if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}
+        onChange={event=>changeText(event.currentTarget)} onSelect={event=>setCursor(event.currentTarget.selectionStart)}
+          onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
       </div>
-      <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
-      maxLength={120000} placeholder={disabled?"此小组已归档":"@ 选收件人 · # 引用成员"} value={draft.text}
-      aria-expanded={!!pickerMarker} aria-controls={pickerMarker?"chat-recipients":undefined}
-      onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
-      onCompositionEnd={()=>setComposing(false)}
-      onScroll={event=>{if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}
-      onChange={event=>changeText(event.currentTarget)} onSelect={event=>setCursor(event.currentTarget.selectionStart)}
-        onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
-    </div>
-    {pickerMarker && <div ref={recipientList} id="chat-recipients" className="chat-popover" role="listbox" aria-label={pickerMarker==="@"?"选择收件人":"引用成员"}>
-      {matches.length ? matches.map((choice,index)=><button type="button" role="option" aria-selected={active===index} key={choice.key}
-        className="chat-recipient" data-activity={choice.activity}
-        onMouseDown={event=>event.preventDefault()} onMouseEnter={()=>setActive(index)} onClick={()=>choose(choice,pickerMarker)}>
-        <span className="chat-recipient-main">
-          {choice.activity&&<span className="nav-dot" aria-hidden="true"/>}
-          <span title={choice.name}>{pickerMarker+choice.name.slice(1)}</span>
-          {(choice.engine||choice.detail)&&<small title={choice.detail??choice.engine}>{choice.engine??choice.detail}</small>}
-        </span>
-        {choice.activity&&<small className="chat-recipient-status">{choice.status??activityLabels[choice.activity]}</small>}
-      </button>) : <p>{pickerMarker==="@"?"没有匹配的收件人":"没有匹配的成员"}</p>}
-    </div>}
-    {mode==="emoji" && <div className="chat-popover chat-emojis" aria-label="表情">
-      {emojis.map(emoji=><button key={emoji} type="button" onClick={()=>put(emoji)}>{emoji}</button>)}</div>}
-    <div className="chat-composer-tools">
-      <button type="button" className="text-button" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
-        onClick={()=>{setActive(0);setMode(mode==="@"?null:"@");input.current?.focus();}}>@</button>
-      <button type="button" className="text-button" title="引用用户或 Agent（只写入正文）" aria-label="引用成员" disabled={disabled || busy}
-        onClick={()=>{setActive(0);setMode(mode==="#"?null:"#");input.current?.focus();}}>#</button>
-      <button type="button" className="text-button" title="选择图片或文件" aria-label="选择图片或文件" disabled={disabled || busy || !!human}
-        onClick={()=>picker.current?.click()}><WorkspaceIcon name="docs"/></button>
-      <button type="button" className="text-button" title="表情" aria-label="表情" disabled={disabled || busy}
-        onClick={()=>setMode(mode==="emoji"?null:"emoji")}>☺</button>
-      <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
-      <button type="submit" className="button primary chat-send" disabled={disabled || busy || (!draft.text.trim() && !draft.files.length)}
-        title="回车发送 · Shift+回车换行">{busy?"发送中…":"发送"}</button>
+      {pickerMarker && <MemberPicker key={pickerMarker+search} id="chat-recipients" marker={pickerMarker}
+        choices={matches} active={active} setActive={setActive} choose={member=>choose(member,pickerMarker)}/>}
+      {mode==="emoji" && <EmojiPicker choose={put}/>}
+      <div className="chat-composer-tools" role="group" aria-label="消息工具">
+        <button type="button" className="text-button" title="表情" aria-label="表情" aria-expanded={mode==="emoji"} disabled={disabled || busy}
+          onClick={()=>setMode(mode==="emoji"?null:"emoji")}><WorkspaceIcon name="smile"/></button>
+        <button type="button" className="text-button" title="选择图片或文件" aria-label="选择图片或文件" disabled={disabled || busy || !!human}
+          onClick={()=>picker.current?.click()}><WorkspaceIcon name="attachment"/></button>
+        <button type="button" className="text-button" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
+          aria-expanded={pickerMarker==="@"}
+          onClick={()=>{setActive(0);setMode(mode==="@"?null:"@");input.current?.focus();}}>@</button>
+        <button type="button" className="text-button" title="引用用户或 Agent（只写入正文）" aria-label="引用成员" disabled={disabled || busy}
+          aria-expanded={pickerMarker==="#"}
+          onClick={()=>{setActive(0);setMode(mode==="#"?null:"#");input.current?.focus();}}>#</button>
+        <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
+        <button type="submit" className="button compact chat-send" disabled={disabled || busy || (!draft.text.trim() && !draft.files.length)}
+          title="回车发送 · Shift+回车换行">{busy?"发送中…":"发送"}</button>
+      </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
   </form>;

@@ -54,10 +54,13 @@ internal sealed partial class TerminalSession : IDisposable
     private uint? exitCode;
     private bool ended;
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(1500);
+    private static readonly TimeSpan KeyboardProtection = TimeSpan.FromSeconds(5);
+    private TimeSpan KeyboardWait => KeyboardProtection - Stopwatch.GetElapsedTime(Volatile.Read(ref lastKeyboardInput));
     private readonly Action changed;
     private readonly bool workingWithoutPrompt;
     private readonly bool codexEditor;
     private readonly bool codexSession;
+    private readonly bool copilotSession;
     private readonly ISubmissionReceiptSource? submissionReceipts;
     private sealed class DeliveryReview(string tail, int expectedChars, ISubmissionReceipt? receipt)
     {
@@ -80,6 +83,7 @@ internal sealed partial class TerminalSession : IDisposable
         this.changed = changed;
         this.submissionReceipts = submissionReceipts;
         codexSession = engine == "codex";
+        copilotSession = engine == "copilot";
         codexEditor = codexSession || engine == "traecli";
         unsubmittedNewSession = engine is "claude" or "qoder" && arguments.Contains("--session-id") && !arguments.Contains("--fork-session");
         workingWithoutPrompt = engine is "codex" or "copilot";
@@ -109,6 +113,8 @@ internal sealed partial class TerminalSession : IDisposable
     internal bool HasKeyboardInput { get { lock (outputLock) return keyboardVersion!=0; } }
     // 调用方在终端释放前注销等待。登录 CLI 可能先退出，ConPTY 的输出管道仍然打开。
     internal Task WaitForExitAsync(CancellationToken ct) => process.WaitForExitAsync(ct);
+    internal bool IsTrackingCopilot => copilotSession && Online;
+    internal bool OwnsProcess(int pid) => Online && process.OwnsProcess(pid);
     internal uint? ExitCode
     {
         get
@@ -290,8 +296,11 @@ internal sealed partial class TerminalSession : IDisposable
         {
             if (disposed != 0 || ended) return;
             var remaining = Quiet - Stopwatch.GetElapsedTime(lastActivity);
+            var keyboardWait = KeyboardWait;
             if (remaining > TimeSpan.Zero)
                 quietTimer?.Change(remaining + TimeSpan.FromMilliseconds(1), Timeout.InfiniteTimeSpan);
+            else if (keyboardWait > TimeSpan.Zero)
+                quietTimer?.Change(keyboardWait + TimeSpan.FromMilliseconds(1), Timeout.InfiniteTimeSpan);
             else NotifyView(recheck: true); // 无回显的按键也需要浏览器重新确认当前输入行。
         }
     }
@@ -358,6 +367,7 @@ internal sealed partial class TerminalSession : IDisposable
         lock (outputLock)
         {
             if (!Online || mentionPickers.Count != 0 || composingViewers.Count != 0 || draftMayContainText) return false;
+            if (automatic && KeyboardWait > TimeSpan.Zero) return false;
             if (!automatic) return !screens.Values.Any(s => s.Revision == revision && s.Screen is "blocked" or "draft");
             return bracketedPasteEnabled && pasteRevision == revision &&
                 ((ready.Values.Contains(revision) && Stopwatch.GetElapsedTime(lastActivity) >= Quiet) ||
@@ -423,6 +433,7 @@ internal sealed partial class TerminalSession : IDisposable
             else if (cleaned.Length != original.Length) bytes = Encoding.Latin1.GetBytes(cleaned);
         }
         long intent = terminalReply == null ? Interlocked.Increment(ref keyboardIntent) : 0;
+        if (terminalReply == null) Interlocked.Exchange(ref lastKeyboardInput,Stopwatch.GetTimestamp());
         await inputLock.WaitAsync(ct);
         try
         {
@@ -446,7 +457,7 @@ internal sealed partial class TerminalSession : IDisposable
                     submittedEditorIntent = intent;
                     submittedEditorRevision = revision;
                 }
-                lastKeyboardInput = Stopwatch.GetTimestamp();
+                Interlocked.Exchange(ref lastKeyboardInput,Stopwatch.GetTimestamp());
                 if (bytes.AsSpan().IndexOfAny((byte)10, (byte)13) >= 0) unsubmittedNewSession = false;
                 if (bytes.Length == 1 && bytes[0] is 3 or 8 or 13 or 21 or 127) draftMayContainText = false;
                 else if (bytes.Length != 0 && (bytes[0] >= 32 || bytes.AsSpan().StartsWith("\u001b[200~"u8)))
@@ -563,8 +574,7 @@ internal sealed partial class TerminalSession : IDisposable
             long? draftIntent = null;
             if (draft != null)
             {
-                if (automatic) return false;
-                draftIntent = await ClearManualDraft(draft, ct);
+                draftIntent = await ClearManualDraft(draft, automatic, ct);
                 if (draftIntent == null) return false;
                 // After temporarily clearing an editor, require fresh empty and keyboard evidence at claim and submit.
                 automatic = true;

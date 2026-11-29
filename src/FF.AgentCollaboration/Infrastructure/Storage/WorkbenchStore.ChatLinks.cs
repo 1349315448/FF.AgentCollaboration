@@ -26,13 +26,15 @@ internal sealed partial class WorkbenchStore
     internal List<GroupPair> GroupPairs() =>
         Read($"SELECT {ChatPairFields} FROM chat_group_link", ReadChatPair);
 
-    // 本组消息照常送达。跨组只核对这一对小组的名单和现任组长。
-    private bool GroupRoute(WorkbenchTopic from,string? sender,WorkbenchTopic to,string target)
+    // 工作台用户没有发件窗口。本机跨项目使用明确点名，同项目跨组仍检查合作名单。
+    private bool GroupRoute(WorkbenchTopic from, AgentWindow? sender, AgentWindow target)
     {
+        var to = Topic(target.TopicId);
         if (to.Status != "active") return false;
-        if (from.Id == to.Id) return true;
-        if (from.Status != "active" || !ProjectFolders.Same(from.Project,to.Project) ||
-            sender == null || from.LeaderWindowId == null || to.LeaderWindowId == null) return false;
+        if (from.Id == to.Id) return sender != null || !target.DedicatedReadOnly;
+        if (from.Status != "active" || sender?.DedicatedReadOnly == true || target.DedicatedReadOnly) return false;
+        if (!ProjectFolders.Same(from.Project,to.Project)) return true;
+        if (from.LeaderWindowId == null || to.LeaderWindowId == null) return false;
         var pair = Read($"""
             SELECT {ChatPairFields} FROM chat_group_link
             WHERE first=min($p0,$p1) AND second=max($p0,$p1)
@@ -41,10 +43,9 @@ internal sealed partial class WorkbenchStore
         bool first = pair.First == from.Id;
         bool allowed(string id,string? leader,string[] members,string mode) =>
             mode=="all" || members.Contains(id) || mode=="legacy" && leader==id;
-        return (sender==InboxItem.ChatUser || allowed(sender,from.LeaderWindowId,
-                first?pair.FirstMembers:pair.SecondMembers,first?pair.FirstMode:pair.SecondMode) && !DedicatedReader(sender)) &&
-            allowed(target,to.LeaderWindowId,first?pair.SecondMembers:pair.FirstMembers,first?pair.SecondMode:pair.FirstMode) &&
-            !DedicatedReader(target);
+        return (sender == null || allowed(sender.Id,from.LeaderWindowId,
+                first?pair.FirstMembers:pair.SecondMembers,first?pair.FirstMode:pair.SecondMode)) &&
+            allowed(target.Id,to.LeaderWindowId,first?pair.SecondMembers:pair.FirstMembers,first?pair.SecondMode:pair.FirstMode);
     }
 
     // 一次保存可以修改多对合作关系。任一名单无效时，整个保存回滚。

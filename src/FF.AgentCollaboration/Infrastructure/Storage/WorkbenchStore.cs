@@ -14,7 +14,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
     private string CurrentHandoffs(string? fallback = null) => Read("SELECT value FROM settings WHERE key='handoffs'", row => row.GetString(0)).SingleOrDefault() ?? fallback ?? LegacyHandoffs;
 
     internal void Initialize(string? requestedProject, string handoffs, string archiveRoot, bool standalone,
-        bool keepArchive = false, bool keepHandoffs = false)
+        bool keepArchive = false, bool keepHandoffs = false, bool projectArchives = false)
     {
         Exec("PRAGMA journal_mode=WAL");
         Atomic(() =>
@@ -74,6 +74,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeSessionContinuation();
             Exec("CREATE TABLE IF NOT EXISTS copilot_session_archives(session TEXT PRIMARY KEY)");
             bool customPaths = CustomPaths;
+            if (projectArchives) Exec("INSERT OR IGNORE INTO settings VALUES('project_archive_layout','1')");
             // 旧库可能保存了目录但还没有 custom_paths。普通重开应沿用当时的路径与交接模式。
             string insert = keepArchive ? "INSERT OR IGNORE" : "INSERT OR REPLACE";
             Exec($"{insert} INTO settings VALUES('standalone_handoffs',$p0)", standalone ? "1" : "0");
@@ -88,7 +89,9 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeGroupCollaboration();
             Exec("CREATE INDEX IF NOT EXISTS inbox_wake_target ON inbox(target) WHERE wake_requested=1 AND state='pending' AND acknowledged=0");
             Exec("CREATE INDEX IF NOT EXISTS inbox_topic_recent ON inbox(topic_id); CREATE INDEX IF NOT EXISTS inbox_source_recent ON inbox(source)");
-            if (!customPaths) ConfigureHandoffs(keepHandoffs ? CurrentHandoffs(handoffs) : handoffs);
+            if (ProjectArchives)
+                ConfigureHandoffs(LegacyHandoffs);
+            else if (!customPaths) ConfigureHandoffs(keepHandoffs ? CurrentHandoffs(handoffs) : handoffs);
             Exec("DELETE FROM settings WHERE key='backup_source'");
             Exec("UPDATE windows SET grant_hash=NULL, online=0 WHERE online=1 OR grant_hash IS NOT NULL");
             Exec("UPDATE inbox SET state='delivery_uncertain' WHERE state='writing'");

@@ -446,6 +446,19 @@ button:disabled { cursor: default; opacity: .42; }
 .inbox[data-state="delivery_uncertain"] { border-left-color: var(--danger); }
 .inbox-caption { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .terminal-surface { position: relative; flex: 1; min-height: 0; background: var(--terminal); contain: layout paint; }
+.pane-composer { flex:none; min-width:0; }
+.pane-attachments,.pane-attachments > span { display:flex; align-items:center; gap:4px; min-width:0; }
+.pane-attachments button,.pane-image-preview button { display:inline-grid; place-items:center; padding:3px; min-width:24px; min-height:24px; background:transparent; color:var(--muted); border:0; border-radius:4px; }
+.pane-attachments button:hover,.pane-image-preview button:hover { background:var(--wash); color:var(--text); }
+.pane-composer > small { display:block; color:var(--muted); }
+.pane-composer > small[role=alert] { color:var(--danger); }
+.pane-attachments { overflow-x:auto; padding-block:3px; }
+.pane-attachments > span { padding:2px 4px; max-width:200px; flex:none; background:var(--raised); border-radius:5px; }
+.pane-attachments > span > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pane-attachments img { width:32px; height:32px; object-fit:cover; border-radius:3px; }
+.pane-image-preview { max-width:90vw; max-height:90vh; color:var(--text); background:var(--surface); border:1px solid var(--line); }
+.pane-image-preview img { display:block; max-width:82vw; max-height:74vh; object-fit:contain; }
+.pane-image-preview button { float:right; }
 .terminal-viewport { position: absolute; inset: 6px 6px 4px; overflow: hidden; contain: layout paint; }
 .terminal-viewport .xterm { height: 100%; }
 .terminal-paging { display: none; position: absolute; right: 20px; top: 8px; gap: 2px; }

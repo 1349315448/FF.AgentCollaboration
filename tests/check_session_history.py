@@ -48,6 +48,126 @@ def seed(engine, home, project):
     return sid, path
 
 
+def verify_codex_window_isolation(executable, case):
+    project, home, state = (case / name for name in ("project", "codex", "workbench"))
+    project.mkdir(parents=True)
+    fixture = case / "codex-fixture.exe"
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
+    subprocess.run([compiler, "/nologo", "/out:" + str(fixture),
+                    Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
+    (project / "codex-window-isolation.fixture").touch()
+
+    def console_hosts():
+        # Query the running image. A misplaced DLL can silently launch the system console.
+        paths = subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+            "Get-Process -Name OpenConsole -ErrorAction SilentlyContinue | ForEach-Object {"
+            "if ($_.Path) {Write-Output ($_.Id.ToString() + '|' + $_.Path)}}; exit 0"],
+            encoding="utf8")
+        result = set()
+        for line in paths.splitlines():
+            pid, path = line.split("|", 1)
+            if Path(path).is_relative_to(Path(executable).resolve().parent):
+                assert (Path(path).parent / "conpty.dll").is_file(), path
+                result.add(int(pid))
+        return result
+
+    def wait_for_launch(session, count=1):
+        marker = project / f"started-{session}.txt"
+        deadline = time.monotonic() + 8
+        while not marker.exists() or len(marker.read_text().splitlines()) < count:
+            assert time.monotonic() < deadline, "Codex fixture did not start the saved session"
+            time.sleep(.1)
+
+    with patch.dict(os.environ, CODEX_HOME=str(home), FF_CODEX_EXE=str(fixture)), host(executable, state, project) as base:
+        topic = http(base, "/api/topics", {"name":"Independent sessions", "project":str(project)})[1]["id"]
+        windows = []
+        pane_hosts = []
+        for name in ("First", "Second"):
+            before = console_hosts()
+            status, window = http(base, "/api/windows", {"engine":"codex", "topic":topic, "name":name, "newSession":True})
+            assert status == 200, (status, window)
+            windows.append(window)
+            wait_for_launch(window["session"])
+            launched = console_hosts() - before
+            assert len(launched) == 1, f"Expected one bundled OpenConsole for {name}, found {launched}"
+            pane_hosts.append(launched.pop())
+        first, second = windows
+        assert first["session"] != second["session"]
+        route = "/api/windows/" + second["id"]
+        assert http(base, route + "/stop", {})[0] == 204
+        live = console_hosts()
+        assert pane_hosts[0] in live and pane_hosts[1] not in live, (pane_hosts, live)
+        existing_lock = home / "thread-writer-locks" / (second["session"] + ".lock")
+        with existing_lock.open("rb+") as lock:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            assert http(base, route + "/start", {})[0] == 409
+        assert http(base, route + "/start", {})[0] == 204
+        wait_for_launch(second["session"], 2)
+        bindings = {w["agent"]["id"]:w["agent"] for w in http(base, "/api/state")[1]["windows"]}
+        assert all(bindings[w["id"]]["online"] and bindings[w["id"]]["session"] == w["session"] for w in windows)
+        assert (project / f"started-{first['session']}.txt").read_text().splitlines() == [first["session"]]
+    print("PASS two Codex panes preserve independent sessions and reject a separately held native writer")
+
+
+def verify_copilot_terminal_binding(executable, case):
+    project, other, home, state = (case / name for name in ("project", "other", "copilot", "workbench"))
+    project.mkdir(parents=True)
+    other.mkdir()
+    old, old_file = seed("copilot", home, project)
+    selected, selected_file = seed("copilot", home, project)
+    foreign, foreign_file = seed("copilot", home, other)
+    fixture = case / "copilot-fixture.exe"
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
+    subprocess.run([compiler, "/nologo", "/out:" + str(fixture),
+                    Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
+    control = project / "copilot-switch.fixture"
+    control.write_text("")
+    # A marker for a live process outside the pane must never change the binding.
+    outside_marker = selected_file.parent / f"inuse.{os.getpid()}.lock"
+    outside_marker.touch()
+    window = uuid4().hex
+    route = f"/api/windows/{window}"
+
+    def wait_for(probe):
+        deadline = time.monotonic() + 9
+        while not probe():
+            assert time.monotonic() < deadline, "Copilot fixture did not reach the expected session"
+            time.sleep(.1)
+
+    with patch.dict(os.environ, COPILOT_HOME=str(home), FF_COPILOT_EXE=str(fixture)):
+        with host(executable, state, project) as base:
+            topic = http(base, "/api/topics", {"name":"Native switch", "project":str(project)})[1]["id"]
+            with closing(sqlite3.connect(state / "workbench.sqlite")) as db:
+                db.execute("INSERT INTO windows(id,name,engine,project,topic_id,session,session_title) VALUES(?,?,?,?,?,?,?)",
+                           (window, "Copilot", "copilot", str(project), topic, old, "Original"))
+                db.commit()
+
+            def binding():
+                return next(w["agent"] for w in http(base, "/api/state")[1]["windows"] if w["agent"]["id"] == window)
+
+            assert http(base, route + "/start", {})[0] == 204
+            wait_for(lambda: list(old_file.parent.glob("inuse.*.hold")))
+            assert binding()["session"] == old
+            outside_marker.unlink()
+            control.write_text(foreign)
+            wait_for(lambda: list(foreign_file.parent.glob("inuse.*.hold")))
+            time.sleep(2.2)
+            assert binding()["session"] == old
+            control.write_text(selected)
+            wait_for(lambda: list(selected_file.parent.glob("inuse.*.hold")))
+            assert http(base, route + "/stop", {})[0] == 204
+            updated = binding()
+            assert updated["session"] == selected and updated["sessionTitle"] == "Drawer test", updated
+            control.write_text("")
+        with host(executable, state, project) as base:
+            restarted = http(base, route + "/start", {})
+            assert restarted[0] == 204, restarted
+            assert binding()["session"] == selected
+            assert http(base, route + "/stop", {})[0] == 204
+    print("PASS Copilot pane ownership, same-project resume, immediate stop and persisted session after host restart")
+
+
 def verify(executable, case):
     state = case / "workbench"
     project, other = case / "one", case / "two"
@@ -144,7 +264,9 @@ def verify_titles(executable, case, native_copilot):
             catalog = "/api/sessions/" + engine + "?" + urlencode({"project": str(project), "includeBound": "true"})
 
             def titles():
-                return {row["id"]: row["name"] for row in http(base, catalog)[1]}
+                status, sessions = http(base, catalog)
+                assert status == 200 and isinstance(sessions, list), (engine, status, sessions)
+                return {row["id"]: row["name"] for row in sessions}
 
             def check_native_title(sid, expected):
                 if engine == "codex":
@@ -205,8 +327,10 @@ def verify_titles(executable, case, native_copilot):
 if __name__ == "__main__":
     temp = Path(tempfile.gettempdir()) / "codex-task"
     temp.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=temp, prefix="lx-session-history-") as work:
+    with tempfile.TemporaryDirectory(dir=temp, prefix="ff-session-history-") as work:
         executable = Path(sys.argv[1]).resolve()
         case = Path(work).resolve()
+        verify_codex_window_isolation(executable, case / "codex-isolation")
+        verify_copilot_terminal_binding(executable, case / "copilot-switch")
         native_copilot = verify(executable, case)
         verify_titles(executable, case / "titles", native_copilot)

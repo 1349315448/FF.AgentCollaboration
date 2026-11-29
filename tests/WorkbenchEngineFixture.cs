@@ -193,6 +193,22 @@ class WorkbenchEngineFixture
             Console.Write("Content-Length: " + Encoding.UTF8.GetByteCount(reply) + "\r\n\r\n" + reply);
             return 0;
         }
+        string resume = Array.Find(args, arg => arg.StartsWith("--resume=", StringComparison.Ordinal));
+        if (resume != null && File.Exists("copilot-switch.fixture"))
+            return TrackCopilotSwitch(resume.Substring("--resume=".Length));
+        if (args.Length > 1 && args[0] == "resume" && File.Exists("codex-window-isolation.fixture"))
+        {
+            string directory = Path.Combine(Environment.GetEnvironmentVariable("CODEX_HOME"), "thread-writer-locks");
+            Directory.CreateDirectory(directory);
+            using (var writer = File.Open(Path.Combine(directory, args[1] + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                FileShare.ReadWrite | FileShare.Delete))
+            {
+                writer.Lock(0, 1);
+                File.AppendAllText("started-" + args[1] + ".txt", args[1] + Environment.NewLine);
+                Thread.Sleep(45000);
+            }
+            return 0;
+        }
 
         if (Array.IndexOf(args, "hold-lock") >= 0)
         {
@@ -217,6 +233,30 @@ class WorkbenchEngineFixture
                 File.WriteAllText("received.fixture", Console.ReadLine());
             }
             writer.WaitForExit();
+        }
+        return 0;
+    }
+
+    private static int TrackCopilotSwitch(string session)
+    {
+        string state = Path.Combine(Environment.GetEnvironmentVariable("COPILOT_HOME"), "session-state");
+        string marker = "inuse." + Process.GetCurrentProcess().Id + ".hold";
+        string current = Path.Combine(state, session, marker);
+        File.WriteAllText(current, "");
+        for (int attempt = 0; attempt < 600; attempt++)
+        {
+            string target = File.ReadAllText("copilot-switch.fixture").Trim();
+            Guid id;
+            if (Guid.TryParseExact(target, "D", out id))
+            {
+                string next = Path.Combine(state, target, marker);
+                if (next != current && Directory.Exists(Path.GetDirectoryName(next)))
+                {
+                    File.Move(current, next);
+                    current = next;
+                }
+            }
+            Thread.Sleep(75);
         }
         return 0;
     }

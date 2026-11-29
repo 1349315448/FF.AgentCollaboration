@@ -422,28 +422,54 @@ def verify_first_run(executable, directory):
     sandbox = directory / "onboarding"
     sandbox.mkdir()
     initial = sandbox / "default"
-    data = sandbox / "chosen-db"
-    archive = sandbox / "archive"
-    docs = sandbox / "handoffs"
+    project = sandbox / "project"
+    second = sandbox / "second-project"
+    for path in (project, second):
+        path.mkdir()
+        subprocess.run(["git", "init", "-q", str(path)], check=True)
     config = sandbox / "bootstrap.json"
-    chosen = dict(data_dir=str(data), archive_root=str(archive), handoffs=str(docs))
     app = sandbox / "portable app"
     location = sandbox / "portable-location.json"
+    target = sandbox / "new-cache"
+    mcp_path = Path("plugins/mcp/managed.json")
     with patch.dict(os.environ, LOCALAPPDATA=str(sandbox), FF_WORKBENCH_HOME=str(app), FF_LOCATION_CONFIG=str(location)):
-        with host(executable, initial, fixed=False, initialize=False, use_defaults=True) as base:
+        with host(executable, initial, project=project, fixed=False, initialize=False, use_defaults=True) as base:
             suggested = http(base, "/api/initialize")[1]
-            expected = {key:str(app / "workbench-data" / leaf) for key, leaf in (
-                ("data_dir", "database"), ("archive_root", "topics"), ("handoffs", "handoffs"))}
-            assert not (app / "workbench-data").exists()
-            assert all(suggested[key] == value for key, value in expected.items())
+            assert not (project / "workbench.sqlite").exists()
+            assert Path(suggested["data_dir"]) == project and Path(suggested["handoffs"]) == project / "handoffs"
             assert suggested["nodeName"] and not suggested["needsNodeName"]
-            assert http(base, "/api/initialize", expected)[0] == 204
+            assert http(base, "/api/initialize", {"data_dir": str(project)})[0] == 204
             assert http(base, "/api/initialize")[1]["nodeName"] == suggested["nodeName"]
-            assert http(base, "/api/settings")[1]["defaults"] == expected
-            assert (Path(expected["data_dir"]) / "workbench.sqlite").is_file()
-            assert all(Path(path).is_dir() for path in expected.values())
-        with host(executable, initial, fixed=False, initialize=False, use_defaults=True) as base:
+            settings = http(base, "/api/settings")[1]
+            assert settings["project_archives"] and Path(settings["defaults"]["data_dir"]) == project
+            assert (project / "workbench.sqlite").is_file()
+            plans = {}
+            for path in (project, second):
+                code, topic = http(base, "/api/topics", {"name":"新话题 " + path.name, "project":str(path)})
+                assert code == 200, topic
+                archive = Path(topic["folder"])
+                assert archive.parent == path / ".ff-acp-knowledge/project/archives"
+                assert (archive / "PLAN.md").is_file()
+                plans[topic["id"]] = str(archive)
+            assert http(base, "/api/topics", {"name":"自定义路径", "project":str(project), "folder":str(sandbox)})[0] == 400
+            document = project / "handoffs" / "history.md"
+            document.write_bytes(b"history")
+            secret = "fixture-token"
+            result = http(base, "/api/managed-mcps", {"name":"fixture", "command":"fixture-mcp", "env":{"TOKEN":secret}})
+            assert result[0] == 200, result
+            mcp_id = result[1]["id"]
+            index = (project / mcp_path).read_text(encoding="utf8")
+            assert json.loads(index)[0]["Id"] == mcp_id and secret not in index
+            code, pending = http(base, "/api/settings", {"data_dir":str(target)}, "PUT")
+            assert code == 200 and pending["pending_restart"] and Path(pending["handoffs"]) == document.parent
+        with host(executable, initial, project=project, fixed=False, initialize=False, use_defaults=True) as base:
             assert http(base, "/api/initialize")[1]["initialized"]
+            settings = http(base, "/api/settings")[1]
+            assert not settings["pending_restart"] and Path(settings["data_dir"]) == target
+            assert Path(settings["handoffs"]) == target / "handoffs"
+            assert (target / "handoffs/history.md").read_bytes() == document.read_bytes()
+            assert {t["id"]:t["folder"] for t in http(base, "/api/topics")[1] if t["id"] in plans} == plans
+            assert (target / mcp_path).read_text(encoding="utf8") == index
     # Pre-setup versions saved implicit paths without a bootstrap file or the custom_paths marker.
     legacy = sandbox / "FF.AgentCollaboration/workbench"
     old_knowledge = sandbox / "legacy-knowledge"
@@ -459,13 +485,16 @@ def verify_first_run(executable, directory):
             settings = http(base, "/api/settings")[1]
             assert Path(settings["data_dir"]) == legacy
             assert Path(settings["archive_root"]) == old_knowledge / "development-tasks"
-            assert Path(settings["handoffs"]) == legacy_docs
+            assert Path(settings["handoffs"]) == legacy / "handoffs"
+            assert legacy_docs.is_dir()
     fixed = sandbox / "fixed"
     with host(executable, str(fixed) + os.sep, directory, initialize=False) as base:
         setup = http(base, "/api/initialize")[1]
         assert setup["fixed_data_dir"] and not setup["initialized"]
         assert http(base, "/api/initialize", dict(setup, nodeName="Fixed"))[0] == 204
         assert (fixed / "workbench.sqlite").is_file()
+    data, archive, docs = sandbox / "chosen-db", sandbox / "archive", sandbox / "handoffs"
+    chosen = dict(data_dir=str(data), archive_root=str(archive), handoffs=str(docs))
     with patch.dict(os.environ, LOCALAPPDATA=str(sandbox), FF_LOCATION_CONFIG=str(config)):
         with host(executable, initial, directory, fixed=False, initialize=False) as base:
             assert http(base, "/api/initialize")[1]["initialized"] is False
@@ -974,7 +1003,7 @@ def verify_legacy_qwen(executable, directory, fixture):
         status, agent = http(base, "/api/windows", {"name":"助手", "engine":"qwen", "topic":topic["id"], "newSession":True})
         assert status == 200, agent
         route = "/api/windows/" + agent["id"]
-        config = state / "engine-profiles" / agent["id"] / "qwen-mcp.json"
+        config = state / "plugins/mcp" / agent["id"] / "qwen-mcp.json"
         server = json.loads(config.read_text(encoding="utf8"))["mcpServers"]["lx_collab"]
         assert server["args"][-4:] == ["workbench-mcp", str(state), "--notify-port", str(urlsplit(base).port)]
         assert server["env"]["LX_P0_WINDOW_GRANT"] == "${LX_P0_WINDOW_GRANT}"
@@ -1110,7 +1139,7 @@ def verify_native(executable, directory):
 if __name__ == "__main__":
     temp_base = Path(tempfile.gettempdir()) / "codex-task"
     temp_base.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="lx-workbench-", dir=temp_base) as work:
+    with tempfile.TemporaryDirectory(prefix="ff-workbench-", dir=temp_base) as work:
         verify(Path(sys.argv[1]).resolve(), Path(work).resolve())
         verify_archives_and_migration(Path(sys.argv[1]).resolve(), Path(work).resolve())
         verify_first_run(Path(sys.argv[1]).resolve(), Path(work).resolve())

@@ -52,7 +52,10 @@ def verify(exe, root):
         assert apply("stage", name)[0] == 204
         assert apply("unstage", name)[0] == 204
         assert tracked.read_bytes() == b"first\n"
-        assert apply("stage", name)[0] == 204
+        assert apply("stage-all")[0] == 204
+        assert apply("unstage-all")[0] == 204
+        assert tracked.read_bytes() == b"first\n" and query("status")[1]["changes"][0]["group"] == "untracked"
+        assert apply("stage-all")[0] == 204
         git(project, "config", "user.name", "Fixture")
         git(project, "config", "user.email", "fixture@example.invalid")
         assert apply("commit", message="建立基线")[0] == 204
@@ -80,6 +83,20 @@ def verify(exe, root):
         assert "d.txt" not in [i["path"] for i in query("status")[1]["changes"] if i["group"] == "staged"]
         assert apply("unstage", wildcard.name)[0] == 204
         assert apply("commit", message="second")[0] == 204
+        tracked.unlink()
+        ignored = project / "ignored.secret"
+        (project / ".git" / "info" / "exclude").write_text("/ignored.secret\n")
+        ignored.write_text("fixture")
+        assert any(x["path"] == name and x["group"] == "unstaged" for x in query("status")[1]["changes"])
+        assert apply("stage-all", expectedBranch="stale")[0] == 409
+        assert apply("stage-all", expectedBranch="main")[0] == 204
+        assert {(x["path"], x["code"], x["group"]) for x in query("status")[1]["changes"]} == {
+            (name, "D", "staged"), (wildcard.name, "A", "staged"), (neutral.name, "A", "staged")}
+        assert apply("unstage-all")[0] == 204
+        assert not tracked.exists() and ignored.is_file() and wildcard.is_file()
+        assert apply("stage-all")[0] == 204
+        assert apply("commit", message="提交批量暂存")[0] == 204
+        assert not tracked.exists() and all(x["path"] != name for x in query("status")[1]["changes"])
         bare = root / "origin.git"
         git(root, "init", "--bare", "--initial-branch=main", str(bare))
         git(project, "remote", "add", "origin", str(bare))
@@ -115,7 +132,7 @@ def verify(exe, root):
         assert query("status")[0] == 503
         git(project, "config", "--unset", "filter.fixture.clean")
         assert query("status")[0] == 200
-        print("PASS Git registration and scope, status/diff/log, literal paths, unborn index, staged preservation, stale discard, push/pull and diverged protection")
+        print("PASS Git registration and scope, status/diff/log, batch stage and unstage, ignored and deleted files, unborn index, stale discard, push/pull and diverged protection")
 
 
 if __name__ == "__main__":

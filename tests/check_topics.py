@@ -74,5 +74,5 @@ def verify(exe, case):
 if __name__ == "__main__":
     temp = Path(tempfile.gettempdir()) / "codex-task"
     temp.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=temp, prefix="lx-topic-ui-") as root:
+    with tempfile.TemporaryDirectory(dir=temp, prefix="ff-topic-ui-") as root:
         verify(Path(sys.argv[1]).resolve(), Path(root).resolve())

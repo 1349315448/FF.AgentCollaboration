@@ -31,7 +31,7 @@ def verify_missing_skill(exe, case):
     result = subprocess.run([install / exe.name, "workbench", data, "--fixed-data-dir", "--port", "0"],
                             cwd=case, capture_output=True, text=True, encoding="utf8", timeout=10)
     assert result.returncode == 1 and "缺少协作平台技能文件" in result.stderr, result
-    assert os.path.normcase(str(install / "ff-agent-collab" / "SKILL.md")) in os.path.normcase(result.stderr)
+    assert os.path.normcase(str(install / "plugins/skills/ff-agent-collab/SKILL.md")) in os.path.normcase(result.stderr)
     assert "LX_WORKBENCH" not in result.stdout and not data.exists()
 
 
@@ -189,7 +189,7 @@ def verify(exe, case):
                        for folder in (".codex", ".claude", ".agents")]
         assert not any(p.exists() for p in skill_files)
         canonical = (Path(__file__).resolve().parents[1] / "src/FF.AgentCollaboration/Skills/ff-agent-collab/SKILL.md").read_text(encoding="utf8")
-        assert (exe.parent / "ff-agent-collab/SKILL.md").read_text(encoding="utf8") == canonical
+        assert (exe.parent / "plugins/skills/ff-agent-collab/SKILL.md").read_text(encoding="utf8") == canonical
         old = "<!-- Managed by FF.AgentCollaboration -->\nold package"
         for path in skill_files:
             path.parent.mkdir(parents=True, exist_ok=True)

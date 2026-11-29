@@ -1,5 +1,6 @@
 """Verify the local Skills library in a private data directory and CLI home."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import queue
 import sqlite3
 from urllib.parse import urlencode
 from unittest.mock import patch
-from check_workbench import host, http
+from check_workbench import host, http, mcp, new_id
 
 
 def verify_native_codex(binary, profile, project, expected):
@@ -55,7 +56,7 @@ def verify(exe, case):
     markdown = "---\nname: review-notes\ndescription: Review notes\n---\n# Notes\n"
     document = {"content": markdown, "scope": "project", "projectPath": str(project), "engines": ["qoder"], "enabled": True}
     dest = project/".qoder"/"skills"/name
-    library = state/"managed-skills"
+    library = state/"plugins"/"skills"
     payload = lambda b: base64.b64encode(b).decode()
     # No environment overrides point to real CLI profiles during these checks.
     with patch.dict(os.environ, QODER_CONFIG_DIR=str(home/".qoder"), QWEN_HOME=str(home/".qwen"),
@@ -65,7 +66,37 @@ def verify(exe, case):
                 status, reply = http(base, api+path, body, method)
                 assert status == expected, (method, path, status, reply)
                 return reply
-            assert call()["managed"] == []
+            catalog = call()
+            assert catalog["managed"] == []
+            titles = {entry["name"]: entry["title"] for entry in catalog["platform"]}
+            assert titles["ff-develop"] == "开发流程" and titles["ff-code-review"] == "代码审核"
+            docs = {name: call("/platform/" + name)["content"] for name in titles}
+            assert call("/platform/FF-AGENT-COLLAB")["content"] == docs["ff-agent-collab"]
+            for builtin in ("ff-develop", "ff-code-review"):
+                call("", dict(document, content=markdown.replace(name, builtin)), "POST", 400)
+            call("/platform/unknown", expected=404)
+            call("/platform/%2e%2e%2fappsettings.json", expected=404)
+            topic = http(base, "/api/topics", {"name": "流程验收", "project": str(project)})[1]["id"]
+            grant = new_id()
+            with sqlite3.connect(state/"workbench.sqlite") as db:
+                db.execute("""INSERT INTO windows(id,name,engine,project,topic_id,online,grant_hash)
+                            VALUES(?,'Review fixture','codex',?,?,1,?)""",
+                           (grant, str(project), topic, hashlib.sha256(grant.encode()).hexdigest().upper()))
+            db.close()
+            workflow = {"ff-logic-chain", "ff-plan-develop", "ff-coding-discipline", "ff-codebase-design",
+                        "ff-frontend-design", "ff-test-driven-development", "ff-systematic-debugging",
+                        "ff-verification-before-completion", "ff-acp-knowledge", "ff-git-delivery"}
+            assert workflow <= titles.keys()
+            kinds = [("develop", "ff-develop"), ("review", "ff-code-review")]
+            kinds += [(builtin, builtin) for builtin in titles if builtin != "ff-agent-collab"]
+            for kind, builtin in kinds:
+                result = mcp(exe, state, grant, "read_development_skill", kind=kind)
+                assert not result.get("isError") and result["content"][0]["text"] == docs[builtin], (kind, result)
+            assert mcp(exe, state, grant, "read_development_skill", kind="ff-agent-collab")["isError"]
+            assert mcp(exe, state, grant, "read_knowledge_skill")["content"][0]["text"] == docs["ff-acp-knowledge"]
+            assert mcp(exe, state, grant, "read_development_skill", kind="../ff-agent-collab")["isError"]
+            assert mcp(exe, state, new_id(), "read_development_skill", kind="develop")["isError"]
+            print("PASS full development suite via the local catalog and authorized MCP")
             all_item=call("",dict(document,scope="global",engines=[],content=markdown.replace(name,"all-engines")),"POST")
             assert not all_item["issues"], all_item["issues"]
             paths=[home/e/"skills"/"all-engines" for e in (".codex",".copilot",".claude",".codebuddy",".trae",".qwen",".qoder")]
@@ -189,7 +220,7 @@ def verify(exe, case):
             before.backup(after)
         with host(exe,moved,project) as new_base:
             assert http(new_base,api+"/"+migrated["id"])[0]==200
-            assert (moved/"managed-skills"/migrated["id"]/"assets"/"picture.bin").read_bytes()==bytes(range(256))
+            assert (moved/"plugins"/"skills"/migrated["id"]/"assets"/"picture.bin").read_bytes()==bytes(range(256))
             assert (library/migrated["id"]/"SKILL.md").is_file()
             print("PASS SQLite backup rehydrates complete library in a new DataRoot and preserves the old copy")
 

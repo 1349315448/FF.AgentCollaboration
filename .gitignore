@@ -21,7 +21,14 @@ workbench-location.json*
 workbench.lock
 coordinator.lock
 /handoffs/
+/plugins/
+/engine-profiles/
+/chat-uploads/
+/records/
+/federation-inbox/
 /workbench-data/
+/win/workbench-data/
+/output/
 /topics/
 /development-tasks/
 /signaling-keys/

@@ -13,6 +13,7 @@ internal sealed class UnixTerminalProcess : ITerminalProcess
     internal static string Helper => Path.Combine(AppContext.BaseDirectory, "FF.AgentCollaboration.Pty");
     private readonly Process bridge;
     private readonly CommandStream input;
+    private readonly int sessionLeader;
 
     internal UnixTerminalProcess(string executable, IReadOnlyList<string> arguments, string cwd, string grant,
         int cols, int rows, IReadOnlyDictionary<string,string>? environment)
@@ -37,7 +38,10 @@ internal sealed class UnixTerminalProcess : ITerminalProcess
             // 子进程获得控制终端之后才确认上线。初始化回执与 CLI 的输出分开传输。
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var ready = bridge.StandardError.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
-            if (ready != "READY") throw new WorkbenchError("无法启动 CLI：" + (ready ?? "PTY 已退出"));
+            if (ready != "READY" &&
+                (ready == null || !ready.StartsWith("READY ", StringComparison.Ordinal) ||
+                !int.TryParse(ready.AsSpan(6), CultureInfo.InvariantCulture, out sessionLeader) || sessionLeader <= 0))
+                throw new WorkbenchError("无法启动 CLI：" + (ready ?? "PTY 已退出"));
             input = new CommandStream(bridge.StandardInput.BaseStream);
         }
         catch
@@ -50,6 +54,7 @@ internal sealed class UnixTerminalProcess : ITerminalProcess
     public Stream Input => input;
     public Stream Output => bridge.StandardOutput.BaseStream;
     public uint? ExitCode => bridge.HasExited ? unchecked((uint)bridge.ExitCode) : null;
+    public bool OwnsProcess(int pid) => sessionLeader != 0 && !bridge.HasExited && GetSessionId(pid) == sessionLeader;
     public Task WaitForExitAsync(CancellationToken ct) => bridge.WaitForExitAsync(ct);
     public void Resize(int cols, int rows) => input.Resize(cols, rows);
     public void Stop()
@@ -68,6 +73,8 @@ internal sealed class UnixTerminalProcess : ITerminalProcess
 
     [DllImport("libc", EntryPoint="kill")]
     private static extern int Signal(int pid, int signal);
+    [DllImport("libc", EntryPoint="getsid")]
+    private static extern int GetSessionId(int pid);
 
     // 单管道中的键盘数据与 resize 命令必须保持帧的原子性；stdout 始终是原始 PTY 数据。
     private sealed class CommandStream(Stream pipe) : Stream

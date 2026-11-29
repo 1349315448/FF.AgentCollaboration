@@ -3,6 +3,7 @@ import { PaneContext, type PanePresentation } from "./panePresentation";
 import { PaneHeader } from "./PaneHeader";
 import { InboxBanner } from "./InboxBanner";
 import { TerminalMount } from "./TerminalMount";
+import { PaneComposer } from "./PaneComposer";
 import { PaneToolbar } from "./PaneToolbar";
 
 interface Props { element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation }
@@ -15,6 +16,7 @@ export function AgentPane({element, slot, presentation}: Props) {
       <PaneHeader />
       <InboxBanner />
       <TerminalMount />
+      <PaneComposer />
       <PaneToolbar />
       <details className="saved-editor-draft" hidden>
         <summary>查看暂存草稿</summary>

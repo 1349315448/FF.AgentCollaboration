@@ -34,7 +34,7 @@ def check(exe, case):
     (project / "src" / "成果 文件").mkdir(parents=True)
     (project / "接口说明.md").write_text("approved project attachment",encoding="utf8")
     root = case / "state"
-    with host(exe,root,project) as base:
+    with host(exe,root,project) as base, closing(sqlite3.connect(root/"workbench.sqlite")) as db:
         def group(name,folder=project):
             code,value=http(base,"/api/topics",{"name":name,"project":str(folder)})
             assert code==200,value
@@ -48,7 +48,6 @@ def check(exe, case):
         team,linked,unlinked = group("开发"),group("测试"),group("未关联")
         assert http(base,"/api/project",{"path":str(other)},"PUT")[0]==200
         external = group("别的项目",other)
-        db = sqlite3.connect(root/"workbench.sqlite")
         if "--browser" in sys.argv:
             offline,_ = agent(db,team,project,"离线成员")
             db.execute("UPDATE windows SET online=0 WHERE id=?",(offline,))
@@ -57,8 +56,10 @@ def check(exe, case):
         target,target_grant = agent(db,linked,project,"测试组长")
         linked_member,linked_key = agent(db,linked,project,"测试成员")
         third,_ = agent(db,unlinked,project,"其他组长")
-        external_lead,_ = agent(db,external,other,"外部组长")
-        for topic, window in [(team,lead),(linked,target),(unlinked,third),(external,external_lead)]:
+        external_agent, external_key = agent(db,external,other,"开发")
+        reader, reader_key = agent(db,external,other,"专用审阅")
+        db.execute("INSERT INTO settings VALUES(?, '1')", ("peer_reader." + reader,))
+        for topic, window in [(team,lead),(linked,target),(unlinked,third)]:
             db.execute("UPDATE topics SET leader_window_id=? WHERE id=?",(window,topic))
         db.commit()
         assert send(team,"普通记录，无 Agent 调用")[0]==200
@@ -66,7 +67,48 @@ def check(exe, case):
         assert db.execute("SELECT count(*) FROM inbox").fetchone()[0]==0
         assert mcp(exe,root,lead_grant,"send_to_agent",message="没有明确收件人").get("isError")
         assert send(team,"未关联", [target])[0]==403
-        assert send(team,"未关联不可跨项目", [external_lead])[0]==403
+        def ok(grant, tool, **args):
+            response = mcp(exe, root, grant, tool, **args)
+            assert not response.get("isError"), response
+            return response["content"][0]["text"]
+        def incoming(topic, body):
+            return next(post for post in history(topic) if post["text"] == body)
+
+        assert send(team,"跨项目点名", [external_agent], files=["接口说明.md"])[0]==200
+        user_post = incoming(team, "跨项目点名")
+        assert [r["target"] for r in user_post["receipts"]] == [external_agent]
+        assert [r["target"] for r in incoming(external, "跨项目点名")["receipts"]] == [external_agent]
+        assert not any(post["id"] == user_post["id"] for post in history(unlinked))
+        user_file = f"/api/topics/{external}/chat/{user_post['id']}/attachments/0"
+        with urlopen(base+user_file) as response:
+            assert response.read()==b"approved project attachment"
+        dispatch = user_post["receipts"][0]["id"]
+        db.execute("UPDATE inbox SET state='delivered' WHERE id=?",(dispatch,))
+        db.commit()
+        ok(external_key,"send_to_agent",target="@工作台用户",message="跨项目回用户",replyTo=dispatch)
+        assert incoming(team,"跨项目回用户")["replyTo"]==user_post["id"]
+        assert send(team,"专用审阅隔离", [reader])[0]==403
+        peers = json.loads(ok(member_grant,"list_windows",allTopics=True,detail=True))
+        peer = next(item for item in peers if item.get("id") == external_agent)
+        assert peer["name"] == "@别的项目/开发" and Path(peer["project"]) == other
+        assert not any(item.get("id")==reader for item in peers)
+        assert not any(item.get("id")==external_agent for item in json.loads(ok(member_grant,"list_windows",detail=True)))
+        assert mcp(exe,root,reader_key,"send_to_agent",target=member,message="专用审阅不可跨项目").get("isError")
+        shared = json.loads(ok(member_grant,"send_to_agent",target=peer["name"],message="跨项目交接",
+                               document="接口说明.md",supersedePrevious=False))
+        assert ok(external_key,"read_handoff_doc",pathOrId=shared["id"])=="approved project attachment"
+        assert mcp(exe,root,lead_grant,"read_handoff_doc",pathOrId=shared["id"]).get("isError")
+        assert mcp(exe,root,external_key,"send_to_agent",target=member,message="未经发送的文件",
+                   document=str(project/"接口说明.md")).get("isError")
+        db.execute("UPDATE inbox SET native_offer='manual' WHERE id=?",(shared["id"],))
+        db.commit()
+        offer = json.loads(ok(external_key,"receive_message",messageId=shared["id"]))
+        assert "跨项目交接" in offer["message"]
+        ok(external_key,"send_to_agent",target=member,message="本机 Agent 双向回信",replyTo=shared["id"])
+        assert db.execute("SELECT source,target,reply_to FROM inbox WHERE text='本机 Agent 双向回信'").fetchone() == (external_agent,member,shared["id"])
+        multi = json.loads(ok(member_grant,"send_to_agent",targets=[external_agent],message="跨项目多选入口"))
+        assert [item["target"] for item in multi["deliveries"]] == [external_agent]
+        assert [r["target"] for r in incoming(external,"跨项目多选入口")["receipts"]] == [external_agent]
         assert http(base,f"/api/topics/{team}/chat/links",{"group":external})[0]==403
         assert http(base,f"/api/topics/{team}/chat/links",{"group":linked})[0]==204
         assert http(base,f"/api/topics/{linked}/chat/links")[1][0]["leaderId"]==lead
@@ -178,13 +220,15 @@ def check(exe, case):
         assert not manifest["receipts"] and not manifest["replyTo"]
         assert mcp(exe,root,member_grant,"send_to_agent",target="@工作台用户",message="纯文本").get("isError")
         assert mcp(exe,root,member_grant,"send_to_agent",target="@工作台用户",message="越界",files=["../etc"]).get("isError")
-        archived = group("待删除小组")
-        retired, retired_key = agent(db,archived,project,"待删除成员")
+        archived = group("待删除小组", other)
+        retired, retired_key = agent(db,archived,other,"待删除成员")
         db.commit()
         topic_route = f"/api/topics/{archived}"
         assert http(base,topic_route,method="DELETE")[0] == 409
         assert http(base,topic_route+"/chat",{"text":"归档前消息"})[0] == 200
         assert http(base,topic_route+"/finish",method="POST")[0] == 200
+        assert send(team,"归档小组不可被点名",[retired])[0]==403
+        assert mcp(exe,root,member_grant,"send_to_agent",target=retired,message="归档小组不可被点名").get("isError")
         folder = Path(next(t["folder"] for t in http(base,"/api/topics")[1] if t["id"]==archived))
         assert http(base,topic_route,method="DELETE")[0] == 204
         assert http(base,topic_route+"/reopen",method="POST")[0] == 404
@@ -198,7 +242,7 @@ def check(exe, case):
         if "--browser" in sys.argv:
             subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,team,member,linked],check=True,timeout=100,
                            env=dict(os.environ, FF_CHAT_TEST_HOST=str(exe), FF_CHAT_TEST_STATE=str(root), LX_P0_WINDOW_GRANT=lead_grant))
-    print("PASS group privacy, reciprocal links, multiple targets, durable receipts, user replies, leader changes and attachment download")
+    print("PASS local cross-project mentions, user and Agent replies, attachment scope, group privacy and existing group links")
 
 
 def check_layout(exe, case):

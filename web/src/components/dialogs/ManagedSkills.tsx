@@ -8,7 +8,8 @@ import { MarkdownBody } from "../inspector/MarkdownBody";
 type Scope="global"|"project";
 interface Skill {id:string;revision:string;name:string;description:string;scope:Scope;projectPath?:string;engines:string[];enabled:boolean}
 interface Native {id:string;name:string;path:string;engines:string[];canDelete:boolean;zCodeUserIsolated:boolean}
-interface Catalog {managed:Skill[];pendingCleanup:Skill[];nativeCleanup:{id:string;path:string;currentPath:string}[];native:Native[];issues:string[];engines:string[]}
+interface PlatformSkill {name:string;title:string}
+interface Catalog {platform:PlatformSkill[];managed:Skill[];pendingCleanup:Skill[];nativeCleanup:{id:string;path:string;currentPath:string}[];native:Native[];issues:string[];engines:string[]}
 interface Detail {skill:Skill;content:string;files:string[]}
 interface NativeDetail {skill:Native;content:string;revision:string|null;issue?:string}
 interface Result {skill:Skill|null;issues:string[]}
@@ -32,7 +33,7 @@ export function ManagedSkills() {
   const project=projects.includes(selected)?selected:"";
   const [catalog,setCatalog]=useState<Catalog>(),[generation,refresh]=useState(0);
   const [source,chooseSource]=useState("platform"),[filter,search]=useState("");
-  const [builtin,showBuiltin]=useState<string>();
+  const [builtin,showBuiltin]=useState<{name:string;content:string}>();
   const [edit,setEdit]=useState<Detail>(),[native,openNative]=useState<NativeDetail>(),[upload,setUpload]=useState<Upload[]>();
   const [confirming,confirm]=useState(false),[typed,type]=useState(""),[notice,tell]=useState(""),[busy,wait]=useState(false);
   const md=useRef<HTMLInputElement>(null),folder=useRef<HTMLInputElement>(null);
@@ -76,10 +77,11 @@ export function ManagedSkills() {
   }
   const matches=(s:string)=>s.toLowerCase().includes(filter.trim().toLowerCase());
   const platform=source==="platform";
+  const builtins=catalog?.platform.filter(s=>matches(s.name)||matches(s.title))??[];
   const managed=catalog?.managed.filter(s=>matches(s.name)||matches(s.description))??[];
   const entries=catalog?.native.filter(s=>s.engines.includes(source) && (matches(s.name)||matches(s.path)))??[];
   const diagnostics=(catalog?.issues??[]).filter(issue=>issue.startsWith(source+" · ")).map(issue=>issue.slice(source.length+3));
-  const detail=builtin!==undefined?"ff-agent-collab":native?.skill.name || (edit?(edit.skill.name||"新建 Skill"):undefined);
+  const detail=builtin?.name ?? native?.skill.name ?? (edit?(edit.skill.name||"新建 Skill"):undefined);
   return <ResourceCatalog kind="Skills" source={source} onSource={id=>{clear();search("");chooseSource(id);}} detail={detail} back={clear}
     projects={projects} project={project} onProject={path=>{clear();setCatalog(undefined);setProject(path);}} busy={busy} loading={!catalog && !notice}
     search={filter} onSearch={search} refresh={()=>refresh(v=>v+1)} notice={notice} diagnostics={diagnostics}
@@ -99,7 +101,7 @@ export function ManagedSkills() {
         {catalog?.pendingCleanup.map(s=><button key={s.id} className="text-button" disabled={busy} onClick={()=>void act(async()=>updated(
           await request<Result>(base+"/"+s.id+"/sync",{method:"POST"}),"已核对待清理目录"))}>{s.name} · 重试清理</button>)}
     </>}
-    {builtin!==undefined?<article className="markdown-preview" aria-label="Skill 正文"><MarkdownBody content={builtin}/></article>:
+    {builtin!==undefined?<article className="markdown-preview" aria-label="Skill 正文"><MarkdownBody content={builtin.content}/></article>:
      edit?<form onSubmit={e=>{e.preventDefault();void act(save);}}><fieldset disabled={busy}>
           <label htmlFor="managed-skill-document">SKILL.md</label><textarea id="managed-skill-document" className="skill-editor" spellCheck={false}
             value={edit.content} onChange={e=>setEdit({...edit,content:e.target.value})}/>
@@ -126,13 +128,13 @@ export function ManagedSkills() {
             })}>确认删除原生 Skill</button> <button type="button" className="text-button" onClick={()=>{confirm(false);type("");}}>取消</button></fieldset>:
             <button type="button" className="text-button danger" onClick={()=>confirm(true)}>删除原生 Skill</button>)} </>:
       <div className="catalog-list">
-        {platform && matches("ff-agent-collab") && <CatalogItem name="ff-agent-collab" meta="平台原生 · 窗口协作规范" onClick={()=>void act(async()=>{
-          const doc=await request<{content:string}>(base+"/platform/ff-agent-collab");showBuiltin(doc.content);
-        })}/>}
+        {platform && builtins.map(s=><CatalogItem key={s.name} name={s.name} meta={"平台原生 · "+s.title} onClick={()=>void act(async()=>{
+          const doc=await request<{content:string}>(base+"/platform/"+s.name);showBuiltin({name:s.name,content:doc.content});
+        })}/>)}
         {platform ? managed.map(s=><CatalogItem key={s.id} name={s.name} meta={[s.enabled?"已启用":"已停用",s.description].filter(Boolean).join(" · ")}
           onClick={()=>void act(async()=>setEdit(await request<Detail>(base+"/"+s.id)))}/>) :
           entries.map(s=><CatalogItem key={s.id} name={s.name} meta={s.path} onClick={()=>void act(async()=>openNative(await request<NativeDetail>(base+"/native/"+s.id+query)))}/>)}
-        {catalog && (platform?!managed.length&&!matches("ff-agent-collab"):!entries.length) && <p className="catalog-empty">{filter?"没有匹配的 Skill":"未发现原生 Skill"}</p>}
+        {catalog && (platform?!managed.length&&!builtins.length:!entries.length) && <p className="catalog-empty">{filter?"没有匹配的 Skill":"未发现原生 Skill"}</p>}
       </div>}
   </ResourceCatalog>;
 }

@@ -7,12 +7,31 @@ internal static class CollaborationSkill
 {
     internal const string Id = "collab_skill";
     private const string Marker = "<!-- Managed by FF.AgentCollaboration -->";
-    internal static string Read() => ReadFile("ff-agent-collab");
+    internal static string Read() => ReadFile(PlatformSkill.Collaboration);
+
+    internal static string ReadPlatform(string name)
+    {
+        var skill = PlatformSkill.All.FirstOrDefault(skill => StringComparer.OrdinalIgnoreCase.Equals(skill.Name, name))
+            ?? throw new WorkbenchError("未找到该平台技能", WorkbenchFailure.NotFound);
+        return ReadFile(skill.Name);
+    }
+
+    internal static string ReadDevelopment(string? kind)
+    {
+        if (kind == null || !PlatformSkill.DevelopmentKinds.Contains(kind, StringComparer.Ordinal))
+            throw new WorkbenchError("请选择已列出的开发技能");
+        return ReadFile(kind switch
+        {
+            "develop" => PlatformSkill.Development,
+            "review" => PlatformSkill.Review,
+            _ => kind
+        });
+    }
     internal static string ReadTeam(bool leader) => ReadFile(leader ? "ff-team-leader" : "ff-team-member");
 
     internal static string ReadFile(string folder)
     {
-        string path = Path.Combine(AppContext.BaseDirectory, folder, "SKILL.md");
+        string path = Path.Combine(Plugins.PluginLayout.Under(AppContext.BaseDirectory, "skills"), folder, "SKILL.md");
         try { return File.ReadAllText(path); }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {

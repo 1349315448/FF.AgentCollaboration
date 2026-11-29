@@ -96,9 +96,11 @@ internal sealed partial class WorkbenchStore
     }
 
     private string ArchiveRoot => Read("SELECT value FROM settings WHERE key='archive_root'", row => row.GetString(0)).Single();
+    internal bool ProjectArchives => Read("SELECT 1 FROM settings WHERE key='project_archive_layout'", row => row.GetInt32(0)).Count != 0;
 
     internal List<FolderEntry> ArchiveChoices()
     {
+        if (ProjectArchives) return [];
         string parent = ArchiveRoot;
         TopicArchive.CheckPath(parent);
         if (!Directory.Exists(parent)) return [];
@@ -110,13 +112,22 @@ internal sealed partial class WorkbenchStore
 
     private void BindArchive(WorkbenchTopic topic, string? existing)
     {
+        string root = ArchiveRoot;
+        if (ProjectArchives)
+        {
+            if (!string.IsNullOrWhiteSpace(existing)) throw new WorkbenchError("话题归档由项目知识库自动管理");
+            string knowledge = Path.Combine(topic.Project, KnowledgeFiles.Folder);
+            root = Path.Combine(knowledge, "project", "archives");
+            KnowledgeFiles.EnsureDirectory(root);
+            if (KnowledgeMode(topic.Project) != "shared") KnowledgeGitRules.Configure(topic.Project, knowledge, localOnly: true);
+        }
         if (!string.IsNullOrWhiteSpace(existing))
         {
             existing = ProjectFolders.Resolve(existing);
             if (Read("SELECT 1 FROM topics WHERE folder=$p0 COLLATE NOCASE", row => row.GetInt32(0), existing).Count != 0)
                 throw new WorkbenchError("这个目录已关联其他话题", WorkbenchFailure.Conflict);
         }
-        string folder = TopicArchive.Create(ArchiveRoot, topic, existing);
+        string folder = TopicArchive.Create(root, topic, existing);
         Exec("UPDATE topics SET folder=$p1 WHERE id=$p0", topic.Id, folder);
     }
 

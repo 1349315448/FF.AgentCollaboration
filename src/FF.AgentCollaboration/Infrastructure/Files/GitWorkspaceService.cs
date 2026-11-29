@@ -46,13 +46,14 @@ internal sealed class GitWorkspaceService(string project)
             throw new WorkbenchError("此仓库配置了 Git 外部过滤器，请在原生终端操作", WorkbenchFailure.Unavailable);
     }
 
-    private async Task<(int Code, string Output, bool Truncated, string Error)> Run(string[] arguments, CancellationToken ct)
+    private async Task<(int Code, string Output, bool Truncated, string Error)> Run(string[] arguments, CancellationToken ct, string? input = null)
     {
         string git = Executable ?? throw new WorkbenchError("未检测到 Git", WorkbenchFailure.Unavailable);
         var start = new ProcessStartInfo(git) {
             WorkingDirectory = project, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            StandardInputEncoding = new UTF8Encoding(false)
         };
         foreach (string key in start.Environment.Keys.Where(key => key.StartsWith("GIT_", StringComparison.OrdinalIgnoreCase)).ToArray())
             start.Environment.Remove(key);
@@ -68,12 +69,11 @@ internal sealed class GitWorkspaceService(string project)
             "-c", "core.sshCommand=ssh -oBatchMode=yes", "-c", "core.askPass=", "--git-dir=" + metadata, "--work-tree=" + project}.Concat(arguments))
             start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new WorkbenchError("无法启动 Git", WorkbenchFailure.Unavailable);
-        process.StandardInput.Close();
         try
         {
             var output = Drain(process.StandardOutput, OutputLimit, ct);
             var errors = Drain(process.StandardError, 3000, ct);
-            await Task.WhenAll(output, errors, process.WaitForExitAsync(ct));
+            await Task.WhenAll(output, errors, WriteInput(process.StandardInput, input, ct), process.WaitForExitAsync(ct));
             return (process.ExitCode, output.Result.Text, output.Result.Truncated, errors.Result.Text);
         }
         catch (OperationCanceledException)
@@ -87,6 +87,19 @@ internal sealed class GitWorkspaceService(string project)
                 try { process.Kill(entireProcessTree:true); }
                 catch (InvalidOperationException) { }
             }
+        }
+    }
+
+    private static async Task WriteInput(StreamWriter writer, string? input, CancellationToken ct)
+    {
+        try
+        {
+            await using (writer)
+                if (input != null) await writer.BaseStream.WriteAsync(Encoding.UTF8.GetBytes(input), ct);
+        }
+        catch (IOException)
+        {
+            // Git can close stdin early on failure. Its exit status and stderr carry the error.
         }
     }
 
@@ -105,9 +118,9 @@ internal sealed class GitWorkspaceService(string project)
         return (result.ToString(), truncated);
     }
 
-    private async Task<string> Read(string[] args, CancellationToken ct, bool acceptOne = false)
+    private async Task<string> Read(string[] args, CancellationToken ct, bool acceptOne = false, string? input = null)
     {
-        var result = await Run(args, ct);
+        var result = await Run(args, ct, input);
         if (result.Code != 0 && !(acceptOne && result.Code == 1))
             throw new WorkbenchError(GitError(result.Error), WorkbenchFailure.Conflict);
         if (result.Truncated) throw new WorkbenchError("Git 返回的内容过多，请在原生终端查看");
@@ -161,10 +174,15 @@ internal sealed class GitWorkspaceService(string project)
         using var timeout = Deadline(ct);
         ct = timeout.Token;
         await Prepare(ct);
+        return await ReadStatus(ct, includeCounts: true);
+    }
+
+    private async Task<GitStatus> ReadStatus(CancellationToken ct, bool includeCounts)
+    {
         string response = await Read(["status", "--porcelain=v2", "-z", "--branch", "--no-renames",
             "--untracked-files=all", "--ignore-submodules=all"], ct);
-        var index = await Counts(true, ct);
-        var working = await Counts(false, ct);
+        var index = includeCounts ? await Counts(true, ct) : [];
+        var working = includeCounts ? await Counts(false, ct) : [];
         string? branch = null, upstream = null;
         int ahead = 0, behind = 0;
         var changes = new List<GitChange>();
@@ -293,6 +311,8 @@ internal sealed class GitWorkspaceService(string project)
                 using var guard = file.Guard;
                 await ApplyFile(action, file.Path, input.ExpectedRevision, ct);
             }
+            else if (action is "stage-all" or "unstage-all")
+                await ApplyBatch(action == "stage-all", input.ExpectedBranch, ct);
             else if (action == "commit")
             {
                 if (input.ExpectedBranch != null) await CheckBranch(input.ExpectedBranch, ct);
@@ -306,15 +326,43 @@ internal sealed class GitWorkspaceService(string project)
         finally { Mutation.Release(); }
     }
 
+    private async Task ApplyBatch(bool stage, string? expectedBranch, CancellationToken ct)
+    {
+        var status = await ReadStatus(ct, includeCounts: false);
+        if (expectedBranch != null && expectedBranch != status.Branch)
+            throw new WorkbenchError("当前分支已变化，请刷新后重试", WorkbenchFailure.Conflict);
+        var changes = status.Changes!;
+        if (changes.Any(change => change.Group == "conflict"))
+            throw new WorkbenchError("请先解决合并冲突", WorkbenchFailure.Conflict);
+        var selected = changes.Where(change => stage
+            ? change.Group is "unstaged" or "untracked" : change.Group == "staged");
+        var paths = new StringBuilder();
+        var guards = new List<WorkspaceDirectoryGuard>();
+        try
+        {
+            foreach (var change in selected)
+            {
+                var file = FilePath(change.Path);
+                guards.Add(file.Guard);
+                paths.Append(file.Path).Append('\0');
+            }
+            if (paths.Length == 0) return;
+            string[] arguments = ["--pathspec-from-file=-", "--pathspec-file-nul"];
+            if (stage) await Read(["add", ..arguments], ct, input: paths.ToString());
+            else await RestoreIndex(arguments, ct, paths.ToString());
+        }
+        finally
+        {
+            foreach (var guard in guards) guard.Dispose();
+        }
+    }
+
     private async Task ApplyFile(string action, string path, string? revision, CancellationToken ct)
     {
         if (action == "stage") { await Read(["add", "--", path], ct); return; }
         if (action == "unstage")
         {
-            string source = "HEAD";
-            if ((await Run(["rev-parse", "--verify", source], ct)).Code != 0)
-                source = (await Read(["hash-object", "-t", "tree", "--stdin"], ct)).Trim();
-            await Read(["restore", "--staged", "--source=" + source, "--", path], ct);
+            await RestoreIndex(["--", path], ct);
             return;
         }
         if ((await Read(["ls-files", "-z", "--stage", "--", path], ct)).Length == 0)
@@ -325,6 +373,14 @@ internal sealed class GitWorkspaceService(string project)
         if (current.Truncated || current.Text.Length == 0 || current.Revision != revision)
             throw new WorkbenchError("磁盘上的改动已变化，请刷新并重新审核", WorkbenchFailure.Conflict);
         await Read(["restore", "--worktree", "--", path], ct);
+    }
+
+    private async Task RestoreIndex(string[] paths, CancellationToken ct, string? input = null)
+    {
+        string source = "HEAD";
+        if ((await Run(["rev-parse", "--verify", source], ct)).Code != 0)
+            source = (await Read(["hash-object", "-t", "tree", "--stdin"], ct)).Trim();
+        await Read(["restore", "--staged", "--source=" + source, ..paths], ct, input: input);
     }
 
     private async Task<string> CheckBranch(string? expected, CancellationToken ct)

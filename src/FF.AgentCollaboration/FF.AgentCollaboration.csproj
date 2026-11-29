@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <_WorkbenchPackagePlatform>$(RuntimeIdentifier)</_WorkbenchPackagePlatform>
+    <_WorkbenchPackagePlatform Condition="'$(_WorkbenchPackagePlatform)' == ''">$(NETCoreSdkRuntimeIdentifier)</_WorkbenchPackagePlatform>
+    <_WorkbenchPackageDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../output', '$(_WorkbenchPackagePlatform)'))</_WorkbenchPackageDir>
+    <PublishDir Condition="'$(PublishDir)' == ''">$(_WorkbenchPackageDir)</PublishDir>
     <AssemblyName>FF.AgentCollaboration</AssemblyName>
-    <Version>1.0.8</Version>
+    <Version>1.0.9</Version>
     <RootNamespace>FF.AgentCollaboration</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -18,30 +22,30 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.12" />
     <PackageReference Include="Tomlyn" Version="2.11.1" />
     <PackageReference Include="YamlDotNet" Version="16.3.0" />
-    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" GeneratePathProperty="true" />
+    <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" GeneratePathProperty="true" ExcludeAssets="native" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../../docs/update-public.pem" Link="update-public.pem" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="../../docs/licenses/YamlDotNet.txt" Link="licenses/YamlDotNet.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="启动工作台.bat" Condition="'$(ConPtyWindowsRuntime)' == 'true'" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <None Update="Skills/ff-agent-collab/SKILL.md" TargetPath="ff-agent-collab/SKILL.md"
+    <None Remove="Skills/**/SKILL.md" />
+    <None Include="Skills/**/SKILL.md" TargetPath="plugins/skills/%(RecursiveDir)SKILL.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <None Update="Skills/ff-acp-knowledge/SKILL.md" TargetPath="ff-acp-knowledge/SKILL.md"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <None Update="Skills/ff-team-leader/SKILL.md" TargetPath="ff-team-leader/SKILL.md"
-          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
-    <None Update="Skills/ff-team-member/SKILL.md" TargetPath="ff-team-member/SKILL.md"
+    <None Update="Plugins/Mcp/README.md" TargetPath="plugins/mcp/README.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="wwwroot/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup Condition="'$(PkgMicrosoft_Windows_Console_ConPTY)' != '' and '$(ConPtyWindowsRuntime)' == 'true' and '$(ConPtyArchitecture)' != ''">
-    <!-- conpty.dll is a native runtime asset and .NET places it in the application root.
-         The library only discovers its matching OpenConsole.exe beside itself (or in an
-         architecture-named child directory), so keep the two package binaries together. -->
-    <None Include="$(PkgMicrosoft_Windows_Console_ConPTY)\build\native\runtimes\$(ConPtyArchitecture)\OpenConsole.exe"
-          Link="OpenConsole.exe"
-          CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" />
+  <ItemGroup Condition="'$(PkgMicrosoft_Windows_Console_ConPTY)' != ''">
+    <!-- Keep the native DLL and its matching console host together in build and publish output. -->
+    <_ConPtyArch Include="x64;x86;arm64" Condition="'$(RuntimeIdentifier)' == ''" />
+    <_ConPtyArch Include="$(ConPtyArchitecture)" Condition="'$(RuntimeIdentifier)' != '' and '$(ConPtyWindowsRuntime)' == 'true' and '$(ConPtyArchitecture)' != ''" />
+    <_ConPtyArch Update="@(_ConPtyArch)">
+      <PairDirectory>runtimes/win-%(Identity)/native/</PairDirectory>
+    </_ConPtyArch>
+    <None Include="@(_ConPtyArch->'$(PkgMicrosoft_Windows_Console_ConPTY)/build/native/runtimes/%(Identity)/OpenConsole.exe');@(_ConPtyArch->'$(PkgMicrosoft_Windows_Console_ConPTY)/runtimes/win-%(Identity)/native/conpty.dll')"
+          Link="%(PairDirectory)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
   <Import Project="../Shared/WebRtcPublish.targets" />
   <ItemGroup>
@@ -49,4 +53,22 @@
     <Compile Include="../Shared/UpdateSupervisor.cs" Link="Infrastructure/Updates/UpdateSupervisor.cs" />
   </ItemGroup>
   <Import Project="../Shared/UnixPty.targets" />
+  <Target Name="PackageWorkbench" AfterTargets="Publish"
+          Condition="'$([MSBuild]::NormalizeDirectory($(PublishDir)))' == '$(_WorkbenchPackageDir)'">
+    <PropertyGroup>
+      <_ZipStage>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'package'))$([System.Guid]::NewGuid())</_ZipStage>
+      <_ZipPath>$(_WorkbenchPackageDir)../FF.AgentCollaboration-$(_WorkbenchPackagePlatform).zip</_ZipPath>
+    </PropertyGroup>
+    <!-- The SDK publish list excludes local workbench data, even if the user runs the unpacked copy in place. -->
+    <ItemGroup>
+      <_PackageFile Include="@(_CurrentPublishFileWrites)">
+        <PackagePath>$([MSBuild]::MakeRelative('$(_WorkbenchPackageDir)', '%(_CurrentPublishFileWrites.FullPath)'))</PackagePath>
+      </_PackageFile>
+    </ItemGroup>
+    <Error Condition="'@(_PackageFile)' == ''" Text="发布清单为空，无法生成工作台压缩包。" />
+    <Copy SourceFiles="@(_PackageFile)" DestinationFiles="@(_PackageFile->'$(_ZipStage)/%(PackagePath)')" UseHardlinksIfPossible="true" />
+    <ZipDirectory SourceDirectory="$(_ZipStage)" DestinationFile="$(_ZipStage).zip" />
+    <Move SourceFiles="$(_ZipStage).zip" DestinationFiles="$(_ZipPath)" />
+    <RemoveDir Directories="$(_ZipStage)" />
+  </Target>
 </Project>

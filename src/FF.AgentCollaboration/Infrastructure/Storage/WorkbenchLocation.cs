@@ -8,8 +8,16 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 internal sealed class WorkbenchLocation
 {
     private sealed record Location(string data_dir, string? previous_data_dir, bool pending_migration = false);
-    internal static string LocalData => Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,Environment.SpecialFolderOption.DoNotVerify);
+    internal static string LocalData
+    {
+        get
+        {
+            string? configured = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+            if (configured != null && Path.IsPathFullyQualified(configured)) return configured;
+            string standard = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,Environment.SpecialFolderOption.DoNotVerify);
+            return Path.IsPathFullyQualified(standard) ? standard : Path.Combine(DataRoot,"local");
+        }
+    }
     internal static string LegacyDirectory => Path.Combine(LocalData, "FF.AgentCollaboration", "workbench");
     private static string DataRoot => Path.Combine(Path.GetFullPath(
         Environment.GetEnvironmentVariable("FF_WORKBENCH_HOME") ?? AppContext.BaseDirectory), "workbench-data");
@@ -18,14 +26,16 @@ internal sealed class WorkbenchLocation
         ? new(Path.Combine(Root, "topics"), Path.Combine(Root, "handoffs"), Root)
         : new(Path.Combine(DataRoot, "topics"), Path.Combine(DataRoot, "handoffs"), DefaultDirectory);
     private readonly string? config;
+    private readonly string? preferredCache;
     private readonly object gate = new();
     private Location? saved;
     internal string Root { get; private set; }
     internal string Target { get { lock (gate) return saved?.data_dir ?? Root; } }
     private bool Pending => !ProjectFolders.Same(Target, Root);
 
-    internal WorkbenchLocation(string initial, bool fixedDirectory, string? knowledge)
+    internal WorkbenchLocation(string initial, bool fixedDirectory, string? knowledge, string? preferredCache)
     {
+        this.preferredCache = preferredCache;
         config = fixedDirectory ? null : Path.GetFullPath(Environment.GetEnvironmentVariable("FF_LOCATION_CONFIG") ??
             Path.Combine(LocalData, "FF.AgentCollaboration", "workbench-location.json"));
         saved = Read();
@@ -51,6 +61,9 @@ internal sealed class WorkbenchLocation
                 Publish(new(Root, cache, true));
             }
         }
+        if (!fixedDirectory && saved == null && preferredCache != null && ProjectFolders.Same(Root, initial) &&
+            !File.Exists(Path.Combine(initial, "workbench.sqlite")))
+            Root = preferredCache;
     }
 
     private Location? Read()
@@ -121,7 +134,12 @@ internal sealed class WorkbenchLocation
                 pending_restart = Pending,
                 archive_root = archive,
                 handoffs,
-                defaults = Defaults
+                fixed_data_dir = IsFixed,
+                project_archives = store.ProjectArchives,
+                defaults = store.ProjectArchives ? Defaults with
+                {
+                    Data_dir = IsFixed ? Root : store.ProjectList().Current ?? preferredCache ?? DefaultDirectory
+                } : Defaults
             };
         }
     }
@@ -140,13 +158,21 @@ internal sealed class WorkbenchLocation
             StorageDirectories.CheckDirectory(target);
             using var guard = move || Pending ? LockConfig() : null;
             using var targetLock = move ? WorkbenchMigration.LockOldWorkbench(target) : null;
-            if (move)
-                WorkbenchMigration.Backup(Root, target, online: true, staging =>
-                {
-                    using var copy = new WorkbenchStore(Root, databaseFile: staging);
-                    copy.SetPaths(paths.Archive_root, paths.Handoffs);
-                });
-            store.SetPaths(paths.Archive_root, paths.Handoffs);
+            if (store.ProjectArchives)
+            {
+                if (move) WorkbenchMigration.Backup(Root, target, online: true);
+            }
+            else
+            {
+                var (archive, handoffs) = store.Directories;
+                if (move)
+                    WorkbenchMigration.Backup(Root, target, online: true, staging =>
+                    {
+                        using var copy = new WorkbenchStore(Root, databaseFile: staging);
+                        copy.SetPaths(paths.Archive_root ?? archive, paths.Handoffs ?? handoffs);
+                    });
+                store.SetPaths(paths.Archive_root ?? archive, paths.Handoffs ?? handoffs);
+            }
             if (guard != null) Publish(new(target, Root, move));
             return Settings(store);
         }

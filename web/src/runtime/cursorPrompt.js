@@ -1,0 +1,60 @@
+const promptPrefix = /^ {0,4}→(?: |$)/;
+const projectFooter = /^ {0,4}(?:~\/|\/(?:[^/\s]+\/)*|[a-z]:[\\/])\S.*$/i;
+const modelFooter = /(?:\s·\s*\d+(?:\.\d+)?%(?:\s|$)|\bRun Everything\s*$|\bAsk Every Time\s*$|\bReview Edits\s*$)/i;
+const working = /(?:\bctrl\s*\+\s*c\s+to stop\s*$|^\s*[^\p{L}\d]*Thinking\s+(?:[\d.]+k?\s+tokens|\.{3}|…))/imu;
+const approvalHeading = /^(?:allow this (?:command|tool)|run this command|approval (?:request|required)|select (?:a model|a session)|trust this (?:folder|workspace))[?:]?$/i;
+const approvalKeys = /^(?:(?:enter|return) (?:to )?(?:approve|confirm|select)(?:\s*[·•|,]\s*esc(?:ape)? (?:to )?(?:cancel|reject|go back))?|\(?y\)? (?:to )?approve\s*[·•|,/]\s*\(?n\)? (?:to )?reject|\[y\/n\])$/i;
+const hint = /^Add a follow[-‑–]up$/i;
+
+function approvalBeforeEditor(lines, buffer, row) {
+  // Only the control block touching the editor can suspend it. Draft continuations
+  // are below the arrow, and a soft-wrapped history line is not a control heading.
+  let end = row - 1;
+  if (end >= 0 && !lines[end].trim()) end--;
+  if (end < 0) return false;
+  const wrapped = i => buffer.getLine(buffer.baseY + i)?.isWrapped;
+  const last = lines[end].trim();
+  const inline = last.match(/^(.+?[?:])\s+(.+)$/);
+  if (!wrapped(end) && (approvalHeading.test(last) ||
+      (inline && approvalHeading.test(inline[1]) && approvalKeys.test(inline[2])))) return true;
+  if (!approvalKeys.test(last) || wrapped(end)) return false;
+  for (let i = end - 1; i >= 0 && lines[i].trim() && !promptPrefix.test(lines[i]); i--) {
+    if (!wrapped(i) && approvalHeading.test(lines[i].trim())) return true;
+  }
+  return false;
+}
+
+export function readCursorPrompt(term, lines) {
+  const result = { empty:false, clear:false, draft:false, screen:"unknown" };
+  const last = lines.findLastIndex(line => line.trim());
+  if (last < 2 || !projectFooter.test(lines[last]) || !modelFooter.test(lines[last - 1])) return result;
+  const footer = last - 1;
+  const buffer = term.buffer.active;
+  const row = lines.findLastIndex((line, index) => index < footer &&
+    !buffer.getLine(buffer.baseY + index)?.isWrapped && promptPrefix.test(line));
+  if (approvalBeforeEditor(lines, buffer, row < 0 ? footer : row)) return {...result, screen:"blocked"};
+  if (row < 0) return result;
+  const controls = lines.slice(Math.max(0, row - 7), footer).join("\n");
+  if (working.test(controls)) return {...result, screen:"running"};
+
+  const prefix = promptPrefix.exec(lines[row])[0];
+  const start = prefix.endsWith(" ") ? prefix.length : prefix.length + 1;
+  const text = [lines[row].slice(start), ...lines.slice(row + 1, footer)].join("\n").trim();
+  const lastEditorLine = row + lines.slice(row, footer).findLastIndex(line => line.trim());
+  if (buffer.cursorY < row || buffer.cursorY > lastEditorLine ||
+      (buffer.cursorY === row && buffer.cursorX < start)) return result;
+  const atStart = buffer.cursorY === row && buffer.cursorX === start;
+  const stockHint = atStart && hint.test(text);
+  const line = buffer.getLine(buffer.baseY + row);
+  const styledHint = stockHint && [...text].every((char, index) => {
+    const cell = line?.getCell(start + index);
+    return char === " " || cell?.isDim() || (cell?.isFgPalette() && cell.getFgColor() === 8);
+  });
+  if (atStart && term.modes.bracketedPasteMode && (!text || styledHint))
+    return {...result, empty:true, clear:true, screen:"clear"};
+  // A stock hint at Home can look exactly like typed text. The host checks the
+  // current frame and keyboard intent before treating it as unloaded input.
+  if (text) return {...result, screen:"draft", draft:true, draftText:text, editableText:text,
+    placeholderCandidate:stockHint};
+  return result;
+}

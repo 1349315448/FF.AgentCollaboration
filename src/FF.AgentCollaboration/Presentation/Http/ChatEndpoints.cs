@@ -16,6 +16,29 @@ internal static class ChatEndpoints
     internal static void Map(WebApplication app,WorkbenchStartup startup)
     {
         var chat = app.MapGroup("/api/topics/{id}/chat");
+        app.MapPost("/api/windows/{id}/messages", async (string id,HttpRequest request,CancellationToken ct) =>
+        {
+            if (!request.HasFormContentType) return Results.BadRequest(new { error = "请使用表单发送消息" });
+            var bodySize = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+            if (bodySize is { IsReadOnly:false }) bodySize.MaxRequestBodySize = 20L * WorkbenchStore.PaneFileLimit + 1024 * 1024;
+            request.HttpContext.Features.Set<IFormFeature>(new FormFeature(request,new FormOptions
+            {
+                MultipartBodyLengthLimit = WorkbenchStore.PaneFileLimit, ValueLengthLimit = 500_000
+            }));
+            var uploads = new List<ChatUpload>();
+            try
+            {
+                var form = await request.ReadFormAsync(ct);
+                if (!Guid.TryParseExact(form["id"],"N",out var key) || form.Files.Count > 20)
+                    return Results.BadRequest(new { error = "消息编号无效或附件数量超过 20" });
+                foreach (var file in form.Files) uploads.Add(new(file.FileName,file.OpenReadStream()));
+                using var db = new WorkbenchStore(startup.Root);
+                db.PostPaneMessage(WorkbenchInput.Id(id),key.ToString("N"),form["text"].ToString(),uploads);
+                return Results.Ok(new { id = key.ToString("N") });
+            }
+            catch (InvalidDataException) { return Results.BadRequest(new { error = "附件表单无效，每个文件最多 20 MiB" }); }
+            finally { foreach (var upload in uploads) upload.Content.Dispose(); }
+        });
         chat.MapGet("", (string id,string? before,string? refresh) =>
         {
             using var db = new WorkbenchStore(startup.Root);

@@ -3,6 +3,7 @@ import { foldedCodexChars } from "./codexPaste.js";
 import { isLayoutAnimating } from "./layout.js";
 import { isCopilotPlaceholder, matchesCopilotHint } from "./copilotPrompt.js";
 import { isClaudePlaceholder } from "./claudePrompt.js";
+import { readCursorPrompt } from "./cursorPrompt.js";
 import { forgetTraeSuggestion, invalidateTraeDraft, readTraePrompt } from "./traePrompt.js";
 import { request } from "../services/api";
 import { pageSocketUrl } from "../services/workbenchPage";
@@ -171,6 +172,7 @@ function readNativePrompt(pane) {
   const buffer = term.buffer.active;
   const lines = Array.from({ length: term.rows }, (_, offset) =>
     buffer.getLine(buffer.baseY + offset)?.translateToString(true).trimEnd() || "");
+  if (pane.agent.engine === "cursor") return readCursorPrompt(term, lines);
   if (pane.agent.engine === "traecli") {
     const fullScreen = readTraePrompt(term, lines);
     if (fullScreen) return fullScreen;

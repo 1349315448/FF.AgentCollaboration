@@ -40,6 +40,8 @@ internal sealed partial class TerminalSession
         {
             if (active) composingViewers.Add(viewer);
             else composingViewers.Remove(viewer);
+            Interlocked.Exchange(ref lastKeyboardInput,Stopwatch.GetTimestamp());
+            if (disposed == 0) quietTimer?.Change(KeyboardProtection,Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -71,7 +73,7 @@ internal sealed partial class TerminalSession
         typedIntent = intent;
     }
 
-    private async Task<long?> ClearManualDraft(ManualEditorDraft draft, CancellationToken ct)
+    private async Task<long?> ClearManualDraft(ManualEditorDraft draft, bool automatic, CancellationToken ct)
     {
         if (draft.Generation != Generation || draft.Text is not {Length: > 0 and <= 4096} || draft.Text.Any(char.IsControl)) return null;
         byte[] text = Encoding.UTF8.GetBytes(draft.Text);
@@ -82,7 +84,7 @@ internal sealed partial class TerminalSession
             lock (outputLock)
             {
                 intent = Volatile.Read(ref keyboardIntent);
-                if (!Online || revision != draft.Revision || !bracketedPasteEnabled || pasteRevision != revision ||
+                if (!Online || (automatic && KeyboardWait > TimeSpan.Zero) || revision != draft.Revision || !bracketedPasteEnabled || pasteRevision != revision ||
                     mentionPickers.Count != 0 || composingViewers.Count != 0 || typedIntent != intent || typedBytes != text.Length || typedLine == null ||
                     !SHA256.HashData(text).AsSpan().SequenceEqual(typedLine.GetCurrentHash()) ||
                     !screens.Values.Any(s => s.Revision == revision && s.Screen == "draft") ||
@@ -112,7 +114,7 @@ internal sealed partial class TerminalSession
                 if (BlankEditor(intent, after)) return true;
             }
             await Task.Delay(80, ct);
-        } while (Stopwatch.GetElapsedTime(start).TotalSeconds < 3);
+        } while (Stopwatch.GetElapsedTime(start) < KeyboardProtection + TimeSpan.FromSeconds(3));
         return false;
     }
 

@@ -14,7 +14,7 @@ internal static class WorkbenchMcp
     [
         new
         {
-            name = CollaborationTools.ListWindows, description = "List peers in this topic. allTopics includes other topics and their @topic/name addresses. detail adds ID, engine and project.",
+            name = CollaborationTools.ListWindows, description = "List peers in this topic. Set allTopics=true for reachable peers in other groups, including local projects, with @group/name addresses. detail adds ID, engine and project.",
             inputSchema = new { type = "object", properties = new { detail = new { type = "boolean" }, allTopics = new { type = "boolean" } }, additionalProperties = false }
         },
         new
@@ -85,6 +85,14 @@ internal static class WorkbenchMcp
         Mcp.Tool(CollaborationTools.ReadSkill, "Read workbench UI instructions for answering user questions, plus collaboration tools and examples for this FF.CP window."),
         Mcp.Tool(CollaborationTools.ReadKnowledgeSkill, "Read the ff-acp-knowledge skill for finding and preserving knowledge and requesting clarification."),
         Mcp.Tool(CollaborationTools.ReadTeamSkill, "Read this window's current leader or member guide for team assignments, shared and personal records, and leadership handover."),
+        new
+        {
+            name = CollaborationTools.ReadDevelopmentSkill,
+            description = "Read a built-in development guide. Start with develop for workflow routing, use review for code review, or pass a listed ff-* skill name for a specific step.",
+            inputSchema = new { type = "object", properties = new {
+                kind = new { type = "string", @enum = PlatformSkill.DevelopmentKinds }
+            }, required = new[] { "kind" }, additionalProperties = false }
+        },
         Mcp.Tool(CollaborationTools.KnowledgeTeam, "Get this topic's leader, roster, shared plan, query for member task records, and your own memory summary."),
         Mcp.Tool(CollaborationTools.KnowledgeRead, "Read a knowledge Markdown document by its relative path from kb_search or kb_team_context.", "path"),
         Mcp.Tool(CollaborationTools.AvailableEngines, "List installed local engines and cached account, model and quota status for recommending team members."),
@@ -200,7 +208,7 @@ internal static class WorkbenchMcp
                 "协作收件通过 receive_message 进入当前会话。收到信件编号时调用该工具领取，空结果表示已由其他调用领取或已撤回。" +
                 "用 @名称 或 @话题/名称 寻址。长文通过 document 传 Markdown 路径，message 用简短摘要。" +
                 "向本机用户交付图片、视频、文档、发布包或链接时，用 send_to_agent 向 @工作台用户 发一条清单：文件放 files，完整 HTTP(S) 网址写进 message。只有网址也要发。群聊交办时关联原 MSG_ID，CLI 直接交办时省略 replyTo。跨端按原授权回信。" +
-                "开始收到的任务用 report_task_status(MSG_ID, working)；无须回信用 completed 结案，需回信用 send_to_agent 的 replyTo 关联原 MSG_ID。中途回信加 finalReply=false。更新需求默认 supersedePrevious=true；独立任务设为 false。交接、审核或交付图片时，调用 read_collaboration_skill 读取本窗口的 ff-agent-collab 规范和示例。";
+                "开始收到的任务用 report_task_status(MSG_ID, working)；无须回信用 completed 结案，需回信用 send_to_agent 的 replyTo 关联原 MSG_ID。中途回信加 finalReply=false。更新需求默认 supersedePrevious=true；独立任务设为 false。交接、审核或交付图片时，调用 read_collaboration_skill 读取本窗口的 ff-agent-collab 规范和示例。参与项目开发或审核时，调用 read_development_skill 读取对应流程。";
         }, () =>
         {
             var update = updatedIdentity;
@@ -315,8 +323,10 @@ internal static class WorkbenchMcp
                 return CollaborationSkill.Read();
             case CollaborationTools.ReadTeamSkill:
                 return CollaborationSkill.ReadTeam(caller.IsLeader);
+            case CollaborationTools.ReadDevelopmentSkill:
+                return CollaborationSkill.ReadDevelopment((string?)input["kind"]);
             case CollaborationTools.ReadKnowledgeSkill:
-                return CollaborationSkill.ReadFile("ff-acp-knowledge");
+                return CollaborationSkill.ReadFile(PlatformSkill.Knowledge);
             case CollaborationTools.KnowledgeSearch:
                 return JsonSerializer.Serialize(WorkbenchKnowledge.Search(state, caller.Project,
                     input.Deserialize<KnowledgeQuery>(KnowledgeJson)!, caller), KnowledgeJson);

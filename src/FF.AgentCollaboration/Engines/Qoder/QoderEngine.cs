@@ -55,7 +55,7 @@ internal sealed class QoderEngine(string cwd) : ConfiguredTerminalEngine
         var args = SessionArguments(window, newTitle != null, forkSource, null);
         if (newTitle != null) args.AddRange(["--name", newTitle]);
         // Qoder 的 --mcp-config 接收文件路径；授权只由当前进程环境提供。
-        string file = Path.Combine(mcp.Root, "engine-profiles", window.Id, "qoder-mcp.json");
+        string file = Path.Combine(Plugins.PluginLayout.Under(mcp.Root, "mcp"), window.Id, "qoder-mcp.json");
         TopicArchive.CheckPath(file);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var server = new { command = mcp.Command, args = mcp.Arguments, env = new { LX_P0_WINDOW_GRANT = "${LX_P0_WINDOW_GRANT}" } };

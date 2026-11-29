@@ -12,7 +12,7 @@ internal abstract class RpcEngine : Engine
         connection = pipe;
     }
 
-    protected static readonly object Client = new { name = "lx-agent-collaboration", version = "0.2" };
+    protected static readonly object Client = new { name = "ff-agent-collaboration", version = "0.2" };
     internal abstract Task<NativeSession> Open(string? existingId, string? model, EngineMcp mcp, string instructions,
         string sandbox, string approvalPolicy, CancellationToken ct);
     internal abstract Task Turn(string session, string eventId, string prompt, Action<string?> started, Action<string> delta,
