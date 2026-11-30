@@ -1,6 +1,6 @@
 # FF.AgentCollaboration
 
-当前工作台版本 **Base v1.0.10**。自动更新渠道暂为 v1.0.9，等待 v1.0.10 更新清单签署。
+当前工作台版本 **Base v1.0.10**，已开放自动更新。
 
 [下载 Windows x64、macOS Intel x64 和 Linux x64 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.10) · [Apple Silicon 和信令服务历史下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
 
