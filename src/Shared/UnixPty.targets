@@ -30,6 +30,6 @@
   </Target>
   <Target Name="SetPublishedUnixExecutables" AfterTargets="Publish"
           Condition="'$(_PtyOS)' != '' and !$([MSBuild]::IsOSPlatform('Windows'))">
-    <Exec Command="chmod +x &quot;$(PublishDir)$(_PtyBinary)&quot; &quot;$(PublishDir)FF.AgentCollaboration.WebRtc&quot;" />
+    <Exec Command="chmod +x &quot;$(PublishDir)$(_PtyBinary)&quot; &quot;$(PublishDir)plugins/webrtc/FF.AgentCollaboration.WebRtc&quot;" />
   </Target>
 </Project>

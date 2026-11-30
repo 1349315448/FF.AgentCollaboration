@@ -18,7 +18,7 @@ try
 {
     if (args[0] == "workbench" && (args.Length == 1 || args[1].StartsWith("--", StringComparison.Ordinal)))
     {
-        await WorkbenchHost.Run(WorkbenchLocation.DefaultDirectory, args[1..]);
+        await WorkbenchHost.Run(WorkbenchLocation.DefaultDirectory, args[1..], defaultCache: true);
         return 0;
     }
     string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(args[1]));

@@ -36,9 +36,8 @@ byte[] issuerHash = InvitationRooms.Digest(key);
 var app = builder.Build();
 var version=UpdateSupervisor.Version(typeof(InvitationRooms).Assembly);
 var updates=new ManagedUpdates("signaling",version,builder.Configuration,app.Lifetime);
-var helper = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows()
-    ? "FF.AgentCollaboration.WebRtc.exe" : "FF.AgentCollaboration.WebRtc");
-var rooms = new InvitationRooms(origin, TimeProvider.System, File.Exists(helper) ? helper : null,
+var helper = FF.AgentCollaboration.Plugins.PluginLayout.WebRtcExecutable();
+var rooms = new InvitationRooms(origin, TimeProvider.System, helper,
     app.Services.GetRequiredService<StunBindingService>(),
     Path.GetFullPath(builder.Configuration["Signaling:PairingsPath"] ?? "data/signaling-pairings.json",builder.Environment.ContentRootPath));
 const long MiB=1024*1024;
@@ -46,7 +45,7 @@ var fileRelay=new SignalingFileRelay(rooms,
     Path.GetFullPath(builder.Configuration["Signaling:FileRelayPath"] ?? "data/file-relay",builder.Environment.ContentRootPath),
     Math.Clamp(builder.Configuration.GetValue("Signaling:FileRelayMaxMiB",1024),1,1024)*MiB,
     Math.Clamp(builder.Configuration.GetValue("Signaling:FileRelayQuotaMiB",2048),1,65536)*MiB);
-if (!File.Exists(helper)) app.Logger.LogWarning("缺少 WebRTC 组件，内置 TURN 中继不可用");
+if (helper == null) app.Logger.LogWarning("缺少 WebRTC 组件，内置 TURN 中继不可用");
 app.Use(async (context, next) =>
 {
     // 公网可以直连 TLS，反向代理可在同主机通过环回 HTTP 转发。

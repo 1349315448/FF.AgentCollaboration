@@ -28,7 +28,7 @@ internal sealed class ManagedSkills(string data)
             var nativeCleanup=db.NativeSkillRemovals().Select(r=>{
                 string retired=Path.Combine(Path.GetDirectoryName(r.Path)!,".ff-retired-"+r.Id);
                 return new {r.Id,r.Path,currentPath=Directory.Exists(retired)?retired:r.Path};});
-            return new {managed=all.Where(s=>!s.Deleted),pendingCleanup=all.Where(s=>s.Deleted),nativeCleanup,native,issues,engines=EngineNames.All};
+            return new {platform=PlatformSkill.All,managed=all.Where(s=>!s.Deleted),pendingCleanup=all.Where(s=>s.Deleted),nativeCleanup,native,issues,engines=EngineNames.All};
         }
     }
     internal object Detail(string id)

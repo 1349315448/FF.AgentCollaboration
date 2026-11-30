@@ -114,7 +114,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
           <header>{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
             <strong>{senderName}</strong>{destination&&<span className="chat-destination" title={"发给 "+destination}>
               → <span className={destination.startsWith("@")?"chat-address":undefined}>{destination}</span></span>}
-            {post.topic!==topic&&<small>关联小组</small>}
+            {post.topic!==topic&&<small>跨组</small>}
             <time dateTime={post.createdAt}>{time(post.createdAt)}</time>
             <div className="chat-message-actions">
               {members.has(post.source)&&<button className="text-button" type="button" title="查看终端" aria-label={"查看 "+post.sender+" 的终端"}

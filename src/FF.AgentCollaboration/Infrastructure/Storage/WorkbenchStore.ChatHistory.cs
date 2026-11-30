@@ -18,7 +18,7 @@ internal sealed partial class WorkbenchStore
                coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',i.created_at),'1970-01-01T00:00:00.000Z'),
                i.reply_to,i.files,'local',NULL,NULL,i.target,t.name,i.state,i.work_state,i.acknowledged,NULL,0
         FROM inbox i JOIN windows t ON t.id=i.target LEFT JOIN windows s ON s.id=i.source
-        WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source<>'peer-mailbox'
+        WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5)
           AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
           AND NOT EXISTS(SELECT 1 FROM fed_mail f WHERE f.task_id=i.id AND f.topic=$p0)
         UNION ALL
@@ -49,7 +49,7 @@ internal sealed partial class WorkbenchStore
                 r.GetString(5),r.GetString(6),Optional(r,7),JsonSerializer.Deserialize<string[]>(r.GetString(8))!,
                 r.GetString(9),r.IsDBNull(10) ? null : r.GetInt64(10),Optional(r,11),
                 r.IsDBNull(14) ? null : new(r.GetString(0),r.GetString(12),r.GetString(13),r.GetString(14),
-                    Optional(r,15),r.GetBoolean(16)), Optional(r,17),r.GetBoolean(18),Optional(r,13)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes));
+                    Optional(r,15),r.GetBoolean(16)), Optional(r,17),r.GetBoolean(18),Optional(r,13)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
     }
 
     internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null)

@@ -6,6 +6,7 @@ internal interface ITerminalProcess : IDisposable
     Stream Input { get; }
     Stream Output { get; }
     uint? ExitCode { get; }
+    bool OwnsProcess(int pid);
     Task WaitForExitAsync(CancellationToken ct);
     void Resize(int cols, int rows);
     void Stop();

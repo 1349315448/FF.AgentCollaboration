@@ -26,14 +26,15 @@ internal static class WorkbenchEnvironment
     internal static async Task<HealthItem[]> Inspect(WorkbenchStore store, string data, CancellationToken ct)
     {
         var (archive, handoffs) = store.Directories;
-        var native = AppContext.BaseDirectory;
-        bool conpty = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) &&
-            File.Exists(Path.Combine(native, "OpenConsole.exe")) && File.Exists(Path.Combine(native, "conpty.dll"));
         var winget = EngineInstallation.Winget();
         var result = new List<HealthItem>();
         if (OperatingSystem.IsWindows())
-            result.Add(new("conpty", "Windows ConPTY", conpty, conpty ? native :
-                "需要 Windows 10 1809 或更高版本及随程序分发的 OpenConsole.exe 和 conpty.dll，请重新构建或解压完整程序。"));
+        {
+            string directory = WindowsTerminalProcess.ConsoleDirectory;
+            bool ready = OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763) && WindowsTerminalProcess.HasConsoleHost;
+            result.Add(new("conpty", "Windows ConPTY", ready, ready ? directory :
+                $"需要 Windows 10 1809 或更高版本，并在 {directory} 安装配套的 OpenConsole.exe 和 conpty.dll。"));
+        }
         else
         {
             string helper = UnixTerminalProcess.Helper;
@@ -50,8 +51,10 @@ internal static class WorkbenchEnvironment
             result.Add(new(id, label, ready, ready ? version! : "未找到可运行的 " + label,
                 ready ? null : id == "winget" ? "store" : winget == null ? null : "install"));
         }
-        foreach (var (id, label, path) in new[] { ("data_dir", "数据库目录", data), ("archive_root", "话题归档", archive), ("handoffs", "长消息交接", handoffs) })
+        bool projectArchives = store.ProjectArchives;
+        foreach (var (id, label, path) in new[] { ("data_dir", "缓存目录", data), ("archive_root", "话题归档", archive), ("handoffs", "长消息交接", handoffs) })
         {
+            if (id == "archive_root" && projectArchives) continue;
             try { CheckStorage(id, path); result.Add(new(id, label, true, path)); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or WorkbenchError)
             { result.Add(new(id, label, false, path + " · " + error.Message, "directory")); }
@@ -80,6 +83,7 @@ internal static class WorkbenchEnvironment
         }
         if (item is "data_dir" or "archive_root" or "handoffs")
         {
+            if (item == "archive_root" && store.ProjectArchives) throw new WorkbenchError("话题归档由项目知识库自动管理");
             string path = item switch { "data_dir" => data, "archive_root" => archive, _ => handoffs };
             TopicArchive.CheckPath(path);
             Directory.CreateDirectory(path);

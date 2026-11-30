@@ -1,11 +1,10 @@
 <Project>
   <ItemGroup>
-    <None Include="$(WebRtcBridgeFile)" Condition="'$(WebRtcBridgeFile)' != ''" Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Compile Include="../Shared/WebSocketStreamPump.cs" Link="Transport/WebSocketStreamPump.cs" />
     <Compile Include="../Shared/RtcWorker.cs" Link="Transport/RtcWorker.cs" />
+    <Compile Include="../Shared/PluginLayout.cs" Link="Plugins/PluginLayout.cs" />
   </ItemGroup>
-  <Target Name="PublishWebRtcBridge" AfterTargets="ComputeResolvedFilesToPublishList"
-          Condition="'$(WebRtcBridgeFile)' == ''">
+  <Target Name="PublishWebRtcBridge" AfterTargets="ComputeResolvedFilesToPublishList">
     <PropertyGroup>
       <_WebRtcRuntime>$(RuntimeIdentifier)</_WebRtcRuntime>
       <_WebRtcRuntime Condition="'$(_WebRtcRuntime)' == ''">$(DefaultAppHostRuntimeIdentifier)</_WebRtcRuntime>
@@ -26,16 +25,20 @@
       <_WebRtcOutputDirectory>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'webrtc', '$(_WebRtcOS)-$(_WebRtcArch)'))</_WebRtcOutputDirectory>
       <_WebRtcOutput>$(_WebRtcOutputDirectory)$(_WebRtcName)</_WebRtcOutput>
     </PropertyGroup>
-    <MakeDir Condition="'$(_WebRtcArch)' != ''" Directories="$(_WebRtcOutputDirectory)" />
-    <Exec Condition="'$(_WebRtcArch)' != ''" WorkingDirectory="$(_WebRtcSource)"
+    <MakeDir Condition="'$(WebRtcBridgeFile)' == '' and '$(_WebRtcArch)' != ''" Directories="$(_WebRtcOutputDirectory)" />
+    <Exec Condition="'$(WebRtcBridgeFile)' == '' and '$(_WebRtcArch)' != ''" WorkingDirectory="$(_WebRtcSource)"
           EnvironmentVariables="CGO_ENABLED=0;GOOS=$(_WebRtcOS);GOARCH=$(_WebRtcArch)"
           Command="go build -mod=readonly -buildvcs=false -trimpath -o &quot;$(_WebRtcOutput)&quot; ." IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="_WebRtcBuildExitCode" />
     </Exec>
-    <Error Condition="'$(_WebRtcArch)' != '' and '$(_WebRtcBuildExitCode)' != '0'"
+    <Error Condition="'$(WebRtcBridgeFile)' == '' and '$(_WebRtcArch)' != '' and '$(_WebRtcBuildExitCode)' != '0'"
            Text="无法构建 WebRTC 后台组件。请确认发布环境已安装 Go 1.24 或更高版本，且 go 在 PATH 中，或通过 WebRtcBridgeFile 指定已构建的组件。" />
-    <ItemGroup Condition="'$(_WebRtcArch)' != ''">
-      <ResolvedFileToPublish Include="$(_WebRtcOutput)" RelativePath="$(_WebRtcName)"
+    <ItemGroup Condition="'$(WebRtcBridgeFile)' == '' and '$(_WebRtcArch)' != ''">
+      <ResolvedFileToPublish Include="$(_WebRtcOutput)" RelativePath="plugins/webrtc/$(_WebRtcName)"
+                             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(WebRtcBridgeFile)' != ''">
+      <ResolvedFileToPublish Include="$(WebRtcBridgeFile)" RelativePath="plugins/webrtc/$(_WebRtcName)"
                              CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     </ItemGroup>
   </Target>

@@ -1,5 +1,5 @@
 import { peerPresence, remoteOnline } from "../../services/navigation";
-import { eligibleLocalGroups, groupLinkSides, includedMember } from "../../services/groupLinks";
+import { crossProjectTopics, eligibleLocalGroups, groupLinkSides, includedMember } from "../../services/groupLinks";
 import { engineNames } from "../../services/engines";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
 import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenchStore";
@@ -12,7 +12,7 @@ export interface ChatPost {
 }
 export interface ChatLink { id:string; name:string; leaderId?:string; leaderName?:string; peerMembers:string[]; peerMode:string }
 export interface ChatPresence { activity:Activity; label?:string }
-export interface ChatTarget { key:string; name:string; detail?:string; engine?:string; activity?:Activity; status?:string; kind:"agent"|"human"|"group-user" }
+export interface ChatTarget { key:string; name:string; detail?:string; project?:string; engine?:string; activity?:Activity; status?:string; kind:"agent"|"human"|"group-user" }
 export const deliveryLabels:Record<string,string> = {
   pending:"排队中", writing:"投递中", sent:"已发出", accepted:"对端已入队", delivered:"已接收",
   delivery_uncertain:"待核对", ignored:"已忽略", blocked:"已拦截", cancelled:"已撤回", superseded:"已覆盖",
@@ -54,6 +54,12 @@ function nodePresence(snapshot:Snapshot,routes:UserRoute[]):Pick<ChatTarget,"act
 export function chatTargets(snapshot:Snapshot|undefined,topic:Topic,links:ChatLink[]): ChatTarget[] {
   if (!snapshot) return [];
   const members = snapshot.windows.filter(w=>w.agent.topicId===topic.id).map(w=>localTarget(w,"@"+w.agent.name)).sort(onlineFirst);
+  const otherProjects = crossProjectTopics(snapshot,topic);
+  const crossProject = snapshot.windows.flatMap(view=>{
+    const group = otherProjects.get(view.agent.topicId);
+    return group && !view.agent.dedicatedReadOnly
+      ? [{...localTarget(view,"@"+group.name+"/"+view.agent.name),project:group.project}] : [];
+  }).sort(onlineFirst);
   const external:ChatTarget[]=[];
   const users = new Map<string,UserRoute[]>();
   function addUser(nodeId:string,route:UserRoute) {
@@ -113,5 +119,5 @@ export function chatTargets(snapshot:Snapshot|undefined,topic:Topic,links:ChatLi
     const presence=nodePresence(snapshot,routes);
     people.push(...selected.map(target=>({...target,...presence})));
   }
-  return [...people.sort(onlineFirst),...members,...external.sort(onlineFirst)];
+  return [...people.sort(onlineFirst),...members,...crossProject,...external.sort(onlineFirst)];
 }

@@ -4,7 +4,6 @@ import { openFolders } from "./folders.js";
 import { startWorkbench } from "./workbench.js";
 
 const setupDialog = byId("setup-dialog");
-const setupFields = [["data_dir", "数据库位置"], ["archive_root", "话题归档"], ["handoffs", "长消息交接"]];
 
 function enterWorkbench() {
   if (setupDialog.open) setupDialog.close();
@@ -21,23 +20,20 @@ async function checkSetup() {
     const paths = await response.json();
     if (paths.initialized) { enterWorkbench(); return; }
     byId("setup-node-name").value = paths.nodeName ?? "";
-    const fields = setupFields.map(([key, name]) => {
-      const field = node("div", "setup-path"), group = node("div");
-      const input = node("input"), label = node("label", "", name);
-      label.htmlFor = input.id = "setup-" + key;
-      input.name = key;
-      input.value = paths[key];
-      input.required = true;
-      input.readOnly = key === "data_dir" && paths.fixed_data_dir;
-      const choose = node("button", "button", "选文件夹");
-      choose.type = "button";
-      choose.disabled = input.readOnly;
-      choose.onclick = () => openFolders(null, path => { input.value = path; });
-      group.append(input, choose);
-      field.append(label, group);
-      return field;
-    });
-    byId("setup-paths").replaceChildren(...fields);
+    const field = node("div", "setup-path"), group = node("div");
+    const input = node("input"), label = node("label", "", "缓存位置");
+    label.htmlFor = input.id = "setup-data_dir";
+    input.name = "data_dir";
+    input.value = paths.data_dir;
+    input.required = true;
+    input.readOnly = !!paths.fixed_data_dir;
+    const choose = node("button", "button", "选文件夹");
+    choose.type = "button";
+    choose.disabled = input.readOnly;
+    choose.onclick = () => openFolders(input.value, path => { input.value = path; });
+    group.append(input, choose);
+    field.append(label, group);
+    byId("setup-paths").replaceChildren(field);
     feedback("setup-error");
     retry.hidden = true;
     submit.disabled = false;

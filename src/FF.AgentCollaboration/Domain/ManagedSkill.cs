@@ -16,6 +16,34 @@ internal sealed record SkillResult(ManagedSkill? Skill, List<string> Issues);
 internal sealed record NativeSkillRemoval(string Id,string Path,string Revision,Dictionary<string,string> Files,
     string[] Directories,bool Moved);
 
+internal sealed record PlatformSkill(string Name, string Title)
+{
+    internal const string Collaboration = "ff-agent-collab";
+    internal const string Development = "ff-develop";
+    internal const string Review = "ff-code-review";
+    internal const string Knowledge = "ff-acp-knowledge";
+
+    internal static IReadOnlyList<PlatformSkill> All { get; } = Array.AsReadOnly<PlatformSkill>(
+        [
+            new(Collaboration, "窗口协作规范"),
+            new(Development, "开发流程"),
+            new("ff-logic-chain", "需求定稿与逻辑链"),
+            new("ff-plan-develop", "任务计划与接续"),
+            new("ff-coding-discipline", "工程规范"),
+            new("ff-codebase-design", "模块与接口设计"),
+            new("ff-frontend-design", "界面与交互设计"),
+            new("ff-test-driven-development", "测试驱动开发"),
+            new("ff-systematic-debugging", "系统化调试"),
+            new("ff-verification-before-completion", "交付前验证"),
+            new(Review, "代码审核"),
+            new(Knowledge, "知识检索与沉淀"),
+            new("ff-git-delivery", "Git 交付")
+        ]);
+
+    internal static IReadOnlyList<string> DevelopmentKinds { get; } = Array.AsReadOnly<string>(
+        ["develop", "review", .. All.Where(skill => skill.Name != Collaboration).Select(skill => skill.Name)]);
+}
+
 internal static class SkillMarkdown
 {
     internal const int DocumentLimit = 512 * 1024;
@@ -40,9 +68,9 @@ internal static class SkillMarkdown
                 if(yaml.Documents.Count!=1 || yaml.Documents[0].RootNode is not YamlMappingNode map) break;
                 string? Field(string key)=>map.Children.TryGetValue(new YamlScalarNode(key),out var value) ? (value as YamlScalarNode)?.Value : null;
                 string name=Field("name")??"", description=Field("description")?.Trim()??"";
-                if(!Regex.IsMatch(name,@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z") || name.Length>64 || name=="ff-agent-collab" ||
+                if(!Regex.IsMatch(name,@"\A[a-z0-9]+(?:-[a-z0-9]+)*\z") || name.Length>64 || PlatformSkill.All.Any(skill => skill.Name == name) ||
                     Regex.IsMatch(name,@"\A(?:con|prn|nul|aux|com[0-9]|lpt[0-9])\z") || description.Length is 0 or >1024)
-                    throw new WorkbenchError("请填写有效的技能名及说明。名称限 64 位小写字母、数字和短横线，平台协作技能名称保留");
+                    throw new WorkbenchError("请填写有效的技能名及说明。名称限 64 位小写字母、数字和短横线，平台内置技能名称保留");
                 return (name,description);
             }
             catch(YamlException) { break; }

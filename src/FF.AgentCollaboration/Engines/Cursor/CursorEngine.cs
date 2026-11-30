@@ -91,7 +91,7 @@ internal sealed partial class CursorEngine(string cwd) : Engine
     {
         await RequirePluginSupport(ct);
         var args = NativeArguments(window, mcp, newTitle, forkSource);
-        string root = Path.Combine(mcp.Root, "engine-profiles", window.Id, "cursor-plugin");
+        string root = Path.Combine(Plugins.PluginLayout.Under(mcp.Root, "mcp"), window.Id, "cursor-plugin");
         string manifest = Path.Combine(root, ".cursor-plugin", "plugin.json");
         TopicArchive.CheckPath(manifest);
         Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);

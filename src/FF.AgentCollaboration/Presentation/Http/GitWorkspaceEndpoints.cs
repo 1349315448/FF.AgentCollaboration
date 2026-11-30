@@ -21,7 +21,7 @@ internal static class GitWorkspaceEndpoints
         git.MapGet("/diff", (string project, string path, bool? staged, CancellationToken ct) =>
             Service(project).Diff(path, staged == true, ct));
         git.MapGet("/log", (string project, int? limit, CancellationToken ct) => Service(project).Log(limit ?? 15, ct));
-        foreach (string action in new[] { "stage", "unstage", "discard", "commit", "pull", "push" })
+        foreach (string action in new[] { "stage", "stage-all", "unstage", "unstage-all", "discard", "commit", "pull", "push" })
             git.MapPost("/" + action, async (GitAction input, CancellationToken ct) =>
             {
                 await Service(input.Project).Apply(action, input, ct);

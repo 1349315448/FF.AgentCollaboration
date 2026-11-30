@@ -121,7 +121,7 @@ function renderTopics() {
   flushSync(publishFrame);
 }
 
-async function openTopicDialog(topic, project = snapshot.project) {
+function openTopicDialog(topic, project = snapshot.project) {
   editingTopicId = topic?.id;
   byId("topic-name").value = topic?.name || "";
   byId("topic-goal").value = topic?.goal || "";
@@ -130,17 +130,8 @@ async function openTopicDialog(topic, project = snapshot.project) {
   byId("topic-title").textContent = topic ? "编辑小组" : "创建小组";
   byId("topic-submit").textContent = topic ? "保存" : "创建小组";
   feedback("topic-error");
-  const choice = byId("topic-folder");
-  choice.replaceChildren(new Option("自动创建小组目录", ""));
-  choice.parentElement.hidden = !!topic;
   byId("topic-dialog").showModal();
   if (topic) byId("topic-name").select();
-  if (!topic) {
-    try {
-      const folders = await request("/topic-folders");
-      choice.replaceChildren(new Option("自动创建小组目录", ""), ...folders.map(f => new Option(f.name, f.path)));
-    } catch (error) { feedback("topic-error", error.message); }
-  }
 }
 
 function collapseProjects(collapsed) {
@@ -216,8 +207,7 @@ function attachTopicControls() {
     const edit = editingTopicId;
     setBusy(dialog, true);
     try {
-      const body = {name: byId("topic-name").value, goal: byId("topic-goal").value, project: byId("topic-project").textContent,
-        folder: edit ? undefined : byId("topic-folder").value || null};
+      const body = {name: byId("topic-name").value, goal: byId("topic-goal").value, project: byId("topic-project").textContent};
       const topic = await request(edit ? "/topics/" + edit : "/topics", {method: edit ? "PUT" : "POST", body});
       dialog.close();
       await refreshing;

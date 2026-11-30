@@ -16,7 +16,7 @@ internal static class ManagedSkillEndpoints
         var group=app.MapGroup("/api/managed-skills");
         ManagedSkills Manager()=>new(startup.Root);
         group.MapGet("",(string? project)=>Manager().Catalog(project));
-        group.MapGet("/platform/ff-agent-collab",()=>new {content=CollaborationSkill.Read()});
+        group.MapGet("/platform/{name}",(string name)=>new {content=CollaborationSkill.ReadPlatform(name)});
         group.MapGet("/{id}",(string id)=>Manager().Detail(WorkbenchInput.Id(id)));
         group.MapPost("",async(HttpRequest req)=>Manager().Save(null,await Read(req.HttpContext,false)));
         group.MapPut("/{id}",async(string id,HttpContext ctx)=>Manager().Save(WorkbenchInput.Id(id),await Read(ctx,false)));

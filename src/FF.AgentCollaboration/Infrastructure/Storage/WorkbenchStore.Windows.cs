@@ -9,12 +9,13 @@ internal sealed partial class WorkbenchStore
 {
     private const string AgentColumns = """
         id,name,engine,project,model,session,effort,mode,auto_receive,online,topic_id,session_title,approval,receive_mode,role,new_session_pending,
-        EXISTS(SELECT 1 FROM topics t WHERE t.id=windows.topic_id AND t.leader_window_id=windows.id),launch_model_pending,auto_start,allow_platform_update
+        EXISTS(SELECT 1 FROM topics t WHERE t.id=windows.topic_id AND t.leader_window_id=windows.id),launch_model_pending,auto_start,allow_platform_update,
+        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1')
         """;
 
     private static AgentWindow Agent(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2),
         row.GetString(3), Optional(row, 4), Optional(row, 5), Optional(row, 6), Optional(row, 7), row.GetBoolean(8), row.GetBoolean(9), row.GetString(10))
-        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19) };
+        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20) };
 
     // Copilot 旧表沿用原 ID。Claude 用独立前缀以免两个引擎碰巧使用相同 UUID。
     internal HashSet<string> ArchivedSessions(string engine)
@@ -80,6 +81,13 @@ internal sealed partial class WorkbenchStore
     internal void RestoreSession(AgentWindow previous) =>
         Exec("UPDATE windows SET grant_hash=NULL,online=0,session=$p1,session_title=$p2,approval=$p3,new_session_pending=$p4,launch_model_pending=$p5 WHERE id=$p0 AND closed=0",
             previous.Id, previous.Session, previous.SessionTitle, previous.Approval, previous.NewSessionPending, previous.LaunchModelPending);
+    internal bool TrackCopilotSession(AgentWindow window, string session, string title) =>
+        Exec("""
+            UPDATE windows SET session=$p1,session_title=$p2,new_session_pending=0
+            WHERE id=$p0 AND closed=0 AND online=1 AND engine='copilot' AND session IS $p3
+              AND NOT EXISTS(SELECT 1 FROM windows other WHERE other.id<>$p0 AND other.closed=0
+                AND other.engine='copilot' AND other.session=$p1 COLLATE NOCASE)
+            """, window.Id, session, title, window.Session) != 0;
     internal void Offline(string id) => Exec("UPDATE windows SET grant_hash=NULL,online=0 WHERE id=$p0", id);
     internal void StopWindow(string id) => Atomic(() => { ClearWake(id); Offline(id); });
     internal void Close(string id) => Atomic(() =>

@@ -419,9 +419,10 @@ async function run() {
     assert(!fs.existsSync(db));
     assert.equal((await page.request.get(base + "/api/state")).status(), 409);
     await page.keyboard.press("Escape");
-    await page.locator("#setup-archive_root").locator("..").getByRole("button").click();
-    await page.locator("#folder-dialog[open]").waitFor();
-    await page.keyboard.press("Escape");
+    const setupCache = page.locator("#setup-data_dir");
+    assert.equal(await setupCache.inputValue(), path.join(root, "state"));
+    assert.equal(await page.locator("#setup-paths input").count(), 1);
+    assert(await setupCache.locator("..").getByRole("button").isDisabled());
     assert(await page.locator("#setup-dialog").isVisible());
     assert.equal(await page.locator("#setup-node-name").inputValue(),require("node:os").hostname());
     await page.locator("#setup-node-name").fill("Chromium");
@@ -505,7 +506,7 @@ async function run() {
     await page.emulateMedia({reducedMotion:"reduce"});
     await page.locator("#open-settings").click();
     await page.waitForFunction(() => window.reducedMotionDrawers.includes("settings-dialog"));
-    await page.locator("#path-handoffs").waitFor();
+    await page.locator("#path-data_dir").waitFor();
     await page.locator("#settings-engines .health-row").filter({hasText:"Claude Code"}).waitFor();
     await page.locator("#settings-environment .health-row").filter({hasText:"Windows ConPTY"}).waitFor();
     assert.equal(await page.locator("#path-data_dir").inputValue(), path.join(root, "state"));
@@ -516,13 +517,8 @@ async function run() {
         getComputedStyle(scroll, "::-webkit-scrollbar").width === "6px" &&
         getComputedStyle(scroll).overflowY === "auto";
     }));
-    await page.locator("#path-handoffs").click();
-    assert(await page.locator("#settings-dialog").isVisible());
-    await page.locator("#path-handoffs").locator("..").getByRole("button", {name:"选文件夹"}).click();
-    await page.locator("#folder-dialog[open]").waitFor();
-    await page.mouse.click(12, 90);
-    assert(await page.locator("#folder-dialog").isVisible() && await page.locator("#settings-dialog").isVisible());
-    await page.keyboard.press("Escape");
+    assert.equal(await page.locator("#settings-paths input").count(), 1);
+    assert(await page.locator("#settings-paths").getByRole("button", {name:"选文件夹"}).isDisabled());
     await page.mouse.click(12, 90);
     await page.locator("#settings-dialog").waitFor({state:"hidden"});
     await page.emulateMedia({reducedMotion:"no-preference"});
@@ -541,12 +537,14 @@ async function run() {
     await page.locator("#topic-name").fill("开发");
     await page.locator("#topic-goal").fill("实现接口");
     const archive = path.join(root, "knowledge", "development-tasks", "existing");
-    await page.locator("#topic-folder").selectOption(archive);
     await page.locator("#topic-submit").click();
     await page.locator("#new-dialog[open]").waitFor();
     const a = await page.locator("#new-dialog").getAttribute("data-topic");
     assert.equal(fs.readFileSync(path.join(archive, "PLAN.md"), "utf8"), "original plan\r\n");
-    assert.ok(fs.statSync(path.join(archive, "handoffs")).isDirectory());
+    const topics = await (await page.request.get(base + "/api/topics")).json();
+    const newArchive = topics.find(topic => topic.id === a).folder;
+    assert.match(fs.readFileSync(path.join(newArchive, "PLAN.md"), "utf8"), /实现接口/);
+    assert.ok(fs.statSync(path.join(newArchive, "handoffs")).isDirectory());
     assert.equal(await page.locator("#agent-project-path").textContent(), path.join(root, "one"));
     await page.keyboard.press("Escape");
     const b = (await post("/topics", {name:"设计", project:path.join(root, "two")})).id;
@@ -579,7 +577,7 @@ async function run() {
     await install.waitFor({state:"hidden"});
     await page.waitForFunction(()=>!document.getElementById("create-agent").disabled);
     assert.equal(catalogs, 1);
-    assert.equal(await page.locator("#session-source").inputValue(), "latest");
+    assert.equal(await page.locator("#session-source").inputValue(), "new");
     await page.keyboard.press("Escape");
     await page.unroute("**/api/engines");
     await page.unroute("**/api/engines/copilot/install");
@@ -1100,7 +1098,7 @@ async function run() {
     assert.equal(await page.locator("#topic-list .topic-choice").count(), 0);
     assert.equal(await page.title(),"Agent Collaboration Platform");
     await page.locator("#open-settings").click();
-    await page.locator("#path-handoffs").waitFor();
+    await page.locator("#path-data_dir").waitFor();
     await page.locator("#settings-engines .health-row").filter({hasText:"Claude Code"}).waitFor();
     await page.locator("#settings-environment .health-row").filter({hasText:"Windows ConPTY"}).waitFor();
     await page.locator("#close-settings").click();

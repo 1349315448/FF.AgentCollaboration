@@ -56,7 +56,7 @@ try { $signingRng.GetBytes($signingBytes) } finally { $signingRng.Dispose() }
 
 信令设置和 STUN/TURN 配置以加密数据存入 SQLite。Windows 用运行账号的 DPAPI 保护解密密钥，密钥环保存在 `%LOCALAPPDATA%\FF.AgentCollaboration\signaling-keys`。更换电脑或 Windows 账号后，可在新工作台重新填写信令配置。
 
-Windows 工作台发布时自动构建并附带 `FF.AgentCollaboration.WebRtc.exe`。发布机需要安装 Go 1.24 或更高版本，并可在 PATH 中运行 `go`。也可传 `-p:WebRtcBridgeFile=<组件绝对路径>` 使用已构建的组件。使用发布包时，将整个目录解压，工作台会加载同目录的组件。已单独部署组件时，可在 `appsettings.json` 的 `Signaling.BridgeExecutable` 指定路径。
+Windows 工作台发布时自动构建并附带 `plugins/webrtc/FF.AgentCollaboration.WebRtc.exe`。发布机需要安装 Go 1.24 或更高版本，并可在 PATH 中运行 `go`。也可传 `-p:WebRtcBridgeFile=<组件绝对路径>` 使用已构建的组件。请完整解压发布目录。已单独部署组件时，可在 `appsettings.json` 的 `Signaling.BridgeExecutable` 指定路径。
 
 从仓库根目录发布 Windows x64 工作台。
 

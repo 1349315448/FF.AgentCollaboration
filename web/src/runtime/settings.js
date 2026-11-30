@@ -25,20 +25,21 @@ function settingsButton(label, action) {
 function renderPaths(paths) {
   const status = byId("settings-database");
   status.dataset.pending = String(!!paths.pending_restart);
-  status.textContent = paths.active_data_dir ? "当前数据库文件 " + paths.active_data_dir + "\\workbench.sqlite" : "";
-  if (paths.pending_restart) status.textContent += "\n已设置新数据库目录 " + paths.data_dir + "（当前数据已实时备份，重启工作台后正式切换）";
-  const fields = [["archive_root","话题归档"],["handoffs","长消息交接"]];
-  if (paths.data_dir) fields.unshift(["data_dir","数据库位置"]);
-  byId("settings-paths").replaceChildren(...fields.map(([key, label]) => {
-    const row = node("div", "path-setting"), input = node("input");
-    input.id = "path-" + key;
-    input.value = paths[key];
-    const caption = node("label", "", label);
-    caption.htmlFor = input.id;
-    row.append(caption, input, settingsButton("选文件夹", () => openFolders(input.value, value => { input.value = value; })),
-      settingsButton("恢复默认", () => { input.value = paths.defaults[key]; }));
-    return row;
-  }));
+  status.textContent = paths.active_data_dir
+    ? "当前缓存位置 " + paths.active_data_dir + "\n数据库 workbench.sqlite · 长消息交接 handoffs/"
+    : "";
+  if (paths.pending_restart) status.textContent += "\n新缓存位置 " + paths.data_dir + "（已备份，重启后启用）";
+  const row = node("div", "path-setting"), input = node("input");
+  input.id = "path-data_dir";
+  input.value = paths.data_dir;
+  input.readOnly = !!paths.fixed_data_dir;
+  const caption = node("label", "", "缓存位置");
+  caption.htmlFor = input.id;
+  const choose = settingsButton("选文件夹", () => openFolders(input.value, value => { input.value = value; }));
+  const reset = settingsButton("恢复默认", () => { input.value = paths.defaults.data_dir; });
+  choose.disabled = reset.disabled = input.readOnly;
+  row.append(caption, input, choose, reset);
+  byId("settings-paths").replaceChildren(row);
 }
 
 function statusRow(title, ok, status, detail, action) {
@@ -191,9 +192,7 @@ byId("save-paths").onclick = async event => {
   const save = event.currentTarget;
   save.disabled = true;
   try {
-    const paths = await request("/settings", {method:"PUT", body:{
-      data_dir:byId("path-data_dir")?.value, archive_root:byId("path-archive_root").value, handoffs:byId("path-handoffs").value
-    }});
+    const paths = await request("/settings", {method:"PUT", body:{data_dir:byId("path-data_dir").value}});
     renderPaths(paths);
     settingsNote("目录已保存");
     await settingsEnvironment();

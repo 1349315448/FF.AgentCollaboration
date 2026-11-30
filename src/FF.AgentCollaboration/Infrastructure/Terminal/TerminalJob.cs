@@ -41,6 +41,12 @@ internal sealed class TerminalJob : IDisposable
         }
     }
 
+    internal bool Contains(int pid)
+    {
+        using var process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        return !process.IsInvalid && IsProcessInJob(process, Handle, out bool included) && included;
+    }
+
     public void Dispose() => Handle.Dispose();
 
     [StructLayout(LayoutKind.Sequential)]
@@ -77,4 +83,8 @@ internal sealed class TerminalJob : IDisposable
     private static extern bool QueryInformationJobObject(SafeFileHandle job, int kind, out Accounting info, int size, nint returned);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inheritHandle, int processId);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(SafeProcessHandle process, SafeFileHandle job, out bool result);
 }

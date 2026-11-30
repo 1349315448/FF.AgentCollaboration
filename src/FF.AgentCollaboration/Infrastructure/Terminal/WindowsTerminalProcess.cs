@@ -14,11 +14,25 @@ internal sealed class WindowsTerminalProcess : ITerminalProcess
     private readonly TerminalJob job;
     private readonly nint console;
 
+    internal static string ConsoleDirectory => Path.Combine(AppContext.BaseDirectory, "runtimes",
+        "win-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(), "native");
+
+    internal static bool HasConsoleHost => File.Exists(Path.Combine(ConsoleDirectory, "OpenConsole.exe"))
+        && File.Exists(Path.Combine(ConsoleDirectory, "conpty.dll"));
+
+    static WindowsTerminalProcess()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(WindowsTerminalProcess).Assembly, (name, _, _) =>
+            name == "conpty.dll" ? NativeLibrary.Load(Path.Combine(ConsoleDirectory, name)) : IntPtr.Zero);
+    }
+
     internal WindowsTerminalProcess(string executable, IReadOnlyList<string> arguments, string cwd, string grant,
         int cols, int rows, IReadOnlyDictionary<string, string>? environment)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
             throw new WorkbenchError("真终端需要支持 ConPTY 的 Windows");
+        if (!HasConsoleHost)
+            throw new WorkbenchError($"终端组件不完整，请从同一发布包恢复 {ConsoleDirectory} 下的 OpenConsole.exe 和 conpty.dll。");
         if (!Native.CreatePipe(out var consoleInput, out var hostInput, 0, 0))
             throw Native.Error("无法创建终端输入管道");
         using var inputSide = consoleInput;
@@ -54,6 +68,7 @@ internal sealed class WindowsTerminalProcess : ITerminalProcess
     public Stream Output => output;
     public uint? ExitCode => Native.WaitForSingleObject(process, 0) == 0 &&
         Native.GetExitCodeProcess(process, out uint code) ? code : null;
+    public bool OwnsProcess(int pid) => job.Contains(pid);
 
     public async Task WaitForExitAsync(CancellationToken ct)
     {

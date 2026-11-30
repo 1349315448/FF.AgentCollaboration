@@ -259,6 +259,7 @@ function updatePane(pane, view) {
     feedback(pane.element.querySelector(".pane-error"));
     pane.receiptErrorId = null;
   } else if (!view.inbox.some(item => item.state === "delivery_uncertain")) clearSubmitError(pane);
+  pane.scheduleDraftDelivery?.();
   const {agent, inbox, activity} = view;
   pane.element.dataset.activity = activity;
   pane.element.setAttribute("aria-label", "@" + agent.name + " 终端");

@@ -202,13 +202,8 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             }
             if (window.Session == null)
             {
-                // 只有未绑定的旧窗格需要选择会话。已有会话直接在自己的 ConPTY 中恢复。
+                // 没有历史绑定的窗格建立自己的会话。重新打开窗格不能自动接管项目中的最近会话。
                 await EngineAuthentication.Require(window.Engine, window.Project, ct);
-                if (!window.NewSessionPending)
-                {
-                    var latest = await LatestSession(state, window, ct);
-                    window = window with { Session = latest?.Id, SessionTitle = latest?.Name };
-                }
             }
             await Open(state, window, ct, reopening: true);
             if (fromInbox) waking[id] = terminals[id].Generation;
@@ -318,6 +313,8 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     private async Task<AgentWindow> Open(WorkbenchStore state, AgentWindow window, CancellationToken ct, string? forkSource = null,
         bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false, SessionContinuation? continuation = null)
     {
+        terminals.TryGetValue(window.Id, out var previous);
+        if (reopening && previous != null) window = TrackCopilotSession(state, window, previous);
         if (updatingEngines.ContainsKey(window.Engine)) throw new WorkbenchError("此引擎正在更新，请稍后打开", WorkbenchFailure.Conflict);
         using var engine = Engine.Create(window.Engine, window.Project);
         RequireSessionOperation(window, engine.Capabilities, forkSource != null ? "fork" : window.Session == null ? "new" : "resume");
@@ -331,8 +328,10 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             if (engine.CreatesSessionBeforeLaunch)
             {
                 using var timeout = SessionCatalog.Deadline(ct);
-                string id = await engine.NewSession(newTitle, applyModel ? window.Model : null, forkSource, timeout.Token);
-                if (id == forkSource || !engine.ValidSessionId(id)) throw new WorkbenchError("引擎未返回独立的会话编号", WorkbenchFailure.Unavailable);
+                // 先关闭建立会话的 RPC 进程，再由窗格的终端取得该会话的写入权。
+                using var creator = Engine.Create(window.Engine, window.Project);
+                string id = await creator.NewSession(newTitle, applyModel ? window.Model : null, forkSource, timeout.Token);
+                if (SameSession(id, forkSource) || !engine.ValidSessionId(id)) throw new WorkbenchError("引擎未返回独立的会话编号", WorkbenchFailure.Unavailable);
                 window = window with { Session = id };
             }
         }
@@ -351,6 +350,15 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 logger.LogDebug("Session title unavailable: {Type}", error.GetType().Name);
             }
         }
+        if (window.Session is { } session)
+        {
+            if (state.Windows().Any(other => other.Id != window.Id && other.Engine == window.Engine && SameSession(other.Session, session)))
+                throw new WorkbenchError("此会话已绑定其他窗格，请在会话管理中选择另一个会话", WorkbenchFailure.Conflict);
+            var binding = state.Window(window.Id);
+            bool alreadyInThisPane = previous?.Online == true && binding.Engine == window.Engine && SameSession(binding.Session, session);
+            if (!alreadyInThisPane && engine.HasNativeWriter(session))
+                throw new WorkbenchError("此会话正在另一个终端使用，请关闭那个终端后重试", WorkbenchFailure.Conflict);
+        }
         var grant = WorkbenchStore.NewGrant();
         var mcp = new EngineMcp(Root, "workbench-mcp", grant, CollaborationTools.Names, events.NotifyPort);
         using var launchTimeout = SessionCatalog.Deadline(ct);
@@ -359,7 +367,6 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         {
             forLaunch = forLaunch with { Mode = window.Approval == "ask" ? policy.Ask : policy.Auto };
         }
-        terminals.TryGetValue(window.Id, out var previous);
         bool reopeningEmpty = reopening && newTitle == null && window.Session != null && window.Engine switch {
             "claude" => restartingForSettings && !ClaudeHistory.HasConversation(window.Project, window.Session, ct),
             "qoder" => !(await engine.ListSessions(launchTimeout.Token, false)).Any(s => s.Id == window.Session),
@@ -459,6 +466,18 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             throw new WorkbenchError("这个引擎不支持所选的初始模式");
     }
 
+    private static bool SameSession(string? first, string? second) => first != null && second != null &&
+        (first == second || (Guid.TryParse(first, out var left) && Guid.TryParse(second, out var right) && left == right));
+
+    private AgentWindow TrackCopilotSession(WorkbenchStore state, AgentWindow window, TerminalSession terminal)
+    {
+        if (window.Engine != "copilot" || !window.Online || !terminal.Online) return window;
+        var chosen = CopilotHistory.SwitchedSession(window.Project, window.Session, terminal.OwnsProcess);
+        if (chosen == null || !state.TrackCopilotSession(window, chosen.Id, chosen.Name)) return window;
+        events.RefreshPages();
+        return window with { Session = chosen.Id, SessionTitle = chosen.Name };
+    }
+
     private static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
     private static string? ValidateApproval(string? value) => value is null or "ask" or "auto" ? value : throw new WorkbenchError("请选择需要审批或自动审批");
 
@@ -526,6 +545,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         {
             using var state = new WorkbenchStore(Root);
             var window = state.Window(id);
+            if (terminals.TryGetValue(id, out var terminal)) TrackCopilotSession(state, window, terminal);
             state.StopWindow(id);
             await DisposeTerminal(id);
             if (removeWindow)
@@ -618,12 +638,12 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             }
             else
             {
-                if (!store.CanContact(sender,store.Window(targetId)))
-                    throw new WorkbenchError("只能点名本组成员或获准合作的成员",WorkbenchFailure.Forbidden);
+                var peer = store.Window(targetId);
+                if (!store.CanContact(sender,peer))
+                    throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
                 var target = Terminal(targetId);
                 if (!target.Online || target.Generation != selection.TargetTerminal)
                     throw new WorkbenchError("窗口已离线或切换会话，请重新选择", WorkbenchFailure.Conflict);
-                var peer = store.Window(targetId);
                 bool qualify = topic != peer.TopicId || peer.Name == "全部" || remotes.Any(r => r.AgentName.Equals(peer.Name, StringComparison.OrdinalIgnoreCase))
                     || contacts.Any(c=>c.Name.Equals(peer.Name,StringComparison.OrdinalIgnoreCase));
                 address = qualify ? store.Topic(peer.TopicId).Name + "/" + peer.Name : peer.Name;
@@ -640,9 +660,13 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         {
             using var state = new WorkbenchStore(Root);
             var message = state.Pending(id, WorkbenchInput.Id(request.MessageId));
+            if (request.AutomaticDraft && (request.Draft == null || terminal.Enqueue != null || terminal.NativeInbox ||
+                !state.Automatic().Any(item => item.Id == message.Id)))
+                throw new WorkbenchError("此消息当前不能自动投递",WorkbenchFailure.Conflict);
             if (terminal.Enqueue != null) await EnqueueNative(state, terminal, message, false, false, ct);
             else if (terminal.NativeInbox) await OfferNative(state, terminal, message, "manual", ct);
-            else if (!await DeliverCompatible(state, terminal, message, false, state.Window(id).ReceiveMode == "immediate", ct, manualClick: true, draft: request.Draft))
+            else if (!await DeliverCompatible(state, terminal, message, request.AutomaticDraft && message.Source != InboxItem.PaneUser,
+                state.Window(id).ReceiveMode == "immediate", ct, manualClick: !request.AutomaticDraft, draft: request.Draft))
                 throw new WorkbenchError("等待终端可接收；人工草稿和审批会保留", WorkbenchFailure.Conflict);
             return;
         }
@@ -743,6 +767,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         using var fallback = new Timer(_ => events.Wake(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         using var reviewStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var reviewing = ReviewUncertainDeliveries(reviewStop.Token);
+        var tracking = MonitorCopilotSessions(reviewStop.Token);
         events.Wake();
         try
         {
@@ -778,6 +803,14 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                             else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
                                 await DeliverCompatible(state,terminal,entry,false,false,stoppingToken);
                         }
+                        else if (entry.Source == InboxItem.PaneUser)
+                        {
+                            // Clicking Send in this pane explicitly requests delivery even when automatic inbox polling is off.
+                            if (terminal.Enqueue != null) await EnqueueNative(state,terminal,entry,false,true,stoppingToken);
+                            else if (terminal.NativeInbox && entry.NativeOffer == null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
+                            else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
+                                await DeliverCompatible(state,terminal,entry,false,true,stoppingToken);
+                        }
                         else if (terminal.Enqueue != null)
                         {
                             if (terminal.MayEnqueue(recipient.ReceiveMode == "immediate"))
@@ -803,9 +836,28 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         finally
         {
             reviewStop.Cancel();
-            try { await reviewing; }
+            try { await Task.WhenAll(reviewing, tracking); }
             catch (OperationCanceledException) when (reviewStop.IsCancellationRequested) { }
         }
+    }
+
+    private async Task MonitorCopilotSessions(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+        while (await timer.WaitForNextTickAsync(ct)) await TrackCopilotSessions(ct);
+    }
+
+    private async Task TrackCopilotSessions(CancellationToken ct)
+    {
+        if (!terminals.Values.Any(terminal => terminal.IsTrackingCopilot) || !await lifecycle.WaitAsync(0, ct)) return;
+        try
+        {
+            using var state = new WorkbenchStore(Root);
+            foreach (var window in state.Windows().Where(window => window.Engine == "copilot" && window.Online))
+                if (terminals.TryGetValue(window.Id, out var terminal)) TrackCopilotSession(state, window, terminal);
+        }
+        catch (SqliteException error) { logger.LogDebug(error, "Copilot session observation deferred"); }
+        finally { lifecycle.Release(); }
     }
 
     private async Task ReviewUncertainDeliveries(CancellationToken ct)
@@ -887,5 +939,12 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         base.Dispose();
         foreach (var (id, terminal) in terminals) ReleaseInBackground(id, terminal);
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        if (startup.Ready.IsCompletedSuccessfully && !cancellationToken.IsCancellationRequested)
+            await TrackCopilotSessions(cancellationToken);
     }
 }

@@ -26,7 +26,7 @@ function currentLine(pane) {
   const row = buffer.baseY + buffer.cursorY, line = buffer.getLine(row);
   if (!line || line.isWrapped || buffer.getLine(row + 1)?.isWrapped) return null;
   const before = line.translateToString(false, 0, buffer.cursorX);
-  const text = before.match(/^\s*[›>❯│┃] (.+)$/u)?.[1];
+  const text = before.match(/^\s*[→›>❯│┃] (.+)$/u)?.[1];
   if (text !== prompt.editableText || line.translateToString(true, buffer.cursorX).trim()) return null;
   return text;
 }
@@ -73,12 +73,30 @@ export function manualInboxDelivery(pane, route) {
     } catch { /* The tab still holds the original for recovery. */ }
     finally { sending = discard.disabled = false; }
   };
-  return async messageId => {
+  let lastInput = 0, timer, tried;
+  function schedule() {
+    clearTimeout(timer);
+    const view=pane.view;
+    if (!lastInput || !view?.agent.online || view.nativeInbox || composing || sending || !backup.hidden || !pane.element.isConnected) return;
+    const item=view.inbox.find(item=>item.state==="pending" && (view.agent.autoReceive || item.source==="workbench-pane-user"));
+    if (!item) return;
+    timer=setTimeout(async ()=>{
+      if (!pane.element.isConnected || !currentLine(pane) || composing || sending || !backup.hidden) return;
+      const marker=[pane.generation,item.id,lastInput].join("/");
+      if (tried===marker) return;
+      tried=marker;
+      try { await deliver(item.id,true); } catch { /* The verified copy stays available in this pane. */ }
+    },Math.max(0,5050-(performance.now()-lastInput)));
+  }
+  pane.scheduleDraftDelivery=schedule;
+  for (const event of ["keydown","paste","compositionend"])
+    pane.surface.addEventListener(event,()=>{lastInput=performance.now(); schedule();},true);
+  async function deliver(messageId,automaticDraft=false) {
     if (sending) return;
     if (pane.view.nativeInbox) return request(route, {method:"POST",body:{messageId}});
     if (composing) throw new Error("请先完成输入法选词，再立即投递。");
     const text = currentLine(pane);
-    if (!text) return request(route, {method:"POST",body:{messageId}});
+    if (!text) return automaticDraft ? undefined : request(route, {method:"POST",body:{messageId}});
     if (!backup.hidden && field.value !== text) throw new Error("此窗口还有一份暂存草稿，请先取回或清除副本。");
     const draft = {text, generation:pane.generation, revision:pane.revision};
     // Save before the first destructive operation, including if the HTTP connection is lost.
@@ -87,9 +105,10 @@ export function manualInboxDelivery(pane, route) {
     deferred = null;
     sending = discard.disabled = true;
     try {
-      const result = await request(route, {method:"POST",body:{messageId,draft}});
+      const result = await request(route, {method:"POST",body:{messageId,draft,automaticDraft}});
       if (result?.restored) await confirmRestore(draft);
       else if (result?.restored === false) deferred = {messageId,draft};
     } finally { sending = discard.disabled = false; }
-  };
+  }
+  return deliver;
 }

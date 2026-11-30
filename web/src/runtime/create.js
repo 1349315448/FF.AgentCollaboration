@@ -126,7 +126,7 @@ async function loadCatalogs() {
       option.hidden = option.disabled = !actions.includes(action) && !(action === "resume" && actions.includes("fork"));
     }
     if (sources.dataset.chooseDefault) {
-      sources.value = latest.disabled ? "new" : "latest";
+      sources.value = actions.includes("new") ? "new" : "";
       delete sources.dataset.chooseDefault;
     }
     history = sources.value === "history";

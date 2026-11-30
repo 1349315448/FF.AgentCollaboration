@@ -23,7 +23,8 @@ def verify(dll, exe, root, ui):
     project.mkdir()
     settings_path = "/api/peers/signaling/settings"
     bridge = "FF.AgentCollaboration.WebRtc.exe" if os.name == "nt" else "FF.AgentCollaboration.WebRtc"
-    bridge_override = "" if Path(exe).with_name(bridge).is_file() else sys.executable
+    packaged_bridge = Path(exe).parent / "plugins" / "webrtc" / bridge
+    bridge_override = "" if packaged_bridge.is_file() or Path(exe).with_name(bridge).is_file() else sys.executable
     with signals(dll, root, key) as (origin, pin), patch.dict(
         os.environ, LOCALAPPDATA=str(root / "profile"), Signaling__BridgeExecutable=bridge_override,
         Signaling__PublicOrigin=origin, Signaling__PublicKeySha256=pin, InternalService__Key=key,

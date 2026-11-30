@@ -113,23 +113,7 @@ internal sealed class CopilotEngine(string cwd) : RpcEngine
         return sessions;
     }
 
-    protected override bool ProbeWriter(string id)
-    {
-        string home = Environment.GetEnvironmentVariable("COPILOT_HOME") ??
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".copilot");
-        foreach (string marker in Directory.EnumerateFiles(Path.Combine(home, "session-state", id), "inuse.*.lock"))
-        {
-            var parts = Path.GetFileName(marker).Split('.');
-            if (parts.Length != 3 || !int.TryParse(parts[1], out int pid)) continue;
-            try
-            {
-                using var writer = System.Diagnostics.Process.GetProcessById(pid);
-                if (!writer.HasExited) return true;
-            }
-            catch (ArgumentException) { } // 已退出进程遗留的标记不代表会话仍在使用。
-        }
-        return false;
-    }
+    protected override bool ProbeWriter(string id) => CopilotHistory.HasWriter(id);
 
     internal override async Task<string> NewSession(string title, string? model, string? source, CancellationToken ct)
     {

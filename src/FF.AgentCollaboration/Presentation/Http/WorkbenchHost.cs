@@ -25,7 +25,7 @@ internal static class WorkbenchHost
         context.Connection.LocalIpAddress is { } local && IPAddress.IsLoopback(local) &&
         context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
 
-    internal static async Task Run(string root, string[] options)
+    internal static async Task Run(string root, string[] options, bool defaultCache = false)
     {
         string? project = null;
         string? handoffs = null;
@@ -61,7 +61,8 @@ internal static class WorkbenchHost
         CollaborationSkill.ReadTeam(leader: true);
         CollaborationSkill.ReadTeam(leader: false);
         string initial = root;
-        var location = new WorkbenchLocation(initial, fixedDirectory, knowledge);
+        string? preferredCache = defaultCache ? project ?? Directory.GetCurrentDirectory() : null;
+        var location = new WorkbenchLocation(initial, fixedDirectory, knowledge, preferredCache);
         using var startup = new WorkbenchStartup(location, initial, project, knowledge, handoffs);
         startup.OpenExisting();
         using var network = new FederationNetwork(startup);

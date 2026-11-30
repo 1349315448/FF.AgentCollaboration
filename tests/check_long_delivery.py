@@ -133,7 +133,7 @@ def verify(executable, project, root, engine):
 if __name__ == "__main__":
     temp_base = Path(tempfile.gettempdir()) / "codex-task"
     temp_base.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="lx-long-delivery-", dir=temp_base) as work:
+    with tempfile.TemporaryDirectory(prefix="ff-long-delivery-", dir=temp_base) as work:
         engine = sys.argv[3] if len(sys.argv) > 3 else "codex"
         assert engine in ("codex", "copilot")
         verify(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(work).resolve(), engine)

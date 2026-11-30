@@ -38,8 +38,8 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
     internal static string? Executable(IConfiguration settings)
     {
         string? configured = settings["Signaling:BridgeExecutable"];
-        string name = OperatingSystem.IsWindows() ? "FF.AgentCollaboration.WebRtc.exe" : "FF.AgentCollaboration.WebRtc";
-        string path = Path.GetFullPath(string.IsNullOrWhiteSpace(configured) ? name : configured, AppContext.BaseDirectory);
+        if (string.IsNullOrWhiteSpace(configured)) return Plugins.PluginLayout.WebRtcExecutable();
+        string path = Path.GetFullPath(configured, AppContext.BaseDirectory);
         return File.Exists(path) ? path : null;
     }
 

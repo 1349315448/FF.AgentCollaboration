@@ -11,7 +11,7 @@ def run(*args):
     return subprocess.run(["dotnet", sys.argv[1], *map(str, args)], capture_output=True, text=True)
 
 
-with tempfile.TemporaryDirectory(prefix="lx-p0-recovery-") as temp:
+with tempfile.TemporaryDirectory(prefix="ff-p0-recovery-") as temp:
     root = pathlib.Path(temp) / "case"
     initialized = run("init", root)
     assert initialized.returncode == 0, initialized.stdout + initialized.stderr

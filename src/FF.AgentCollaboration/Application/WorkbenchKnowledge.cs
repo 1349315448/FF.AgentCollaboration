@@ -17,6 +17,16 @@ internal static class WorkbenchKnowledge
 
     internal static string GetMode(WorkbenchStore db, string project) => db.KnowledgeMode(db.RegisteredProject(project));
 
+    internal static string PaneRecords(WorkbenchStore db, WorkbenchTopic topic, AgentWindow window)
+    {
+        if (GetMode(db,topic.Project) == Disabled)
+            return Path.Combine(db.DataDirectory,"records",topic.Id,window.Id);
+        var files = new KnowledgeFiles(topic.Project,db.DataDirectory);
+        var scope = new ProjectScope(db,topic.Project,files);
+        string owner = scope.AgentDirectory(window.Id,window.Name).Split('/')[1];
+        return Path.Combine(files.Root,scope.TopicDirectory(topic.Id,topic.Name),"records",owner);
+    }
+
     internal static string Configure(WorkbenchStore db, string project, string? mode, bool register = false)
     {
         project = register ? ProjectFolders.Resolve(project) : db.RegisteredProject(project);

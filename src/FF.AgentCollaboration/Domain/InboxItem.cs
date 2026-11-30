@@ -4,6 +4,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     string? Document, string? ReturnHint, string State)
 {
     internal const string ChatUser = "workbench-user";
+    internal const string PaneUser = "workbench-pane-user";
     internal const string ChatUserAddress = "@工作台用户";
     internal const string RestartSource = "workbench-restart";
 

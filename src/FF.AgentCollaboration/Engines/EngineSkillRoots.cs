@@ -36,7 +36,7 @@ internal static class EngineSkillRoots
     internal static bool PrivateTarget(SkillTarget t)=>t.Engine=="library" || t.Engine=="claude" && t.Project.Length>0 ||
         t.Engine=="zcode" && t.Project.Length==0;
     internal static string Destination(string data,SkillTarget t) => t.Engine switch {
-        "library"=>Path.Combine(data,"managed-skills"),
+        "library"=>Plugins.PluginLayout.Under(data,"skills"),
         "claude" when t.Project.Length>0=>Path.Combine(ClaudeOverlay(data,t.Project),".claude","skills"),
         "zcode" when t.Project.Length==0=>ZCodeGlobal(data),
         _ when t.Project.Length==0=>User(t.Engine,null),

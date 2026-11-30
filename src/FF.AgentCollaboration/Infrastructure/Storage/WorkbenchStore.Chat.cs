@@ -59,12 +59,12 @@ internal sealed partial class WorkbenchStore
     });
 
     internal bool CanContact(AgentWindow source, AgentWindow target) =>
-        source.Id != target.Id && GroupRoute(Topic(source.TopicId),source.Id,Topic(target.TopicId),target.Id);
+        source.Id != target.Id && GroupRoute(Topic(source.TopicId),source,target);
 
     private void RequireGroupRoute(AgentWindow source, AgentWindow target)
     {
         if (!CanContact(source,target))
-            throw new WorkbenchError("只可联系本组成员或获准合作的成员。", WorkbenchFailure.Forbidden);
+            throw new WorkbenchError("当前收件 Agent 不在可联系范围内", WorkbenchFailure.Forbidden);
     }
 
     internal AgentWindow ExternalLeader(string topicId, string? expected = null)
@@ -158,8 +158,8 @@ internal sealed partial class WorkbenchStore
                 var groups=GroupRecipients(topicId).ToDictionary(member=>member.Key);
                 var local = targets.Where(id => !remotes.ContainsKey(id) && !groups.ContainsKey(id)).Select(Window).ToArray();
                 foreach (var agent in local)
-                    if (!GroupRoute(topic,InboxItem.ChatUser,Topic(agent.TopicId),agent.Id) || DedicatedReader(agent.Id))
-                        throw new WorkbenchError("只能选择本组成员或获准合作的成员",WorkbenchFailure.Forbidden);
+                    if (!GroupRoute(topic,null,agent))
+                        throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
                 if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploads.Length != 0 || body.Length > 8000))
                     throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
                 SaveChat(post,source,body,[..attachments,..uploaded]);
@@ -196,10 +196,14 @@ internal sealed partial class WorkbenchStore
 
     private string WriteChatUpload(string post,ChatUpload upload,int index,List<string> created)
     {
+        return WriteUpload(ChatUploadDirectory(post),upload,index,created);
+    }
+
+    private static string WriteUpload(string directory,ChatUpload upload,int index,List<string> created)
+    {
         string name = WorkbenchInput.Text(upload.Name,"文件名",180);
         if (name is "." or ".." || name.IndexOfAny(['/', '\\', ':']) >= 0 || name.Any(char.IsControl) ||
             name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new WorkbenchError("附件文件名无效");
-        string directory = ChatUploadDirectory(post);
         StorageDirectories.CreatePrivateDirectory(directory);
         using var guard = WorkspaceDirectoryGuard.Open(directory);
         string path = Path.Combine(directory,$"{index:D2}-{name}");
@@ -303,7 +307,7 @@ internal sealed partial class WorkbenchStore
                 if (task.Source != InboxItem.ChatUser) throw new WorkbenchError("原消息的发件人不是工作台用户",WorkbenchFailure.Forbidden);
                 (replyPost,destination) = Read("SELECT p.id,p.topic FROM chat_post p JOIN chat_delivery d ON d.post=p.id WHERE d.id=$p0",
                     row => (row.GetString(0),row.GetString(1)), task.Id).Single();
-                if (destination != topic.Id && !GroupRoute(Topic(destination),InboxItem.ChatUser,topic,source.Id))
+                if (destination != topic.Id && !GroupRoute(Topic(destination),null,source))
                     throw new WorkbenchError("当前小组已不能跨组回信",WorkbenchFailure.Forbidden);
             }
             else if (topic.Status != "active" || DedicatedReader(source.Id))

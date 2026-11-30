@@ -69,7 +69,7 @@
 .markdown-preview table { border-collapse:collapse; font-size:12px; }
 .markdown-preview td,.markdown-preview th { padding:4px 8px; border:1px solid var(--line); text-align:left; }
 .markdown-preview blockquote { margin-inline:0; padding-left:10px; border-left:2px solid var(--line-hover); color:var(--muted); }
-.knowledge-switch { display:flex; gap:4px; padding:4px 8px; border-bottom:1px solid var(--line); }
+.knowledge-switch { display:flex; flex-wrap:wrap; gap:4px; padding:4px 8px; border-bottom:1px solid var(--line); }
 .knowledge-switch button { background:transparent; color:var(--muted); border:0; border-radius:4px; padding:4px 8px; font:inherit; }
 .knowledge-switch button:not(:disabled):is(:hover, [aria-pressed=true]) { background:var(--raised); color:var(--text); }
 .knowledge-switch button:disabled { opacity:.55; }

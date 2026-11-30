@@ -117,7 +117,7 @@ internal sealed class QwenEngine(string cwd) : ConfiguredTerminalEngine
         string system = PathSetting(systemKey, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "qwen-code", "settings.json"));
         string defaults = PathSetting(defaultsKey, Path.Combine(Path.GetDirectoryName(system)!, "system-defaults.json"));
         // 只占用空配置层，个人配置和管理员已有的两个配置文件都不改写、不复制。
-        string path = Path.Combine(mcp.Root, "engine-profiles", windowId, "qwen-mcp.json");
+        string path = Path.Combine(Plugins.PluginLayout.Under(mcp.Root, "mcp"), windowId, "qwen-mcp.json");
         // Qwen 0.14's no-color theme has an empty gradient and crashes its interactive welcome screen.
         var environment = new Dictionary<string, string> { ["NO_COLOR"] = "" };
         if (!File.Exists(system))

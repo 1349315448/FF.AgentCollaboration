@@ -69,7 +69,7 @@ func run(args []string) (int, error) {
 	stops := make(chan os.Signal, 1)
 	signal.Notify(stops, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
 	defer signal.Stop(stops)
-	fmt.Fprintln(os.Stderr, "READY")
+	fmt.Fprintln(os.Stderr, "READY", pid)
 	incoming, outgoing, exited := make(chan error, 1), make(chan error, 1), make(chan error, 1)
 	go func() { incoming <- commands(master, os.Stdin) }()
 	go func() { _, err := io.Copy(os.Stdout, master); outgoing <- err }()
