@@ -6,7 +6,7 @@ import { codeViewport } from "../../runtime/workspaceModes.js";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { FileTreeView } from "./FileTreeView";
 import { InspectorDivider } from "./InspectorDivider";
-import { useGitWorkspace, type GitChange } from "./gitWorkspace";
+import { useGitWorkspace } from "./gitWorkspace";
 import { dirty, fileUrl, useEditor, type FileTab, type FileView } from "./workspaceFiles";
 
 const RichPreview = lazy(()=>import("./RichPreview"));
@@ -37,7 +37,7 @@ function normalizeEdit(text:string, previous:string) {
   const ending=previous.slice(raw).match(/\r\n|\r|\n/)?.[0]??previous.match(/\r\n|\r|\n/)?.[0]??"\n";
   return prefix+text.slice(start,nextEnd).replaceAll("\n",ending)+previous.slice(raw);
 }
-export default function CodeViewer({project,openDiff,reveal}:{project:string;openDiff:(c:GitChange)=>void;reveal?:{path:string;sequence:number}}) {
+export default function CodeViewer({project,reveal}:{project:string;reveal?:{path:string;sequence:number}}) {
   const git=useGitWorkspace();
   const {tabs,active,session}=useEditor(project);
   const tab=tabs.find(t=>t.path===active), file=tab?.file;
@@ -93,7 +93,7 @@ export default function CodeViewer({project,openDiff,reveal}:{project:string;ope
   return <div className="files-workbench" data-tree={treeOpen} style={{"--file-tree-width":treeWidth+"px"} as CSSProperties} onKeyDown={e=>{
     if (e.key.toLowerCase()==="s" && (e.ctrlKey||e.metaKey)) {e.preventDefault();if(tab && dirty(tab)) void session.save(tab).then(git.refresh);}
   }}>
-    {treeOpen && <FileTreeView {...{project,open,openDiff,reveal}} active={located||active}/>}
+    {treeOpen && <FileTreeView {...{project,open,reveal}} active={located||active} version={git.version}/>}
     {treeOpen && <InspectorDivider label="文件列表宽度" width={treeWidth} storageKey="ff-file-tree-width" onResize={setTreeWidth}/>}
     <div className="code-workspace"><div className="file-tabbar">
       <button className="inspector-icon" aria-label={treeOpen?"收起文件树":"展开文件树"} aria-expanded={treeOpen} title={treeOpen?"收起文件树":"展开文件树"} onClick={()=>showTree(v=>!v)}><WorkspaceIcon name="rail"/></button>

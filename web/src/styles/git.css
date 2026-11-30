@@ -27,7 +27,7 @@
 .git-filename > .git-path { flex-shrink:0; max-width:70%; }
 .git-directory { min-width:0; color:var(--muted); }
 .git-file-mark {flex:none;margin-left:auto;font:600 12px var(--mono)}
-:is([data-git-kind] > button,[data-git-kind] > .file-tree-row > button) > :is(.git-path,.git-file-mark) {color:var(--git-mark)}
+.git-file-row[data-git-kind] > button > :is(.git-path,.git-file-mark) {color:var(--git-mark)}
 [data-git-kind=added] {--git-mark:var(--emerald)}
 [data-git-kind=modified],[data-git-kind=conflict] {--git-mark:var(--amber)}
 [data-git-kind=deleted] {--git-mark:var(--danger)}

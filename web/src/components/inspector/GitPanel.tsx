@@ -9,10 +9,10 @@ import { gitUrl, useGitWorkspace, type GitChange, type GitDiff } from "./gitWork
 const groups={staged:"已暂存",unstaged:"未暂存",untracked:"未跟踪",conflict:"合并冲突"} as const;
 interface Commit { id:string; author:string; date:string; subject:string }
 
-export default function GitPanel({initial}:{initial?:GitChange}) {
+export default function GitPanel() {
   const {project,status,issue,version,refresh}=useGitWorkspace();
   const [railWidth,setRailWidth]=useState(()=>Math.max(160,Math.min(480,Number(localStorage.getItem("ff-git-rail-width"))||300)));
-  const [selection,choose]=useState<GitChange|undefined>(initial);
+  const [selection,choose]=useState<GitChange>();
   const [message,setMessage]=useState("");
   const [busy,setBusy]=useState("");
   const [notice,setNotice]=useState("");

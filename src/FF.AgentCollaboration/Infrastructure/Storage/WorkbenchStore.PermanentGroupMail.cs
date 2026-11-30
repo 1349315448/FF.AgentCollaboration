@@ -200,7 +200,7 @@ internal sealed partial class WorkbenchStore
             string readMode=grant.PermissionMode=="read_only"
                 ? "[EXTERNAL_COLLAB_POLICY: READ_ONLY | DO NOT EDIT/WRITE/COMMIT/PUSH ANY FILES] "
                 : "[EXTERNAL_COLLAB_POLICY: READ_WRITE] ";
-            string reply="请用 send_to_agent 向 @reply-"+inbox+" 回信，replyTo 填本条 MSG_ID。";
+            string reply="请用 FF.AgentCollaboration agent send-to-agent --target @reply-"+inbox+" 回信，--replyTo 填本条 MSG_ID。";
             Exec("""
                 INSERT INTO fed_request(grant_id,id,body,permission,expects_reply,sender)
                 VALUES($p0,$p1,$p2,$p3,$p4,$p5)

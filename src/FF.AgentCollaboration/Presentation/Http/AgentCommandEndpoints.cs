@@ -1,0 +1,49 @@
+using System.Text.Json.Nodes;
+using FF.AgentCollaboration.Application;
+using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Infrastructure.Storage;
+using FF.AgentCollaboration.Presentation.McpServer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace FF.AgentCollaboration.Presentation.Http;
+
+internal static class AgentCommandEndpoints
+{
+    internal static void Map(WebApplication app, WorkbenchStartup startup)
+    {
+        var group=app.MapGroup("/api/agent");
+        group.AddEndpointFilter((context,next)=> WorkbenchHost.IsLoopback(context.HttpContext)
+            ? next(context) : ValueTask.FromResult<object?>(Results.StatusCode(403)));
+        group.MapPost("/commands/{name}",async (string name, JsonObject input,HttpContext context, Workbench workbench) =>
+        {
+            string grant=context.Request.Headers["X-FF-Window-Grant"].ToString();
+            using var state=new WorkbenchStore(startup.Root);
+            var caller=AgentOperations.Caller(state,grant);
+            if (!AgentOperations.Commands.TryGetValue(name,out var definition)) throw new WorkbenchError("未知命令", WorkbenchFailure.NotFound);
+            AgentOperations.Validate(definition["inputSchema"]!,input);
+            if (name==CollaborationTools.FinishTopic)
+            {
+                var topic=await workbench.ArchiveTopic(caller.TopicId,grant,WorkbenchInput.Text((string?)input["summary"],"完成摘要",2000),context.RequestAborted);
+                return Results.Json(new {topic.Id,topic.Status,summary=topic.FinishSummary,released=true});
+            }
+            if (name==CollaborationTools.Receive)
+            {
+                string? id=(string?)input["messageId"];
+                var item=state.TakeNativeMessage(grant,id==null?null:WorkbenchInput.Id(id),
+                    id!=null && (string?)input["channelReceipt"]==WorkbenchMcp.ChannelReceipt(grant,id));
+                return item==null ? Results.Text("null","application/json") : Results.Json(new {id=item.Id,message=item.AsText()});
+            }
+            string result=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);
+            return name is CollaborationTools.ReadSkill or CollaborationTools.ReadKnowledgeSkill or CollaborationTools.ReadTeamSkill
+                or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadDocument
+                ? Results.Json(new {text=result}) : Results.Text(result,"application/json");
+        });
+        group.MapPost("/receipts/{id}",(string id,HttpContext context)=>
+        {
+            using var state=new WorkbenchStore(startup.Root);
+            state.ConfirmNativeRead(context.Request.Headers["X-FF-Window-Grant"].ToString(),WorkbenchInput.Id(id));
+            return Results.NoContent();
+        });
+    }
+}

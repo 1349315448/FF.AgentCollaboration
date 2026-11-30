@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
-import { navigation, peerPresence, remoteOnline } from "../../services/navigation";
+import { initialChatReads, navigation, peerPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { approvedGroupRecipients, openGroupCollaboration } from "../../services/permanentGroups";
 import { NavigationName } from "../layout/NavigationName";
@@ -53,7 +53,7 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
       .filter(post=>!refreshed.has(post.id)||changed.has(post.id)).map(post=>changed.get(post.id)??post));
     setPosts(data);if(data.length<40)setMore(false);
   },[route]);
-  useEffect(()=>{
+  useLayoutEffect(()=>{
     const control = new AbortController();
     let task:Promise<void>|undefined, pending=false, scheduled:number|undefined;
     const read=()=>{
@@ -62,14 +62,18 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
       task=sync(control.signal).catch(error=>{if(!control.signal.aborted)setNotice(error.message);}).finally(()=>{
         task=undefined;if(pending){pending=false;schedule();}
       });
+      return task;
     };
     const schedule=()=>{if(scheduled==null)scheduled=window.setTimeout(()=>{scheduled=undefined;read();},160);};
-    read();window.addEventListener("ff:state-changed",schedule);
+    const initial=read();
+    if(initial) initialChatReads.set(topic.id,initial);
+    window.addEventListener("ff:state-changed",schedule);
     return ()=>{
       control.abort();window.clearTimeout(scheduled);
+      initialChatReads.delete(topic.id);
       window.removeEventListener("ff:state-changed",schedule);
     };
-  },[sync]);
+  },[sync,topic.id]);
   function bottom(){if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);}
   const displayed=useMemo(()=>mergePosts(history,posts),[history,posts]);
   displayedRef.current=displayed;

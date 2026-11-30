@@ -126,6 +126,14 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     {
         using var state = new WorkbenchStore(Root);
         var topic = state.Topic(WorkbenchInput.Id(request.Topic));
+        if (request.ReleasedWindow is string previous)
+        {
+            var source=state.ReleasedSessions().SingleOrDefault(item=>item.WindowId==WorkbenchInput.Id(previous))
+                ?? throw new WorkbenchError("找不到已释放的会话来源",WorkbenchFailure.NotFound);
+            if (request.NewSession || request.ForkSession || request.Engine!=source.Engine || request.Session!=source.Session ||
+                request.Project==null || !ProjectFolders.Same(request.Project,source.Project))
+                throw new WorkbenchError("所选引擎、工作目录和会话必须与原记录一致");
+        }
         var window = CreateCandidate(request, topic);
         string? session = EmptyToNull(request.Session);
         await EngineAuthentication.Require(window.Engine, window.Project, ct);
@@ -360,7 +368,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 throw new WorkbenchError("此会话正在另一个终端使用，请关闭那个终端后重试", WorkbenchFailure.Conflict);
         }
         var grant = WorkbenchStore.NewGrant();
-        var mcp = new EngineMcp(Root, "workbench-mcp", grant, CollaborationTools.Names, events.NotifyPort);
+        var mcp = new EngineMcp(Root, "workbench-mcp", grant, window.Engine is "claude" or "codebuddy" ? [CollaborationTools.Receive] : [], events.NotifyPort);
         using var launchTimeout = SessionCatalog.Deadline(ct);
         var forLaunch = applyModel ? window : window with { Model = null, Effort = null };
         if (window.Approval != null && window.Engine is not ("copilot" or "cursor") && StartupApproval.For(window.Engine) is { } policy)
@@ -407,8 +415,18 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         if(reader) forLaunch=forLaunch with {Approval=null, Mode=window.Engine switch
             { "codex" or "traecli"=>"on-request","copilot"=>null,"cursor"=>"ask",_=>"plan" }};
         var launch = await engine.PrepareTerminal(forLaunch, mcp, newTitle, forkSource, reopening, launchTimeout.Token);
+        var environment = new Dictionary<string,string>(launch.Environment ?? new Dictionary<string,string>(),
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        environment["FF_AGENT_PORT"] = events.NotifyPort?.ToString() ?? "";
+        environment["PATH"] = AppContext.BaseDirectory + Path.PathSeparator +
+            (environment.GetValueOrDefault("PATH") ?? Environment.GetEnvironmentVariable("PATH"));
+        launch = launch with { Environment = environment };
         if(reader && window.Engine is "codex" or "traecli") launch.Arguments.AddRange(["--sandbox","read-only"]);
-        if(reader && window.Engine=="copilot") launch.Arguments.AddRange(["--mode=plan","--available-tools","view","grep","glob","lx_collab"]);
+        if(reader && window.Engine=="copilot")
+        {
+            string plugin = Path.Combine(AppContext.BaseDirectory,"plugins","copilot","ff-agent-cli");
+            launch.Arguments.AddRange(["--mode=plan","--plugin-dir",plugin,"--available-tools","view","grep","glob","ff_agent_command"]);
+        }
         string executable=EngineExecutable.FindExecutable(window.Engine);
         if(OperatingSystem.IsWindows() && mcp.Managed.Count>0)
         {
@@ -557,6 +575,33 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         finally { lifecycle.Release(); }
     }
 
+    internal async Task<WorkbenchTopic> ArchiveTopic(string id,string? grant,string? summary,CancellationToken ct)
+    {
+        await lifecycle.WaitAsync(ct);
+        try
+        {
+            using var state=new WorkbenchStore(Root);
+            if (grant!=null)
+            {
+                var caller=state.Caller(grant);
+                if (caller.TopicId!=id || caller.DedicatedReadOnly)
+                    throw new WorkbenchError("当前窗口无权归档此小组",WorkbenchFailure.Forbidden);
+            }
+            var windows=state.Windows().Where(w=>w.TopicId==id).ToArray();
+            foreach (var w in windows)
+                if (terminals.TryGetValue(w.Id,out var terminal)) TrackCopilotSession(state,w,terminal);
+            state.SetFinished(id,true,summary);
+            foreach (var w in windows)
+            {
+                state.StopWindow(w.Id);
+                await DisposeTerminal(w.Id);
+            }
+            state.ReleaseArchivedWindows(id);
+            return state.Topic(id);
+        }
+        finally { lifecycle.Release(); events.Changed(); }
+    }
+
     internal async Task DeleteArchivedTopic(string id, CancellationToken ct)
     {
         await lifecycle.WaitAsync(ct);
@@ -578,7 +623,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     internal async Task Toggle(string id, ChangeAutoReceive request, CancellationToken ct)
     {
         if ((request.Enabled is null && request.Mode is null) || request.Mode is not (null or "queued" or "immediate"))
-            throw new WorkbenchError("请选择排队接收或立即接收");
+            throw new WorkbenchError("请选择排队接收或立即发送");
         await lifecycle.WaitAsync(ct);
         try
         {
@@ -624,17 +669,13 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             if (selection.TargetTerminal == null && contacts.FirstOrDefault(c=>c.Id==targetId) is { } contact)
             {
                 if (!contact.Online || !contact.CanMention) throw new WorkbenchError("该回信联系人当前不可提及",WorkbenchFailure.Conflict);
-                address = contact.Name == "全部" || store.ContactNameCollides(store.Window(id),contact) ? contact.Id : contact.Name;
+                address = contact.Id;
             }
             else if (selection.TargetTerminal == null)
             {
                 var peer = remotes.FirstOrDefault(r => r.Id == targetId && r.Online && r.Connected)
                     ?? throw new WorkbenchError("外部 Agent 已离线或授权已变更，请重新选择", WorkbenchFailure.Conflict);
-                bool sameName = remotes.Any(r => r.Id != peer.Id && r.AgentName.Equals(peer.AgentName, StringComparison.OrdinalIgnoreCase))
-                    || contacts.Any(c => c.Name.Equals(peer.AgentName,StringComparison.OrdinalIgnoreCase))
-                    || store.Windows().Any(w => w.TopicId == topic && w.Name.Equals(peer.AgentName, StringComparison.OrdinalIgnoreCase));
-                address = sameName || peer.AgentName == "全部" || peer.AgentName != WorkbenchInput.AgentName(peer.AgentName) || peer.AgentName.StartsWith("reply-", StringComparison.Ordinal)
-                    ? peer.Id : peer.AgentName;
+                address = peer.Id;
             }
             else
             {
@@ -803,18 +844,22 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                             else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
                                 await DeliverCompatible(state,terminal,entry,false,false,stoppingToken);
                         }
+                        else if (terminal.Enqueue != null)
+                        {
+                            bool paneInput = entry.Source == InboxItem.PaneUser;
+                            bool immediate = paneInput || recipient.ReceiveMode == "immediate";
+                            // Codex queue schedules a follow-up. Enter in a confirmed busy editor can steer this turn.
+                            if (immediate && terminal.ViewState().Activity == "working" &&
+                                await DeliverCompatible(state, terminal, entry, !paneInput, true, stoppingToken)) continue;
+                            if (paneInput || terminal.MayEnqueue(immediate))
+                                await EnqueueNative(state, terminal, entry, !paneInput, immediate, stoppingToken);
+                        }
                         else if (entry.Source == InboxItem.PaneUser)
                         {
                             // Clicking Send in this pane explicitly requests delivery even when automatic inbox polling is off.
-                            if (terminal.Enqueue != null) await EnqueueNative(state,terminal,entry,false,true,stoppingToken);
-                            else if (terminal.NativeInbox && entry.NativeOffer == null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
+                            if (terminal.NativeInbox && entry.NativeOffer == null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
                             else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
                                 await DeliverCompatible(state,terminal,entry,false,true,stoppingToken);
-                        }
-                        else if (terminal.Enqueue != null)
-                        {
-                            if (terminal.MayEnqueue(recipient.ReceiveMode == "immediate"))
-                                await EnqueueNative(state, terminal, entry, true, recipient.ReceiveMode == "immediate", stoppingToken);
                         }
                         else if (terminal.NativeInbox)
                         {

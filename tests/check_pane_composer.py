@@ -25,9 +25,17 @@ def verify(exe, case):
     with patch.dict(os.environ, FF_CURSOR_EXE=str(fixture)), host(exe, case / "state", project) as base:
         code, topic = http(base, "/api/topics", {"project": str(project), "name":"Pane verification"}, "POST")
         assert code == 200, topic
+        other = case / "other"
+        other.mkdir()
+        for folder in (other,project):
+            assert http(base,"/api/project",{"path":str(folder)},"PUT")[0] == 200
+        code, external = http(base,"/api/topics",{"project":str(other),"name":"回归协作组"})
+        assert code == 200, external
         with closing(sqlite3.connect(case / "state" / "workbench.sqlite")) as db:
             db.executemany("INSERT INTO windows(id,name,topic_id,project,engine) VALUES(?,?,?,?,?)",
                            [(uuid4().hex, f"开发成员{i:02}", topic["id"], str(project), "codex") for i in range(12)])
+            db.execute("INSERT INTO windows(id,name,topic_id,project,engine) VALUES(?,?,?,?,?)",
+                       (uuid4().hex,"跨组成员",external["id"],str(other),"codex"))
             db.commit()
         subprocess.run(["node", tests / "check_pane_composer.cjs", base, project, topic["id"]], timeout=115, check=True)
 

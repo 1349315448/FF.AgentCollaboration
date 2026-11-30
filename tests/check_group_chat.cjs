@@ -24,13 +24,7 @@ async function watchFlight(page,reducedMotion="no-preference"){
 }
 
 function sendAsLeader(args){
-  const result=execFileSync(process.env.FF_CHAT_TEST_HOST,
-    ["workbench-mcp",process.env.FF_CHAT_TEST_STATE,"--notify-port",new URL(base).port],{
-      input:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"send_to_agent",arguments:args}})+"\n",
-      encoding:"utf8",timeout:15000,windowsHide:true
-    });
-  const response=JSON.parse(result).result;
-  assert(!response.isError,JSON.stringify(response.content));
+  return require("./agent_cli.cjs")(process.env.FF_CHAT_TEST_HOST,base,process.env.LX_P0_WINDOW_GRANT,"send-to-agent",args);
 }
 
 function frameAt(frame,box){

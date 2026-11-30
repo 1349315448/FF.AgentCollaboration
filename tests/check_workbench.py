@@ -19,6 +19,9 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 
+_agent_ports = {}
+
+
 def new_id():
     return uuid4().hex
 
@@ -74,7 +77,11 @@ def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=Tr
                 _, setup = http(url, "/api/initialize")
                 if not setup["initialized"]:
                     assert http(url, "/api/initialize", dict(setup, nodeName="Test node"), "POST")[0] == 204
-            yield url
+            _agent_ports[Path(root).resolve()] = urlsplit(url).port
+            try:
+                yield url
+            finally:
+                _agent_ports.pop(Path(root).resolve(), None)
         finally:
             try:
                 if graceful and process.poll() is None:
@@ -103,14 +110,16 @@ def http(base, route, body=None, method=None, *, timeout=10, **headers):
 
 
 def mcp(executable, root, grant, name, *, notify_port=None, **arguments):
-    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
-    env = dict(os.environ, LX_P0_WINDOW_GRANT=grant)
-    command = [executable, "workbench-mcp", root]
-    if notify_port is not None:
-        command += ["--notify-port", str(notify_port)]
-    call = subprocess.run(command, input=json.dumps(request) + "\n",
-                          capture_output=True, text=True, encoding="utf-8", env=env, timeout=15, check=True)
-    return json.loads(call.stdout)["result"]
+    # Existing business assertions consume text blocks; exercise the supported CLI underneath.
+    port = notify_port or _agent_ports.get(Path(root).resolve())
+    call = subprocess.run([executable, "agent", name.replace("_","-"), "--stdin"],
+                          input=json.dumps(arguments), capture_output=True, text=True, encoding="utf-8",
+                          env=dict(os.environ, LX_P0_WINDOW_GRANT=grant, FF_AGENT_PORT=str(port or "")), timeout=35)
+    if call.returncode:
+        return {"isError": True, "content": [{"type":"text","text":json.loads(call.stderr)["error"]}]}
+    value = json.loads(call.stdout)
+    text = value["text"] if isinstance(value, dict) and set(value)=={"text"} else call.stdout.strip()
+    return {"content": [{"type":"text","text":text}]}
 
 
 def verify(executable, directory):

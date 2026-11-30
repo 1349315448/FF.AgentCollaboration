@@ -24,7 +24,7 @@ internal static class Mcp
 
     internal static async Task Serve(object[] tools, Func<string, JsonNode, string> call, Func<string>? instructions = null,
         Func<string?>? contextUpdate = null, Func<bool>? channelEnabled = null,
-        Func<CancellationToken,Task>? channel = null, Action<bool>? responseWritten = null)
+        Func<CancellationToken,Task>? channel = null, Action<bool>? responseWritten = null, Func<object[]>? listTools=null)
     {
         using var stop = new CancellationTokenSource();
         Task? notifications = null;
@@ -63,7 +63,7 @@ internal static class Mcp
                             result = handshake;
                             break;
                         case "ping": result = new { }; break;
-                        case "tools/list": result = new { tools }; break;
+                        case "tools/list": result = new { tools=listTools?.Invoke() ?? tools }; break;
                         case "tools/call":
                             string message = call((string)p!["name"]!, p["arguments"] ?? new JsonObject());
                             var content = new List<object> { new { type = "text", text = message } };

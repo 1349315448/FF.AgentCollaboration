@@ -50,8 +50,7 @@ internal sealed partial class WorkbenchStore
         var source = Topic(from);
         var target = Topic(to);
         RegisteredProject(source.Project);
-        if (from == to || !ProjectFolders.Same(source.Project,target.Project))
-            throw new WorkbenchError("只能关联同一项目中的其他小组",WorkbenchFailure.Forbidden);
+        if (from == to) throw new WorkbenchError("请选择其他小组");
         if (enabled && (source.Status != "active" || target.Status != "active"))
             throw new WorkbenchError("只可关联进行中的小组",WorkbenchFailure.Conflict);
         if (enabled) Exec("INSERT OR IGNORE INTO chat_group_link(first,second) VALUES(min($p0,$p1),max($p0,$p1))",from,to);
@@ -166,7 +165,7 @@ internal sealed partial class WorkbenchStore
                 if (input.Temporary && uploads.Length>0)
                     SetFedSetting("chat_temp."+post,DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? hint = input.RequestReply
-                    ? $"请用 {CollaborationTools.Send} 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
+                    ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
                     : null;
                 foreach (var agent in local)
                 {

@@ -126,8 +126,7 @@ function renderPeers(reset = false) {
     .filter(link=>allowedGroups.has(link.id)&&includedMember(link.mode,link.members,pane.agent.id,leader)).map(link=>[link.id,link]));
   const locals = snapshot.windows.filter(w => w.agent.online && w.agent.id !== pane.agent.id &&
     (w.agent.topicId===pane.agent.topicId ||
-      !pane.agent.dedicatedReadOnly && !w.agent.dedicatedReadOnly && otherProjects.has(w.agent.topicId) ||
-      linked.has(w.agent.topicId) &&
+      !pane.agent.dedicatedReadOnly && !w.agent.dedicatedReadOnly && linked.has(w.agent.topicId) &&
       includedMember(linked.get(w.agent.topicId).peerMode,linked.get(w.agent.topicId).peerMembers,w.agent.id,w.agent.isLeader))).map(({agent,terminal}) => {
     const topic = topics.get(agent.topicId) ?? "", same = agent.topicId === pane.agent.topicId;
     const project = otherProjects.get(agent.topicId)?.project;
@@ -136,9 +135,9 @@ function renderPeers(reset = false) {
   });
   const remotes = (snapshot.federation?.remotes ?? []).filter(r => leader && r.topicId === pane.agent.topicId && remoteOnline(r) && !r.deniedAgentIds?.includes(pane.agent.id))
     .map(r => ({id:r.id, name:r.agentName, title:r.nodeName, topic:topics.get(r.topicId) ?? "", same:true,
-      address:"@" + r.agentName, label:"外部 · " + r.nodeName}));
+      address:"@" + r.id, label:"外部 · " + r.nodeName}));
   const contacts = (snapshot.federation?.contacts ?? []).filter(c=>leader && c.windowId===pane.agent.id && c.online && c.canMention)
-    .map(c=>({id:c.id,name:c.name,title:c.nodeName,topic:"",same:true,address:"@"+c.name,label:"回信 · "+c.nodeName}));
+    .map(c=>({id:c.id,name:c.name,title:c.nodeName,topic:"",same:true,address:"@"+c.id,label:"回信 · "+c.nodeName}));
   const groupMembers=approvedGroupRecipients(snapshot.federation?.groups,pane.agent.topicId,pane.agent.id)
     .filter(member=>member.online&&member.engine).map(member=>({id:member.key,name:member.name,title:member.user,topic:member.topic,
       same:false,address:"@"+member.key,label:member.topic+" · "+member.user}));

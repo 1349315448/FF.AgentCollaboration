@@ -117,7 +117,7 @@ def verify(executable, case):
         assert (project / "created.txt").read_text(encoding="utf-8").splitlines() == ["created"]
         assert json.loads(native.read_text(encoding="utf-8")) == {"mcpServers": {"original": {"command": "test-original"}}}
         assert not (case / "cli-user/.cursor/mcp.json").exists()
-        print("PASS Windows Cursor login gate, model catalog, ConPTY resume, MCP authorization and secret isolation")
+        print("PASS Windows Cursor login gate, model catalog, ConPTY resume, CLI authorization and secret isolation")
 
 
 if __name__ == "__main__":

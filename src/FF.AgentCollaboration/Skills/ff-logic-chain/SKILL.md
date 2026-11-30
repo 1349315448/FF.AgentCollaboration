@@ -5,6 +5,8 @@ description: 为功能、行为修复、迁移和重构记录需求与执行逻�
 
 # 需求定稿与逻辑链
 
+本页的平台操作均为本机 CLI 子命令。先运行 `FF.AgentCollaboration agent --help`；单个命令追加 `--help` 查看字段。
+
 ## 对齐并交付草案
 
 - 从当前需求、适用规范和实际入口出发，读取相关功能的完整链路。标出已查证的字段、判断和依赖，新增设计标为拟定。示例值和真实业务规则分别核实。
@@ -33,4 +35,4 @@ description: 为功能、行为修复、迁移和重构记录需求与执行逻�
 - 项目有功能文档时，基于最新版纳入已实现并核验的节点，保留连续当前链、代码位置和来源。历史缺链只核实本次触达范围，记录尚缺的证据。
 - 审核先比对计划和需求，再从正常入口逐节点核对代码与结果。静态、测试、数据及宿主证据分别对应实际能证明的节点。已有代码编号约定时沿用。
 
-用 `read_development_skill` 的 `kind: "ff-plan-develop"` 保存计划，以 `kind: "ff-verification-before-completion"` 核验证据。
+用 `read-development-skill` 的 `kind: "ff-plan-develop"` 保存计划，以 `kind: "ff-verification-before-completion"` 核验证据。

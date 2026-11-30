@@ -5,7 +5,7 @@ namespace FF.AgentCollaboration.Application;
 
 internal static class HandoffService
 {
-    private const string ReturnHint = "完成后请用 send_to_agent 回送：结论、改动文件清单、验证结果；详情写入文档并用 document 传路径。";
+    private const string ReturnHint = "完成后请用 FF.AgentCollaboration agent send-to-agent 回送：结论、改动文件清单、验证结果；详情写入文档并用 document 传路径。";
     internal const string AllMembers = "@全部";
 
     internal static object Broadcast(WorkbenchStore state, string grant, string? text, string? document, string[] files,

@@ -4,7 +4,6 @@ import "../../styles/inspector.css";
 import "../../styles/git.css";
 import { useWorkbench } from "../../store/workbenchStore";
 import { knowledgeModeFor } from "../../services/knowledge";
-import type { GitChange } from "./gitWorkspace";
 import type { ChatFileSelection } from "./ChatFilePreview";
 const ChatFilePreview = lazy(()=>import("./ChatFilePreview"));
 const CodeViewer = lazy(()=>import("./CodeViewer"));
@@ -21,7 +20,6 @@ type SectionId = (typeof primarySections)[number]["id"] | "changes";
 export function InspectorShell() {
   const [current, select] = useState<SectionId>("files");
   const [showKnowledge,setShowKnowledge]=useState(false);
-  const [diffFile,setDiffFile]=useState<{project:string;change:GitChange}>();
   const [location,locate]=useState<{project:string;path:string;sequence:number}>();
   const [attachments,setAttachments]=useState<ChatFileSelection>();
   const {snapshot,topic}=useWorkbench();
@@ -89,8 +87,7 @@ export function InspectorShell() {
       {!project?<p className="inspector-empty">请先选择项目</p>:
         <Suspense fallback={<p className="inspector-empty">正在打开…</p>}>
           {current==="files" && attachments?<ChatFilePreview key={attachments.files.find(f=>f.key===attachments.selected)?.route}
-            selection={attachments} close={()=>setAttachments(undefined)}/>:current==="changes"?<GitPanel key={project} initial={diffFile?.project===project?diffFile.change:undefined}/>:current==="files"?<CodeViewer key={location?.project??project} project={location?.project??project} reveal={location}
-            openDiff={change=>{setDiffFile({project,change});select("changes");}}/>:<CollaborationDocuments key={(topic?.id??project)+documentLink.sequence}
+            selection={attachments} close={()=>setAttachments(undefined)}/>:current==="changes"?<GitPanel key={project}/>:current==="files"?<CodeViewer key={location?.project??project} project={location?.project??project} reveal={location}/>:<CollaborationDocuments key={(topic?.id??project)+documentLink.sequence}
             project={project} topic={topic?.id} revision={snapshot?.timelineTopic===topic?.id?snapshot?.timeline?.[0]?.id:undefined}
             mode={knowledgeModeFor(snapshot?.knowledgeModes,project)} showKnowledge={showKnowledge} setShowKnowledge={setShowKnowledge}
             initial={documentLink.topic===topic?.id?documentLink.id:""}/>}

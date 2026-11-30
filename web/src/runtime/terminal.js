@@ -123,7 +123,7 @@ function reportPrompt(pane, prompt = observePrompt(pane)) {
   const foldedChars = shortId && !draftIds.includes(shortId)
     ? foldedCodexChars(pane.agent.engine, writing, prompt.draftText) : undefined;
   const draftId = draftIds.find(id => id === shortId) || draftIds.at(-1) || (foldedChars !== undefined ? shortId : undefined);
-  const ownBusyDraft = prompt.busyEditable && pane.agent.receiveMode === "immediate" && shortId && draftId === shortId;
+  const ownBusyDraft = prompt.busyEditable && (pane.agent.receiveMode === "immediate" || writing?.source === "workbench-pane-user") && shortId && draftId === shortId;
   const editable = prompt.editableText || (ownBusyDraft ? prompt.draftText : null);
   const sameDraft = editable && draftId && (shortId === draftId ? writing.id : draftId);
   // ConPTY may repaint its status line while the complete Codex editor stays unchanged.

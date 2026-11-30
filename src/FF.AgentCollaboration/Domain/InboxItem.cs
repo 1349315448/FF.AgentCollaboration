@@ -33,7 +33,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         if (ReplyTo != null) sections.Add($"REPLY_TO: {ReplyTo} | REPLY_KIND: {(FinalReply == false ? "progress" : "result")}");
         if (ReturnHint != null) sections.Add("RETURN_HINT: " + ReturnHint);
         else if (Source == ChatUser)
-            sections.Add($"GROUP_REPLY: 回答用户的提问或讨论时，用 {CollaborationTools.Send} 向 {ChatUserAddress} 发送答复，replyTo 填本条 MSG_ID。");
+            sections.Add($"GROUP_REPLY: 回答用户的提问或讨论时，用 FF.AgentCollaboration agent send-to-agent 向 {ChatUserAddress} 发送答复，replyTo 填本条 MSG_ID。");
         var text = string.Join(" | ", sections).ReplaceLineEndings(" ");
         var clean = text.Select(character => char.IsControl(character) ? ' ' : character);
         return new string(clean.ToArray());

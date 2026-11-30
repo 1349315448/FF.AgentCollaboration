@@ -49,7 +49,7 @@ function TopicBranch({topic}:{topic:Topic}) {
       <NavigationName className="topic-label" current={selected} title={topic.name} onSelect={()=>navigation.switchTopic(topic.id)}
         onRename={()=>navigation.editTopic(topic.id)}>{topic.name}</NavigationName>
       {unread>0 && <span className="tag-inbox" title={unread+" 条待处理"}>{unread}</span>}
-      <small className="tree-total">{online}/{members.length+remotes.length}</small>
+      <small className="tree-total">{topic.status==="finished" && members.length===0 ? "Agent 已释放" : online+"/"+(members.length+remotes.length)}</small>
       <span className="tree-actions">
         <button type="button" onClick={()=>navigation.archiveTopic(topic.id)}>{topic.status==="finished"?"重开":"归档"}</button>
         {topic.status==="finished"&&<button type="button" className="delete-topic" onClick={()=>navigation.removeTopic(topic.id)}>删除</button>}

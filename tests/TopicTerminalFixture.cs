@@ -33,23 +33,23 @@ class TopicTerminalFixture
     // Run the test reply as the receiving CLI, inheriting only its own workbench grant.
     static void ReplyToPeer(Action draw)
     {
-        const string request = "mcp-reply.fixture";
+        const string request = "agent-reply.fixture";
         if (!File.Exists(request)) return;
-        // The editor accepts the input before its model can ask the MCP server for a reply.
+        // The editor accepts the input before its model can send a CLI reply.
         draw();
-        var lines = File.ReadAllLines(request);
+        var body = File.ReadAllText(request);
         File.Delete(request);
         var start = new System.Diagnostics.ProcessStartInfo {
             FileName = Environment.GetEnvironmentVariable("FF_TEST_WORKBENCH_EXE"),
-            Arguments = "workbench-mcp \"" + Environment.GetEnvironmentVariable("FF_TEST_WORKBENCH_STATE") + "\" --notify-port " + int.Parse(lines[0]),
+            Arguments = "agent send-to-agent --stdin",
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true
         };
         using (var child = System.Diagnostics.Process.Start(start))
         {
-            child.StandardInput.WriteLine(lines[1]);
+            child.StandardInput.WriteLine(body);
             child.StandardInput.Close();
-            File.WriteAllText("mcp-reply.tmp", child.StandardOutput.ReadToEnd());
-            File.Move("mcp-reply.tmp", "mcp-reply.json");
+            File.WriteAllText("agent-reply.tmp", child.StandardOutput.ReadToEnd());
+            File.Move("agent-reply.tmp", "agent-reply.json");
         }
     }
 
@@ -94,7 +94,7 @@ class TopicTerminalFixture
         bool copilot = args.Any(a => a.Contains("--additional-mcp-config"));
         bool claude = args.Contains("--mcp-config");
         var native = File.Exists("native-prompt.fixture") ? File.ReadAllText("native-prompt.fixture").Trim() : "";
-        bool busy = false;
+        bool busy = File.Exists("busy-at-start.fixture");
         string queuedFollowup = null;
         var input = new EditorInput();
         string draft = "";

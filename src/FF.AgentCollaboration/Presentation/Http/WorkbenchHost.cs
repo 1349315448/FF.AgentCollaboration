@@ -148,6 +148,11 @@ internal static class WorkbenchHost
                     $"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://{uiHost}; img-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'";
                 if (request.Path.StartsWithSegments("/api")) context.Response.Headers.CacheControl = "no-store";
                 bool mutation = request.Path.StartsWithSegments("/api") && request.Method is "POST" or "PUT" or "DELETE";
+                if (request.Headers.ContainsKey("X-FF-Window-Grant") && !request.Path.StartsWithSegments("/api/agent"))
+                {
+                    await Results.Json(new { error = "窗口身份仅可使用 Agent 命令" },statusCode:403).ExecuteAsync(context);
+                    return;
+                }
                 if (mutation && request.Headers.TryGetValue("X-FF-View", out var view) &&
                     (!Guid.TryParse(view, out var owner) || events.PageClosed(owner).IsCancellationRequested))
                 {

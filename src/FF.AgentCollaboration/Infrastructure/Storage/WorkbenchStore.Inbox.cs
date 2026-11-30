@@ -31,18 +31,25 @@ internal sealed partial class WorkbenchStore
     private AgentWindow Recipient(AgentWindow source, string targetAddress)
     {
         string address = targetAddress.Trim();
-        bool mention = address.StartsWith('@');
-        if (mention) address = address[1..];
-        AgentWindow? target = !mention && Guid.TryParseExact(address, "N", out _) ? Window(address) : null;
-        if (target == null)
+        address = address.TrimStart('@');
+        AgentWindow target;
+        if (Guid.TryParseExact(address,"N",out var windowId)) target = Window(windowId.ToString("N"));
+        else
         {
-            int slash = address.IndexOf('/');
-            string? namedTopic = slash > 0 ? Read("SELECT id FROM topics WHERE name=$p0",
-                row => row.GetString(0), address[..slash]).SingleOrDefault() : null;
-            // 存在指定话题时只在该话题内查找。旧窗口别名中的斜杠仍可按本话题名称查找。
-            target = Read($"SELECT {AgentColumns} FROM windows WHERE closed=0 AND name=$p0 AND topic_id=$p1",
-                Agent, namedTopic == null ? address : address[(slash + 1)..], namedTopic ?? source.TopicId)
-                .SingleOrDefault() ?? throw new WorkbenchError("找不到收件 Agent", WorkbenchFailure.NotFound);
+            int slash=address.IndexOf('/');
+            string topicId=source.TopicId;
+            if (slash>=0)
+            {
+                topicId=Read("SELECT id FROM topics WHERE name=$p0 AND status='active' AND deleted_at IS NULL",
+                    row=>row.GetString(0),address[..slash]).SingleOrDefault()
+                    ?? throw new WorkbenchError("指定小组不存在或已归档",WorkbenchFailure.NotFound);
+                address=address[(slash+1)..];
+            }
+            if (Read("SELECT 1 FROM windows WHERE topic_id=$p0 AND name=$p1 AND closed=1 LIMIT 1",
+                _=>true,topicId,address).Count!=0)
+                throw new WorkbenchError("该名称曾属于已释放的 Agent；请选择当前窗口的准确 ID",WorkbenchFailure.Conflict);
+            target=Read($"SELECT {AgentColumns} FROM windows WHERE closed=0 AND name=$p0 AND topic_id=$p1",
+                Agent,address,topicId).SingleOrDefault() ?? throw new WorkbenchError("指定小组中找不到收件 Agent",WorkbenchFailure.NotFound);
         }
         if (source.Id == target.Id) throw new WorkbenchError("请选择另一个 Agent");
         return target;
@@ -413,6 +420,14 @@ internal sealed partial class WorkbenchStore
     internal void FinishNativeMessage(string id, bool written) => Exec("""
         UPDATE inbox SET state=$p1 WHERE id=$p0 AND native_offer='claimed' AND state IN ('writing','delivery_uncertain')
         """,id,written ? "delivered" : "delivery_uncertain");
+    internal void ConfirmNativeRead(string grant,string id) => Atomic(() =>
+    {
+        var caller=Caller(grant);
+        if (Exec("""
+            UPDATE inbox SET state='delivered' WHERE id=$p0 AND target=$p1 AND native_offer='claimed'
+            AND state IN ('writing','delivery_uncertain','delivered')
+            """,id,caller.Id)==0) throw new WorkbenchError("没有本窗口已领取的消息",WorkbenchFailure.Conflict);
+    });
     internal void FinishMessage(string id, string state) =>
         Exec("UPDATE inbox SET state=$p1 WHERE id=$p0 AND state='writing'", id, state);
 

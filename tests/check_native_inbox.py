@@ -50,7 +50,7 @@ def verify(exe, case):
         body = next(reply for reply in replies if reply)
         assert body["id"] == mid and "第一段" in body["message"] and "第二段" in body["message"], body
         assert http(url, "/api/messages/" + mid)[1]["state"] == "delivered"
-        print("PASS native MCP receipt: grant isolation, disabled automatic receipt, concurrent single delivery without PTY")
+        print("PASS window CLI receipt: grant isolation, disabled automatic receipt, concurrent single delivery without PTY")
 
         # Simulate a process exiting after claiming the body and before flushing its response.
         db.execute("UPDATE inbox SET state='writing', native_offer='claimed', native_offered_at=? WHERE id=?", (int(time.time()) - 31, mid))
@@ -106,9 +106,12 @@ def verify_channel(exe, case):
                     mid = json.loads(result["content"][0]["text"])["id"]
                     note = packets.get(timeout=12)
                     assert note["method"] == "notifications/claude/channel" and note["params"]["meta"]["message_id"] == mid
-                    token = note["params"]["content"].split("channelReceipt=")[1]
-                    write("tools/call",{"name":"receive_message","arguments":{"messageId":mid,"channelReceipt":token}},seq)
-                    result = packets.get(timeout=8)["result"]
+                    token = note["params"]["content"].split("--channelReceipt ")[1]
+                    if mode == "immediate":
+                        result = mcp(exe,root,grant,"receive_message",messageId=mid,channelReceipt=token)
+                    else:
+                        write("tools/call",{"name":"receive_message","arguments":{"messageId":mid,"channelReceipt":token}},seq)
+                        result = packets.get(timeout=8)["result"]
                     assert mode in json.loads(result["content"][0]["text"])["message"]
                     assert (project/"draft-observed.txt").read_text(encoding="utf-8-sig") == "我正在写的草稿"
                     assert not (project/"enters.txt").exists()

@@ -25,6 +25,7 @@ internal static class WorkbenchEndpoints
         ManagedSkillEndpoints.Map(app, startup);
         KnowledgeEndpoints.Map(app, startup);
         TeamEndpoints.Map(app, startup);
+        AgentCommandEndpoints.Map(app, startup);
         app.MapGet("/api/initialize", startup.Status);
         app.MapPost("/api/initialize", (InitializeWorkbench paths) =>
         {
@@ -76,7 +77,9 @@ internal static class WorkbenchEndpoints
             workbench.SyncTeamRoster(topic);
             return Results.NoContent();
         });
-        app.MapPost("/api/topics/{id}/finish", (string id) => { using var state = new WorkbenchStore(startup.Root); return state.SetFinished(WorkbenchInput.Id(id), true); });
+        app.MapPost("/api/topics/{id}/finish", (string id, Workbench workbench,CancellationToken ct) =>
+            workbench.ArchiveTopic(WorkbenchInput.Id(id),null,null,ct));
+        app.MapGet("/api/released-sessions", () => { using var state=new WorkbenchStore(startup.Root); return state.ReleasedSessions(); });
         app.MapPost("/api/topics/{id}/reopen", (string id) => { using var state = new WorkbenchStore(startup.Root); return state.SetFinished(WorkbenchInput.Id(id), false); });
         app.MapDelete("/api/topics/{id}", async (string id, Workbench workbench, CancellationToken cancellation) =>
         {

@@ -30,7 +30,7 @@ internal sealed partial class WorkbenchStore
 
     internal List<AgentWindow> Windows() => Read($"SELECT {AgentColumns} FROM windows WHERE closed=0 ORDER BY rowid", Agent);
     internal AgentWindow Window(string id) => Read($"SELECT {AgentColumns} FROM windows WHERE id=$p0 AND closed=0", Agent, id)
-        .SingleOrDefault() ?? throw new WorkbenchError("找不到这个 Agent 窗格", WorkbenchFailure.NotFound);
+        .SingleOrDefault() ?? throw new WorkbenchError("这个 Agent 窗格不存在或已释放", WorkbenchFailure.NotFound);
 
     internal static string NewGrant() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -48,7 +48,7 @@ internal sealed partial class WorkbenchStore
         try
         {
             if (Exec("UPDATE windows SET name=$p1 WHERE id=$p0 AND closed=0", id, name) == 0)
-                throw new WorkbenchError("找不到这个 Agent 窗格", WorkbenchFailure.NotFound);
+                throw new WorkbenchError("这个 Agent 窗格不存在或已释放", WorkbenchFailure.NotFound);
         }
         catch (SqliteException error) when (error.SqliteExtendedErrorCode == 2067)
         {
@@ -105,6 +105,6 @@ internal sealed partial class WorkbenchStore
             """,id);
     });
     internal AgentWindow Caller(string grant) =>
-        Read($"SELECT {AgentColumns} FROM windows WHERE grant_hash=$p0 AND online=1 AND closed=0", Agent, Hash(grant)).SingleOrDefault()
+        Read($"SELECT {AgentColumns} FROM windows WHERE grant_hash=$p0 AND online=1 AND closed=0 AND EXISTS(SELECT 1 FROM topics t WHERE t.id=windows.topic_id AND status='active')", Agent, Hash(grant)).SingleOrDefault()
         ?? throw new WorkbenchError("Agent 连接已失效", WorkbenchFailure.Forbidden);
 }

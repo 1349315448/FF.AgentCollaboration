@@ -213,7 +213,7 @@ def verify(exe, case):
                 assert "error" in reply and "result" not in reply and skill["isError"]
             else:
                 rule = reply["result"]["instructions"]
-                assert "@" + name in rule and "协作测试" in rule and "document" in rule and "supersedePrevious" in rule and "read_collaboration_skill" in rule
+                assert "@" + name in rule and "协作测试" in rule and "FF.AgentCollaboration agent" in rule and "read-collaboration-skill" in rule
                 assert skill["content"][0]["text"].splitlines() == canonical.splitlines()
         pending = send("survives host restart", supersedePrevious=False)
 
@@ -269,9 +269,9 @@ def verify_receipts(exe, case):
                 return json.loads(process.stdout.readline())["result"]
             assert "核验协议" in rpc("initialize",{})["instructions"]
             assert http(url,config,{"name":name,"role":" "},"PUT")[0]==204
-            contents=rpc("tools/call",{"name":"list_windows","arguments":{}})["content"]
-            assert json.loads(contents[0]["text"]) and "未设置身份" in contents[1]["text"]
-            assert len(rpc("tools/call",{"name":"list_windows","arguments":{}})["content"])==1
+            assert rpc("tools/list",{})["tools"] == []
+            assert rpc("tools/call",{"name":"list_windows","arguments":{}})["isError"]
+            assert "role" not in next(w for w in call(sender,"list_windows") if w["name"]=="@"+name)
             process.stdin.close()
         assert "当前窗口身份" not in instructions(peer)
         first = call(sender, "send_to_agent", target=peer, message="needs reply", autoReturnHint=True)["id"]

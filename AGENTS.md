@@ -4,9 +4,10 @@
 
 ## 开工与执行
 
-- 开发与审核先读 [开发流程](src/FF.AgentCollaboration/Skills/ff-develop/SKILL.md) 和 [工程规范](src/FF.AgentCollaboration/Skills/ff-coding-discipline/SKILL.md)。在工作台可用 `read_development_skill(kind="develop")`，再按任务加载配套 Skill。没有工作台 MCP 时直接读仓库内相应的 `SKILL.md`。
+- 开发与审核先读 [开发流程](src/FF.AgentCollaboration/Skills/ff-develop/SKILL.md) 和 [工程规范](src/FF.AgentCollaboration/Skills/ff-coding-discipline/SKILL.md)。在工作台可用 `FF.AgentCollaboration agent read-development-skill --kind develop`，再按任务加载配套 Skill。在独立客户端中直接读仓库内相应的 `SKILL.md`。
 - 已知路径或符号用 `rg` 定位，沿真实入口和调用链查证。改变行为前核对适用正式规则和功能基线，历史材料按证据缺口查阅。维护过的任务续写原计划，保留确认范围。
 - 在授权范围内自行完成实施和验证。只读任务交付证据与结论。影响业务结果、权限、数据或验收的歧义先查源，再提出具体选择。局部实现方式由执行者决定。
+- 功能验证默认由当前任务执行者完成。只有用户明确指定时，才安排测试 Agent 测试功能。
 - 保留用户和其他 Agent 的改动。先核对实际差异，只提交任务需要的文件和行为。Git 操作、发布、重启和真实数据切换按用户授权执行。
 
 ## 仓库与验证
@@ -14,7 +15,7 @@
 - 工作台及后端在 `src/FF.AgentCollaboration/`，前端源码在 `web/`，宿主与 CLI 验证脚本在 `tests/`，前端单测在 `web/tests/`。前端有实际变化时使用 `web/package.json` 中的检查和构建入口，生成资产由现有同步脚本维护。
 - 从正常入口选择足够的验证。源码检查、构建、界面、数据库、原生 CLI 与实际宿主各自说明能证明的结果。涉及旧数据、权限、并发或外部副作用时，用隔离实例和副本核对实际边界。
 - 项目知识沿用本地知识库索引和现有任务记录。已实现并核验的功能链、证据和未决项写回对应位置。项目私有知识与运行数据按现有排除设置管理。
-- 发布包的扩展组件按 `plugins/skills/`、`plugins/mcp/`、`plugins/webrtc/` 分类。工作台托管的用户扩展按类型保存在所选缓存根的 `plugins/` 下。新增可选组件时同步维护打包路径和运行时入口。原生 CLI 配置遵循对应引擎的约定。
+- 发布包的扩展组件按 `plugins/skills/`、`plugins/mcp/`、`plugins/webrtc/` 分类。Copilot 原生扩展位于 `plugins/copilot/`。工作台托管的用户扩展按类型保存在所选缓存根的 `plugins/` 下。新增可选组件时同步维护打包路径和运行时入口。原生 CLI 配置遵循对应引擎的约定。
 
 ## 产物和清理
 

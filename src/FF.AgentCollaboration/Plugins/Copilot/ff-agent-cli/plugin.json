@@ -1,0 +1,6 @@
+{
+  "name": "ff-agent-cli",
+  "version": "1.0.0",
+  "description": "Run a workbench Agent command in a dedicated read-only Copilot pane.",
+  "extensions": ["./reader"]
+}

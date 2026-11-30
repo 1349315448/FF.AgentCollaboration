@@ -75,20 +75,30 @@ function git(...args) { return execFileSync("git",["-C",project,...args],{encodi
     const marks=[["added","+"],["modified","M"],["deleted","−"]];
     await page.locator("#inspector-tab-files").click();
     const tree=page.getByRole("navigation",{name:"项目文件"});
+    await tree.getByRole("button",{name:"App.cs",exact:true}).waitFor();
+    await tree.getByRole("button",{name:"New.cs",exact:true}).waitFor();
+    assert.equal(await tree.locator("[data-git-kind], .git-file-mark").count(),0);
+    assert.equal(await tree.getByRole("button",{name:/Removed.cs/}).count(),0);
+    await tree.getByRole("searchbox").fill("App");
+    await tree.getByRole("button",{name:"App.cs",exact:true}).waitFor();
+    assert.equal(await tree.locator("[data-git-kind], .git-file-mark").count(),0);
+    await tree.getByRole("searchbox").fill("Removed");
+    await tree.getByRole("status").filter({hasText:"没有匹配文件"}).waitFor();
+    assert.equal(await tree.getByRole("button",{name:/Removed.cs/}).count(),0);
+
+    await page.locator("#inspector-tab-changes").click();
     const colors=new Set();
     for(const [kind,symbol] of marks) {
-      const mark=tree.locator('[data-git-kind="'+kind+'"] .git-file-mark').first();
+      const mark=rail.locator('[data-git-kind="'+kind+'"] .git-file-mark').first();
       await mark.waitFor();
       assert.equal(await mark.textContent(),symbol);
       colors.add(await mark.evaluate(el=>getComputedStyle(el).color));
     }
     assert.equal(colors.size,3);
-    await tree.getByRole("searchbox").fill("Removed");
-    await tree.getByRole("button",{name:/Removed.cs/}).click();
+    await unstaged.getByRole("button",{name:/Removed.cs/}).first().click();
     await diff.locator(".diff-line.deleted").filter({hasText:"-removed line"}).waitFor();
-    for(const [kind,symbol] of marks) assert.equal(await rail.locator('[data-git-kind="'+kind+'"] .git-file-mark').first().textContent(),symbol);
     fs.unlinkSync(path.join(project,"New.cs"));
-    console.log("PASS Git added/modified/deleted symbols and distinct colors, deleted search opens old Diff");
+    console.log("PASS file tree and search use real files while Git marks and deleted diff stay in Changes");
     await unstaged.getByRole("button",{name:/App.cs/}).first().click();
     await diff.locator(".diff-line.deleted").filter({hasText:"-before"}).waitFor();
     await diff.locator(".diff-line.added").filter({hasText:"+after"}).waitFor();

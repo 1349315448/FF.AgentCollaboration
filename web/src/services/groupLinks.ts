@@ -19,6 +19,5 @@ export function crossProjectTopics(snapshot:Snapshot,source:Topic|undefined): Ma
 }
 
 export function eligibleLocalGroups(snapshot:Snapshot|undefined,topic:Topic) {
-  return (snapshot?.topics??[]).filter(group=>group.id!==topic.id&&group.status==="active"&&
-    projectKey(group.project)===projectKey(topic.project)).sort((a,b)=>a.name.localeCompare(b.name));
+  return (snapshot?.topics??[]).filter(group=>group.id!==topic.id&&group.status==="active").sort((a,b)=>a.name.localeCompare(b.name));
 }

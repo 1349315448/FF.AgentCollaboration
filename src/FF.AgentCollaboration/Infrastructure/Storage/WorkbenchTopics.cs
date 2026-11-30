@@ -131,19 +131,40 @@ internal sealed partial class WorkbenchStore
         Exec("UPDATE topics SET folder=$p1 WHERE id=$p0", topic.Id, folder);
     }
 
-    internal WorkbenchTopic FinishOwnTopic(string grant, string summary)
+    internal WorkbenchTopic SetFinished(string id,bool finished,string? summary=null)
     {
-        WorkbenchTopic topic = null!;
-        Atomic(() => topic = SetFinishedCore(Caller(grant).TopicId, true, summary));
+        WorkbenchTopic topic=null!;
+        Atomic(() =>
+        {
+            if (!finished && Topic(id).Status=="finished" && Windows().Any(w=>w.TopicId==id))
+                throw new WorkbenchError("请先完成 Agent 释放",WorkbenchFailure.Conflict);
+            topic=SetFinishedCore(id,finished,summary);
+        });
         return topic;
     }
 
-    internal WorkbenchTopic SetFinished(string id, bool finished)
+    internal void ReleaseArchivedWindows(string topicId) => Atomic(() =>
     {
-        WorkbenchTopic topic = null!;
-        Atomic(() => topic = SetFinishedCore(id, finished, null));
-        return topic;
-    }
+        if (Topic(topicId,includeDeleted:true).Status!="finished")
+            throw new WorkbenchError("小组尚未归档",WorkbenchFailure.Conflict);
+        foreach (var window in Windows().Where(w=>w.TopicId==topicId))
+        {
+            ClearWake(window.Id);
+            DisableAgentSharing(window.Id);
+        }
+        Exec("""
+            INSERT OR IGNORE INTO released_sessions(window_id,session)
+            SELECT id,session FROM windows WHERE topic_id=$p0 AND session IS NOT NULL;
+            UPDATE windows SET closed=1,online=0,grant_hash=NULL,auto_start=0,session=NULL WHERE topic_id=$p0;
+            UPDATE topics SET leader_window_id=NULL WHERE id=$p0
+            """,topicId);
+    });
+
+    internal List<ReleasedSession> ReleasedSessions() => Read("""
+        SELECT w.id,w.name,w.engine,w.project,r.session,coalesce(w.session_title,r.session),t.name
+        FROM released_sessions r JOIN windows w ON w.id=r.window_id JOIN topics t ON t.id=w.topic_id
+        ORDER BY t.finished_at DESC,w.rowid DESC
+        """,r=>new ReleasedSession(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),r.GetString(4),r.GetString(5),r.GetString(6)));
 
     internal string[] DeleteArchivedTopic(string id)
     {

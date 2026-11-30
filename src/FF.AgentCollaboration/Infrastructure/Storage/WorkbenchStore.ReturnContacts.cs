@@ -100,14 +100,6 @@ internal sealed partial class WorkbenchStore
     internal void ContactsPublished(string remote,bool published) =>
         Exec("UPDATE fed_remote SET contacts_published=$p1 WHERE id=$p0 AND contacts_published!=$p1",remote,published);
 
-    internal static bool ReservedContactName(string name) => name.Contains('/') || Guid.TryParseExact(name,"N",out _)
-        || name.StartsWith("reply-",StringComparison.Ordinal);
-
-    internal bool ContactNameCollides(AgentWindow caller, ReturnContact contact) =>
-        ReservedContactName(contact.Name) || Windows().Any(w=>w.TopicId==caller.TopicId && w.Name.Equals(contact.Name,StringComparison.OrdinalIgnoreCase))
-        || RemoteRecipients(caller.TopicId,caller.Id).Any(r=>r.AgentName.Equals(contact.Name,StringComparison.OrdinalIgnoreCase))
-        || ReturnContacts(caller.Id).Any(c=>c.Id!=contact.Id && c.Name.Equals(contact.Name,StringComparison.OrdinalIgnoreCase));
-
     private InboxItem SendContactNotice(string grant, AgentWindow caller, ReturnContact contact, string body, string? document,string[] files,string? hint)
     {
         if (document != null || files.Length != 0 || hint != null || body.Length > 8000)

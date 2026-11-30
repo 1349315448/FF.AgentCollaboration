@@ -54,7 +54,7 @@ export function LocalGroupLinks({topic,done}:{topic:Topic;done:()=>void}) {
   }
   return <form className="group-collab-form" onSubmit={save}>
     <div className="group-collab-context"><strong>{topic.name}</strong><small>勾选要合作的小组。双方默认全组参与。</small></div>
-    {groups.length===0 ? <p>当前项目还没有其他进行中的小组。</p> :
+    {groups.length===0 ? <p>当前工作台还没有其他进行中的小组。</p> :
       <div className="group-link-grid">
         <div className="group-link-list" aria-label="本机小组">{groups.map(item=>{
           const state=value(item.id);

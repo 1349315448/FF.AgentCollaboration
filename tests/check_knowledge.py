@@ -190,14 +190,14 @@ def verify_library(exe, case):
         call(leader, "kb_write", True, scope="project", path="forbidden.md", content="专用审阅窗口")
         call(leader, "kb_team_context", True)
         guide = mcp(exe, runtime, leader, "read_team_skill")
-        assert not guide.get("isError") and guide["content"][0]["text"].splitlines() == (exe.parent / "ff-team-member/SKILL.md").read_text(encoding="utf8").splitlines()
+        assert not guide.get("isError") and guide["content"][0]["text"].splitlines() == (exe.parent / "plugins/skills/ff-team-member/SKILL.md").read_text(encoding="utf8").splitlines()
         initialized = subprocess.run([exe, "workbench-mcp", runtime], text=True, encoding="utf8", capture_output=True,
             input=json.dumps({"id":1,"jsonrpc":"2.0","method":"initialize"})+"\n",
             env=dict(os.environ,LX_P0_WINDOW_GRANT=leader),check=True,timeout=15)
         instructions = json.loads(initialized.stdout)["result"]["instructions"]
         assert "专用审阅会话" in instructions and "你是本话题组长" not in instructions
         skill = mcp(exe, runtime, member, "read_knowledge_skill")["content"][0]["text"]
-        assert all(term in skill for term in ("ff-acp-knowledge", "kb_team_context", "need_info", "finalReply"))
+        assert all(term in skill for term in ("ff-acp-knowledge", "kb-team-context", "need_info", "finalReply"))
         mode("disabled")
         call(member, "kb_search", True)
         assert (directory / plan["path"]).exists()

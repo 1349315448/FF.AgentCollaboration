@@ -267,9 +267,10 @@ function updatePane(pane, view) {
   autoReceive.checked = agent.autoReceive;
   const receiveMode = pane.element.querySelector(".receive-mode");
   receiveMode.value = agent.receiveMode ?? "queued";
-  receiveMode.title = view.nativeInbox
-    ? "优先投递到当前原生会话。立即接收会将来信交给 CLI 调度。"
-    : "兼容投递：原生建议视为空框；已输入的草稿或审批会暂缓投递。";
+  receiveMode.title = receiveMode.value === "queued" ? "等待 Agent 空闲后投递。"
+    : agent.engine === "codex" && view.nativeInbox ? "工作中可追加时直接发送；正在输入或等待审批时交给 Codex 队列。"
+    : view.nativeInbox ? "立即通知原生会话，处理时机由 CLI 决定。"
+    : "CLI 支持忙时追加时立即发送；正在输入、等待审批或无法追加时继续排队。";
   receiveMode.hidden = !agent.receiveMode;
   receiveMode.disabled = !agent.receiveMode || !agent.autoReceive;
   if (!agent.online) pane.element.querySelector(".shortcut-menu:popover-open")?.hidePopover();

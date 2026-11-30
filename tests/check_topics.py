@@ -36,6 +36,7 @@ def verify(exe, case):
     state = case / "state"
     for project in ("one", "two", "third"):
         (case / project).mkdir()
+        subprocess.run(["git","init","--quiet",str(case / project)],check=True)
     knowledge = case / "knowledge"
     existing = knowledge / "development-tasks" / "existing"
     existing.mkdir(parents=True)
@@ -49,7 +50,7 @@ def verify(exe, case):
                     FF_TRAECLI_EXE=str(fixture), CLAUDE_CONFIG_DIR=str(case / "claude"),
                     FF_TEST_WORKBENCH_EXE=str(exe), FF_TEST_WORKBENCH_STATE=str(state)):
         create_test = "--create" in sys.argv
-        delivery_test = "--phase13" in sys.argv
+        delivery_test = "--phase13" in sys.argv or "--native-steering" in sys.argv
         buddy_inbox_test = "--buddy-inbox" in sys.argv
         inspector_test = "--inspector" in sys.argv
         git_test = "--git" in sys.argv
@@ -57,9 +58,12 @@ def verify(exe, case):
         skills_test = "--skills" in sys.argv
         knowledge_test = "--knowledge" in sys.argv
         expanded_test = "--expanded" in sys.argv or "--queued-receipt" in sys.argv
-        if expanded_test: os.environ["CODEX_HOME"]=str(case / "receipt-home")
-        scoped = any(flag in sys.argv for flag in ("--routing","--manual-draft","--continuation")) or buddy_inbox_test or expanded_test or create_test or delivery_test or inspector_test or git_test or mcp_test or skills_test or knowledge_test
+        if expanded_test or "--native-steering" in sys.argv: os.environ["CODEX_HOME"]=str(case / "receipt-home")
+        scoped = any(flag in sys.argv for flag in ("--topic-switch","--routing","--manual-draft","--continuation")) or buddy_inbox_test or expanded_test or create_test or delivery_test or inspector_test or git_test or mcp_test or skills_test or knowledge_test
         with host(exe, state, case / "one" if scoped else None, knowledge=knowledge, initialize=scoped) as url:
+            if "--topic-switch" in sys.argv:
+                subprocess.run(["node", Path(__file__).with_name("check_topic_switch.cjs"), url, case / "one"], check=True, timeout=75)
+                return
             if "--routing" in sys.argv:
                 check_routing(url,case)
                 return
@@ -67,7 +71,7 @@ def verify(exe, case):
                 "check_inspector.cjs" if inspector_test else "check_create.cjs" if create_test else "check_topics.cjs")
             # Individual assertions retain their deadlines. The full suite runs eight engines sequentially,
             # including 16 native restarts and five authenticated round trips between terminals.
-            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--buddy-inbox", "--manual-draft", "--continuation") if flag in sys.argv]
+            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--native-steering", "--buddy-inbox", "--manual-draft", "--continuation") if flag in sys.argv]
             subprocess.run(["node", script, url, exe, case, *flags], check=True, timeout=200 if scoped else 720)
 
 

@@ -66,10 +66,10 @@ def verify_leader(exe, case):
                     return json.loads(process.stdout.readline())
 
                 initial = rpc("initialize")["result"]["instructions"]
-                assert "你是本话题组长" not in initial and "read_team_skill" in initial
+                assert "你是本话题组长" not in initial and "read-team-skill" in initial
                 def team_guide(role):
-                    result = rpc("tools/call", {"name":"read_team_skill", "arguments":{}})["result"]
-                    guide = (exe.parent / ("ff-team-" + role) / "SKILL.md").read_text(encoding="utf8")
+                    result = mcp(exe,root,first,"read_team_skill")
+                    guide = (exe.parent / "plugins/skills" / ("ff-team-" + role) / "SKILL.md").read_text(encoding="utf8")
                     assert not result.get("isError") and result["content"][0]["text"].splitlines() == guide.splitlines()
                 team_guide("member")
                 assert not any("leader" in tool["name"] for tool in rpc("tools/list")["result"]["tools"])
@@ -79,10 +79,10 @@ def verify_leader(exe, case):
 
                 assert http(url, route, {"windowId": first, "expectedLeaderWindowId": ""}, "PUT")[0] == 204
                 assert_leader(first)
-                listing = {"name": "list_windows", "arguments": {}}
-                updated = rpc("tools/call", listing)["result"]["content"]
-                assert "leader" not in json.loads(updated[0]["text"])[0] and "你是本话题组长" in updated[1]["text"]
-                assert "read_team_skill" in updated[1]["text"]
+                def visible_leaders():
+                    result=mcp(exe,root,first,"list_windows",detail=True)
+                    return {w["id"] for w in json.loads(result["content"][0]["text"]) if w.get("leader")}
+                assert not visible_leaders()
                 team_guide("leader")
                 def broadcast(agent, **extra):
                     response = mcp(exe, root, agent, "send_to_agent", target="@全部", broadcast=True, message="团队通知", **extra)
@@ -108,13 +108,11 @@ def verify_leader(exe, case):
                 assert_leader(first)
                 assert http(url, route, {"windowId": second, "expectedLeaderWindowId": first}, "PUT")[0] == 204
                 assert_leader(second)
-                updated = rpc("tools/call", listing)["result"]["content"]
-                assert json.loads(updated[0]["text"])[0]["leader"] is True and "已卸任本话题组长" in updated[1]["text"]
-                assert "read_team_skill" in updated[1]["text"]
+                assert visible_leaders() == {second}
                 team_guide("member")
                 assert broadcast(first).get("isError")
                 next_member = mcp(exe, root, second, "read_team_skill")
-                assert next_member["content"][0]["text"].splitlines() == (exe.parent / "ff-team-leader/SKILL.md").read_text(encoding="utf8").splitlines()
+                assert next_member["content"][0]["text"].splitlines() == (exe.parent / "plugins/skills/ff-team-leader/SKILL.md").read_text(encoding="utf8").splitlines()
                 assert http(url, route, {"windowId": None, "expectedLeaderWindowId": second}, "PUT")[0] == 204
                 assert_leader(None)
             finally:

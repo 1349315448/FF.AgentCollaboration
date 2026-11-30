@@ -61,7 +61,7 @@ internal static class CollaborationSkill
             { issues.Add(path + " · " + error.Message); }
         }
         return new(Id, "窗口协作规范 (ff-agent-collab)", issues.Count == 0,
-            issues.Count == 0 ? "通过当前工作台窗口的 lx_collab 注入" : string.Join("；", issues),
+            issues.Count == 0 ? "通过 FF.AgentCollaboration agent read-collaboration-skill 读取" : string.Join("；", issues),
             issues.Count == 0 ? null : "skill");
     }
 }

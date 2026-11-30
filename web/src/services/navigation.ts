@@ -28,3 +28,6 @@ export interface NavigationActions {
 }
 // Installed once after the host DOM exists and before publishing the first snapshot.
 export const navigation = {} as NavigationActions;
+
+// A topic switch waits for the first chat read, independently of background refreshes.
+export const initialChatReads = new Map<string, Promise<void>>();

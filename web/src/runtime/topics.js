@@ -5,7 +5,7 @@ import { openFolders } from "./folders.js";
 import { panes } from "../services/terminalRegistry";
 import { applySplitRatio, focusAgent, readLayout } from "./layout.js";
 import { openPaneSessions } from "./session-history.js";
-import { navigation, projectKey } from "../services/navigation";
+import { initialChatReads, navigation, projectKey } from "../services/navigation";
 import { flushSync } from "react-dom";
 import { layout, publishFrame, selectedTopicId, setTopic, snapshot } from "../store/workbenchStore";
 import { refresh, refreshing, render } from "./workbench.js";
@@ -60,6 +60,7 @@ let selectionMotion;
 function endNavigation() {
   clearTimeout(loadingTimer);
   byId("navigation-loading").hidden = true;
+  byId("workspace-stage").inert = false;
   byId("workspace-stage").removeAttribute("aria-busy");
 }
 window.addEventListener("ff:page-retired", () => { selectionVersion++; endNavigation(); }, {once:true});
@@ -69,19 +70,24 @@ function switchTopic(id, agentId) {
   if (!topic) return Promise.resolve();
   const version = ++selectionVersion;
   const current = () => version === selectionVersion;
-  const alreadySwitching = byId("workspace-stage").hasAttribute("aria-busy");
+  const stage = byId("workspace-stage");
+  const groupSwitch = stage.inert || selectedTopicId !== id || projectKey(topic.project) !== activeProjectKey;
   selectionMotion?.cancel();
   endNavigation();
-  if (!alreadySwitching && !agentId && selectedTopicId === id && projectKey(topic.project) === activeProjectKey) return Promise.resolve();
-  const stage = byId("workspace-stage");
+  if (!groupSwitch && !agentId) return Promise.resolve();
+  const indicator = byId("navigation-loading");
   const agent = agentId && panes.get(agentId)?.agent;
   stage.setAttribute("aria-busy","true");
-  byId("navigation-target").textContent = agent ? "正在切换到 @" + agent.name : "正在打开「" + topic.name + "」";
-  loadingTimer = setTimeout(() => { if (current()) byId("navigation-loading").hidden = false; }, 150);
+  stage.inert = groupSwitch;
+  indicator.dataset.mode = groupSwitch ? "group" : "agent";
+  byId("navigation-target").textContent = groupSwitch ? "正在切换到「" + topic.name + "」" : "正在切换到 @" + (agent?.name ?? "");
+  // Let even a local, cached switch register visually without delaying the selection itself.
+  const visibleUntil = performance.now() + 360;
+  if (groupSwitch) indicator.hidden = false;
+  else loadingTimer = setTimeout(() => { if (current()) indicator.hidden = false; }, 150);
   let content;
   return queueSelection(async () => {
     if (!current()) return;
-    const same = selectedTopicId === id;
     if (projectKey(topic.project) !== activeProjectKey) {
       await request("/project", {method:"PUT", body:{path:topic.project}});
       await refreshing;
@@ -94,7 +100,8 @@ function switchTopic(id, agentId) {
     }
     if (snapshot.timelineTopic !== id) content = refresh();
     if (mobileProjects.matches) collapseProjects(true);
-    if (agentId) (same ? toggleAgent : focusAgent)(agentId);
+    if (groupSwitch) return;
+    if (agentId) toggleAgent(agentId);
     const surface = agentId && panes.get(agentId)?.element;
     const reveal = surface?.getClientRects().length ? surface.querySelector(".pane-header") : stage;
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
@@ -104,7 +111,14 @@ function switchTopic(id, agentId) {
     // Wait outside the project write queue so a newer selection can take over immediately.
     await content;
     if (content && current() && snapshot.timelineTopic !== id && refreshing) await refreshing;
-  }).finally(() => { if (current()) endNavigation(); });
+    if (groupSwitch && current()) {
+      await initialChatReads.get(id);
+      const remaining = visibleUntil - performance.now();
+      if (current() && remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+    }
+  }).finally(() => { if (current()) endNavigation(); }).then(() => {
+    if (groupSwitch && current() && selectedTopicId === id && agentId) focusAgent(agentId);
+  });
 }
 
 function renderTopics() {
@@ -151,8 +165,10 @@ function removeProject(path) {
 async function archiveTopic(id) {
     const topic = snapshot.topics.find(t=>t.id===id);
     try {
-      await request("/topics/" + topic.id + (topic.status === "finished" ? "/reopen" : "/finish"), { method: "POST" });
+      const archiving = topic.status !== "finished";
+      await request("/topics/" + topic.id + (archiving ? "/finish" : "/reopen"), { method: "POST" });
       await refresh();
+      if (archiving) feedback("mention-notice","Agent 已释放");
     } catch (e) { feedback("connection-error", e.message); }
 }
 

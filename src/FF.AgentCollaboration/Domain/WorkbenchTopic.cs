@@ -5,4 +5,5 @@ internal sealed record WorkbenchTopic(string Id, string Name, string Project, st
 {
     public string? Activity { get; init; }
 }
+internal sealed record ReleasedSession(string WindowId,string Name,string Engine,string Project,string Session,string Title,string Topic);
 internal sealed record TopicInput(string? Name, string? Project, string? Goal, string? Folder);

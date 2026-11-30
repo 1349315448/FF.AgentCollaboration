@@ -62,8 +62,11 @@ export function NewAgentDialog() {
               </div>)}
             </div>
           </div>
+          <label className="field" id="released-field" hidden>用旧会话创建 Agent
+            <select id="released-window"><option value="">选择已释放的会话</option></select>
+          </label>
           <div className="field"><label htmlFor="session-source"><span className="required">*必填</span> 会话</label>
-            <select id="session-source" disabled><option value="" disabled>请选择会话</option><option value="new">新建</option><option value="latest" hidden disabled>恢复最近会话</option><option value="history">恢复已有会话</option></select>
+            <select id="session-source" disabled><option value="" disabled>请选择会话</option><option value="new">新建</option><option value="latest" hidden disabled>恢复最近会话</option><option value="history">选择原生历史会话</option></select>
             <button className="button" type="button" id="open-engine-login" hidden>打开登录终端</button>
           </div>
           <p id="trae-create-notice" className="field-hint" hidden>{traeAccountNotice}</p>

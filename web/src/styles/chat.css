@@ -112,6 +112,8 @@
 .chat-member-picker {max-height:none;overflow:visible}
 .chat-member-options {max-height:min(228px,35vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
 .chat-member-options::-webkit-scrollbar {display:none}
+.chat-member-divider {display:flex;align-items:center;gap:7px;padding:3px 8px;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.chat-member-divider::before,.chat-member-divider::after {content:"";height:1px;background:var(--line-soft);flex:1}
 .chat-member-picker button.chat-members-more {
   position:absolute;left:50%;bottom:4px;transform:translateX(-50%);display:grid;place-items:center;
   width:24px;height:24px;padding:0;border:0;background:transparent;color:var(--muted);

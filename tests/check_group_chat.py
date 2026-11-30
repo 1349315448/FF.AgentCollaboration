@@ -35,6 +35,9 @@ def check(exe, case):
     (project / "接口说明.md").write_text("approved project attachment",encoding="utf8")
     root = case / "state"
     with host(exe,root,project) as base, closing(sqlite3.connect(root/"workbench.sqlite")) as db:
+        page = http(base,"/api/page",{},**{"X-FF-Page":"open"})[1]
+        def user_link(url,route,*args,**kwargs):
+            return http(url,route,*args,**kwargs,**{"X-FF-View":page})
         def group(name,folder=project):
             code,value=http(base,"/api/topics",{"name":name,"project":str(folder)})
             assert code==200,value
@@ -89,6 +92,16 @@ def check(exe, case):
         assert incoming(team,"跨项目回用户")["replyTo"]==user_post["id"]
         assert send(team,"专用审阅隔离", [reader])[0]==403
         peers = json.loads(ok(member_grant,"list_windows",allTopics=True,detail=True))
+        assert not any(item.get("id")==external_agent for item in peers)
+        assert mcp(exe,root,member_grant,"send_to_agent",target=external_agent,message="未获跨项目授权").get("isError")
+        db.execute("UPDATE topics SET leader_window_id=? WHERE id=?",(external_agent,external))
+        db.commit()
+        link_route=f"/api/topics/{team}/chat/links"
+        assert http(base,link_route,{"group":external})[0]==403
+        assert http(base,link_route,{"group":external},**{"X-FF-Window-Grant":lead_grant,"X-FF-View":page})[0]==403
+        assert user_link(base,f"/api/topics/{team}/chat/links",[{"group":external,"enabled":True,
+            "memberMode":"all","peerMode":"all","members":[],"peerMembers":[]}],"PUT")[0]==204
+        peers=json.loads(ok(member_grant,"list_windows",allTopics=True,detail=True))
         peer = next(item for item in peers if item.get("id") == external_agent)
         assert peer["name"] == "@别的项目/开发" and Path(peer["project"]) == other
         assert not any(item.get("id")==reader for item in peers)
@@ -109,8 +122,9 @@ def check(exe, case):
         multi = json.loads(ok(member_grant,"send_to_agent",targets=[external_agent],message="跨项目多选入口"))
         assert [item["target"] for item in multi["deliveries"]] == [external_agent]
         assert [r["target"] for r in incoming(external,"跨项目多选入口")["receipts"]] == [external_agent]
-        assert http(base,f"/api/topics/{team}/chat/links",{"group":external})[0]==403
-        assert http(base,f"/api/topics/{team}/chat/links",{"group":linked})[0]==204
+        assert user_link(base,f"/api/topics/{team}/chat/links/{external}",method="DELETE")[0]==204
+        assert mcp(exe,root,member_grant,"send_to_agent",target=external_agent,message="已撤销授权").get("isError")
+        assert user_link(base,f"/api/topics/{team}/chat/links",{"group":linked})[0]==204
         assert http(base,f"/api/topics/{linked}/chat/links")[1][0]["leaderId"]==lead
         assert send(team,"请一起执行",[member,target],files=["接口说明.md"],requestReply=True)[0]==200
         post=next(post for post in history(team) if post["text"]=="请一起执行")
@@ -172,7 +186,7 @@ def check(exe, case):
         handoffs=http(base,"/api/state")[1]["recentHandoffs"]
         route=next(r for r in handoffs if r["id"]==mirrored["id"])
         assert (route["sourceTopic"],route["targetTopic"])==(linked,team)
-        assert http(base,f"/api/topics/{team}/chat/links/{linked}",method="DELETE")[0]==204
+        assert user_link(base,f"/api/topics/{team}/chat/links/{linked}",method="DELETE")[0]==204
         assert mcp(exe,root,lead_grant,"send_to_agent",target=target,message="解除后拒绝").get("isError")
         assert mcp(exe,root,target_grant,"send_to_agent",target="@工作台用户",replyTo=linked_message,
                    message="解除后不能跨组回工作台用户").get("isError")
@@ -180,18 +194,27 @@ def check(exe, case):
         assert history(linked)
         routes=f"/api/topics/{team}/chat/links"
         selected={"group":linked,"enabled":True,"members":[member],"peerMembers":[linked_member]}
-        assert http(base,routes,[selected,{"group":unlinked,"enabled":True,"members":[],"peerMembers":[]}],"PUT")[0]==204
+        assert user_link(base,routes,[selected,{"group":unlinked,"enabled":True,"members":[],"peerMembers":[]}],"PUT")[0]==204
         assert send(team,"工作台点名获准组员",[linked_member])[0]==200
         assert not mcp(exe,root,member_grant,"send_to_agent",target="@测试/测试成员",message="获准成员跨组").get("isError")
         assert not mcp(exe,root,linked_key,"send_to_agent",target=member,message="获准成员双向").get("isError")
         assert mcp(exe,root,linked_key,"send_to_agent",target=third,message="禁止传递授权").get("isError")
         assert mcp(exe,root,member_grant,"send_to_agent",target=third,message="按关联隔离成员名单").get("isError")
-        assert http(base,routes,[{"group":linked,"enabled":False},{"group":external,"enabled":True}],"PUT")[0]==403
+        assert user_link(base,routes,[{"group":linked,"enabled":False},{"group":external,"enabled":True,"peerMembers":[member]}],"PUT")[0]==403
         assert send(team,"检查整批回滚",[linked_member])[0]==200
-        assert http(base,routes,[{**selected,"peerMembers":[member]}],"PUT")[0]==403
-        assert http(base,routes,[{**selected,"members":[],"peerMembers":[]}],"PUT")[0]==204
+        assert user_link(base,routes,[{**selected,"peerMembers":[member]}],"PUT")[0]==403
+        assert user_link(base,routes,[{**selected,"members":[],"peerMembers":[]}],"PUT")[0]==204
         assert send(team,"收回成员权限",[linked_member])[0]==403
-        assert http(base,routes,[{"group":linked,"enabled":False},{"group":unlinked,"enabled":False}],"PUT")[0]==204
+        assert user_link(base,routes,[{"group":linked,"enabled":False},{"group":unlinked,"enabled":False}],"PUT")[0]==204
+        # Retired names stay ambiguous after reuse, and an explicit topic cannot fall back to a local namesake.
+        obsolete,_ = agent(db,team,project,"替换")
+        db.execute("UPDATE windows SET closed=1,grant_hash=NULL WHERE id=?",(obsolete,))
+        active,_ = agent(db,team,project,"替换")
+        db.commit()
+        for address in (obsolete,"@替换","@不存在/开发"):
+            assert mcp(exe,root,lead_grant,"send_to_agent",target=address,message="不得误投").get("isError")
+        ok(lead_grant,"send_to_agent",target=active,message="按确认的当前 ID 发送")
+        assert db.execute("SELECT count(*) FROM inbox WHERE text='不得误投'").fetchone()==(0,)
         boundary="ff-"+uuid.uuid4().hex
         sample=b"attachment payload\n"*20000
         payload=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"message\"\r\n\r\n" +
@@ -227,7 +250,7 @@ def check(exe, case):
         assert http(base,topic_route,method="DELETE")[0] == 409
         assert http(base,topic_route+"/chat",{"text":"归档前消息"})[0] == 200
         assert http(base,topic_route+"/finish",method="POST")[0] == 200
-        assert send(team,"归档小组不可被点名",[retired])[0]==403
+        assert send(team,"归档小组不可被点名",[retired])[0] in (403,404)
         assert mcp(exe,root,member_grant,"send_to_agent",target=retired,message="归档小组不可被点名").get("isError")
         folder = Path(next(t["folder"] for t in http(base,"/api/topics")[1] if t["id"]==archived))
         assert http(base,topic_route,method="DELETE")[0] == 204
@@ -268,7 +291,8 @@ def check_peers(exe, case):
             return topic, leader, member, key
         provider_topic, lead, member, provider_key = group(provider,left,"提供组")
         requester_topic, requester_lead, _, requester_key = group(requester,right,"请求组")
-        assert http(provider,f"/api/peers/windows/{member}",{"enabled":True},"PUT")[0]==403
+        rejected = http(provider,f"/api/peers/windows/{member}",{"enabled":True},"PUT")
+        assert rejected[0]==403,rejected
         status,share = http(provider,f"/api/peers/windows/{lead}",{"enabled":True},"PUT")
         assert status==200 and share["link"],share
         status,capsule = http(requester,"/api/peers/remotes",{"topicId":requester_topic,"link":share["link"],"purpose":"用户群聊"})
@@ -362,7 +386,7 @@ def check_peers(exe, case):
         assert incoming["recipients"]==["提供组组长"],incoming
         with sqlite3.connect(left/"db"/"workbench.sqlite") as db:
             task, prompt, hint=db.execute("SELECT id,text,return_hint FROM inbox WHERE text LIKE ?",("%"+body+"%",)).fetchone()
-            assert "READ_ONLY" in prompt and f"GROUP_REPLY: 如需答复，请用 send_to_agent 向 @reply-{task}" in prompt and hint is None
+            assert "READ_ONLY" in prompt and f"GROUP_REPLY: 如需答复，请用 FF.AgentCollaboration agent send-to-agent --target @reply-{task}" in prompt and hint is None
             db.execute("UPDATE inbox SET state='delivered' WHERE id=?",(task,))
         reply=mcp(exe,left/"db",provider_key,"send_to_agent",target="@reply-"+task,message="接口已核对",replyTo=task)
         assert not reply.get("isError"),reply

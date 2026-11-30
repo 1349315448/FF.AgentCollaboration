@@ -17,12 +17,7 @@ function sql(statement, ...args) {
   return JSON.parse(execFileSync("python", ["-c", code, db, statement, ...args], {encoding:"utf8"}));
 }
 function mcp(name, args) {
-  const input = JSON.stringify({jsonrpc:"2.0", id:1, method:"tools/call", params:{name, arguments:args}}) + "\n";
-  const res = JSON.parse(execFileSync(exe, ["workbench-mcp", path.dirname(db), "--notify-port", new URL(base).port], {
-    input, encoding:"utf8", env:{...process.env, LX_P0_WINDOW_GRANT:token}
-  })).result;
-  assert(!res.isError, res.content[0].text);
-  return JSON.parse(res.content[0].text);
+  return require("./agent_cli.cjs")(exe,base,token,name,args);
 }
 async function until(predicate, label, timeout = 14000) {
   const end = Date.now() + timeout;
@@ -276,15 +271,57 @@ async function run() {
       assert.equal(sql("SELECT channel_confirmed FROM windows WHERE id=?",target.id)[0][0],0);
       console.log("PASS unconfirmed native channel falls back to CodeBuddy with grey suggestion and submits exactly once");return;
     }
-    if (process.argv.includes("--phase13")) {
+    const nativeSteering = process.argv.includes("--native-steering");
+    if (process.argv.includes("--phase13") || nativeSteering) {
       const create = async (route,data) => {
         const r=await page.request.post(base+"/api"+route,{data}); assert(r.ok(),await r.text()); return r.json();
       };
       const topic=await create("/topics",{name:"投递复核",project:path.join(root,"one")});
+      if (nativeSteering) {
+        fs.writeFileSync(path.join(root,"one","queue.fixture"),"");
+        fs.writeFileSync(path.join(root,"one","busy-at-start.fixture"),"");
+      }
       const target=await create("/windows",{topic:topic.id,name:"Codex",engine:"codex",newSession:true});
       const source=await create("/windows",{topic:topic.id,name:"来源",engine:"claude",newSession:true,project:path.join(root,"two")});
       sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(token).digest("hex").toUpperCase(),source.id);
       await page.goto(base);
+      if (nativeSteering) {
+        await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').click();
+        const home=path.join(root,"receipt-home"),rollout=path.join(home,"sessions","rollout-"+target.session+".jsonl");
+        fs.mkdirSync(path.dirname(rollout),{recursive:true});
+        fs.writeFileSync(rollout,JSON.stringify({type:"session_meta",payload:{id:target.session}})+"\n");
+        execFileSync("python",["-c","import sqlite3,sys;d=sqlite3.connect(sys.argv[1]);d.execute('create table threads(id text,rollout_path text)');d.execute('insert into threads values(?,?)',sys.argv[2:]);d.commit()",path.join(home,"state_fixture.sqlite"),target.session,rollout]);
+        await page.waitForFunction(id => {
+          const p = window.panes?.get?.(id);
+          return p?.view.nativeInbox && p.view.activity === "working" && observePrompt(p).busyInput;
+        }, target.id);
+        const pane = page.locator('[data-window="'+target.id+'"]');
+        assert.equal(await pane.locator('.receive-mode option[value="immediate"]').count(),1);
+        assert((await page.request.put(base+"/api/windows/"+target.id+"/auto-receive",{data:{mode:"immediate"}})).ok());
+        await page.waitForFunction(id => panes.get(id).view.agent.receiveMode === "immediate",target.id);
+        const send = message => mcp("send_to_agent",{target:target.id,message,supersedePrevious:false}).id;
+        const delivered = id => sql("SELECT state FROM inbox WHERE id=?",id)[0][0] === "delivered";
+        const count = (file,id) => logLines("one",file).filter(line=>line.includes(id.slice(0,8))).length;
+        const first = send("追加到当前轮");
+        await until(()=>count("accepted.txt",first) + count("queued.txt",first) > 0,"Codex accepted the envelope",20000);
+        const envelope=logLines("one","accepted.txt").find(line=>line.includes(first.slice(0,8)));
+        assert(envelope,"a busy editor must receive Enter instead of using the native queue");
+        fs.appendFileSync(rollout,JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:envelope}]}})+"\n");
+        await until(()=>delivered(first),"busy Codex input confirmation",20000);
+        assert.equal(count("accepted.txt",first),1);
+        assert.equal(count("queued.txt",first),0);
+        const draft = "keep my draft";
+        assert((await page.request.post(base+"/api/windows/"+target.id+"/input",{data:{text:draft}})).ok());
+        await until(()=>logLines("one","draft-observed.txt").at(-1) === draft,"user draft visible");
+        const next = send("有草稿时走原生队列");
+        await until(()=>delivered(next),"native queue confirmation");
+        assert.equal(count("queued.txt",next),1);
+        assert.equal(count("accepted.txt",next),0);
+        assert.equal(logLines("one","draft-observed.txt").at(-1),draft);
+        assert.equal(logLines("one","enters.txt").length,1);
+        console.log("PASS immediate Codex steers an active turn once; a human draft receives no Enter and the next message queues once");
+        return;
+      }
       await page.waitForFunction(id=>window.panes?.get?.(id)?.view.inputReady,target.id);
       fs.writeFileSync(path.join(root,"one","mode.txt"),"repair-paste");
       const repairText="截断核验 REPAIR END 63829";
@@ -413,8 +450,8 @@ async function run() {
     });
     const eventStream = page.waitForResponse(r => new URL(r.url()).pathname === "/api/events");
     await page.goto(base);
-    assert.match(await page.locator(".brand-name").textContent(), /Agent Collaboration\s*Platform/);
-    assert(await page.locator(".brand-name #connection").count() === 1);
+    assert.match(await page.title(), /Agent Collaboration\s*Platform/);
+    await page.locator(".platform-mark #connection").waitFor({state:"attached"});
     await page.locator("#setup-dialog[open]").waitFor();
     assert(!fs.existsSync(db));
     assert.equal((await page.request.get(base + "/api/state")).status(), 409);
@@ -450,7 +487,8 @@ async function run() {
       await page.waitForFunction(path=>folderListing?.path===path, folder);
       if (expectedKnowledgeMode) assert.equal(await page.locator("#folder-knowledge-mode").inputValue(), expectedKnowledgeMode);
       await page.locator("#choose-folder").click();
-      await page.locator("#folder-dialog").waitFor({state:"hidden"});
+      try { await page.locator("#folder-dialog").waitFor({state:"hidden"}); }
+      catch (error) { throw Error("Project folder selection failed: "+await page.locator("#folder-error").textContent(), {cause:error}); }
     }
     assert.deepEqual(await page.evaluate(()=>snapshot.projects), []);
     assert.equal(await page.locator(".project-button").count(),0);
@@ -1908,9 +1946,8 @@ async function run() {
       await sleep(1700);
       assert.equal(state(message),"pending");
       assert.equal((await page.request.post(approvalUrl,{data:{terminal:generation}})).status(),409);
-      const reply = {jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"send_to_agent",
-        arguments:{target:replyPeer.id,message:engine+" received "+message.slice(0,8),supersedePrevious:false}}};
-      fs.writeFileSync(path.join(project,"mcp-reply.fixture"), new URL(base).port+"\n"+JSON.stringify(reply));
+      const reply = {target:replyPeer.id,message:engine+" received "+message.slice(0,8),supersedePrevious:false};
+      fs.writeFileSync(path.join(project,"agent-reply.fixture"),JSON.stringify(reply));
       await key(agent.id,"Control+u");
       try { await until(async ()=>(await receiveState(message))==="delivered",engine+" automatic receipt"); }
       catch (error) {
@@ -1922,12 +1959,10 @@ async function run() {
         throw error;
       }
       assert.equal(logLines(engine,"accepted.txt").filter(line=>line.includes(message.slice(0,8))).length,1);
-      const responsePath = path.join(project,"mcp-reply.json");
-      await until(()=>fs.existsSync(responsePath),engine+" native MCP response");
-      const response = JSON.parse(fs.readFileSync(responsePath,"utf8")).result;
-      assert(!response.isError, response.content[0].text);
-      const replyId = JSON.parse(response.content[0].text).id;
-      await until(async ()=>(await receiveState(replyId))==="delivered",engine+" MCP reply");
+      const responsePath = path.join(project,"agent-reply.json");
+      await until(()=>fs.existsSync(responsePath),engine+" native CLI response");
+      const replyId = JSON.parse(fs.readFileSync(responsePath,"utf8")).id;
+      await until(async ()=>(await receiveState(replyId))==="delivered",engine+" CLI reply");
       assert.deepEqual(sql("SELECT source,target FROM inbox WHERE id=?",replyId),[[agent.id,replyPeer.id]]);
       assert.equal(logLines("reply-peer","accepted.txt").filter(line=>line.includes(replyId.slice(0,8))).length,1);
       if (engine === "traecli") {
@@ -1954,7 +1989,7 @@ async function run() {
         console.log("PASS per-window queued/immediate selection, native busy input and protection of human drafts");
       }
     }
-    console.log("PASS five CLI editors held through work and draft, submitted once on idle, and returned a window-authenticated MCP reply to a peer");
+    console.log("PASS five CLI editors held through work and draft, submitted once on idle, and returned a window-authenticated CLI reply to a peer");
     console.log("PASS an unsent user draft remains idle and protected across all eight engines");
     console.log("PASS same-session restarts in both approval modes for eight engines; stale terminals rejected");
   } finally { await browser.close(); }

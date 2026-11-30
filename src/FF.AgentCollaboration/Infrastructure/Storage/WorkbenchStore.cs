@@ -103,6 +103,11 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
                 Exec("ALTER TABLE windows ADD COLUMN channel_confirmed INTEGER NOT NULL DEFAULT 0");
             Exec("UPDATE inbox SET native_offer=NULL WHERE state='pending' AND native_offer IN ('queued','immediate')");
         });
+        Exec("CREATE TABLE IF NOT EXISTS released_sessions(window_id TEXT PRIMARY KEY,session TEXT NOT NULL)");
+        foreach (string id in Read("""
+            SELECT DISTINCT t.id FROM topics t JOIN windows w ON w.topic_id=t.id
+            WHERE t.status='finished' AND (w.closed=0 OR w.session IS NOT NULL)
+            """,r=>r.GetString(0))) ReleaseArchivedWindows(id);
         foreach (var topic in Topics().Where(topic => topic.Folder == null))
             Atomic(() =>
             {

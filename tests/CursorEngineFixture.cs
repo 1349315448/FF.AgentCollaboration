@@ -50,16 +50,15 @@ class CursorEngineFixture
             Environment.GetEnvironmentVariable("FF_CURSOR_MCP_1") != "fixture-local-env") return Failed("missing environment overrides");
         var host = Environment.GetEnvironmentVariable("FF_TEST_CURSOR_HOST");
         var root = Environment.GetEnvironmentVariable("FF_TEST_CURSOR_ROOT");
-        var command = new ProcessStartInfo(host, "workbench-mcp \"" + root + "\"");
+        var command = new ProcessStartInfo(host, "agent list-windows");
         command.UseShellExecute = false;
         command.WorkingDirectory = Path.GetDirectoryName(host);
         command.RedirectStandardInput = command.RedirectStandardOutput = true;
         using (var bridge = Process.Start(command))
         {
-            bridge.StandardInput.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_windows\",\"arguments\":{}}}");
             bridge.StandardInput.Close();
             string response = bridge.StandardOutput.ReadToEnd();
-            if (!bridge.WaitForExit(5000) || bridge.ExitCode != 0 || !response.Contains("\"content\"") || response.Contains("\"isError\":true"))
+            if (!bridge.WaitForExit(5000) || bridge.ExitCode != 0 || !response.TrimStart().StartsWith("["))
                 return Failed("collaboration authorization failed");
         }
         File.WriteAllLines("cursor-launch.txt", args);

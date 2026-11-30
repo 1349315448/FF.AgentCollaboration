@@ -31,8 +31,35 @@ function openCreate(topicId = selectedTopicId) {
   setSelectedProject(topic.project);
   feedback("create-error");
   byId("new-dialog").showModal();
+  const picker=byId("released-window");
+  const field=byId("released-field");
+  field.hidden=true;
+  picker.replaceChildren(new Option("选择已释放的会话",""));
+  request("/released-sessions").then(items=>{
+    if (!byId("new-dialog").open || byId("new-dialog").dataset.topic!==topic.id) return;
+    picker.replaceChildren(new Option("选择已释放的会话",""));
+    for (const item of items) {
+      const option=new Option(item.topic+" / "+item.name+" · "+item.engine+" · "+item.project+" · "+item.title,item.windowId);
+      Object.assign(option.dataset,{engine:item.engine,project:item.project,session:item.session,name:item.name});
+      picker.add(option);
+    }
+    field.hidden=items.length===0;
+  }).catch(error=>feedback("create-error",error.message));
   loadCatalogs();
 }
+
+byId("released-window").addEventListener("change",()=>{
+  const choice=byId("released-window").selectedOptions[0]?.dataset;
+  if (!choice?.session) return;
+  byId("new-form").elements.engine.value=choice.engine;
+  setSelectedProject(choice.project);
+  if (!byId("agent-name").value) byId("agent-name").value=choice.name;
+  const source=byId("session-source");
+  delete source.dataset.chooseDefault;
+  source.value="history";
+  byId("new-form").elements.historyAction.value="resume";
+  loadCatalogs();
+});
 
 // 仅用于静态文件先更新、宿主仍是上一版本的过渡阶段。
 function previousHostOptions(engine, installed) {
@@ -203,6 +230,12 @@ async function loadCatalogs() {
     if (controller.signal.aborted) return;
     createHistory = choices;
     renderCreateHistory();
+    const previous=byId("released-window").selectedOptions[0]?.dataset;
+    if (previous?.session && previous.engine===engine && previous.project===selectedProject) {
+      sessions.value=previous.session;
+      submit.disabled=!sessions.value;
+      if (!sessions.value) errors.push("该会话正在使用或已不在原生会话记录中");
+    }
   }).catch(error => {
     if (controller.signal.aborted) return;
     sessions.replaceChildren(new Option("历史会话加载失败", ""));
@@ -215,7 +248,7 @@ async function loadCatalogs() {
 }
 
 
-byId("empty-create").addEventListener("click", openCreate);
+byId("empty-create").addEventListener("click", () => openCreate());
 byId("agent-engine").addEventListener("change", () => {
   setSessionSource();
   loadCatalogs();
@@ -272,6 +305,9 @@ byId("new-form").addEventListener("submit", async event => {
     approval: ["copilot","cursor"].includes(selectedEngine()) ? byId("copilot-approval").value || null :
       byId("agent-mode").value.split(":")[1] || null
   };
+  const released=byId("released-window").selectedOptions[0];
+  if (!body.forkSession && body.session && released?.dataset.session===body.session &&
+      released.dataset.engine===body.engine && released.dataset.project===body.project) body.releasedWindow=released.value;
   catalogRequest?.abort();
   setBusy(dialog, true);
   button.disabled = true;

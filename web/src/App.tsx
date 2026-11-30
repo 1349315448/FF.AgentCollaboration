@@ -29,7 +29,12 @@ export function App() {
         <main className="workspace" aria-label="终端工作区">
           <p id="mention-notice" className="banner" role="status" hidden></p>
           <p id="connection-error" className="banner" role="alert" hidden></p>
-          <div id="navigation-loading" role="status" aria-live="polite" hidden><span aria-hidden="true"/><span id="navigation-target"/></div>
+          <div id="navigation-loading" role="status" aria-atomic="true" hidden>
+            <span className="navigation-mark" aria-hidden="true">
+              <img src={new URL("./assets/ff-scene-mark.png", import.meta.url).href} width="64" height="64" alt="" />
+            </span>
+            <span id="navigation-target"/>
+          </div>
           <div id="workspace-stage">
             <section className="topic-workspace" id="agent-stage">
               <div id="terminal-parking" hidden />

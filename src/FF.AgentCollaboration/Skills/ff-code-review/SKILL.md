@@ -5,13 +5,15 @@ description: 按需求和源码审核实际差异，核对逻辑链、代码规�
 
 # 代码审核
 
+本页的平台操作均为本机 CLI 子命令。先运行 `FF.AgentCollaboration agent --help`；单个命令追加 `--help` 查看字段。
+
 ## 确认审核对象
 
 取得本次确认的需求或计划、任务基准、实际差异与已有验证。提交审核明确比较的基准和目标。工作区审核保留原有 staged、unstaged 和未跟踪修改的归属。只读审核交付发现和验证结果。实施授权决定能否修改。
 
 从测试或源码进入实际调用链，按项目当前规范核对。旧注释、匹配行、接口存在或构建成功只能证明对应的局部事实。缺少必要证据时写明受影响的验收项。
 
-需要追溯定稿、适用规范或运行证据时，通过 `read_development_skill` 读取 `ff-logic-chain`、`ff-coding-discipline` 或 `ff-verification-before-completion`。共享边界用 `ff-codebase-design`，界面与交互用 `ff-frontend-design`。
+需要追溯定稿、适用规范或运行证据时，通过 `read-development-skill` 读取 `ff-logic-chain`、`ff-coding-discipline` 或 `ff-verification-before-completion`。共享边界用 `ff-codebase-design`，界面与交互用 `ff-frontend-design`。
 
 ## 四项核对
 
@@ -30,4 +32,4 @@ description: 按需求和源码审核实际差异，核对逻辑链、代码规�
 
 先按严重性列发现。每项给受影响的验收、文件和行号、触发条件、实际影响及最小修正。无发现时说明审核范围和未验证内容。整体审核逐项给出「通过」「需修复」「未验证」或「不适用」。
 
-重大权限、核心功能或数据问题，以及有依据的本次必修项应在交付前解决。复验只重跑受影响的检查。行为需要改变时回到定稿对应节点。准备实现可调用 `read_development_skill`，传 `kind: "develop"`。
+重大权限、核心功能或数据问题，以及有依据的本次必修项应在交付前解决。复验只重跑受影响的检查。行为需要改变时回到定稿对应节点。准备实现可调用 `read-development-skill`，传 `kind: "develop"`。

@@ -49,19 +49,22 @@ internal static class ChatEndpoints
             using var db = new WorkbenchStore(startup.Root);
             return db.ChatLinks(WorkbenchInput.Id(id));
         });
-        chat.MapPost("/links",(string id,ChatLinkInput input) =>
+        var userLinks = chat.MapGroup("/links");
+        userLinks.AddEndpointFilter((context,next) => context.HttpContext.Request.Headers.ContainsKey("X-FF-View")
+            ? next(context) : ValueTask.FromResult<object?>(Results.Json(new {error="请由工作台用户确认小组关联"},statusCode:403)));
+        userLinks.MapPost("",(string id,ChatLinkInput input) =>
         {
             using var db = new WorkbenchStore(startup.Root);
             db.SetChatLink(WorkbenchInput.Id(id),WorkbenchInput.Id(input.Group),true);
             return Results.NoContent();
         });
-        chat.MapDelete("/links/{group}",(string id,string group) =>
+        userLinks.MapDelete("/{group}",(string id,string group) =>
         {
             using var db = new WorkbenchStore(startup.Root);
             db.SetChatLink(WorkbenchInput.Id(id),WorkbenchInput.Id(group),false);
             return Results.NoContent();
         });
-        chat.MapPut("/links",(string id,ChatLinkSelection[] input) =>
+        userLinks.MapPut("",(string id,ChatLinkSelection[] input) =>
         {
             using var db = new WorkbenchStore(startup.Root);
             db.ConfigureChatLinks(WorkbenchInput.Id(id),input);

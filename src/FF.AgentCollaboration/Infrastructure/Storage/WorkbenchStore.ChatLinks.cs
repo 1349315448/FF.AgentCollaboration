@@ -33,7 +33,7 @@ internal sealed partial class WorkbenchStore
         if (to.Status != "active") return false;
         if (from.Id == to.Id) return sender != null || !target.DedicatedReadOnly;
         if (from.Status != "active" || sender?.DedicatedReadOnly == true || target.DedicatedReadOnly) return false;
-        if (!ProjectFolders.Same(from.Project,to.Project)) return true;
+        if (sender == null && !ProjectFolders.Same(from.Project,to.Project)) return true;
         if (from.LeaderWindowId == null || to.LeaderWindowId == null) return false;
         var pair = Read($"""
             SELECT {ChatPairFields} FROM chat_group_link
@@ -59,8 +59,7 @@ internal sealed partial class WorkbenchStore
         foreach (var change in changes)
         {
             var target = Topic(WorkbenchInput.Id(change.Group));
-            if (source.Id == target.Id || !ProjectFolders.Same(source.Project,target.Project))
-                throw new WorkbenchError("只能关联同一项目中的其他小组",WorkbenchFailure.Forbidden);
+            if (source.Id == target.Id) throw new WorkbenchError("请选择其他小组");
             if (!change.Enabled)
             {
                 Exec("DELETE FROM chat_group_link WHERE first=min($p0,$p1) AND second=max($p0,$p1)",source.Id,target.Id);

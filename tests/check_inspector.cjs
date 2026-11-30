@@ -53,11 +53,7 @@ const [base,exe,root] = process.argv.slice(2);
     const doc=path.join(archive,"审阅交接.md");
     fs.writeFileSync(doc,"# 跨目录交接\n\n**正文**\n\n<script>window.previewPwned=true</script>");
     function send(args) {
-      const result=JSON.parse(execFileSync(exe,["workbench-mcp",path.dirname(db)],{
-        input:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"send_to_agent",arguments:{target:peer.id,supersedePrevious:false,...args}}})+"\n",
-        encoding:"utf8",env:{...process.env,LX_P0_WINDOW_GRANT:grant}})).result;
-      assert(!result.isError,JSON.stringify(result));
-      return JSON.parse(result.content[0].text).id;
+      return require("./agent_cli.cjs")(exe,base,grant,"send-to-agent",{target:peer.id,supersedePrevious:false,...args}).id;
     }
     const id=send({message:"核对交接文档",document:doc});
     const managedText="自动归档的交接正文。".repeat(150), managedId=send({message:managedText});

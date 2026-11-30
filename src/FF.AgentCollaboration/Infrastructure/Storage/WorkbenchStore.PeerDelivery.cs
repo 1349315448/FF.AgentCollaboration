@@ -97,7 +97,7 @@ internal sealed partial class WorkbenchStore
         string? contactKey = input.ContactKey == null ? null : WorkbenchInput.Id(input.ContactKey);
         if (contactKey != null) header += "[RETURN_CONTACT: " + ScopedContactId(grant.Id,contactKey) + "] ";
         Exec("INSERT INTO fed_incoming(local,grant_id,request,upload,contact_key) VALUES($p0,$p1,$p2,$p3,$p4)", id, grant.Id, input.Id, input.UploadId, contactKey);
-        string reply = "用 send_to_agent 向 @reply-" + id + " 回信，replyTo 填本条 MSG_ID，可附 Markdown 文档。";
+        string reply = "用 FF.AgentCollaboration agent send-to-agent --target @reply-" + id + " 回信，--replyTo 填本条 MSG_ID，可附 Markdown 文档。";
         QueueIncoming(id, window, "peer-mailbox", label,
             header + body + (input.ExpectsReply ? "" : "\nGROUP_REPLY: 如需答复，请" + reply),
             path, input.ExpectsReply ? "请" + reply : null);
@@ -179,14 +179,10 @@ internal sealed partial class WorkbenchStore
         bool replying = name.StartsWith("reply-", StringComparison.Ordinal) && Guid.TryParseExact(name[6..], "N", out _);
         if (!replying)
         {
-            var contacts = ReturnContacts(caller.Id);
-            var contact = ReservedContactName(name) ? contacts.FirstOrDefault(c=>c.Id==name)
-                : contacts.FirstOrDefault(c=>c.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
+            var contact = ReturnContacts(caller.Id).FirstOrDefault(c=>c.Id==name);
             if (contact != null)
             {
                 RequireExternalLeader(caller);
-                if (name != contact.Id && ContactNameCollides(caller,contact))
-                    throw new WorkbenchError("收件人重名，请使用联系人 ID 或完整的本地话题地址");
                 if (replyTo == null) return SendContactNotice(callerGrant,caller,contact,body,document,files,hint);
                 var original = ReceivedTaskFor(caller.Id,replyTo);
                 if (!Read("""
@@ -290,17 +286,10 @@ internal sealed partial class WorkbenchStore
     private RemoteCapsule? RemoteAddress(AgentWindow caller, string address)
     {
         string name = address.TrimStart('@');
-        var matches = RemoteCapsules().Where(r => r.Status=="approved" && r.TopicId==caller.TopicId && (r.Id==name || r.AgentName.Equals(name,StringComparison.OrdinalIgnoreCase))).ToArray();
-        if (matches.Length==0) return null;
-        var permitted = matches.Where(r=>!r.DeniedAgentIds.Contains(caller.Id)).ToArray();
-        var exact = matches.FirstOrDefault(r=>r.Id==name);
-        if (exact!=null && permitted.Contains(exact)) return exact;
-        bool local = Windows().Any(w => w.TopicId == caller.TopicId && w.Name.Equals(name,StringComparison.OrdinalIgnoreCase));
-        if (exact!=null || (permitted.Length==0 && !local))
+        var remote=RemoteCapsules().SingleOrDefault(r=>r.Id==name && r.TopicId==caller.TopicId && r.Status=="approved");
+        if (remote?.DeniedAgentIds.Contains(caller.Id)==true)
             throw new WorkbenchError("当前 Agent 无权限向此好友请求协作",WorkbenchFailure.Forbidden);
-        if (permitted.Length > 1 || permitted.Length == 1 && local)
-            throw new WorkbenchError("收件名称重复，请使用远程胶囊 ID");
-        return permitted.FirstOrDefault();
+        return remote;
     }
     private string? CancelPeer(string grant, string? id, string? address)
     {

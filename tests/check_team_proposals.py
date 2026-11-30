@@ -152,7 +152,7 @@ def run(exe, state, project, url, db):
     assert member["remoteId"]==remote and not member["online"] and not member.get("windowId"), member
     assert len((project/"terminal-pids.txt").read_text().splitlines())==1
     assert not db.execute("SELECT 1 FROM fed_outbox").fetchone()
-    assert next(p for p in invoke(successor,"list_windows",detail=True) if p["id"]==remote)["teamMember"]
+    assert next(p for p in invoke(successor,"list_windows",detail=True,allTopics=True) if p["id"]==remote)["teamMember"]
     member=next(p for p in invoke(successor,"kb_team_context")["members"] if p["id"]==remote)
     assert member["remote"] and member["authorized"] and member["taskSummary"]=="核对工作回执", member
     assert "已经是" in propose(successor,True,members=[invitation])

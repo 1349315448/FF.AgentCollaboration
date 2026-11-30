@@ -205,6 +205,18 @@ class WorkbenchEngineFixture
             {
                 writer.Lock(0, 1);
                 File.AppendAllText("started-" + args[1] + ".txt", args[1] + Environment.NewLine);
+                if (File.Exists("agent-cli-probe.fixture"))
+                {
+                    var command = new ProcessStartInfo("FF.AgentCollaboration.exe", "agent list-windows");
+                    command.UseShellExecute = false;
+                    command.RedirectStandardOutput = true;
+                    using (var cli = Process.Start(command))
+                    {
+                        string json = cli.StandardOutput.ReadToEnd();
+                        cli.WaitForExit();
+                        File.WriteAllText("agent-cli-probe.result", cli.ExitCode + "\n" + json);
+                    }
+                }
                 Thread.Sleep(45000);
             }
             return 0;

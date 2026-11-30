@@ -6,13 +6,7 @@ const [base, exe, stateDir, topicId, leaderGrant] = process.argv.slice(2);
 assert(base && exe && stateDir && topicId && leaderGrant, "expected base, executable, state directory, topic ID and leader grant");
 
 function propose(summary, members) {
-  const reply = execFileSync(exe, ["workbench-mcp", stateDir, "--notify-port", new URL(base).port], {
-    env:{...process.env,LX_P0_WINDOW_GRANT:leaderGrant}, timeout:10_000, encoding:"utf8",
-    input:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"propose_team_agents",arguments:{summary,members}}})+"\n"
-  });
-  const result = JSON.parse(reply).result;
-  assert(!result.isError,result.content?.[0]?.text);
-  const proposal = JSON.parse(result.content[0].text);
+  const proposal = require("./agent_cli.cjs")(exe,base,leaderGrant,"propose-team-agents",{summary,members});
   assert.equal(proposal.status,"awaiting_user_confirmation");
   return proposal.proposalId;
 }

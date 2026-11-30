@@ -42,9 +42,10 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
     async function verifyPicker(form,field) {
       await field.fill("#");
       const list=form.getByRole("listbox",{name:"引用成员"});
+      assert.deepEqual(await list.locator(".chat-member-divider").allTextContents(),["本组","回归协作组"]);
       const more=form.getByRole("button",{name:"查看更多成员"});
       await more.waitFor();
-      assert.equal(await list.getByRole("option").count(),13);
+      assert.equal(await list.getByRole("option").count(),14);
       assert.equal(await list.evaluate(el=>getComputedStyle(el).scrollbarWidth),"none");
       assert.match(await list.getByRole("option").first().innerText(),/Cursor/);
       await more.hover();
@@ -68,7 +69,7 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
       assert.equal(await list.getByRole("option").last().getAttribute("aria-selected"),"true");
       const last=list.getByRole("option").last();
       await last.click();
-      assert.match(await field.inputValue(),/#开发成员11/);
+      assert.match(await field.inputValue(),/#回归协作组\/跨组成员/);
       await field.fill("#");
       await field.press("ArrowUp");
       await field.press("ArrowDown");
@@ -79,6 +80,13 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
       await field.fill("");
     }
     const groupInput=page.locator("#group-chat-input");
+    await groupInput.fill("@");
+    const localMembers=page.getByRole("listbox",{name:"选择收件人"});
+    await localMembers.getByRole("option").first().waitFor();
+    assert.deepEqual(await localMembers.locator(".chat-member-divider").allTextContents(),["本组","回归协作组"]);
+    await groupInput.fill("@跨组成员");
+    assert.deepEqual(await localMembers.locator(".chat-member-divider").allTextContents(),["回归协作组"]);
+    await groupInput.press("Escape");
     await verifyPicker(page.locator("#group-chat"),groupInput);
     await wait("ready",v=>v.inputReady);
     const branch=page.locator('.topic-choice[data-topic="'+topic.id+'"] .tree-arrow');
@@ -146,11 +154,19 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
     await delivered("hold-real-approval");
     await key(2);
     await wait("working",v=>v.activity==="working");
-    await chat("hold-while-busy");
+    await input.fill("hold-while-busy");
+    await composer.getByRole("button",{name:"发送给此终端"}).click();
+    const pendingRow=page.getByRole("list",{name:"当前终端的待发消息"}).getByRole("listitem").filter({hasText:"hold-while-busy"});
+    await pendingRow.waitFor();
+    assert.match(await pendingRow.innerText(),/待发送/);
+    assert((await pendingRow.boundingBox()).y < (await input.boundingBox()).y);
+    await page.reload();
+    await pendingRow.waitFor();
     await page.waitForTimeout(5200);
     assert(!received().includes("hold-while-busy"));
     await key(21);
     await delivered("hold-while-busy");
+    await pendingRow.waitFor({state:"hidden"});
     for (const marker of ["cursor-inline-approval","hold-real-approval","hold-while-busy"])
       assert.equal(received().split(marker).length-1,1);
     console.log("PASS pane preview, 20 MiB rejection, references, private attachment send, Cursor approval text, real approval and busy hold/release");

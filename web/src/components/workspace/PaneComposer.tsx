@@ -20,7 +20,6 @@ export function PaneComposer() {
   const [attachments,setAttachments] = useState<Attachment[]>([]);
   const [preview,setPreview] = useState<Attachment>();
   const [error,setError] = useState("");
-  const [status,setStatus] = useState("");
   const [sending,setSending] = useState(false);
   const pending = useRef(false);
   const requestId = useRef("");
@@ -30,7 +29,8 @@ export function PaneComposer() {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { const active=urls.current; return () => active.forEach(url=>URL.revokeObjectURL(url)); },[]);
   useEffect(() => { if (preview) dialog.current?.showModal(); },[preview]);
-  const agent = snapshot?.windows.find(item=>item.agent.id===pane?.id)?.agent;
+  const view = snapshot?.windows.find(item=>item.agent.id===pane?.id);
+  const agent = view?.agent;
   const topic = snapshot?.topics.find(item=>item.id===agent?.topicId);
   const token = !dismissed && !emojiOpen && /(?:^|\s)#([^#\s]*)$/u.exec(text.slice(0,caret));
   const suggestions = topic && token ? chatTargets(snapshot,topic,groupLinks(snapshot,topic))
@@ -56,7 +56,7 @@ export function PaneComposer() {
 
   function changed() {
     requestId.current="";
-    setError(""); setStatus(""); setChoice(0); setDismissed(false); setEmojiOpen(false);
+    setError(""); setChoice(0); setDismissed(false); setEmojiOpen(false);
   }
   function add(files:File[]) {
     if (pending.current || files.length===0) return;
@@ -86,7 +86,7 @@ export function PaneComposer() {
   }
   async function send() {
     if (!pane?.online || pending.current || (!text.trim() && !attachments.length)) return;
-    pending.current=true; setSending(true); setError(""); setStatus(""); setDismissed(true); setEmojiOpen(false);
+    pending.current=true; setSending(true); setError(""); setDismissed(true); setEmojiOpen(false);
     try {
       if (!requestId.current) requestId.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
       const form=new FormData();
@@ -94,12 +94,17 @@ export function PaneComposer() {
       attachments.forEach(({file})=>form.append("files",file,file.name));
       await request("/windows/"+pane.id+"/messages",{method:"POST",body:form});
       attachments.forEach(release); setAttachments([]); setText(""); setCaret(0); requestId.current="";
-      setStatus("已加入当前终端的投递队列");
     } catch (e) { setError(e instanceof Error?e.message:"发送失败，草稿已保留"); }
     finally { pending.current=false; setSending(false); }
   }
   if (!pane || agent?.dedicatedReadOnly) return null;
-  return <form className="chat-composer pane-composer" aria-label={pane.name+" 的 CLI 输入框"}
+  return <>{!!view?.inbox.length && <ul className="pane-send-queue" aria-label="当前终端的待发消息">
+    {view.inbox.map(message=>{
+      const body = message.text.trim() || (message.files[0] ?? message.document)?.split(/[\\/]/).pop() || "附件";
+      const label = message.state==="delivery_uncertain" ? "待核对" : message.state==="writing" ? "发送中" : message.nativeOffer ? "待领取" : "待发送";
+      return <li key={message.id} title={body}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small></li>;
+    })}
+  </ul>}<form className="chat-composer pane-composer" aria-label={pane.name+" 的 CLI 输入框"}
     onSubmit={e=>{e.preventDefault(); void send();}}
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault();}}
     onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault(); add(Array.from(e.dataTransfer.files));}}}>
@@ -142,10 +147,9 @@ export function PaneComposer() {
       </div>
     </div>
     {error && <small role="alert">{error}</small>}
-    {status && <small role="status">{status}</small>}
     {preview && <dialog ref={dialog} className="pane-image-preview" onClose={()=>setPreview(undefined)}>
       <button type="button" onClick={()=>dialog.current?.close()} aria-label="关闭预览"><WorkspaceIcon name="close"/></button>
       <img src={preview.preview} alt={preview.file.name}/><span>{preview.file.name}</span>
     </dialog>}
-  </form>;
+  </form></>;
 }
