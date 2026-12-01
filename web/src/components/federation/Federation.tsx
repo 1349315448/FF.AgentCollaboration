@@ -1,12 +1,14 @@
 import {useEffect, useRef, useState} from "react";
 import {navigation, peerPresence, remoteOnline} from "../../services/navigation";
 import {request} from "../../services/api";
+import {confirmAction} from "../../services/feedback";
 import {copyText} from "../../services/clipboard";
 import {engineNames} from "../../services/engines";
 import {useWorkbench} from "../../store/workbenchStore";
 import {WorkspaceIcon} from "../layout/WorkspaceIcon";
 import "./federation.css";
 import {ReturnAgentSelect} from "./ReturnAgentSelect";
+import {RevokeCooperation} from "./RevokeCooperation";
 import {openGroupCollaboration,type GroupCollaborationView} from "../../services/permanentGroups";
 
 type Mode = "unlimited" | "daily" | "hourly" | "total";
@@ -40,7 +42,14 @@ const errorText = (error:unknown)=>error instanceof Error ? error.message : "操
 
 export const viewApplication=(grantId:string)=>open({grantId});
 export const viewReturnContact=(contactId:string)=>open({contactId});
+export const openRemoteDetails=(remoteId:string,topicId:string)=>open({remoteId,topicId});
 export const openShareSettings=(windowId:string)=>open({windowId});
+export async function removeReturnContact(contact:ReturnContact) {
+  await request("/peers/windows/"+contact.windowId+"/contacts/"+contact.id,{method:"DELETE"});
+}
+export async function removeRemoteCapsule(remote:Capsule) {
+  await request("/peers/remotes/"+remote.id+"?"+new URLSearchParams({topic:remote.topicId}),{method:"DELETE"});
+}
 
 export function NodePreferences() {
   const [node,setNode]=useState<NodeInfo>(),[name,setName]=useState(""),[ip,setIp]=useState(""),[note,setNote]=useState("");
@@ -100,7 +109,7 @@ export function PeerBadge({id}:{id:string}) {
   </div>;
 }
 function confirmDisable(restart:boolean) {
-  return window.confirm("关闭外部协作将吊销此 Agent 的全部外部授权。"+(restart?"此 Agent 会重启，正在执行的任务会中断，未提交的输入会丢失。":"")+"确认关闭？");
+  return confirmAction("关闭外部协作将吊销此 Agent 的全部外部授权。"+(restart?"此 Agent 会重启，正在执行的任务会中断，未提交的输入会丢失。":""), {confirmLabel:"关闭", danger:true});
 }
 function quotaText(remote:Capsule, detail=false) {
   const q=remote.quota;
@@ -162,7 +171,7 @@ function GrantPolicy({grant,canWrite,run}:{grant:Grant;canWrite:boolean;run:Run}
   async function decide(action:string,resetTotal=false) {
     const change=action==="approve" || action==="configure";
     if (change && mode!=="unlimited" && (!Number.isSafeInteger(limit)||limit<1)) throw new Error("请填写正整数配额");
-    if (change && write && !window.confirm("允许此协作者请求修改项目文件？")) return;
+    if (change && write && !await confirmAction("允许此协作者请求修改项目文件？", {confirmLabel:"允许"})) return;
     await put("grants/"+grant.id,{action,quotaMode:mode,quotaLimit:limit,permissionMode:write?"read_write":"read_only",confirmWrite:change&&write,paused,allowUpload:upload,resetTotal});
   }
   return <article className="fed-grant">
@@ -205,8 +214,8 @@ function Provider({id,run}:{id:string;run:Run}) {
   const restart=changesTerminal && !!terminal;
   const dirty=share.enabled!==enabled || changesTerminal || (enabled && permission!==share.permissionMode);
   async function save() {
-    if (!enabled && share?.enabled && !confirmDisable(restart)) return;
-    if (enabled && permission==="read_write" && !window.confirm("允许为此 Agent 的协作者单独授予修改权限？")) return;
+    if (!enabled && share?.enabled && !await confirmDisable(restart)) return;
+    if (enabled && permission==="read_write" && !await confirmAction("允许为此 Agent 的协作者单独授予修改权限？", {confirmLabel:"允许"})) return;
     setNotice(restart?"正在重启此 Agent…":"");
     try {
       const saved=await put<Share>(path,{enabled,permissionMode:permission,confirmWrite:permission==="read_write",
@@ -325,10 +334,11 @@ export function FederationDialog() {
     {selection && "windowId" in selection && <Provider key={selection.windowId} id={selection.windowId} run={run}/>}
     {contact && <><b>{contact.nodeName} · {peerPresence(contact.online,contact.connected)}</b>
       <p>移除后，@{contact.name} 将收到通知，并失去向 @{owner} 请求协作的权限。</p>
-      {contact.canRemove ? <button className="button danger" onClick={()=>run(async()=>{
-        await request("/peers/windows/"+contact.windowId+"/contacts/"+contact.id,{method:"DELETE"});
+      {contact.canRemove ? <RevokeCooperation name={"@"+contact.name+" · "+contact.nodeName}
+        description="此跨端协作用户将失去向当前 Agent 请求协作的权限。" revoke={async()=>{
+        await removeReturnContact(contact);
         ref.current?.close();
-      })}>移除协作</button> : <small>请先将申请方工作台更新到支持按 Agent 移除权限的版本。</small>}</>}
+      }}/> : <small>请先将申请方工作台更新到支持按 Agent 移除权限的版本。</small>}</>}
     {remote && <><b>{remote.nodeName} · {remote.nodeId.slice(0,8)}</b><span>{bindingDenied(remote)?"无权限":states[remote.status]} · {peerPresence(remote.online,remote.connected)}</span>
       {remote.status==="approved" && !bindingDenied(remote) && <span className="remote-quota-detail">{quotaText(remote,true)}</span>}
       {remote.status==="approved" && <ReturnAgentSelect topicId={remote.topicId} value={remote.contactAgentId??""} onChange={agentId=>run(()=>put("remotes/"+remote.id+"/contact",{topicId:remote.topicId,agentId:agentId||null}))}/>}
@@ -340,7 +350,8 @@ export function FederationDialog() {
           ref.current?.close();
         })}>续接协作</button>
       </>}
-      <button className="button" onClick={()=>run(async()=>{await request("/peers/remotes/"+remote.id+"?topic="+remote.topicId,{method:"DELETE"});ref.current?.close();})}>移除本地胶囊</button></>}
+      <RevokeCooperation name={"@"+remote.agentName+" · "+remote.nodeName}
+        description="将从当前小组移除此外部 Agent。" revoke={async()=>{await removeRemoteCapsule(remote);ref.current?.close();}}/></>}
     </fieldset>{note && <p role="alert" className="form-error">{note}</p>}
   </dialog>;
 }

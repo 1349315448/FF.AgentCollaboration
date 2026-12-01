@@ -1,0 +1,31 @@
+import type { Snapshot, WindowView } from "../../store/workbenchStore";
+
+export type Supervision = "offline" | "idle" | "working" | "attention" | "review" | "danger";
+
+export interface AgentSupervision {
+  supervision:Supervision;
+  status:string;
+  statusDetail?:string;
+  replyCount?:number;
+}
+
+export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupervision {
+  const {agent,inbox,activity}=view;
+  const federation=snapshot?.federation;
+  if (inbox.some(item=>!item.acknowledged && item.state==="delivery_uncertain"))
+    return {supervision:"danger",status:"待核对",statusDetail:"有消息送达待核对"};
+  if (activity==="waiting")
+    return {supervision:"attention",status:"待介入",statusDetail:"终端等待审批或选择"};
+  if (federation?.grants.some(grant=>grant.windowId===agent.id && grant.status==="pending") ||
+      federation?.attachmentApprovals?.some(item=>item.agentId===agent.id) ||
+      snapshot?.teamProposals?.some(item=>item.leaderWindowId===agent.id && item.status==="pending"))
+    return {supervision:"attention",status:"待介入",statusDetail:"有申请待审批"};
+  const replies=inbox.filter(item=>item.replyTo && !item.acknowledged);
+  const replyCount=replies.filter(item=>item.finalReply!==false).length;
+  if (replyCount)
+    return {supervision:"review",status:"待验收",statusDetail:"有未领取的结果回信",replyCount};
+  if (replies.length)
+    return {supervision:"attention",status:"待介入",statusDetail:"有未领取的进度回信"};
+  if (!agent.online) return {supervision:"offline",status:"离线"};
+  return activity==="working" ? {supervision:"working",status:"工作中"} : {supervision:"idle",status:"空闲"};
+}

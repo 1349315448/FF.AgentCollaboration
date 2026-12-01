@@ -34,9 +34,11 @@ const [local, lan, topic, agent] = process.argv.slice(2);
     await share.click();
     await controls.getByText("已复制分享链接").waitFor();
     const disable=controls.getByRole("button",{name:"关闭外部协作"});
-    await Promise.all([guest.waitForEvent("dialog").then(d=>d.dismiss()),disable.click()]);
+    await disable.click();
+    await guest.locator('#confirm-action button[value="cancel"]').click();
     assert((await (await api.get(path)).json()).enabled);
-    await Promise.all([guest.waitForEvent("dialog").then(d=>d.accept()),disable.click()]);
+    await disable.click();
+    await guest.locator('#confirm-action button[value="confirm"]').click();
     await controls.getByText("外部协作未开启",{exact:true}).waitFor();
     assert(!(await (await api.get(path)).json()).link && await share.isDisabled());
     for (const forbidden of ["GET","DELETE"]) {

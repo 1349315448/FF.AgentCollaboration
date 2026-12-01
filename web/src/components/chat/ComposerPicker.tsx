@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
-import { activityLabels } from "../../services/navigation";
+import { activityLabels, projectKey } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import type { ChatTarget } from "./chatModel";
 
@@ -46,20 +46,32 @@ export function MemberPicker({id,marker,choices,active,setActive,choose}:MemberP
   return <div className="chat-popover chat-member-picker">
     <div ref={viewport} className="chat-member-options" id={id} role="listbox"
       aria-label={marker==="@"?"选择收件人":"引用成员"} onScroll={measure}>
-      {choices.length ? choices.map((member,index)=><Fragment key={member.key}>
-        {(index===0 || member.groupId!==choices[index-1].groupId) &&
-          <div className="chat-member-divider" role="presentation">{member.groupName||"跨端用户"}</div>}
-        <button type="button" role="option" aria-selected={active===index}
-        className="chat-recipient" data-activity={member.activity}
-        onMouseDown={e=>e.preventDefault()} onMouseMove={()=>{if(index!==active){hovered.current=index;setActive(index);}}}
-        onClick={()=>choose(member)}>
-        <span className="chat-recipient-main">
-          {member.activity&&<span className="nav-dot" aria-hidden="true"/>}
-          <span title={member.name}>{marker+member.name.slice(1)}</span>
-          {(member.project||member.engine||member.detail)&&<small title={member.project??member.detail??member.engine}>{member.project??member.engine??member.detail}</small>}
-        </span>
-        {member.activity&&<small className="chat-recipient-status">{member.status??activityLabels[member.activity]}</small>}
-      </button></Fragment>) : <p>{marker==="@"?"没有匹配的收件人":"没有匹配的成员"}</p>}
+      {choices.length ? choices.map((member,index)=>{
+        const newProject = Boolean(member.project && (index===0 || projectKey(member.project)!==projectKey(choices[index-1].project??"")));
+        const newGroup = index===0 || member.groupId!==choices[index-1].groupId;
+        const hasProject = Boolean(member.project);
+        return <Fragment key={(member.groupId??"users")+":"+member.key}>
+          {newProject && <div className="chat-member-project" data-first={index===0||undefined} role="presentation" title={member.project}>
+            <WorkspaceIcon name="files"/>
+            <span>{member.project!.split(/[\\/]/).filter(Boolean).at(-1)??member.project}</span>
+          </div>}
+          {newGroup && <div className="chat-member-divider" data-nested={hasProject||undefined} role="presentation">
+            <span>{member.groupName||"跨端用户"}</span>
+          </div>}
+          <button type="button" role="option" aria-selected={active===index}
+            className="chat-recipient" data-activity={member.activity} data-nested={hasProject||undefined}
+            onMouseDown={e=>e.preventDefault()} onMouseMove={()=>{if(index!==active){hovered.current=index;setActive(index);}}}
+            onClick={()=>choose(member)}>
+            <span className="chat-recipient-main">
+              {member.linked ? <span className="chat-member-link" role="img" aria-label="协作成员"><WorkspaceIcon name="network"/></span>
+                : member.activity&&<span className="nav-dot" aria-hidden="true"/>}
+              <span className="chat-recipient-name" title={member.name}>{marker+member.name.slice(1)}</span>
+              {(member.detail||member.engine)&&<small title={member.detail??member.engine}>{member.detail??member.engine}</small>}
+            </span>
+            {member.activity&&<small className="chat-recipient-status">{member.status??activityLabels[member.activity]}</small>}
+          </button>
+        </Fragment>;
+      }) : <p>{marker==="@"?"没有匹配的收件人":"没有匹配的成员"}</p>}
     </div>
     {more && <button type="button" className="chat-members-more" aria-label="查看更多成员"
       onMouseDown={e=>e.preventDefault()} onClick={()=>{const list=viewport.current!;list.scrollTop+=list.clientHeight;}}>

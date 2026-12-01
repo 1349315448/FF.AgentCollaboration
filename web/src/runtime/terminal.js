@@ -172,6 +172,11 @@ function readNativePrompt(pane) {
   const buffer = term.buffer.active;
   const lines = Array.from({ length: term.rows }, (_, offset) =>
     buffer.getLine(buffer.baseY + offset)?.translateToString(true).trimEnd() || "");
+  if (pane.agent.engine === "dsh") {
+    const state=lines.findLast((line,offset)=>buffer.getLine(buffer.baseY+offset)?.getCell(0)?.isBold() &&
+      /^(?:dsh >|DeepSeek 正在处理…|DeepSeek 等待审批 ·)/.test(line));
+    return {...unknown,screen:state?.startsWith("dsh >")?"idle":state?.startsWith("DeepSeek 等待审批")?"blocked":"running"};
+  }
   if (pane.agent.engine === "cursor") return readCursorPrompt(term, lines);
   if (pane.agent.engine === "traecli") {
     const fullScreen = readTraePrompt(term, lines);
@@ -250,7 +255,7 @@ function readNativePrompt(pane) {
     }
     // Codex 新版可省略旋转符，并在计时器后显示后台终端数量。计时器、编辑器和页脚须属于同一画面。
     const working = turnControls.findLastIndex(line =>
-      /^(?:\s*[◦⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+|(?=[\p{L}])).+?\((?:\d+[hms]\s*)+\s*[•·]\s*esc to interrupt\)(?:\s*·\s*\d+ background terminals? running\b.*)?\s*$/iu.test(line));
+      /^\s*(?:[◦⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s+|(?=[\p{L}])).+?\((?:\d+[hms]\s*)+\s*[•·]\s*esc to interrupt\)(?:\s*·\s*\d+ background terminals? running\b.*)?\s*$/iu.test(line));
     const afterWorking = turnControls.slice(working + 1);
     const queueTitle = /^\s*•\s+(?:Queued follow-up inputs|Messages to be submitted after next tool call \(press esc to interrupt and send immediately\))\s*$/i;
     const queueEntry = /^\s*↳\s+MSG_ID:\s*([\da-f]{8})\b/i;
@@ -261,7 +266,7 @@ function readNativePrompt(pane) {
     const queuedId = nativeTurn && queueStart >= 0
       ? afterWorking.slice(queueStart + 1).findLast(line => queueEntry.test(line))?.match(queueEntry)?.[1]?.toLowerCase() : undefined;
     return { clear: clear && !codexSpinner, draft, draftText, placeholderCandidate, editableText: blocked || codexSpinner ? null : draftText,
-      busyInput:nativeTurn && clear, busyEditable:nativeTurn && draft && lines.slice(row + 1, row + 5).some(line => /tab to queue message/i.test(line)), queuedId,
+      busyInput:nativeTurn && clear, busyEditable:nativeTurn && draft && lines.slice(end + 1, end + 5).some(line => /tab to queue message/i.test(line)), queuedId,
       empty: clear && !blocked && !codexSpinner, screen: codexScreen };
   }
   const topBorder = /^(?:─+|╻▄+)$/;

@@ -23,12 +23,9 @@ export function PaneToolbar() {
             </select>
           </div>
         </div>
-        <button className="text-button pane-sessions" type="button">会话记录</button>
         {pane?.continuation&&<small className="continuation-status" role="status">{continuationLabels[pane.continuation]}</small>}
-        <button className="text-button pane-more" type="button" aria-label="更多窗格操作">更多 ▾</button>
-        <div className="pane-more-menu" popover="auto" aria-label="更多窗格操作">
-          <button className="text-button close-pane" type="button">移除 Agent</button>
-        </div>
+        <button className="text-button pane-more" type="button" aria-label="更多终端操作">更多 ▾</button>
+        <div className="pane-more-menu" popover="auto" aria-label="更多终端操作"></div>
       </div>
     </footer>
   );

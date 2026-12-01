@@ -26,18 +26,13 @@
 .fed-grant p { margin:0; overflow-wrap:anywhere; }.fed-grant header small { margin-left:auto; }
 .remote-capsule { border:1px solid var(--line); border-radius:5px; background:var(--surface); white-space:nowrap; }
 .remote-capsule svg,.fed-badge svg { width:12px;height:12px; }
-.fed-badge { flex:none; font-size:11px; }
+.fed-badge { flex:none; font-size:var(--font-caption); }
 .fed-controls { display:flex; align-items:center; gap:3px; position:relative; white-space:nowrap; }
-.fed-controls .text-button { font-size:11px; }
-.fed-controls .fed-badge[data-enabled=true] { color:var(--green,#62c990); }
-.fed-controls .fed-feedback:not(:empty) { position:absolute; z-index:6; top:100%; left:0; background:var(--panel,#202027); padding:4px 7px; border:1px solid var(--border,#444); border-radius:4px; white-space:normal; min-width:100%; }
+.fed-controls .text-button { font-size:var(--font-caption); }
+.fed-controls .fed-badge[data-enabled=true] { color:var(--collab-peer); }
+.fed-controls .fed-feedback:not(:empty) { position:absolute; z-index:6; top:100%; left:0; background:var(--elevated); padding:4px 7px; border:1px solid var(--line); border-radius:4px; white-space:normal; min-width:100%; }
 .pane[data-collapsed=true] .fed-controls { display:none; }
 @container (max-width:460px) { .fed-controls {gap:0} .fed-badge svg {display:none} }
-@container (max-width:260px) {
-  .pane:not([data-collapsed=true]) .pane-title-group :is(.tile-engine,.terminal-status,.approval-current,.primary-mark) { display:none; }
-  .pane:not([data-collapsed=true]) .pane-quota { max-width:3em; overflow:hidden; }
-  .pane:not([data-collapsed=true]) .pane-header { gap:3px; padding-inline:4px; }
-}
 #project-tabs .tree-return-contacts { list-style:none; margin:0 0 3px 43px; padding:0 0 0 10px; border-left:1px solid var(--line); }
 .tree-return-contacts li { display:flex; align-items:center; position:relative; gap:5px; min-width:0; height:24px; color:var(--muted); }
 .tree-return-contacts li::before { content:""; position:absolute; left:-10px; top:50%; width:7px; border-top:1px solid var(--line); }

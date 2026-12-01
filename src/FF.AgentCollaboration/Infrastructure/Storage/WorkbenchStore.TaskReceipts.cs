@@ -30,15 +30,27 @@ internal sealed partial class WorkbenchStore
         Atomic(() =>
         {
             var task = ReceivedTaskFor(Caller(grant).Id,reference);
+            ConfirmTaskDelivered(task.Id);
             if (task.ExpectsReply && status=="completed") throw new WorkbenchError("这条任务要求回信，请关联原消息发送最终结果");
             SetTaskState(task.Id,status);
         });
         return status;
     }
 
+    // 接收方只要用原 MSG_ID 回信或上报状态，就说明消息已确定送达，解除待核对状态。
+    private void ConfirmTaskDelivered(string id)
+    {
+        if (Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0", id) == 1)
+            Exec("""
+                INSERT INTO fed_event(grant_id,id,kind,request_id,body)
+                SELECT grant_id,lower(hex(randomblob(16))),'receipt',request,'delivery:delivered' FROM fed_incoming WHERE local=$p0
+                """, id);
+    }
+
     // 与业务回复、接收端状态和出站 SSE 事件共用调用方事务。
     private void SetTaskState(string id, string status)
     {
+        ConfirmTaskDelivered(id);
         var previous=Read("SELECT work_state FROM inbox WHERE id=$p0", r=>Optional(r,0),id).SingleOrDefault();
         if (previous == null || previous == status) return;
         if (previous is "completed" or "replied") throw new WorkbenchError("该任务已结案",WorkbenchFailure.Conflict);
@@ -58,6 +70,7 @@ internal sealed partial class WorkbenchStore
 
     private void RecordTaskReply(ReceivedTask task, bool final)
     {
+        ConfirmTaskDelivered(task.Id);
         if (task.State is "completed" or "replied") throw new WorkbenchError("该任务已结案",WorkbenchFailure.Conflict);
         if (final) SetTaskState(task.Id,task.ExpectsReply ? "replied" : "completed");
         else if (task.State != "need_info") SetTaskState(task.Id,"working");

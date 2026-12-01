@@ -1,4 +1,5 @@
 import { request } from "../services/api";
+import { setAgentAvatar } from "../services/agentAvatars";
 import { byId, feedback, folderName, setBusy } from "./dom.js";
 import { openProjectFolders } from "./folders.js";
 import { focusAgent } from "./layout.js";
@@ -29,6 +30,13 @@ function openCreate(topicId = selectedTopicId) {
   byId("new-form").reset();
   setSessionSource();
   setSelectedProject(topic.project);
+  const workspaces=byId("agent-workspace");
+  workspaces.replaceChildren(new Option("项目目录",""));
+  request("/workspace/tasks?"+new URLSearchParams({topic:topic.id})).then(items=>{
+    if (!byId("new-dialog").open || byId("new-dialog").dataset.topic!==topic.id) return;
+    for (const item of items)
+      if (![...workspaces.options].some(option=>option.value===item.path)) workspaces.add(new Option(item.name,item.path));
+  }).catch(error=>feedback("create-error",error.message));
   feedback("create-error");
   byId("new-dialog").showModal();
   const picker=byId("released-window");
@@ -51,6 +59,7 @@ function openCreate(topicId = selectedTopicId) {
 byId("released-window").addEventListener("change",()=>{
   const choice=byId("released-window").selectedOptions[0]?.dataset;
   if (!choice?.session) return;
+  byId("agent-workspace").value="";
   byId("new-form").elements.engine.value=choice.engine;
   setSelectedProject(choice.project);
   if (!byId("agent-name").value) byId("agent-name").value=choice.name;
@@ -60,6 +69,31 @@ byId("released-window").addEventListener("change",()=>{
   byId("new-form").elements.historyAction.value="resume";
   loadCatalogs();
 });
+
+byId("agent-workspace").onchange=()=>{
+  const topic=snapshot.topics.find(item=>item.id===byId("new-dialog").dataset.topic);
+  byId("released-window").value="";
+  setSelectedProject(byId("agent-workspace").value || topic.project);
+  loadCatalogs();
+};
+byId("new-workspace").onclick=async ()=>{
+  const input=byId("new-workspace-name"), button=byId("new-workspace");
+  const topic=byId("new-dialog").dataset.topic;
+  if (!input.value.trim()) {input.focus();return;}
+  button.disabled=true;
+  feedback("create-error");
+  try {
+    const item=await request("/workspace/tasks",{method:"POST",body:{topic,name:input.value}});
+    if (!byId("new-dialog").open || byId("new-dialog").dataset.topic!==topic) return;
+    const picker=byId("agent-workspace");
+    if (![...picker.options].some(option=>option.value===item.path)) picker.add(new Option(item.name,item.path));
+    window.dispatchEvent(new Event("ff:task-workspaces-changed"));
+    picker.value=item.path;
+    input.value="";
+    picker.dispatchEvent(new Event("change"));
+  } catch(error) {feedback("create-error",error.message);}
+  finally {button.disabled=false;}
+};
 
 // 仅用于静态文件先更新、宿主仍是上一版本的过渡阶段。
 function previousHostOptions(engine, installed) {
@@ -315,6 +349,8 @@ byId("new-form").addEventListener("submit", async event => {
   feedback("create-error");
   try {
     const agent = await request(body.forkSession ? "/windows/fork" : "/windows", { method: "POST", body });
+    const chosenAvatar = byId("agent-avatar")?.value || "";
+    if (agent?.id && chosenAvatar) setAgentAvatar(agent.id, chosenAvatar);
     dialog.close();
     await refresh();
     focusAgent(agent.id);

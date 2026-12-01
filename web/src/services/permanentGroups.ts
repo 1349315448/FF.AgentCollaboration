@@ -27,7 +27,7 @@ export function groupConnectionLabel(group:GroupCollaborationView,presence?:stri
 
 export interface GroupCollaborationEntry {topicId:string;action:"invite"|"join"|"manage"}
 
-export function openGroupCollaboration(id?:string,tab:"local"|"external"="external",member?:string,
+export function openGroupCollaboration(id?:string,tab:"local"|"external"|"people"="external",member?:string,
   entry?:GroupCollaborationEntry) {
   window.dispatchEvent(new CustomEvent("ff:group-collaboration",{detail:{id,tab,member,entry}}));
 }

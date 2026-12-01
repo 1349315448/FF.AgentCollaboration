@@ -31,7 +31,7 @@ internal static class KnowledgeGitRules
         }
     }
 
-    private static string LinkedMetadata(string git)
+    internal static string LinkedMetadata(string git, bool commonDirectory = true)
     {
         string pointer = KnowledgeFiles.ReadText(git).Text.Trim();
         if (!pointer.StartsWith("gitdir: ", StringComparison.Ordinal) || pointer.Contains('\n'))
@@ -39,7 +39,11 @@ internal static class KnowledgeGitRules
         string metadata = Path.GetFullPath(pointer[8..], Path.GetDirectoryName(git)!);
         using var guard = WorkspaceDirectoryGuard.Open(metadata);
         string common = Path.Combine(metadata, "commondir");
-        if (!File.Exists(common)) return metadata;
+        if (!File.Exists(common))
+        {
+            if (!commonDirectory) throw new WorkbenchError("无法安全识别这个 Git 工作树的公用目录");
+            return metadata;
+        }
         // linked worktree 带有返指当前目录的 gitdir 文件，只采用 Git 标准的共享目录结构。
         string backlink = Path.GetFullPath(KnowledgeFiles.ReadText(Path.Combine(metadata, "gitdir")).Text.Trim(), metadata);
         string shared = Path.GetFullPath(KnowledgeFiles.ReadText(common).Text.Trim(), metadata);
@@ -47,7 +51,7 @@ internal static class KnowledgeGitRules
         if (!ProjectFolders.Same(backlink, git) || Path.GetFileName(worktrees) != "worktrees" ||
             !ProjectFolders.Same(Path.GetDirectoryName(worktrees)!, shared))
             throw new WorkbenchError("无法安全识别这个 Git 工作树的公用目录");
-        return shared;
+        return commonDirectory ? shared : metadata;
     }
 
     private static void UpdateExclude(string path, string rule, bool localOnly)

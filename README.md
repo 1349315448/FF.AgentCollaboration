@@ -1,14 +1,12 @@
 # FF.AgentCollaboration
 
-当前工作台版本 **Base v1.0.10**，已开放自动更新。
+当前工作台版本 **Base v1.0.11**。
 
-[下载 Windows x64、macOS Intel x64 和 Linux x64 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.10) · [Apple Silicon 和信令服务历史下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
+[下载 Windows x64 和 macOS Intel x64 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.11) · [Linux x64 工作台 v1.0.10](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.10) · [Apple Silicon 和信令服务历史下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
 
-在群里点名时，信封从输入框飞向收件人。Agent 互发消息和回给用户时也会显示投递轨迹。单独添加的外部 Agent 与本机 Agent 一起列在话题的「本组成员」里，用链环图标标识。整组合作的成员可在「协作小组」下展开查看。[使用说明](docs/usage.md)
+在一个浏览器窗口里，把多位原生 AI 终端（Codex、Claude Code、GitHub Copilot、DeepSeek 等）汇聚到同一间 **2D 办公室工位总览** 中协同工作：你可以让一个 Agent 写代码、另一个 Agent 审查，在同一页查看实时工位状态、群聊交接与文件差异。支持 **6 款可切换男女 Q 版角色形象**、人体工学椅背官方引擎 Logo、空闲看手机与工作中敲键盘帧动画、任务委派时的前台小秘书与成员走廊步行动画，以及不挤压主屏的 **右侧浮层覆盖文件预览抽屉**（支持 22%–90% 宽幅拖动）。工作台可部署到 Windows、Linux 或 macOS，各 CLI 沿用自己的账号、模型和审批方式。
 
-在一个浏览器窗口里，同时使用 Codex、Claude Code、GitHub Copilot 等原生 AI 终端。你可以让一个 Agent 写代码、另一个 Agent 审查，在同一页查看改动和回复。工作台可部署到 Windows、Linux 或 macOS，各 CLI 沿用自己的账号、模型和审批方式。
-
-[操作指南](docs/usage.md)
+[操作指南](docs/usage.md) · [Agent CLI 手册](docs/agent-cli.md) · [前端 UI 规范](docs/ui-design-system.md)
 
 ## 快速开始
 
@@ -49,13 +47,15 @@ chmod +x FF.AgentCollaboration FF.AgentCollaboration.Pty plugins/webrtc/FF.Agent
 
 | 功能 | 实际用法 |
 | --- | --- |
-| 多终端协作 | 小组群聊常驻，点击 Agent 在右侧打开终端。可以并排监看多个原生 CLI，切换小组时后台终端继续运行。 |
-| Agent 交接 | 在群聊里输入 `@` 选择一位或多位收件人，输入 `#` 引用 Agent。消息下方显示接收人数、处理状态、回信和附件。无收件人的消息只保存到群聊。 |
-| 文件与 Git 审查 | 切到「代码模式」，搜索和编辑项目文本，并排对照终端输出。可预览图片、视频、Markdown、PDF、Excel 和 PowerPoint，也可查看 Git 差异、暂存、提交和推送。 |
-| 会话与身份 | 双击 Agent 名称，可修改名称和职责描述、保存启动模型、切换引擎或管理会话。启动模型在下次打开终端时生效。 |
-| MCP 与 Skills | 从「工具」菜单打开「MCP 管理」或「Skills 管理」。可以查看各 CLI 的原生配置，也可以导入工具和技能并选择要使用的引擎。 |
-| 跨电脑协作 | 在「小组 → 小组合作」邀请整个小组或借调指定 Agent。获准的成员可跨端点名、回信和共享附件。支持直接连接和后台 WebRTC。 |
-| 组队与知识库 | 组长在本话题用 `@全部` 通知成员。成员独立维护任务记录，组长从总计划查看。 |
+| 2D 办公室工位总览 | 无边界全景 2D 办公室场景，支持拖拽平移、滚轮缩放与「适应画面」。每席工位以 5 层立绘展示成员状态（敲键盘 / 看手机 / 离线空椅）、椅背官方引擎 Logo 和组长小旗子，派发任务与汇报时自动播放前台小秘书和成员的走廊步行动画。 |
+| 角色形象与双主题 | 内置 6 款男女 Q 版角色（组长男/女、研发男/女、极客男、设计师女），可在新建 Agent、编辑配置或工位 `⋯` 菜单实时切换；支持跟随系统、暗色「星穹青墨」与浅色「晴空素瓷」主题（同步切换终端配色）。 |
+| 多终端协作 | 小组群聊常驻，点击工位或 Agent 进入单窗专注或多窗并排监看原生 CLI，切换小组时后台终端继续运行。 |
+| Agent 交接与 CLI | 在群聊输入 `@` 点名收件人、`#` 引用成员，消息下方显示接收、处理、回信与附件状态；内置 `FF.AgentCollaboration agent` 命令行接口供原生 CLI 收发消息与读写知识库。 |
+| 浮层预览与 Git 审查 | 右侧文件预览采用浮层覆盖抽屉（不挤压主屏，内侧拖动手柄支持 22%–90% 自由拉宽与一键宽屏），支持图片、视频、Markdown、PDF、Excel、PowerPoint 与代码差异预览，并在「代码模式」直接完成暂存、提交与推送。 |
+| 会话与身份 | 双击 Agent 名称或从工位 `⋯` 打开设置，可修改名称、职责、角色形象、启动模型、切换引擎或管理会话。启动模型在下次打开终端时生效。 |
+| MCP 与 Skills | 从顶部菜单打开「MCP 管理」或「Skills 管理」，可查看各 CLI 原生配置，也可导入托管工具与技能并选择启用的引擎。 |
+| 跨电脑协作 | 在「小组 → 小组合作」邀请整个小组或借调指定 Agent。获准的成员可跨端点名、回信和共享附件，支持直连与后台 WebRTC。 |
+| 组队与知识库 | 组长在本话题用 `@全部` 通知成员。成员独立维护任务记录，组长从总计划查看，沉淀资产归档到项目知识库。 |
 
 ## 试一次代码审查
 
@@ -74,10 +74,10 @@ chmod +x FF.AgentCollaboration FF.AgentCollaboration.Pty plugins/webrtc/FF.Agent
 | Claude Code | `claude` | 智谱 ZCode | `zcode` |
 | TRAE CLI 2 | `traecli` | Qoder CLI | `qodercli` |
 | OpenCode | `opencode` / `opencode2` | Cursor CLI | `agent` / `cursor-agent` |
-| Google Antigravity CLI | `agy` | | |
+| Google Antigravity CLI | `agy` | DeepSeek CLI | `deepseek` |
 
 在「工作台配置 → CLI 引擎」检测安装状态、查看版本和更新方式。会话分支、额度查询等选项按各引擎的支持情况显示。
 
-[图文使用指南](docs/usage.md) · [开发与架构](docs/architecture.md) · [Agent 协作手册](src/FF.AgentCollaboration/Skills/ff-agent-collab/SKILL.md)
+[图文使用指南](docs/usage.md) · [开发与架构](docs/architecture.md) · [Agent CLI 手册](docs/agent-cli.md) · [前端 UI 规范](docs/ui-design-system.md) · [Agent 协作手册](src/FF.AgentCollaboration/Skills/ff-agent-collab/SKILL.md)
 
 项目自有代码采用 [Apache License 2.0](LICENSE)，第三方组件保留各自许可。

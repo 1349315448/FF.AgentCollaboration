@@ -130,7 +130,7 @@ class TopicTerminalFixture
                 foreach (char value in draft) if (!char.IsLowSurrogate(value)) chars++;
                 string editor = folded && chars > 0 ? "[Pasted Content " + chars + " chars]" : draft;
                 string status = queuedFollowup == null
-                    ? "Reading code (12m 39s • esc to interrupt) · 1 background terminal running · /ps to view"
+                    ? "  Waiting for background terminal (3m 04s · esc to interrupt) · 4 background terminals running · /ps to view · /stop to close"
                     : "Reading code (2s • esc to interrupt)";
                 int statusRows = busy ? (status.Length - 1) / Math.Max(1, Console.WindowWidth) + 1 : 0;
                 if (queuedFollowup != null)

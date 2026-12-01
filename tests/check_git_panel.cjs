@@ -107,8 +107,8 @@ function git(...args) { return execFileSync("git",["-C",project,...args],{encodi
       await page.locator("#workspace-stage").screenshot({path:process.env.FF_GIT_SCREENSHOT});
     await diff.getByRole("button",{name:"原文件"}).click();
     await diff.getByText("after",{exact:true}).waitFor();
-    page.once("dialog",d=>d.dismiss());
     await unstaged.getByRole("button",{name:"放弃未暂存改动 App.cs"}).click();
+    await page.locator('#confirm-action button[value="cancel"]').click();
     assert.equal(fs.readFileSync(path.join(project,"App.cs"),"utf8"),"after\n");
     await rail.getByRole("button",{name:"全部暂存",exact:true}).click();
     const staged=rail.getByRole("region",{name:"已暂存"});

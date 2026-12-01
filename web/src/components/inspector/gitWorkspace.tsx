@@ -5,7 +5,8 @@ import { selectedProject, useWorkbench } from "../../store/workbenchStore";
 export interface GitChange { path:string; group:"staged"|"unstaged"|"untracked"|"conflict"; code:string; added?:number; deleted?:number }
 export interface GitStatus { available:boolean; repository:boolean; branch?:string; upstream?:string; ahead:number; behind:number; changes?:GitChange[]; hint?:string }
 export interface GitDiff { text:string; revision:string; truncated:boolean }
-interface State { project?:string; status?:GitStatus; issue?:string; version:number; refresh:()=>void }
+interface State { project?:string; status?:GitStatus; issue?:string; version:number; refresh:()=>void;
+  taskPath?:string; taskWorkspaces?:{path:string;name:string;branch:string}[]; selectTask?:(path:string)=>void }
 const Workspace = createContext<State>({version:0,refresh:()=>{}});
 export function gitUrl(route:string, project:string, args:Record<string,string>={}) {
   return "/git/"+route+"?"+new URLSearchParams({project,...args});
@@ -13,7 +14,29 @@ export function gitUrl(route:string, project:string, args:Record<string,string>=
 export function useGitWorkspace() { return useContext(Workspace); }
 export function GitWorkspace({children}:{children:ReactNode}) {
   const {snapshot,topic}=useWorkbench();
-  const project=topic?.project ?? selectedProject ?? snapshot?.project;
+  const [tasks,setTasks]=useState<{topic:string;items:NonNullable<State["taskWorkspaces"]>}>();
+  const [selection,setSelection]=useState<{topic:string;path:string}>();
+  const taskWorkspaces=tasks?.topic===topic?.id ? tasks?.items : undefined;
+  const taskPath=taskWorkspaces?.find(task=>selection?.topic===topic?.id && task.path===selection?.path)?.path;
+  const project=taskPath ?? topic?.project ?? selectedProject ?? snapshot?.project;
+  useEffect(()=>{
+    if (!topic) return;
+    const controller=new AbortController();
+    const load=()=>void request<NonNullable<State["taskWorkspaces"]>>("/workspace/tasks?"+new URLSearchParams({topic:topic.id}),{signal:controller.signal})
+      .then(items=>{if (!controller.signal.aborted) setTasks({topic:topic.id,items});}).catch(()=>{});
+    load();
+    window.addEventListener("ff:task-workspaces-changed",load);
+    return ()=>{controller.abort();window.removeEventListener("ff:task-workspaces-changed",load);};
+  },[topic?.id]);
+  useEffect(()=>{
+    if (!topic) return;
+    const follow=(event:Event)=>{
+      const selection=(event as CustomEvent<{topic:string;path:string}>).detail;
+      if (selection.topic===topic.id) setSelection(selection);
+    };
+    window.addEventListener("ff:agent-focused",follow);
+    return ()=>window.removeEventListener("ff:agent-focused",follow);
+  },[topic?.id]);
   const [result,setResult]=useState<Omit<State,"refresh">>({version:0});
   const controller=useRef<AbortController>(undefined);
   const timer=useRef<number>(undefined);
@@ -50,6 +73,8 @@ export function GitWorkspace({children}:{children:ReactNode}) {
       timer.current=window.setTimeout(refresh,2000);
     }
   },[snapshot,project,refresh]);
-  const value=useMemo(()=>({...(result.project===project?result:{version:0}),project,refresh}),[result,project,refresh]);
+  const value=useMemo(()=>({...(result.project===project?result:{version:0}),project,refresh,taskPath,taskWorkspaces,
+    selectTask:(path:string)=>{if(topic) setSelection({topic:topic.id,path});}}),
+  [result,project,refresh,taskPath,taskWorkspaces,topic?.id]);
   return <Workspace.Provider value={value}>{children}</Workspace.Provider>;
 }

@@ -15,9 +15,21 @@ internal static class WorkspaceFileEndpoints
         ProjectFileBrowser Browser(string project)
         {
             using var store = new WorkbenchStore(startup.Root);
-            return new(store.RegisteredProject(project));
+            return new(store.WorkspacePath(project));
         }
         var files = app.MapGroup("/api/workspace");
+        files.MapGet("/tasks", (string topic) =>
+        {
+            using var store=new WorkbenchStore(startup.Root);
+            string id=WorkbenchInput.Id(topic);
+            return store.TaskWorkspaces().Where(workspace=>workspace.Topic==id && File.Exists(Path.Combine(workspace.Path,".git"))).ToArray();
+        });
+        files.MapPost("/tasks", async (TaskWorkspaceRequest input,HttpContext context) =>
+        {
+            if (!WorkbenchHost.IsLocalPage(context)) return Results.StatusCode(403);
+            using var store=new WorkbenchStore(startup.Root);
+            return Results.Ok(await store.CreateTaskWorkspace(input.Topic,input.Name,context.RequestAborted));
+        });
         files.MapGet("/tree", (string project, string? path, bool? showIgnored, CancellationToken ct) =>
             new { entries = Browser(project).Tree(path, showIgnored == true, ct) });
         files.MapGet("/search", (string project, string? q, bool? showIgnored, CancellationToken ct) =>
@@ -47,6 +59,8 @@ internal static class WorkspaceFileEndpoints
             return ProjectFileBrowser.ReadDocument(store.WorkspaceDocument(WorkbenchInput.Id(topic), WorkbenchInput.Id(id)));
         });
     }
+
+    private sealed record TaskWorkspaceRequest(string Topic,string Name);
 
     internal static IResult Preview(HttpContext context, (FileStream Stream, string Mime) media)
     {

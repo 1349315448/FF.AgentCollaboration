@@ -276,6 +276,52 @@ def check_layout(exe, case):
             db.commit()
         subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,topic,"--layout",*ids],check=True,timeout=75)
 
+def revoke_in_browser(base, topic, selector, method, route):
+    subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,topic,"--revoke",selector,method,route],check=True,timeout=45)
+
+def check_revoke(exe, case):
+    project = case / "project"
+    project.mkdir()
+    root = case / "state"
+    with host(exe,root,project) as base, closing(sqlite3.connect(root/"workbench.sqlite")) as db:
+        def group(name):
+            status, result = http(base,"/api/topics",{"name":name,"project":str(project)})
+            assert status==200,result
+            return result["id"]
+
+        topic, second = group("本机工作组"), group("保留胶囊的组")
+        leader, _ = agent(db,topic,project,"本机 Agent")
+        db.execute("UPDATE topics SET leader_window_id=? WHERE id=?",(leader,topic))
+        db.execute("INSERT INTO fed_share VALUES(?,?,'read_only')",(leader,new_id()))
+
+        contact, grant, legacy, remote, linked = (new_id() for _ in range(5))
+        contact_node, group_node, remote_window = new_id(), new_id(), new_id()
+        db.executemany("""INSERT INTO fed_grant(id,window_id,node,name,ip,purpose,status,claim_hash)
+                          VALUES(?,?,?,?,'127.0.0.1','revoke fixture','approved',?)""",
+                       [(grant,leader,contact_node,"联系人节点",new_id()),(linked,leader,group_node,"合作节点",new_id())])
+        db.executemany("""INSERT INTO fed_return_contact(id,grant_id,key,name,online,sender)
+                          VALUES(?,?,?,?,0,?)""",
+                       [(contact,grant,new_id(),"可解除的联系人",new_id()),(legacy,grant,new_id(),"旧版联系人",None)])
+        db.execute("""INSERT INTO fed_remote(id,window_id,endpoint,pin,provider,claim,purpose,name,agent,status)
+                      VALUES(?,?,'https://127.0.0.1:1',?,?,?,'revoke fixture','胶囊节点','外部 Agent','approved')""",
+                   (remote,remote_window,"a"*64,contact_node,new_id()))
+        db.executemany("INSERT INTO fed_remote_topic VALUES(?,?)",[(remote,topic),(remote,second)])
+        roster = json.dumps(dict(topic=new_id(),name="跨端合作组",leader=remote_window,members=[],active=True))
+        db.execute("""INSERT INTO fed_group_link(id,topic,invited_window,peer_node,roster,peer_status,members,member_mode)
+                      VALUES(?,?,?,?,?,'approved',?,'all')""",(linked,topic,leader,group_node,roster,json.dumps([leader])))
+        db.commit()
+
+        revoke_in_browser(base,topic,f'[data-loan-link="{contact}"] > .tree-revoke',"DELETE",
+                          f"/api/peers/windows/{leader}/contacts/{contact}")
+        assert db.execute("SELECT id FROM fed_return_contact").fetchall()==[(legacy,)]
+        assert db.execute("SELECT count(*) FROM fed_denied_sender").fetchone()[0]==1
+        revoke_in_browser(base,topic,f'[data-remote-id="{remote}"] + .tree-revoke',"DELETE",
+                          f"/api/peers/remotes/{remote}?topic={topic}")
+        assert db.execute("SELECT topic FROM fed_remote_topic WHERE remote=?",(remote,)).fetchall()==[(second,)]
+        revoke_in_browser(base,topic,f'.tree-relation-row:has(> [data-collab-branch="{linked}"]) > .tree-revoke',"PUT",
+                          "/api/peers/groups/"+linked)
+        assert db.execute("SELECT status FROM fed_grant WHERE id=?",(linked,)).fetchone()[0]=="revoked"
+
 
 def check_peers(exe, case):
     left, right = case / "left", case / "right"
@@ -594,5 +640,5 @@ if __name__=="__main__":
     folder=Path(tempfile.gettempdir()).resolve()/"codex-task"
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ff-group-chat-",dir=folder) as temp:
-        test = check_layout if "--layout" in sys.argv else check_permanent if "--permanent" in sys.argv else check_peers if "--peers" in sys.argv else check
+        test = check_revoke if "--revoke-ui" in sys.argv else check_layout if "--layout" in sys.argv else check_permanent if "--permanent" in sys.argv else check_peers if "--peers" in sys.argv else check
         test(Path(sys.argv[1]).resolve(),Path(temp))

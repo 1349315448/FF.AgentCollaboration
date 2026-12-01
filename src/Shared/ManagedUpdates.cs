@@ -53,7 +53,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         { return status with {Progress=new("check_failed","无法读取或验证发布清单")}; }
     }
 
-    internal string Schedule(UpdateRequest request,Func<bool> idle,Action<string,string[]> bind)
+    internal string Schedule(UpdateRequest request,Func<bool> idle,Action<string,string[]> bind,Action<string,string>? reportFailure=null)
     {
         if(UpdateSupervisor.Root is not { } root) throw new UpdateFailure("请使用支持更新的启动器打开服务");
         if(request.Action is not ("apply" or "restart") || request.Mode is not (null or "idle" or "now") ||
@@ -67,7 +67,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
                 throw new UpdateFailure("已有更新或重启正在执行");
             progress=new("downloading");
             var operation=active=CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
-            _=Task.Run(()=>Apply(root,id,request,idle,bind,operation));
+            _=Task.Run(()=>Apply(root,id,request,idle,bind,operation,reportFailure));
         }
         return id;
     }
@@ -82,7 +82,8 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         }
     }
 
-    private async Task Apply(string root,string id,UpdateRequest request,Func<bool> idle,Action<string,string[]> bind,CancellationTokenSource operation)
+    private async Task Apply(string root,string id,UpdateRequest request,Func<bool> idle,Action<string,string[]> bind,
+        CancellationTokenSource operation,Action<string,string>? reportFailure)
     {
         var ct=operation.Token;
         string? candidate=null;
@@ -110,10 +111,17 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
             }
             lifetime.StopApplication();
         }
-        catch(OperationCanceledException) when(ct.IsCancellationRequested) { progress=new("cancelled"); }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested)
+        {
+            progress=new("cancelled");
+            reportFailure?.Invoke(id,"cancelled");
+        }
         catch(Exception error) when(error is IOException or UnauthorizedAccessException or HttpRequestException or JsonException or
             FormatException or ArgumentException or InvalidOperationException or CryptographicException or UpdateFailure or OperationCanceledException)
-        { progress=new("failed",error is UpdateFailure?error.Message:"更新准备失败，当前程序可继续使用"); }
+        {
+            progress=new("failed",error is UpdateFailure?error.Message:"更新准备失败，当前程序可继续使用");
+            reportFailure?.Invoke(id,"failed");
+        }
         finally { lock(gate) { active=null; operation.Dispose(); } }
     }
 

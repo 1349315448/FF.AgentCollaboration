@@ -1,4 +1,5 @@
 import { request } from "../services/api";
+import { confirmAction } from "../services/feedback";
 import { byId, node } from "./dom.js";
 import { openFolders } from "./folders.js";
 import { applyMentionShortcut, mentionChord } from "./mentions.js";
@@ -148,7 +149,7 @@ async function readLogCount() {
 
 for (const button of cleanupButtons) button.onclick = async () => {
   const days = Number(button.dataset.days);
-  if (days === 0 && !window.confirm("清除所有协作日志和无引用的托管交接文件？正在投递的消息会保留。")) return;
+  if (cleaningLogs || days === 0 && !await confirmAction("清除所有协作日志和无引用的托管交接文件？正在投递的消息会保留。", {confirmLabel:"清除", danger:true})) return;
   cleaningLogs = true;
   ++countVersion;
   cleanupButtons.forEach(b => { b.disabled = true; });
@@ -169,6 +170,7 @@ for (const button of cleanupButtons) button.onclick = async () => {
 settingsDialog.addEventListener("close", () => { clearInterval(countTimer); ++countVersion; });
 
 async function openSettings() {
+  if (settingsDialog.open) return;
   settingsDialog.showModal();
   resetMentionRecorder();
   byId("log-count").textContent = "正在统计…";
@@ -186,8 +188,7 @@ async function openSettings() {
   ]);
   if (results.some(result => result.status === "rejected")) settingsNote("部分配置未能读取。若刚更新工作台，请在下次启动后重新打开配置。");
 }
-byId("open-settings").onclick = () => { byId("settings-category-general").click(); return openSettings(); };
-byId("open-engine-settings").onclick = () => { byId("settings-category-engines").click(); return openSettings(); };
+window.addEventListener("ff:open-settings", openSettings);
 byId("save-paths").onclick = async event => {
   const save = event.currentTarget;
   save.disabled = true;

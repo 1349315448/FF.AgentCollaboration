@@ -3,19 +3,22 @@ function ratio(value, fallback, min, max) {
 }
 
 export function workspacePreferences(saved) {
+  const previousCode = saved?.workspaceMode === "code";
+  const workspaceMode = saved?.workspaceMode === "tiles" ? "tiles" : "workstation";
+  const previousRatio = previousCode && Number.isFinite(saved?.codeAgentRatio) ? 1 - saved.codeAgentRatio : saved?.agentInspectorRatio;
+  const legacyTerminal = previousCode ? !saved.codeAgentHidden : !!saved?.openedIds?.length;
   return {
-    workspaceMode: saved?.workspaceMode === "code" ? "code" : "agent",
-    agentInspectorOpen: saved?.agentInspectorOpen !== false,
-    agentInspectorRatio: ratio(saved?.agentInspectorRatio, .30, .22, .45),
-    codeAgentRatio: ratio(saved?.codeAgentRatio, .35, .24, .50),
-    codeAgentHidden: saved?.codeAgentHidden === true,
-    codeActiveWindowId: typeof saved?.codeActiveWindowId === "string" ? saved.codeActiveWindowId : null
+    workspaceMode,
+    tilesChatHidden: saved?.tilesChatHidden === true,
+    workspaceSurface: saved?.workspaceSurface === "terminal" || !saved?.workspaceSurface &&
+      legacyTerminal ? "terminal" : "chat",
+    agentInspectorOpen: previousCode || saved?.agentInspectorOpen === true,
+    agentInspectorRatio: ratio(previousRatio, .32, .22, .9)
   };
 }
 
-export function codeViewport(ids, layout) {
-  const active = [layout.codeActiveWindowId, layout.primaryWindowId, layout.activeWindowId].find(id => ids.includes(id)) ?? ids[0];
-  return { active, folded: ids.filter(id => id !== active) };
+export function activeTerminal(ids, layout) {
+  return [layout.focusedWindowId, layout.activeWindowId].find(id=>ids.includes(id)) ?? ids[0];
 }
 
 export const terminalTileLimit = 9;
@@ -23,10 +26,10 @@ export const terminalTileLimit = 9;
 export function terminalTiles(opened, width, height, active) {
   const gap = 8;
   const minimumHeight = 180;
-  const rows = Math.min(3, Math.max(1, Math.floor((height + gap) / (minimumHeight + gap))));
+  const rows = Math.min(3, Math.max(1, Math.floor((height - gap) / (minimumHeight + gap))));
   // 双栏给终端保留 240px 可用宽度及边框空间，三栏留出更宽的阅读区。
-  const twoColumnsWidth = 2 * 244 + gap;
-  const threeColumnsWidth = 3 * 300 + 2 * gap;
+  const twoColumnsWidth = 2 * 244 + 3 * gap;
+  const threeColumnsWidth = 3 * 300 + 4 * gap;
   const availableColumns = width < twoColumnsWidth ? 1 : width < threeColumnsWidth ? 2 : 3;
   const stackedPair = opened.length === 2 && rows >= 2;
   const preferredColumns = stackedPair ? 1 : opened.length > 4 ? 3 : 2;

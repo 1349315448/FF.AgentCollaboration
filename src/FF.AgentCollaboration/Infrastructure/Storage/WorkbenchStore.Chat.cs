@@ -317,7 +317,11 @@ internal sealed partial class WorkbenchStore
             SaveChat(post,origin,body,path == null ? attachment : [path,..attachment],replyPost);
             if (destination != topic.Id)
                 LinkChat(post,post,destination,InboxItem.ChatUser,"我");
-            if (task?.ExpectsReply == true) RecordTaskReply(task,final);
+            if (task != null)
+            {
+                ConfirmTaskDelivered(task.Id);
+                if (task.ExpectsReply) RecordTaskReply(task,final);
+            }
         });
         return new(post,InboxItem.ChatUser,"",body,[],path,null,"delivered");
     }

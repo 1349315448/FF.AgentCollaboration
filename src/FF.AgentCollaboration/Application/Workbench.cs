@@ -135,6 +135,13 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 throw new WorkbenchError("所选引擎、工作目录和会话必须与原记录一致");
         }
         var window = CreateCandidate(request, topic);
+        var workspace=state.TaskWorkspaces().FirstOrDefault(item=>ProjectFolders.Same(item.Path,window.Project));
+        if (workspace != null)
+        {
+            if (workspace.Topic!=topic.Id && request.ReleasedWindow==null)
+                throw new WorkbenchError("该任务工作区属于其他小组",WorkbenchFailure.Forbidden);
+            state.WorkspacePath(window.Project);
+        }
         string? session = EmptyToNull(request.Session);
         await EngineAuthentication.Require(window.Engine, window.Project, ct);
         await lifecycle.WaitAsync(ct);
@@ -427,7 +434,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             string plugin = Path.Combine(AppContext.BaseDirectory,"plugins","copilot","ff-agent-cli");
             launch.Arguments.AddRange(["--mode=plan","--plugin-dir",plugin,"--available-tools","view","grep","glob","ff_agent_command"]);
         }
-        string executable=EngineExecutable.FindExecutable(window.Engine);
+        string executable=window.Engine=="dsh" ? Environment.ProcessPath! : EngineExecutable.FindExecutable(window.Engine);
         if(OperatingSystem.IsWindows() && mcp.Managed.Count>0)
         {
             var command=FF.AgentCollaboration.Infrastructure.Windows.WindowsCommand.Resolve(executable,launch.Arguments);
@@ -461,8 +468,10 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         else state.Start(window, grant);
         try
         {
+            string cwd=ProjectFolders.Same(state.LogicalProject(window.Project),window.Project) ?
+                ProjectFolders.Resolve(window.Project) : state.WorkspacePath(window.Project);
             terminals[window.Id] = new TerminalSession(window.Engine, executable, launch.Arguments,
-                ProjectFolders.Resolve(window.Project), grant, 100, 30, events.Changed, launch.Environment, engine.SubmissionReceipts(window))
+                cwd, grant, 100, 30, events.Changed, launch.Environment, engine.SubmissionReceipts(window))
                 { NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue, AppliedLaunchModel = applyModel };
             state.AppliedMcps(window.Id, revision);
             return window with { Online = true };
@@ -682,9 +691,12 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 var peer = store.Window(targetId);
                 if (!store.CanContact(sender,peer))
                     throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
-                var target = Terminal(targetId);
-                if (!target.Online || target.Generation != selection.TargetTerminal)
-                    throw new WorkbenchError("窗口已离线或切换会话，请重新选择", WorkbenchFailure.Conflict);
+                if (selection.TargetTerminal.Length > 0)
+                {
+                    var target = Terminal(targetId);
+                    if (!target.Online || target.Generation != selection.TargetTerminal)
+                        throw new WorkbenchError("窗口已离线或切换会话，请重新选择", WorkbenchFailure.Conflict);
+                }
                 bool qualify = topic != peer.TopicId || peer.Name == "全部" || remotes.Any(r => r.AgentName.Equals(peer.Name, StringComparison.OrdinalIgnoreCase))
                     || contacts.Any(c=>c.Name.Equals(peer.Name,StringComparison.OrdinalIgnoreCase));
                 address = qualify ? store.Topic(peer.TopicId).Name + "/" + peer.Name : peer.Name;
@@ -838,7 +850,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                     {
                         if (state.IsContinuationHandoff(entry.Id))
                         {
-                            if (!terminal.CanDeliver(true)) continue;
+                            if (recipient.Engine!="dsh" && !terminal.CanDeliver(true)) continue;
                             if (terminal.Enqueue!=null) await EnqueueNative(state,terminal,entry,false,false,stoppingToken);
                             else if (terminal.NativeInbox && entry.NativeOffer==null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
                             else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
@@ -865,7 +877,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                         {
                             if (entry.NativeOffer != null && state.AwaitingCompatibility(entry.Id))
                                 await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", stoppingToken);
-                            else if (recipient.ReceiveMode == "immediate" || terminal.ViewState().Activity == "idle")
+                            else if (recipient.Engine=="dsh" || recipient.ReceiveMode == "immediate" || terminal.ViewState().Activity == "idle")
                                 await OfferNative(state, terminal, entry, recipient.ReceiveMode, stoppingToken);
                         }
                         else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", stoppingToken);

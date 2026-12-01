@@ -14,6 +14,7 @@ internal sealed class RpcPipe : IDisposable
     private readonly bool bareEnvelope;
     private int nextId;
     internal Action<string, JsonNode?> Notice { get; set; } = (_, _) => { };
+    internal Func<JsonNode?,CancellationToken,Task<object>>? Permission { get; set; }
     internal RpcPipe(string executable, IEnumerable<string> args, string cwd, string? grant, bool contentLength = false,
         bool bareEnvelope = false)
     {
@@ -84,7 +85,8 @@ internal sealed class RpcPipe : IDisposable
         {
             object? decision = method switch
             {
-                "session/request_permission" => new { outcome = new { outcome = "cancelled" } },
+                "session/request_permission" => Permission == null ? new { outcome = new { outcome = "cancelled" } } :
+                    await Permission(packet["params"],ct),
                 "item/commandExecution/requestApproval" or "item/fileChange/requestApproval" => new { decision = "decline" },
                 "item/permissions/requestApproval" => new { permissions = new { }, scope = "turn" },
                 _ => null

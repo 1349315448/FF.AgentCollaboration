@@ -1,8 +1,10 @@
 import { byId } from "./dom.js";
+import { navigation } from "../services/navigation";
+import { confirmAction } from "../services/feedback";
 import { movePane, panes } from "../services/terminalRegistry";
-import { layout, selectedTopicId, snapshot } from "../store/workbenchStore";
+import { layout, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
 import { fitPane } from "./terminal.js";
-import { codeViewport, terminalTileLimit, terminalTiles, workspacePreferences } from "./workspaceModes.js";
+import { terminalTileLimit, terminalTiles, workspacePreferences } from "./workspaceModes.js";
 
 const layoutKey = "lx.agent.workbench.layout";
 const narrow = matchMedia("(width < 900px)");
@@ -17,65 +19,69 @@ function readLayout(topic) {
   const opened = Array.isArray(saved?.openedIds) ? saved.openedIds :
     Array.isArray(saved?.collapsedIds) ? ids.filter(id => !saved.collapsedIds.includes(id)) : [];
   return {
-    ...workspacePreferences(saved),
-    primaryWindowId: saved?.primaryWindowId ?? null,
-    activeWindowId: saved?.activeWindowId ?? null,
+    ...workspacePreferences({...saved,openedIds:opened}),
+    activeWindowId: (saved?.workspaceMode === "code" ? saved.codeActiveWindowId : null) ?? saved?.activeWindowId ?? saved?.primaryWindowId ?? null,
     openedIds: [...new Set(opened)].filter(id => ids.includes(id)).slice(0, terminalTileLimit),
-    focusedWindowId: null,
-    chatRatio: Number.isFinite(saved?.chatRatio) ? Math.min(.70,Math.max(.20,saved.chatRatio)) : .34,
-    splitRatio: Number.isFinite(saved?.splitRatio) ? Math.min(1, Math.max(0, saved.splitRatio)) : .45
+    focusedWindowId: null, workstationFocusedId:null,
+    chatRatio: Number.isFinite(saved?.chatRatio) ? Math.min(.55,Math.max(.27,saved.chatRatio)) : .38
   };
 }
 
 function saveLayout() {
   if (!selectedTopicId) return;
-  const { focusedWindowId, ...preferences } = layout;
+  const { focusedWindowId, workstationFocusedId, ...preferences } = layout;
   try { localStorage.setItem(layoutKey + "." + selectedTopicId, JSON.stringify(preferences)); }
   catch { /* 浏览器禁用存储不会影响当前终端。 */ }
 }
 
-function focusAgent(id) {
+async function focusAgent(id) {
   const pane = panes.get(id);
-  if (!pane) return;
-  const code = layout.workspaceMode === "code";
+  if (!pane || pane.agent.topicId !== selectedTopicId) return;
+  const tiles = layout.workspaceMode === "tiles";
+  const previousDesk = layout.workstationFocusedId;
+  const previousAgent = layout.activeWindowId;
   const collapsed = pane.element.dataset.collapsed === "true";
   const wasHidden = !pane.element.getClientRects().length;
   // 页内平铺顺序只记录实际打开的窗格。聚焦或尺寸变化不会改变最早打开的是谁。
-  if (!code && !layout.focusedWindowId && !layout.openedIds.includes(id)) {
+  if (tiles && !layout.focusedWindowId && !layout.openedIds.includes(id)) {
     if (layout.openedIds.length >= terminalTileLimit) {
+      const currentLayout = layout;
       const oldest = layout.openedIds[0];
       const name = panes.get(oldest)?.agent.name;
-      if (!window.confirm("平铺已达到 " + terminalTileLimit + " 个终端。\n收起最早打开的 @" + name +
-        "，并展开 @" + pane.agent.name + "？\n收起后终端仍会运行并接收消息。")) return;
+      if (!await confirmAction("平铺已达到 " + terminalTileLimit + " 个终端。\n收起最早打开的 @" + name +
+        "，并展开 @" + pane.agent.name + "？\n收起后终端仍会运行并接收消息。", {confirmLabel:"收起并展开"})) return;
+      if (layout!==currentLayout || layout.openedIds[0]!==oldest || panes.get(id)!==pane) return;
       layout.openedIds.shift();
     }
     layout.openedIds.push(id);
   }
-  byId("group-workspace").dataset.showTerminal = "true";
-  if (code) {
-    layout.codeActiveWindowId = id;
-    layout.codeAgentHidden = false;
-    saveLayout();
-    renderLayout(collapsed ? pane : null);
-  } else if (wasHidden || collapsed || layout.activeWindowId !== id) {
-    if (layout.focusedWindowId) layout.focusedWindowId = id;
-    layout.activeWindowId = id;
-    saveLayout();
-    renderLayout(collapsed ? pane : null);
-  }
+  layout.workspaceSurface = "terminal";
+  if (!tiles) layout.workstationFocusedId = id;
+  if (layout.focusedWindowId) layout.focusedWindowId = id;
+  layout.activeWindowId = id;
+  saveLayout();
+  renderLayout((collapsed || wasHidden) && tiles ? pane : null);
+  publishFrame();
   fitPane(pane);
+  if (!tiles && previousDesk !== id) {
+    transitionFocus(previousDesk ? pane.element : byId("workstation-focus"), previousDesk ? "agent" : "enter");
+  } else if (tiles && previousAgent !== id && !collapsed && !wasHidden && !isLayoutAnimating()) {
+    transitionFocus(pane.element, "agent");
+  }
+  window.dispatchEvent(new CustomEvent("ff:agent-focused",{detail:{topic:pane.agent.topicId,path:pane.agent.project}}));
   if (pane.view.agent.online) pane.term.focus();
   else pane.element.querySelector(".start-pane").focus();
 }
 
 function togglePaneFocus(pane) {
-  if (layout.workspaceMode !== "agent" || pane.surface.hidden) return;
+  if (layout.workspaceMode !== "tiles" || pane.surface.hidden) return;
   const id = pane.agent.id;
   const title = pane.element.querySelector(".terminal-title");
   const keepFocus = document.activeElement === title;
   layout.focusedWindowId = layout.focusedWindowId === id ? null : id;
   layout.activeWindowId = id;
   renderLayout();
+  publishFrame();
   if (keepFocus && !pane.surface.hidden) title.focus({preventScroll:true});
 }
 
@@ -90,6 +96,22 @@ let pendingRefitPanes = new Set();
 let fitFlushRaf = 0;
 let activeStageCleanup = null;
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let focusMotion;
+
+function transitionFocus(target, view) {
+  focusMotion?.cancel();
+  if (reducedMotion.matches || document.hidden || !target.getClientRects().length) return;
+  // Leave the terminal's character metrics at full size while the mounted pane changes position.
+  const transform = view === "overview" ? "scale(.985)" : view === "enter" ? "translateY(4px)" : "translateY(6px)";
+  const motion = target.animate([{opacity:.25,transform},{opacity:1,transform:"none"}],
+    {duration:view === "agent" ? 190 : 170,easing:"cubic-bezier(.22,1,.36,1)"});
+  motion.id = "workbench-focus";
+  focusMotion = motion;
+  const clear = () => { if (focusMotion === motion) focusMotion = undefined; };
+  void motion.finished.then(clear, clear);
+}
+reducedMotion.addEventListener("change", () => { if (reducedMotion.matches) focusMotion?.cancel(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) focusMotion?.cancel(); });
 
 function isLayoutAnimating() {
   return layoutAnimCount > 0 || splitDragging;
@@ -217,50 +239,39 @@ function layoutPanes(moving = null) {
       pane.layoutFlight?.cancel();
     }
   }
-  const primary = ids.includes(layout.primaryWindowId) ? layout.primaryWindowId : null;
   const opened = layout.openedIds.filter(id => ids.includes(id));
   if (!ids.includes(layout.focusedWindowId)) layout.focusedWindowId = null;
-  const focused = layout.focusedWindowId;
-  if (layout.primaryWindowId !== primary || opened.length !== layout.openedIds.length ||
-      (layout.activeWindowId && !ids.includes(layout.activeWindowId))) {
-    layout.primaryWindowId = primary;
+  if (!ids.includes(layout.workstationFocusedId)) {
+    const wasFocused=layout.workstationFocusedId!==null;
+    layout.workstationFocusedId = null;
+    if (wasFocused) publishFrame();
+  }
+  if (opened.length !== layout.openedIds.length || layout.activeWindowId && !ids.includes(layout.activeWindowId)) {
     layout.openedIds = opened;
     if (!ids.includes(layout.activeWindowId)) layout.activeWindowId = null;
     saveLayout();
   }
   applyWorkspaceMode();
-  const code = layout.workspaceMode === "code";
-  const single = code ? !layout.codeAgentHidden && codeViewport(ids, layout).active : focused;
-  const leftPanes = byId("primary-panes"), rightPanes = byId("panes");
-  const tray = byId("terminal-parking");
-  const group = byId("group-workspace");
-  const workspace = byId("workspace-layout");
-  const terminalsVisible = !!single || (!code && opened.length > 0);
+  const isTiles = layout.workspaceMode === "tiles";
+  const left = isTiles ? layout.focusedWindowId : layout.workstationFocusedId;
+  const leftPanes = byId("primary-panes"), rightPanes = byId("panes"), tray = byId("terminal-parking");
+  const group = byId("group-workspace"), workspace = byId("workspace-layout");
   group.hidden = !selectedTopicId;
-  group.dataset.terminals = String(terminalsVisible);
-  workspace.hidden = !terminalsVisible;
-  byId("chat-divider").hidden = !terminalsVisible;
-  group.style.setProperty("--chat-ratio",layout.chatRatio ?? .34);
+  group.style.setProperty("--chat-ratio",layout.chatRatio);
+  applyWorkspaceSurface();
+  workspace.hidden = !selectedTopicId;
+  byId("workstation-overview").hidden = isTiles || !!left;
+  byId("workstation-focus").hidden = !left;
+  byId("workstation-strip").hidden = isTiles || !left;
   workspaceWidth = workspace.clientWidth;
   workspaceHeight = workspace.clientHeight;
-  let left = single || null;
-  let tileWidth = workspaceWidth;
-  if (!code && !single && opened.includes(primary) && (opened.length === 1 || workspaceWidth >= 650)) {
-    left = primary;
-    const style = getComputedStyle(workspace);
-    const available = workspaceWidth - parseFloat(style.getPropertyValue("--divider-width"));
-    const minimum = parseFloat(style.getPropertyValue("--pane-min"));
-    tileWidth = Math.max(minimum, Math.min(available - minimum, available * (1 - layout.splitRatio)));
-  }
-  const tiles = terminalTiles(code || single ? [] : opened.filter(id => id !== left), tileWidth, workspaceHeight, layout.activeWindowId);
+  const tiles = terminalTiles(isTiles && !left ? opened : [], workspaceWidth || group.clientWidth,
+    workspaceHeight || group.clientHeight, layout.activeWindowId);
   const folded = ids.filter(id => id !== left && !tiles.visible.includes(id));
   const hasTiles = tiles.visible.length > 0;
-  const split = !!left && hasTiles;
   rightPanes.style.setProperty("--terminal-columns", tiles.columns);
-  workspace.dataset.split = String(split);
-  byId("pane-divider").hidden = !split;
-  leftPanes.hidden = !left;
   byId("collaboration").hidden = !hasTiles;
+  byId("tiles-empty").hidden = !isTiles || !!left || hasTiles;
 
   const movingCollapsed = !!(moving && folded.includes(moving.agent.id));
   const holdSlotForCollapse = !!(
@@ -285,11 +296,11 @@ function layoutPanes(moving = null) {
     const refit = el.parentElement !== target || el.hidden || el.dataset.collapsed !== String(collapsed);
     movePane(pane, target);
     el.hidden = false;
-    el.style.order = id === primary ? "-1" : tiles.visible.indexOf(id);
+    el.style.order = tiles.visible.indexOf(id);
     el.dataset.collapsed = String(collapsed);
     const tag = agentRow(pane);
     if (tag) {
-      const expanded=!collapsed && !(code && layout.codeAgentHidden);
+      const expanded=!collapsed && workspace.clientWidth>0;
       tag.dataset.expanded = String(expanded);
       tag.querySelector(".member-name")?.setAttribute("aria-expanded",String(expanded));
     }
@@ -300,17 +311,16 @@ function layoutPanes(moving = null) {
     toggle.setAttribute("aria-expanded", String(!collapsed));
     toggle.title = collapsed ? "展开终端" : "收起终端窗格";
     toggle.textContent = collapsed ? "⤢ 展开" : "⤡ 缩小";
-    const isPrimary = id === primary;
-    toggle.hidden = code ? !collapsed : false;
+    toggle.hidden = !isTiles && !collapsed;
     const title = el.querySelector(".tile-name");
-    const titleAction = code ? "Agent 设置" : focused === id ? "恢复平铺" : "聚焦终端";
-    title.title = code ? titleAction : "双击" + titleAction;
+    const titleAction = isTiles ? layout.focusedWindowId === id ? "恢复平铺" : "聚焦终端" : "Agent 设置";
+    title.title = titleAction;
     title.setAttribute("aria-label", titleAction + " · @" + pane.agent.name);
-    if (code) title.removeAttribute("aria-pressed");
-    else title.setAttribute("aria-pressed", String(focused === id));
-    el.querySelector(".primary-mark").hidden = !isPrimary;
+    if (isTiles) title.setAttribute("aria-pressed", String(layout.focusedWindowId === id));
+    else title.removeAttribute("aria-pressed");
     if (refit && !collapsed) refitPanes.push(pane);
   });
+  if (focusMotion && !focusMotion.effect.target.getClientRects().length) focusMotion.cancel();
   if (moving && !reducedMotion.matches) {
     // 动画期间暂缓工具栏测量与 xterm/ConPTY fit，保证两段式动画全程零变形、满帧运行。
     window.dispatchEvent(new Event("ff:layout-changed"));
@@ -462,113 +472,129 @@ function fitPaneToolbar(pane) {
       break;
     }
   }
+  more.dataset.overflow = String(moreMenu.childElementCount > 0);
   if (moreMenu.contains(focused)) more.focus({preventScroll:true});
   else if (hadMenuFocus) focused.focus({preventScroll:true});
 }
 
-function applySplitRatio() {
-  byId("workspace-layout").style.setProperty("--split-ratio", layout.splitRatio);
-  byId("pane-divider").setAttribute("aria-valuenow", String(Math.round(layout.splitRatio * 100)));
-}
-
-function resizeSplit(position) {
-  const area = byId("workspace-layout");
-  const available = area.clientWidth - byId("pane-divider").offsetWidth;
-  const minimum = parseFloat(getComputedStyle(area).getPropertyValue("--pane-min"));
-  layout.splitRatio = Math.min(available - minimum, Math.max(minimum, position)) / available;
-  applySplitRatio();
-}
-
 function applyWorkspaceMode() {
-  const code = layout.workspaceMode === "code";
-  const open = code || layout.agentInspectorOpen;
-  const hidden = code && layout.codeAgentHidden;
-  const stage = byId("workspace-stage");
-  stage.dataset.mode = layout.workspaceMode;
-  stage.dataset.panel = String(open);
-  stage.dataset.agentsHidden = String(hidden && !selectedTopicId);
-  byId("agent-stage").hidden = hidden && !selectedTopicId;
-  byId("inspector-shell").hidden = !open;
-  byId("inspector-divider").hidden = !open || (hidden && !selectedTopicId);
-  byId("toggle-inspector").hidden = code;
-  byId("menu-toggle-inspector").hidden = code;
-  byId("toggle-inspector").setAttribute("aria-expanded", String(open));
-  const action = byId("inspector-panel-action");
-  action.title = code ? hidden ? "展开 Agent" : "收起 Agent" : "收起面板";
-  action.setAttribute("aria-label", action.title);
-  action.lastElementChild.textContent = action.title;
-  byId("workspace-mode-switch").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === layout.workspaceMode)));
+  const stage=byId("workspace-stage");
+  const open=layout.agentInspectorOpen;
+  stage.dataset.mode=layout.workspaceMode;
+  stage.dataset.panel=String(open);
+  byId("inspector-shell").hidden=!open;
+  byId("inspector-divider").hidden=!open;
+  byId("toggle-inspector").setAttribute("aria-expanded",String(open));
   applyInspectorRatio();
+}
+
+function applyWorkspaceSurface() {
+  const group=byId("group-workspace");
+  const compact=narrow.matches;
+  const chatHidden=!compact && layout.workspaceMode==="tiles" && layout.tilesChatHidden;
+  group.dataset.mode=layout.workspaceMode;
+  group.dataset.surface=layout.workspaceSurface;
+  group.dataset.compact=String(compact);
+  group.dataset.chatHidden=String(chatHidden);
+  byId("chat-divider").hidden=compact || chatHidden;
+  byId("chat-divider").setAttribute("aria-valuenow",String(Math.round(layout.chatRatio*100)));
 }
 
 function applyInspectorRatio() {
-  const code = layout.workspaceMode === "code";
-  const value = code ? layout.codeAgentRatio : layout.agentInspectorRatio;
-  byId("workspace-stage").style.setProperty("--panel-ratio", value);
-  const divider = byId("inspector-divider");
-  divider.setAttribute("aria-valuenow", String(Math.round(value * 100)));
-  divider.setAttribute("aria-valuemin", code ? "24" : "22");
-  divider.setAttribute("aria-valuemax", code ? "50" : "45");
-  divider.setAttribute("aria-valuetext", (code ? "Agent 区 " : "速览栏 ") + Math.round(value * 100) + "%");
+  const value=layout.agentInspectorRatio;
+  byId("workspace-stage").style.setProperty("--panel-ratio",value);
+  const divider=byId("inspector-divider");
+  divider.setAttribute("aria-valuenow",String(Math.round(value*100)));
+  divider.setAttribute("aria-valuetext","右侧预览 "+Math.round(value*100)+"%");
 }
 
 function resizeInspector(position) {
-  const available = byId("workspace-stage").clientWidth - byId("inspector-divider").offsetWidth;
-  if (available <= 0) return;
-  const code = layout.workspaceMode === "code";
-  const key = code ? "codeAgentRatio" : "agentInspectorRatio";
-  layout[key] = workspacePreferences({...layout, [key]:code ? position / available : 1 - position / available})[key];
+  const stageWidth=byId("workspace-stage").clientWidth;
+  if (stageWidth<=0) return;
+  layout.agentInspectorRatio=Math.min(.9,Math.max(.22,1-position/stageWidth));
   applyInspectorRatio();
+  publishFrame();
 }
 
 function attachLayoutControls() {
-  const workspace = byId("workspace-layout");
-  new ResizeObserver(() => {
-    if (!snapshot || !layout || splitDragging || layout.workspaceMode !== "agent") return;
-    if (workspace.clientWidth !== workspaceWidth || workspace.clientHeight !== workspaceHeight) renderLayout();
-  }).observe(workspace);
-  window.addEventListener("resize", flushActiveStage);
-  const change = (property, value) => {
+  const workspace=byId("workspace-layout"), group=byId("group-workspace");
+  const observer=new ResizeObserver(()=>{
+    if (!snapshot || !layout || splitDragging) return;
+    if (workspace.clientWidth!==workspaceWidth || workspace.clientHeight!==workspaceHeight ||
+        String(narrow.matches)!==group.dataset.compact) renderLayout();
+  });
+  observer.observe(workspace);
+  observer.observe(group);
+  window.addEventListener("resize",flushActiveStage);
+  narrow.addEventListener("change",()=>{if (snapshot && layout) renderLayout();});
+  const change=(update)=>{
     if (!layout) return;
-    layout[property] = value;
-    if (property === "workspaceMode" || property === "codeAgentHidden")
-      byId("group-workspace").dataset.showTerminal = String(property === "codeAgentHidden" && !value);
+    Object.assign(layout,update);
     saveLayout();
     renderLayout();
+    publishFrame();
     window.dispatchEvent(new Event("ff:layout-changed"));
   };
-  byId("workspace-mode-switch").onclick = e => {
-    const mode = e.target.closest("button")?.dataset.mode;
-    if (mode) change("workspaceMode", mode);
+  const modes=["workstation","tiles"];
+  const returnToWorkstations=()=>{
+    const id=layout?.workstationFocusedId;
+    if (!id || layout.workspaceMode!=="workstation" || layout.workspaceSurface==="chat" && narrow.matches) return;
+    change({workstationFocusedId:null});
+    const overview=byId("workstation-overview");
+    overview.querySelector('[data-workstation="'+CSS.escape(id)+'"] .desk-bubble-open')?.focus({preventScroll:true});
+    transitionFocus(overview,"overview");
   };
-  window.addEventListener("keydown", e => {
-    if (layout?.workspaceMode==="agent" && !e.defaultPrevented && !e.isComposing && !e.repeat &&
-        e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && !e.getModifierState("AltGraph") &&
-        e.code==="KeyB" && !document.querySelector("dialog[open]")) {
-      e.preventDefault(); e.stopPropagation();
-      byId("toggle-inspector").click();
-      return;
-    }
-    if (!layout || e.defaultPrevented || e.isComposing || !e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey ||
-        e.code !== "KeyE" || document.querySelector("dialog[open]")) return;
-    e.preventDefault(); e.stopPropagation();
-    change("workspaceMode", layout.workspaceMode === "agent" ? "code" : "agent");
-  }, true);
-  byId("toggle-inspector").onclick = () => change("agentInspectorOpen", !layout.agentInspectorOpen);
-  byId("inspector-panel-action").onclick = () => layout.workspaceMode === "code"
-    ? change("codeAgentHidden", !layout.codeAgentHidden) : change("agentInspectorOpen", false);
-  attachDivider(byId("pane-divider"), byId("workspace-layout"), resizeSplit);
-  attachDivider(byId("inspector-divider"), byId("workspace-stage"), resizeInspector);
-  attachDivider(byId("chat-divider"),byId("group-workspace"),position=>{
-    const area=byId("group-workspace");
-    if(area.clientWidth<740)return;
-    layout.chatRatio=Math.min(.70,Math.max(.20,position/area.clientWidth));
-    area.style.setProperty("--chat-ratio",layout.chatRatio);
-    byId("chat-divider").setAttribute("aria-valuenow",Math.round(layout.chatRatio*100));
+  const handleWorkstationEscape=e=>{
+    if (e.key!=="Escape" || e.defaultPrevented || e.isComposing || e.repeat || e.metaKey || e.ctrlKey || e.shiftKey ||
+        layout?.workspaceMode!=="workstation" || !layout.workstationFocusedId ||
+        narrow.matches && layout.workspaceSurface==="chat" || document.querySelector("dialog[open], :popover-open") ||
+        !e.altKey && e.target instanceof Element && e.target.closest(".xterm")) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    returnToWorkstations();
+    return true;
+  };
+  Object.assign(navigation,{
+    setWorkspaceMode:mode=>{
+      if (!layout || !modes.includes(mode) || mode===layout.workspaceMode) return;
+      const ids=snapshot.windows.filter(({agent})=>agent.topicId===selectedTopicId).map(({agent})=>agent.id);
+      if (mode==="tiles" && !layout.openedIds.length && ids.length) layout.openedIds=ids.slice(0,terminalTileLimit);
+      change({workspaceMode:mode,focusedWindowId:null,workstationFocusedId:null,workspaceSurface:"terminal"});
+    },
+    focusWorkstation:id=>{if (layout?.workspaceMode==="workstation") void focusAgent(id);},
+    returnToWorkstations,
+    toggleTilesChat:()=>{if (layout?.workspaceMode==="tiles") change({tilesChatHidden:!layout.tilesChatHidden});},
+    showWorkspaceSurface:workspaceSurface=>change(workspaceSurface==="chat" && !narrow.matches
+      ? {workspaceSurface,tilesChatHidden:false} : {workspaceSurface}),
+    toggleInspector:()=>{if (layout) change({agentInspectorOpen:!layout.agentInspectorOpen});},
+    openInspector:()=>{if (layout && !layout.agentInspectorOpen) change({agentInspectorOpen:true});},
+    setInspectorWide:wide=>change({agentInspectorOpen:true,agentInspectorRatio:wide ? .72 : .36})
   });
-  window.addEventListener("ff:focus-chat",()=>{
-    byId("group-workspace").dataset.showTerminal="false";
-    document.getElementById("group-chat-input")?.focus();
+  // Let chat and composer dismiss their own inline pickers before plain Escape returns to the grid.
+  window.addEventListener("keydown",e=>{if (!e.altKey) handleWorkstationEscape(e);});
+  window.addEventListener("keydown",e=>{
+    if (!layout || e.defaultPrevented || e.isComposing || e.repeat || e.metaKey ||
+        e.getModifierState("AltGraph") || document.querySelector("dialog[open]")) return;
+    if (e.altKey && handleWorkstationEscape(e)) return;
+    if (!e.ctrlKey) return;
+    if (e.code==="KeyB" && e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      navigation.toggleInspector();
+    } else if (e.code==="KeyE" && e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      navigation.setWorkspaceMode(modes[(modes.indexOf(layout.workspaceMode)+1)%modes.length]);
+    }
+  },true);
+  attachDivider(byId("inspector-divider"),byId("workspace-stage"),resizeInspector);
+  attachDivider(byId("chat-divider"),group,position=>{
+    const width=group.clientWidth-byId("chat-divider").offsetWidth;
+    if (narrow.matches || width<=0) return;
+    const fraction=position/width;
+    layout.chatRatio=Math.min(.55,Math.max(.27,fraction));
+    group.style.setProperty("--chat-ratio",layout.chatRatio);
+    byId("chat-divider").setAttribute("aria-valuenow",String(Math.round(layout.chatRatio*100)));
   });
 }
 
@@ -583,6 +609,7 @@ function attachDivider(divider, area, resize) {
     areaLeft = area.getBoundingClientRect().left;
     offset = event.clientX - dividerRect.left;
     splitDragging = true;
+    area.dataset.dragging = "true";
     divider.setPointerCapture(event.pointerId);
   });
   divider.addEventListener("pointermove", event => {
@@ -601,6 +628,7 @@ function attachDivider(divider, area, resize) {
       resize(dragClientX - areaLeft - offset);
     }
     splitDragging = false;
+    delete area.dataset.dragging;
     renderLayout();
     saveLayout();
     window.dispatchEvent(new Event("ff:layout-changed"));
@@ -616,4 +644,4 @@ function attachDivider(divider, area, resize) {
   });
 }
 
-export { applySplitRatio, attachLayoutControls, fitPaneToolbar, focusAgent, isLayoutAnimating, layoutKey, narrow, readLayout, renderLayout, saveLayout, setLayoutProbe, togglePaneFocus };
+export { attachLayoutControls, fitPaneToolbar, focusAgent, isLayoutAnimating, layoutKey, narrow, readLayout, renderLayout, saveLayout, setLayoutProbe, togglePaneFocus };

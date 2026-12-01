@@ -14,6 +14,8 @@ export function peerPresence(online:boolean, connected?:boolean) {
 }
 
 export interface NavigationActions {
+  selectProject(path:string):Promise<void>;
+  addProject():void;
   removeProject(path:string):void;
   addTopic(path:string):void;
   switchTopic(id:string):Promise<void>;
@@ -21,13 +23,28 @@ export interface NavigationActions {
   archiveTopic(id:string):void;
   removeTopic(id:string):void;
   selectAgent(topicId:string,id:string):void;
-  renameAgent(id:string):void;
-  powerAgent(id:string):void;
-  openAgentSessions(id:string):void;
+  configureAgent(id:string):void;
+  powerAgent(id:string):Promise<void> | undefined;
+  showAgentHistory(id:string):void;
+  removeAgent(id:string):void;
   addAgent(topicId?:string):void;
+  toggleRail():void;
+  toggleInspector():void;
+  openInspector():void;
+  setInspectorWide(value:boolean):void;
+  setWorkspaceMode(mode:"workstation"|"tiles"):void;
+  showWorkspaceSurface(surface:"chat"|"terminal"):void;
+  toggleTilesChat():void;
+  focusWorkstation(id:string):void;
+  returnToWorkstations():void;
 }
 // Installed once after the host DOM exists and before publishing the first snapshot.
 export const navigation = {} as NavigationActions;
+
+export async function openChatRecipient(topic:string,keys:string[],unavailable:()=>void) {
+  await navigation.switchTopic(topic);
+  if (window.dispatchEvent(new CustomEvent("ff:chat-recipient",{cancelable:true,detail:{topic,keys}}))) unavailable();
+}
 
 // A topic switch waits for the first chat read, independently of background refreshes.
 export const initialChatReads = new Map<string, Promise<void>>();

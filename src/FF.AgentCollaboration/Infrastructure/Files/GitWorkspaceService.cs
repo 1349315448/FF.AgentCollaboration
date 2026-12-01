@@ -19,7 +19,8 @@ internal sealed class GitWorkspaceService(string project)
 {
     private const int OutputLimit = 2 * 1024 * 1024;
     private static readonly SemaphoreSlim Mutation = new(1, 1);
-    private readonly string metadata = Path.Combine(project, ".git");
+    private string metadata => Path.Combine(project, ".git");
+    private string GitDirectory => File.Exists(metadata) ? KnowledgeGitRules.LinkedMetadata(metadata, false) : metadata;
     private readonly ProjectFileBrowser browser = new(project);
 
     private CancellationTokenSource Deadline(CancellationToken ct)
@@ -30,12 +31,14 @@ internal sealed class GitWorkspaceService(string project)
     }
 
     private string? Executable => HostCommand.Git;
-    private bool IsRoot => Directory.Exists(metadata);
+    private bool IsRoot => Path.Exists(metadata);
 
     private async Task Prepare(CancellationToken ct)
     {
         TopicArchive.CheckPath(metadata);
-        TopicArchive.CheckPath(Path.Combine(metadata, "config"));
+        string common = File.Exists(metadata) ? KnowledgeGitRules.LinkedMetadata(metadata) : metadata;
+        TopicArchive.CheckPath(Path.Combine(common, "config"));
+        TopicArchive.CheckPath(Path.Combine(GitDirectory, "config.worktree"));
         // Git status can invoke a configured clean filter even though the workbench only reads status.
         var filters = await Read(["config", "--local", "--includes", "--null", "--get-regexp", @"^filter\..*\.(clean|smudge|process)$"], ct, acceptOne:true);
         if (filters.Split('\0').Any(record =>
@@ -66,7 +69,7 @@ internal sealed class GitWorkspaceService(string project)
         foreach (string arg in new[] {"--no-pager", "--literal-pathspecs", "-c", "safe.directory=", "-c",
             "safe.directory=" + (OperatingSystem.IsWindows() ? project.Replace('\\','/') : project), "-c", "core.quotepath=false", "-c", "core.fsmonitor=",
             "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false", "-c", "maintenance.auto=false",
-            "-c", "core.sshCommand=ssh -oBatchMode=yes", "-c", "core.askPass=", "--git-dir=" + metadata, "--work-tree=" + project}.Concat(arguments))
+            "-c", "core.sshCommand=ssh -oBatchMode=yes", "-c", "core.askPass=", "--git-dir=" + GitDirectory, "--work-tree=" + project}.Concat(arguments))
             start.ArgumentList.Add(arg);
         using var process = Process.Start(start) ?? throw new WorkbenchError("无法启动 Git", WorkbenchFailure.Unavailable);
         try
@@ -101,6 +104,18 @@ internal sealed class GitWorkspaceService(string project)
         {
             // Git can close stdin early on failure. Its exit status and stderr carry the error.
         }
+    }
+
+    internal async Task CreateWorktree(string path, string branch, CancellationToken ct)
+    {
+        if (!IsRoot) throw new WorkbenchError("请先选择已提交过代码的 Git 仓库根目录");
+        await Mutation.WaitAsync(ct);
+        try
+        {
+            await Prepare(ct);
+            await Read(["worktree", "add", "-b", branch, "--", path, "HEAD"], ct);
+        }
+        finally { Mutation.Release(); }
     }
 
     private static async Task<(string Text, bool Truncated)> Drain(StreamReader stream, int limit, CancellationToken ct)

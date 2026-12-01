@@ -1,4 +1,5 @@
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
 import { pageRetired } from "../../services/workbenchPage";
 import { useSyncExternalStore } from "react";
 
@@ -40,11 +41,11 @@ class EditorSession {
       if (this.loads.get(path) === key) this.update(path,{file,draft:undefined,conflict:false,loading:false});
     } catch (e) { if (this.loads.get(path) === key) this.update(path,{error:(e as Error).message,loading:false}); }
   }
-  close(path:string) {
-    const index = this.state.tabs.findIndex(t => t.path === path);
+  async close(path:string) {
+    const item = this.state.tabs.find(t => t.path === path);
+    if (!item || item.saving || (dirty(item) && !await confirmAction("关闭标签并放弃未保存的修改？", {confirmLabel:"关闭标签", danger:true}))) return;
+    const index = this.state.tabs.indexOf(item);
     if (index < 0) return;
-    const item = this.state.tabs[index];
-    if (item.saving || (dirty(item) && !window.confirm("关闭标签并放弃未保存的修改？"))) return;
     this.loads.delete(path);
     const tabs = this.state.tabs.filter(t => t.path !== path);
     this.set({tabs,active:this.state.active === path ? tabs[Math.min(index,tabs.length-1)]?.path ?? "" : this.state.active});

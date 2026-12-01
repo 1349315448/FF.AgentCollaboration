@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
+import { canSendChat, type Topic } from "../../store/workbenchStore";
+import { navigation } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { type ChatTarget } from "./chatModel";
 import { ChatMarkedText } from "./ChatMarkedText";
@@ -28,9 +31,9 @@ function replaceText(draft:ChatDraft,start:number,end:number,value:string):ChatD
   return {...draft,text:draft.text.slice(0,start)+value+draft.text.slice(end),mentions};
 }
 
-export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
-   topic:string; targets:ChatTarget[]; draft:ChatDraft;
-  update:(d:ChatDraft)=>void; sent:()=>void; disabled:boolean
+export function ChatComposer({topic, targets, draft, update, sent, archived, switching}:{
+  topic:Topic; targets:ChatTarget[]; draft:ChatDraft;
+  update:(d:ChatDraft)=>void; sent:()=>void; archived:boolean; switching:boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
@@ -41,13 +44,20 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
   const [composing,setComposing]=useState(false);
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
   const [busy,setBusy] = useState(false), [error,setError] = useState("");
+  const submitting = useRef(false);
+  const disabled = archived || switching;
   const pickerMarker=mode==="@"||mode==="#"?mode:null;
   const match = mentionQuery(draft.text,cursor);
   const recipients = [...new Map(draft.mentions.filter(mention=>mention.marker==="@").map(({target})=>[target.key,target])).values()];
   const human = recipients.find(choice=>choice.kind==="human");
   const search=match?.marker===pickerMarker?match.term.toLocaleLowerCase():"";
-  const matches = targets.filter(choice=>(pickerMarker==="#" || !human&&(!recipients.length||choice.kind!=="human")) &&
-    [choice.name,choice.engine,choice.detail,choice.project].join(" ").toLocaleLowerCase().includes(search));
+  const listed=new Set<string>();
+  const matches = targets.filter(choice=>{
+    if (pickerMarker!=="#" && (choice.referenceOnly || human || recipients.length&&choice.kind==="human" || listed.has(choice.key))) return false;
+    if (![choice.name,choice.engine,choice.detail,choice.project,choice.groupName].join(" ").toLocaleLowerCase().includes(search)) return false;
+    listed.add(choice.key);
+    return true;
+  });
 
   useEffect(()=>{
     const field=input.current!;
@@ -91,6 +101,23 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
     write(next,start+value.length);
   }
 
+  useLayoutEffect(()=>{
+    function address(event:Event) {
+      const {topic:owner,keys}=(event as CustomEvent<{topic:string;keys:string[]}>).detail;
+      if (owner!==topic.id || !canSendChat(owner)) return;
+      const target=targets.find(item=>keys.includes(item.key)&&!item.referenceOnly);
+      if (!target) return;
+      event.preventDefault();
+      navigation.showWorkspaceSurface("chat");
+      if (busy) return;
+      if (recipients.some(item=>item.key===target.key)) {input.current?.focus();return;}
+      if (human || target.kind==="human"&&recipients.length) {setError("请先清除草稿中已选的收件人。");return;}
+      choose(target,"@",false);
+    }
+    window.addEventListener("ff:chat-recipient",address);
+    return ()=>window.removeEventListener("ff:chat-recipient",address);
+  });
+
   function changeText(field:HTMLTextAreaElement) {
     const previous=edit.current;
     edit.current=null;
@@ -119,13 +146,12 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
   }
   async function send(event?:FormEvent) {
     event?.preventDefault();
-    if (disabled || busy || (!draft.text.trim() && !draft.files.length)) return;
+    if (disabled || submitting.current || !canSendChat(topic.id) || (!draft.text.trim() && !draft.files.length)) return;
     if (pickerMarker==="@" && match?.marker==="@" && matches.length) {
       setError("请选择要 @ 的收件人。");input.current?.focus();return;
     }
     if (human && draft.files.length) {setError("跨端用户聊天支持文本。项目附件可在本群发送。");return;}
     const temporary=draft.files.reduce((size,file)=>size+file.size,0)>limitBytes;
-    if (temporary && !window.confirm("附件超过 200 MiB。使用临时传输，文件在上传完成后 24 小时有效。继续发送？")) return;
     const payload = {temporary,text:draft.text,targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),humanPeer:human?.key};
     let body:typeof payload | FormData = payload;
     if (draft.files.length) {
@@ -134,15 +160,18 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
       draft.files.forEach(file=>form.append("files",file,file.name));
       body=form;
     }
-    setBusy(true);setError("");
+    submitting.current=true;setBusy(true);setError("");
     try {
-      await request("/topics/"+topic+"/chat",{method:"POST",body});
+      if (temporary && !await confirmAction("附件超过 200 MiB。使用临时传输，文件在上传完成后 24 小时有效。继续发送？", {confirmLabel:"发送"})) return;
+      if (!input.current?.isConnected || !canSendChat(topic.id)) return;
+      await request("/topics/"+topic.id+"/chat",{method:"POST",body});
       update(emptyDraft());setMode(null);sent();input.current?.focus();
     } catch(e) {setError((e as Error).message);}
-    finally {setBusy(false);}
+    finally {submitting.current=false;setBusy(false);}
   }
   function onKey(event:KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode===229) return;
+    if (event.key==="Enter" && !canSendChat(topic.id)) {event.preventDefault();return;}
     if (event.key==="Enter" && event.shiftKey) return;
     if (mode && event.key==="Escape") {event.preventDefault();setMode(null);return;}
     if (pickerMarker && matches.length && ["ArrowDown","ArrowUp","Enter","Tab"].includes(event.key)) {
@@ -160,6 +189,10 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
   return <form className="chat-composer" onSubmit={send} onDragOver={event=>event.preventDefault()} onDrop={event=>{
     event.preventDefault();if (!disabled && !busy) addFiles(event.dataTransfer.files);
   }}>
+    {recipients.length>0 && <div className="chat-compose-destination" role="group" aria-label="发送目标">
+      {recipients.map(recipient=><span key={recipient.key} className="chat-compose-recipient" data-peer={recipient.kind==="human"}
+        title={recipient.detail || recipient.name}>{recipient.name}</span>)}
+    </div>}
     {draft.files.length>0 && <div className="chat-chips" aria-label="待发送的附件">{draft.files.map((file,index)=>
       <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
         update({...draft,files:draft.files.filter((_,i)=>i!==index)})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}</div>}
@@ -170,7 +203,7 @@ export function ChatComposer({topic, targets, draft, update, sent, disabled}:{
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
         <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
-        maxLength={120000} placeholder={disabled?"此小组已归档":"@ 选收件人 · # 引用成员"} value={draft.text}
+        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":"@ 选收件人 · # 引用成员"} value={draft.text}
         aria-expanded={!!pickerMarker} aria-controls={pickerMarker?"chat-recipients":undefined}
         onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
         onCompositionEnd={()=>setComposing(false)}

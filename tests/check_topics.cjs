@@ -299,6 +299,20 @@ async function run() {
         assert.equal(await pane.locator('.receive-mode option[value="immediate"]').count(),1);
         assert((await page.request.put(base+"/api/windows/"+target.id+"/auto-receive",{data:{mode:"immediate"}})).ok());
         await page.waitForFunction(id => panes.get(id).view.agent.receiveMode === "immediate",target.id);
+        const wrapped = await page.evaluate(async id => {
+          const Terminal = panes.get(id).term.constructor;
+          const term = new Terminal({allowProposedApi:true,cols:60,rows:24});
+          const draft = "MSG_ID: d09cc201 | FROM_AGENT: user | MSG: " + "attachment details ".repeat(18) +
+            "| ATTACH_FILES: D:\\project\\records\\report\\.attachments\\images\\00-image.png";
+          const lines = ["  Waiting for background terminal (3m 04s · esc to interrupt) · 4 background terminals running · /ps to view · /stop to close",
+            "", "› " + draft, "", "  GPT-fixture · project", "  tab to queue message"];
+          await new Promise(done=>term.write("\x1b[?2004h"+lines.join("\r\n")+"\x1b[5;9H",done));
+          try {
+            return readNativePrompt({agent:{engine:"codex"},term,view:{inbox:[{id:"d09cc201"+"0".repeat(24),state:"writing"}]}});
+          } finally {term.dispose();}
+        },target.id);
+        assert.equal(wrapped.busyEditable,true,JSON.stringify(wrapped));
+        assert(wrapped.draftText.endsWith("00-image.png"));
         const send = message => mcp("send_to_agent",{target:target.id,message,supersedePrevious:false}).id;
         const delivered = id => sql("SELECT state FROM inbox WHERE id=?",id)[0][0] === "delivered";
         const count = (file,id) => logLines("one",file).filter(line=>line.includes(id.slice(0,8))).length;
@@ -319,6 +333,10 @@ async function run() {
         assert.equal(count("accepted.txt",next),0);
         assert.equal(logLines("one","draft-observed.txt").at(-1),draft);
         assert.equal(logLines("one","enters.txt").length,1);
+        for (const window of [target,source]) {
+          const stop=await page.request.post(base+"/api/windows/"+window.id+"/stop");
+          assert(stop.ok(),await stop.text());
+        }
         console.log("PASS immediate Codex steers an active turn once; a human draft receives no Enter and the next message queues once");
         return;
       }
@@ -1741,11 +1759,11 @@ async function run() {
       assert.equal((await response).status(),200);
     }
     const logCountBefore = await page.locator("#log-count").textContent();
-    page.once("dialog", dialog=>dialog.dismiss());
     await page.locator('#log-cleanup [data-days="0"]').click();
+    await page.locator('#confirm-action button[value="cancel"]').click();
     assert.equal(await page.locator("#log-count").textContent(),logCountBefore);
-    page.once("dialog", dialog=>dialog.accept());
     await page.locator('#log-cleanup [data-days="0"]').click();
+    await page.locator('#confirm-action button[value="confirm"]').click();
     await page.locator("#log-count").filter({hasText:"共 0 条"}).waitFor();
     await page.locator("#cleanup-result").filter({hasText:"已清理"}).waitFor();
     await page.keyboard.press("Escape");
@@ -1753,11 +1771,11 @@ async function run() {
     console.log("PASS timeline withdrawal and all four cleanup ranges with full-clean confirmation");
     await page.evaluate(id=>{window.liveProjectSocket=panes.get(id).socket;},claude.id);
     await card.hover();
-    page.once("dialog", dialog=>dialog.dismiss());
     await page.getByRole("button",{name:"移除当前项目"}).click();
+    await page.locator('#confirm-action button[value="cancel"]').click();
     assert.equal(await card.locator("strong").getAttribute("title"),path.join(root,"third"));
-    page.once("dialog", dialog=>dialog.accept());
     await page.getByRole("button",{name:"移除当前项目"}).click();
+    await page.locator('#confirm-action button[value="confirm"]').click();
     await page.waitForFunction(path=>!snapshot.projects.includes(path),path.join(root,"third"));
     await page.locator("#add-project").click();
     await pickFolder(path.join(root,"third"));
@@ -1841,8 +1859,8 @@ async function run() {
     const inactive = page.locator(".project-button").filter({has:page.locator('[aria-label="移除项目"]')}).first();
     await inactive.hover();
     const inactivePath = await inactive.locator("strong").getAttribute("title");
-    page.once("dialog", dialog => dialog.accept());
     await inactive.getByRole("button",{name:"移除项目",exact:true}).click();
+    await page.locator('#confirm-action button[value="confirm"]').click();
     await page.waitForFunction(path => !snapshot.projects.includes(path), inactivePath);
     assert.equal(await card.locator("strong").getAttribute("title"),path.join(root,"third"));
     console.log("PASS stop/reopen retains agent metadata, remove disposes runtime, inactive project removal keeps selection");

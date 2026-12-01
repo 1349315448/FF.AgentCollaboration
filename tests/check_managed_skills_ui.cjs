@@ -16,7 +16,7 @@ const markdown="---\nname: drawer-test\ndescription: Inspect the drawer\n---\n\n
     fs.writeFileSync(path.join(sample,"SKILL.md"),markdown);
     fs.writeFileSync(path.join(sample,"references","check.txt"),"example");
     await page.goto(base);
-    await page.locator('#workspace-mode-switch [data-mode="code"]').click();
+    await page.locator("#open-settings").click();
     await page.getByRole("button",{name:"Skills 管理",exact:true}).click();
     const ui=page.getByRole("region",{name:"Skills 管理"});
     assert.equal(await ui.getByRole("button",{name:"CLI 原生",exact:true}).evaluate(el=>el.offsetHeight),36);
@@ -24,7 +24,7 @@ const markdown="---\nname: drawer-test\ndescription: Inspect the drawer\n---\n\n
     assert.equal(await ui.getByLabel("查看项目").count(),0);
     await ui.getByRole("button",{name:"ff-agent-collab",exact:true}).click();
     await ui.getByRole("article",{name:"Skill 正文"}).waitFor();
-    assert((await ui.getByRole("article",{name:"Skill 正文"}).innerText()).includes("send_to_agent"));
+    assert((await ui.getByRole("article",{name:"Skill 正文"}).innerText()).includes("send-to-agent"));
     await ui.getByRole("button",{name:"返回列表"}).click();
     await ui.getByLabel("选择技能目录").setInputFiles(sample);
     await ui.getByLabel("作用范围").selectOption("project");

@@ -34,7 +34,7 @@ export function PaneComposer() {
   const topic = snapshot?.topics.find(item=>item.id===agent?.topicId);
   const token = !dismissed && !emojiOpen && /(?:^|\s)#([^#\s]*)$/u.exec(text.slice(0,caret));
   const suggestions = topic && token ? chatTargets(snapshot,topic,groupLinks(snapshot,topic))
-    .filter(item=>item.kind==="agent" && [item.name,item.engine,item.project,item.detail].join(" ").toLocaleLowerCase().includes(token[1].toLocaleLowerCase())) : [];
+    .filter(item=>item.kind==="agent" && [item.name,item.engine,item.project,item.detail,item.groupName].join(" ").toLocaleLowerCase().includes(token[1].toLocaleLowerCase())) : [];
 
   function fitEditor() {
     const field=editor.current;

@@ -2,7 +2,7 @@
   display:inline-flex; align-items:center; gap:4px; flex:none; padding:2px 5px; height:19px;
   border:1px solid color-mix(in srgb, var(--amber) 28%, transparent); border-radius:4px;
   color:var(--amber); background:color-mix(in srgb, var(--amber) 10%, transparent);
-  font-size:11px; white-space:nowrap;
+  font-size:var(--font-caption); white-space:nowrap;
 }
 .team-proposal-launcher:hover { background:color-mix(in srgb, var(--amber) 16%, transparent); }
 .team-proposal-launcher svg { width:12px; height:12px; flex:none; }

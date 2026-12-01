@@ -1,0 +1,40 @@
+import { useId, useRef, useState, type ReactNode } from "react";
+import { setAgentAvatar, useStoredAvatar } from "../../services/agentAvatars";
+import { navigation } from "../../services/navigation";
+import { AvatarPicker } from "../common/AvatarPicker";
+import { TopicLeaderButton } from "../dialogs/TopicLeaderDialog";
+import { PeerBadge } from "../federation/Federation";
+import { WorkspaceIcon } from "../layout/WorkspaceIcon";
+
+export function PaneActions({id, card=false, children}:{id?:string;card?:boolean;children?:ReactNode}) {
+  const menuId=useId();
+  const menu=useRef<HTMLDivElement>(null);
+  const [showAvatars, setShowAvatars] = useState(false);
+  const storedAvatar = useStoredAvatar(id);
+  return <>
+    <button type="button" className={card?"text-button workstation-more":"text-button pane-header-more"}
+      popoverTarget={menuId} aria-label={card?"更多工位操作":"更多头部操作"}
+      onClick={event=>{event.stopPropagation(); setShowAvatars(false);}}>{card?"⋯":"更多 ▾"}</button>
+    <div id={menuId} className="pane-header-more-menu" ref={menu} popover="auto"
+      aria-label={card?"更多工位操作":"更多头部操作"} onClick={event=>{
+        event.stopPropagation();
+        if ((event.target as Element).closest("[data-keep-open]")) return;
+        if ((event.target as Element).closest("button:not(:disabled)") && menu.current?.matches(":popover-open"))
+          menu.current.hidePopover();
+      }}>
+      {id && <><TopicLeaderButton agentId={id} /><PeerBadge id={id}/></>}
+      {id && <button className="text-button" type="button" data-keep-open=""
+        aria-expanded={showAvatars} onClick={()=>setShowAvatars(v=>!v)}>切换形象 {showAvatars?"▴":"▾"}</button>}
+      {id && showAvatars && <div className="pane-avatar-panel" data-keep-open="">
+        <AvatarPicker compact value={storedAvatar} onChange={next=>{
+          setAgentAvatar(id, next);
+          if (menu.current?.matches(":popover-open")) menu.current.hidePopover();
+        }} />
+      </div>}
+      <button className="text-button pane-sessions" type="button" onClick={()=>id && navigation.showAgentHistory(id)}>会话记录</button>
+      <button className="text-button pane-settings" type="button" onClick={()=>id && navigation.configureAgent(id)}><WorkspaceIcon name="settings"/>Agent 设置</button>
+      {children}
+      <button className="ui-button ui-button--danger ui-button--compact close-pane" type="button" onClick={()=>id && navigation.removeAgent(id)}>移除 Agent</button>
+    </div>
+  </>;
+}

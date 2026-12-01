@@ -3,11 +3,11 @@ import { request } from "../../services/api";
 import { initialChatReads, navigation, peerPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { approvedGroupRecipients, openGroupCollaboration } from "../../services/permanentGroups";
-import { NavigationName } from "../layout/NavigationName";
-import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
 import { ChatThread } from "./ChatThread";
-import { chatTargets, groupLinks, mergePosts, position, type ChatPost, type ChatPresence } from "./chatModel";
+import { TopicActions } from "../layout/TopicActions";
+import { WorkspaceIcon } from "../layout/WorkspaceIcon";
+import { chatTargets, groupLinks, mergePosts, position, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
 import "../../styles/chat.css";
 
 export function GroupChat() {
@@ -16,14 +16,14 @@ export function GroupChat() {
 }
 
 function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
-  const {snapshot,rosters} = useWorkbench();
+  const {snapshot,rosters,selectedTopicId,switchingTopic} = useWorkbench();
   const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
   const [posts,setPosts]=useState<ChatPost[]>([]), [history,setHistory]=useState<ChatPost[]>([]);
   const [more,setMore]=useState(true), [loading,setLoading]=useState(false);
   const [notice,setNotice]=useState(""), [unread,setUnread]=useState(0);
   const list = useRef<HTMLDivElement>(null), atBottom=useRef(true);
   const known=useRef<Set<string>|null>(null), restoreTop=useRef<{height:number;top:number}|null>(null);
-  const previousFloor=useRef(""),pendingFlights=useRef<ChatPost[]>([]),synchronized=useRef(0),requests=useRef(0);
+  const previousFloor=useRef(""),pendingFlights=useRef<ChatFlight[]>([]),synchronized=useRef(0),requests=useRef(0);
   const displayedRef=useRef<ChatPost[]>([]);
   const route="/topics/"+topic.id+"/chat";
   const sync=useCallback(async(signal?:AbortSignal)=>{
@@ -31,7 +31,7 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
     const data = await request<ChatPost[]>(route,{signal});
     const earliest=data.at(-1);
     const older=data.length===40 && earliest ? displayedRef.current.filter(post=>position(post)<position(earliest)):[];
-    const refresh=older.filter(post=>post.receipts.some(r=>!r.acknowledged &&
+    const refresh=older.filter(post=>post.authorizations?.some(item=>["pending","scheduling","scheduled"].includes(item.status)) || post.receipts.some(r=>!r.acknowledged &&
       (["pending","writing","sending","accepted","delivery_uncertain"].includes(r.delivery)||
        ["queued","received","working","replying","need_info"].includes(r.work??"")))).map(post=>post.id);
     const batches:Promise<ChatPost[]>[]=[];
@@ -44,7 +44,21 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
       // 同一秒内来自不同队列的新消息可能排在已显示消息之前。满页时排除删除消息后补入的旧记录。
       const newPosts=data.filter(post=>!known.current!.has(post.id) && position(post)>=previousFloor.current);
       if(newPosts.length && !atBottom.current) setUnread(count=>count+newPosts.length);
-      pendingFlights.current.push(...newPosts.reverse());
+      if (newPosts.length) {
+        const recent=new Map([...data,...changed.values()].map(post=>[post.id,post]));
+        const alreadyReplied=new Set(displayedRef.current.flatMap(post=>post.receipts
+          .filter(receipt=>receipt.work==="replied").map(receipt=>receipt.id)));
+        const flights=newPosts.map(post=>{
+          // 本机回给用户的结果用原任务的最终回执标识。按新到旧，同一任务只选最新一条。
+          const parent=post.kind==="post" && !post.replyTopic && post.replyTo ? recent.get(post.replyTo) : undefined;
+          const result=parent?.source==="workbench-user" && parent.receipts.find(receipt=>
+            receipt.target===post.source && receipt.work==="replied" && !receipt.acknowledged && !alreadyReplied.has(receipt.id));
+          if (!result) return post;
+          alreadyReplied.add(result.id);
+          return {...post,finalResult:true};
+        });
+        pendingFlights.current.push(...flights.reverse());
+      }
     }
     known.current=new Set(data.map(item=>item.id));
     previousFloor.current=data.length===40 && earliest?position(earliest):"";
@@ -96,7 +110,7 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
     finally{setLoading(false);}
   }
   const roster=rosters.get(topic.id)?.members??[];
-  const links=groupLinks(snapshot,topic);
+  const targets=useMemo(()=>chatTargets(snapshot,topic,groupLinks(snapshot,topic)),[snapshot,topic]);
   const presence=new Map<string,ChatPresence>(snapshot?.windows.map(({agent,activity})=>[agent.id,{activity}]));
   for (const remote of snapshot?.federation?.remotes ?? []) {
     if (remote.topicId===topic.id && remote.status==="approved") {
@@ -109,21 +123,34 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
     .filter(group=>group.topic===topic.id&&!group.requester).map(group=>[group.id,group]));
   for(const person of approvedGroupRecipients(snapshot?.federation?.groups,topic.id))
     if(person.engine)presence.set(person.key,{activity:person.online?"idle":"offline",label:peerPresence(person.online,person.connected)});
-  const targets=chatTargets(snapshot,topic,links);
+  const onlineCount=roster.filter(w=>w.agent.online).length +
+    (snapshot?.federation?.remotes.filter(r=>r.topicId===topic.id && r.status==="approved" && remoteOnline(r)).length ?? 0);
+  const totalCount=roster.length +
+    (snapshot?.federation?.remotes.filter(r=>r.topicId===topic.id && r.status==="approved").length ?? 0);
+  const active=topic.status==="active";
   return <section id="group-chat" aria-label="小组群聊">
-    <header className="chat-heading">
-      <div className="chat-heading-main">
-        <div className="chat-heading-title" data-activity={topic.activity}>
-          <span id="chat-anchor" className="nav-dot" aria-hidden="true"/>
-          <NavigationName className="current-topic-title" title={topic.name} onRename={()=>navigation.editTopic(topic.id)}>{topic.name}</NavigationName>
-        </div>
+    <header className="chat-header">
+      <div className="chat-header-title">
+        <span className="nav-dot" data-activity={topic.activity} aria-hidden="true"/>
+        <strong id="chat-anchor" title={topic.project+" / "+topic.name}>群聊</strong>
+        <small>{onlineCount}/{totalCount} 在线</small>
       </div>
-      {topic.status==="active"&&<div className="chat-collaboration-actions">
-        <button type="button" className="icon-button" title="小组合作管理" aria-label="小组合作管理"
-          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}><WorkspaceIcon name="network"/></button>
-        <button type="button" className="text-button" disabled={!topic.leaderWindowId}
-          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"invite"})}>邀请小组合作</button>
-      </div>}
+      <div className="chat-header-actions">
+        {active && <button type="button" className="ui-button ui-button--ghost ui-button--compact" title="协作管理"
+          onClick={()=>openGroupCollaboration(undefined,"local",undefined,{topicId:topic.id,action:"manage"})}>
+          <WorkspaceIcon name="network"/><span>协作</span>
+        </button>}
+        {active && <button type="button" className="ui-button ui-button--ghost ui-button--compact"
+          disabled={!topic.leaderWindowId} title={topic.leaderWindowId ? "邀请小组合作" : "请先为小组设置组长"}
+          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"invite"})}>
+          <span>邀请</span>
+        </button>}
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" title="小组设置" aria-label="小组设置"
+          onClick={()=>navigation.editTopic(topic.id)}>
+          <WorkspaceIcon name="settings"/>
+        </button>
+        <TopicActions topic={topic}/>
+      </div>
     </header>
     <ChatThread topic={topic.id} posts={displayed} busy={loading} hasOlder={more&&displayed.length>=40} targets={targets}
       loadOlder={()=>void loadOlder()} applications={applications} groupApplications={groupApplications}
@@ -131,7 +158,8 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
       onScroll={()=>{const el=list.current;if(!el)return;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;if(atBottom.current)setUnread(0);}}/>
     {unread>0&&<button type="button" className="chat-jump button compact" onClick={bottom}>{unread} 条新消息 ↓</button>}
     <p className="chat-notice" role="status" hidden={!notice}>{notice}<button type="button" className="text-button" onClick={()=>setNotice("")}>知道了</button></p>
-    <ChatComposer topic={topic.id} targets={targets} disabled={topic.status!=="active"} draft={draft}
+    <ChatComposer topic={topic} targets={targets} archived={topic.status!=="active"}
+      switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
       update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void sync().catch(e=>setNotice(e.message));}}/>
   </section>;
 }

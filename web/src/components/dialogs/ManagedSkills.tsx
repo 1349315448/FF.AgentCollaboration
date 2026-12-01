@@ -1,5 +1,6 @@
 import {useEffect, useState, useRef} from "react";
 import {request} from "../../services/api";
+import {confirmAction} from "../../services/feedback";
 import {useWorkbench} from "../../store/workbenchStore";
 import { ResourceCatalog, CatalogItem } from "./ResourceCatalog";
 import { engineNames as labels } from "../../services/engines";
@@ -115,7 +116,7 @@ export function ManagedSkills() {
           <label><input type="checkbox" checked={edit.skill.enabled} onChange={e=>change({enabled:e.target.checked})}/>启用</label>
           <div className="mcp-actions"><button className="button primary">保存 Skill</button>
             {edit.skill.id&&<><button className="button" type="button" onClick={()=>void act(async()=>updated(await request<Result>(base+"/"+edit.skill.id+"/sync",{method:"POST"}),"已核对同步位置"))}>重新同步</button>
-            <button className="text-button danger" type="button" onClick={()=>{if(window.confirm("删除托管 Skill "+edit.skill.name+" 及其同步副本？"))void act(async()=>{
+            <button className="text-button danger" type="button" onClick={async()=>{if(await confirmAction("删除托管 Skill "+edit.skill.name+" 及其同步副本？", {confirmLabel:"删除", danger:true}))await act(async()=>{
               const r=await request<Result>(base+"/"+edit.skill.id+"?"+new URLSearchParams({revision:edit.skill.revision}),{method:"DELETE"});clear();updated(r,"已删除托管 Skill");
             });}}>删除</button></>}</div>
         </fieldset></form>:

@@ -6,8 +6,8 @@ import type { TeamProposal } from "../services/teamProposals";
 
 export type Activity = "offline" | "idle" | "working" | "waiting" | "finished";
 export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null }
-export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
-export interface Message { id: string; state: string; from: string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null }
+export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
+export interface Message { id: string; state: string; from: string; source?:string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null; replyTo?: string|null; finalReply?: boolean|null }
 export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string }
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }
 export interface HandoffRoute { id: string; source: string; target: string; state: string; acknowledged: boolean; sourceTopic?:string|null; targetTopic?:string|null; post?:string|null }
@@ -15,15 +15,19 @@ export interface GroupPair { first:string; second:string; firstMembers?:string[]
 export interface Snapshot { project?: string; projects: string[]; topics: Topic[]; windows: WindowView[]; timelineTopic?: string; timeline: TimelineEntry[]; recentHandoffs?: HandoffRoute[]; federation?: Federation; knowledgeModes?: Record<string,KnowledgeMode>; teamProposals?: TeamProposal[];groupLinks?:GroupPair[]; version?:string }
 export interface Layout {
   chatRatio?: number;
-  primaryWindowId: string | null; activeWindowId: string | null; openedIds: string[];
-  focusedWindowId: string | null; splitRatio: number;
-  workspaceMode: "agent" | "code"; agentInspectorOpen: boolean; agentInspectorRatio: number;
-  codeAgentRatio: number; codeAgentHidden: boolean; codeActiveWindowId: string | null;
+  activeWindowId: string | null; openedIds: string[];
+  focusedWindowId: string | null;
+  workspaceMode: "workstation" | "tiles";
+  workspaceSurface: "chat" | "terminal";
+  workstationFocusedId: string | null;
+  tilesChatHidden: boolean;
+  agentInspectorOpen: boolean; agentInspectorRatio: number;
 }
 export interface ProjectTotals { topics: number; agents: number; unread: number; activity: Activity; working: number; idle: number; offline: number }
 
 export let snapshot: Snapshot | undefined;
 export let selectedTopicId: string | undefined;
+export let switchingTopic = false;
 export let layout: Layout;
 export let selectedProject: string | undefined;
 export let mentionShortcut = "Alt+Shift+A";
@@ -31,6 +35,10 @@ export function setSnapshot(value: Snapshot) { snapshot = value; }
 export function setSelectedProjectPath(value: string) { selectedProject = value; }
 export function setMentionShortcut(value: string) { mentionShortcut = value; }
 export function setTopic(id: string | undefined, next: Layout) { selectedTopicId = id; layout = next; }
+export function setTopicSwitching(value: boolean) { switchingTopic = value; }
+export function canSendChat(id: string) {
+  return !switchingTopic && selectedTopicId === id && snapshot?.topics.some(topic=>topic.id===id && topic.status==="active")===true;
+}
 
 // Native dialogs also change state on Escape and light dismiss. Read their live state.
 export function isDialogOpen(id?: string) {
@@ -68,7 +76,12 @@ function buildFrame() {
     else if (view.activity === "offline") total.offline++;
     else total.working++;
   }
-  return { snapshot, selectedTopicId, topic:snapshot?.topics.find(t => t.id === selectedTopicId), totals, rosters };
+  const activeTile = layout?.activeWindowId && layout.openedIds.includes(layout.activeWindowId) ? layout.activeWindowId : null;
+  const selectedAgentId = layout?.workspaceMode === "workstation" ? layout.workstationFocusedId : layout?.focusedWindowId ?? activeTile;
+  return { snapshot, selectedTopicId, selectedAgentId, switchingTopic, topic:snapshot?.topics.find(t => t.id === selectedTopicId), totals, rosters,
+    workspaceMode: layout?.workspaceMode, workspaceSurface:layout?.workspaceSurface,
+    workstationFocusedId:layout?.workstationFocusedId, tilesChatHidden:layout?.tilesChatHidden,
+    inspectorWide:(layout?.agentInspectorRatio??.32)>.52 };
 }
 let frame = buildFrame();
 const listeners = new Set<() => void>();

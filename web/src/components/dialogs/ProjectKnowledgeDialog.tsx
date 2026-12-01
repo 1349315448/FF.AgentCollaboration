@@ -31,14 +31,14 @@ export function ProjectKnowledgeDialog({project, onClose}:{project:string; onClo
       setBusy(false);
     }
   }
-  return <dialog ref={dialog} aria-labelledby="project-knowledge-title" onClose={onClose} onCancel={event=>{if (busy) event.preventDefault();}}>
+  return <dialog ref={dialog} className="ui-dialog ui-dialog--medium" aria-labelledby="project-knowledge-title" onClose={onClose} onCancel={event=>{if (busy) event.preventDefault();}}>
     <form onSubmit={event=>{event.preventDefault(); void save();}}>
       <header className="dialog-header">
         <h2 id="project-knowledge-title">项目设置</h2>
         <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={()=>dialog.current?.close()}>×</button>
       </header>
       <div className="dialog-body">
-        <p className="file-caption" title={project}>{project}</p>
+        <label className="ui-field">项目路径<input value={project} readOnly/></label>
         <label className="field">项目知识库（.ff-acp-knowledge）
           <select value={mode} onChange={event=>setMode(event.target.value as KnowledgeMode)} disabled={busy}><KnowledgeModeOptions/></select>
         </label>

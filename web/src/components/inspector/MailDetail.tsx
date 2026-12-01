@@ -42,6 +42,6 @@ export function MailDetail({reference}:{reference:string}){
     <div className="preview-tools"><button disabled={busy||!text} onClick={()=>action(()=>copyText(text),"已复制")}>复制</button>
     {detail&&<button disabled={busy} onClick={()=>action(()=>request("/messages/"+id+"/resend",{method:"POST"}),"已重新投递")}>重发</button>}
     {detail&&!detail.acknowledged&&["pending","delivery_uncertain"].includes(detail.state)&&<button disabled={busy} onClick={()=>action(async()=>{await request("/windows/"+detail.target+"/inbox/"+id+"/acknowledge",{method:"POST"});setDetail({...detail,acknowledged:true});},"已撤回")}>撤回</button>}
-    {peer?.kind==="audit"&&<button onClick={()=>window.document.getElementById("inspector-tab-changes")?.click()}>查看变更</button>}</div>
+    {peer?.kind==="audit"&&<button onClick={()=>window.dispatchEvent(new CustomEvent("ff:inspector-section",{detail:"changes"}))}>查看变更</button>}</div>
     {note&&<p role="status">{note}</p>}</section>;
 }

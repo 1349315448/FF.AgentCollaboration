@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { DiffViewer } from "./DiffViewer";
 import { fileKind, GitFileMark } from "./GitFileMark";
@@ -44,8 +45,8 @@ export default function GitPanel() {
   },[project,status?.repository,history,version]);
   async function apply(action:string,file?:GitChange) {
     if(busy||!project) return;
-    if(action==="discard" && (!diff || diff.truncated || !window.confirm("放弃此文件的未暂存改动？已暂存内容会保留。\n"+file?.path))) return;
-    if(action==="push" && !window.confirm("将当前分支推送到 "+status?.upstream+"？")) return;
+    if(action==="discard" && (!diff || diff.truncated || !await confirmAction("放弃此文件的未暂存改动？已暂存内容会保留。\n"+file?.path, {confirmLabel:"放弃", danger:true}))) return;
+    if(action==="push" && !await confirmAction("将当前分支推送到 "+status?.upstream+"？", {confirmLabel:"推送"})) return;
     setNotice("");setBusy(action);
     try {
       await request("/git/"+action,{method:"POST",body:{project,path:file?.path,message:action==="commit"?message:undefined,

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
 import { useWorkbench } from "../../store/workbenchStore";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { MarkdownBody } from "./MarkdownBody";
@@ -79,13 +80,13 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
   function showTasks() {
     setRecordTopic(topic);setOffset(0);setQuery("");setRevision(value=>value+1);
   }
-  const discard=()=>!dirty || window.confirm("放弃未保存的知识库修改？");
-  function open(path:string) {
+  const discard=()=>!dirty || confirmAction("放弃未保存的知识库修改？", {confirmLabel:"放弃", danger:true});
+  async function open(path:string) {
     if (path===selection) {
       if (!document && documentError) reloadDocument(value=>value+1);
       return;
     }
-    if (saving || !discard()) return;
+    if (saving || !await discard()) return;
     setDraft(undefined);
     select(path);
   }
@@ -172,10 +173,10 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
       {document && <footer className="file-actions">
         {draft===undefined?<button type="button" onClick={()=>setDraft(document.content)}><WorkspaceIcon name="edit"/>编辑</button>:<>
           <button type="button" disabled={!dirty || saving} onClick={()=>void save()}>{saving?"保存中…":"保存"}</button>
-          <button type="button" disabled={saving} onClick={()=>{if (discard()) setDraft(undefined);}}>取消</button>
+          <button type="button" disabled={saving} onClick={async()=>{if (await discard()) setDraft(undefined);}}>取消</button>
         </>}
-        {documentError && <button type="button" disabled={saving} onClick={()=>{
-          if (discard()) {setDraft(undefined);reloadDocument(value=>value+1);}
+        {documentError && <button type="button" disabled={saving} onClick={async()=>{
+          if (await discard()) {setDraft(undefined);reloadDocument(value=>value+1);}
         }}>重新读取</button>}
       </footer>}
     </section>

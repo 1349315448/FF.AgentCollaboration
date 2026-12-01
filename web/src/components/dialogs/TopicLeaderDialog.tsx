@@ -88,7 +88,7 @@ export function TopicLeaderDialog() {
         {error && <p className="form-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-footer">
-        <button type="button" className="button" disabled={busy} onClick={() => dialog.current?.close()}>取消</button>
+        <button type="button" className="button" data-dialog-cancel disabled={busy} onClick={() => dialog.current?.close()}>取消</button>
         <button type="submit" className="button primary" disabled={busy || !!error}>{busy ? "正在保存…" : "确认"}</button>
       </footer>
     </form>

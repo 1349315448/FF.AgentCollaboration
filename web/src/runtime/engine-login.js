@@ -1,6 +1,7 @@
 import { pageSocketUrl } from "../services/workbenchPage";
 import { accountReady, checkAccount, engineNames } from "../services/engines";
 import { byId } from "./dom.js";
+import { subscribeTheme, terminalTheme } from "../services/theme";
 
 export { accountReady, checkAccount };
 
@@ -14,7 +15,8 @@ export function openEngineLogin(engine, project) {
   status.textContent = "请在终端完成登录";
   verify.disabled = false;
   dialog.showModal();
-  const term = new Terminal({fontSize:13, cursorBlink:true, scrollback:500, theme:{background:"#0a0a0d"}});
+  const term = new Terminal({fontSize:13, cursorBlink:true, scrollback:500, theme:terminalTheme()});
+  const unsubscribeTheme = subscribeTheme(() => { term.options.theme = terminalTheme(); });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(viewport);
@@ -68,6 +70,7 @@ export function openEngineLogin(engine, project) {
     controller.abort();
     if (socket) { socket.onclose = null; socket.close(); }
     observer.disconnect();
+    unsubscribeTheme();
     term.dispose();
     viewport.replaceChildren();
     resolve(confirmed);

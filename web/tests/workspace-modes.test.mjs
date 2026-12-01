@@ -1,23 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { codeViewport, terminalTiles, workspacePreferences } from "../src/runtime/workspaceModes.js";
+import { activeTerminal, terminalTiles, workspacePreferences } from "../src/runtime/workspaceModes.js";
 import { foldedCodexChars } from "../src/runtime/codexPaste.js";
 
-test("legacy topics start in the tiled layout, with independent bounded widths", () => {
-  assert.deepEqual(workspacePreferences(null), { workspaceMode:"agent", agentInspectorOpen:true,
-    agentInspectorRatio:.30, codeAgentRatio:.35, codeAgentHidden:false, codeActiveWindowId:null });
+test("migrate legacy modes and preserve saved layout and preview width", () => {
+  assert.deepEqual(workspacePreferences(null), { workspaceMode:"workstation",workspaceSurface:"chat",tilesChatHidden:false,agentInspectorOpen:false,
+    agentInspectorRatio:.32 });
   assert.equal(workspacePreferences({agentInspectorOpen:false}).agentInspectorOpen,false);
-  const saved = workspacePreferences({workspaceMode:"code", agentInspectorRatio:1, codeAgentRatio:-1, codeAgentHidden:true});
-  assert.equal(saved.agentInspectorRatio,.45);
-  assert.equal(saved.codeAgentRatio,.24);
+  const saved = workspacePreferences({workspaceMode:"code",openedIds:["a"],codeAgentRatio:-1,codeAgentHidden:true});
+  assert.deepEqual(saved,{workspaceMode:"workstation",workspaceSurface:"chat",tilesChatHidden:false,agentInspectorOpen:true,agentInspectorRatio:.9});
   assert.deepEqual(workspacePreferences(JSON.parse(JSON.stringify(saved))),saved);
+  assert.equal(workspacePreferences({workspaceMode:"agent",openedIds:["a"]}).workspaceSurface,"terminal");
+  assert.equal(workspacePreferences({workspaceMode:"collaboration",agentInspectorRatio:.18}).agentInspectorRatio,.22);
+  for (const workspaceMode of ["collaboration","dialogue","code","",null])
+    assert.equal(workspacePreferences({workspaceMode}).workspaceMode,"workstation");
+  assert.deepEqual(workspacePreferences({workspaceMode:"tiles",tilesChatHidden:true,workspaceSurface:"terminal",agentInspectorOpen:true}),
+    {workspaceMode:"tiles",tilesChatHidden:true,workspaceSurface:"terminal",agentInspectorOpen:true,agentInspectorRatio:.32});
 });
-test("selecting a code viewport leaves the original tiled layout intact", () => {
-  const tiles = {primaryWindowId:"b", activeWindowId:"a", collapsedIds:["c"]};
+test("the active terminal follows an explicit focus without changing open tiles", () => {
+  const tiles={activeWindowId:"b",openedIds:["a","b"]};
   const saved = structuredClone(tiles), ids = ["a","b","c"];
-  assert.deepEqual(codeViewport(ids,tiles), {active:"b",folded:["a","c"]});
-  assert.deepEqual(codeViewport(ids,{...tiles,codeActiveWindowId:"c"}), {active:"c",folded:["a","b"]});
-  assert.deepEqual(codeViewport(["a"],{...tiles,codeActiveWindowId:"removed"}), {active:"a",folded:[]});
+  assert.equal(activeTerminal(ids,tiles),"b");
+  assert.equal(activeTerminal(ids,{...tiles,focusedWindowId:"c"}),"c");
+  assert.equal(activeTerminal(["a"],{...tiles,focusedWindowId:"removed"}),"a");
   assert.deepEqual(tiles,saved);
 });
 test("terminal tiles fit the region and keep the selected window reachable", () => {
@@ -29,6 +34,7 @@ test("terminal tiles fit the region and keep the selected window reachable", () 
   assert.deepEqual(terminalTiles(ids.slice(0,2), 520, 420), { columns:1, visible:["1","2"] });
   assert.deepEqual(terminalTiles(ids.slice(0,2), 1000, 220), { columns:2, visible:["1","2"] });
   assert.deepEqual(terminalTiles(ids.slice(0,3), 520, 420), { columns:2, visible:["1","2","3"] });
+  assert.deepEqual(terminalTiles(ids.slice(0,3), 500, 372), { columns:1, visible:["1"] });
   assert.deepEqual(terminalTiles(ids.slice(0,3), 1000, 220, "3"), { columns:2, visible:["1","3"] });
 });
 test("only a claimed Codex message can own a single folded editor block", () => {

@@ -1,5 +1,6 @@
 import { projectKey } from "../services/navigation";
 import { selectedTopicId, snapshot } from "../store/workbenchStore";
+import { animateWorkstationMessage, inWorkstationOverview } from "../components/workspace/workstationFx";
 
 const breatheAnimations = new Set(["agent-breathe", "idle-breathe", "waiting-breathe"]);
 // 话题列表重绘或切换布局时，新出现的灯也从当前页面的同一呼吸相位开始。
@@ -35,13 +36,11 @@ function groupAnchor(topic) {
     visible(document.querySelector('.project-button[data-key="'+CSS.escape(projectKey(topic.project))+'"]'));
 }
 function chatAnchor() {
-  return visible(document.getElementById("group-chat-input")) ?? visible(document.getElementById("return-to-chat"));
+  return visible(document.getElementById("group-chat-input")) ?? visible(document.getElementById("workspace-chat"));
 }
 function anchorInTree(item) {
   for (let node=item;node?.closest("#project-tabs");node=node.parentElement) {
-    const anchor=node.matches("details") ? node.querySelector(":scope > summary") :
-      node.matches("[hidden].tree-loans") ? node.parentElement.querySelector(".tree-cooperation-toggle") :
-      node.matches("[data-loan-link]") ? node.querySelector(":scope > .tree-loan-group") :
+    const anchor=node.matches(".tree-cooperation") ? node.querySelector(":scope > .tree-relation-row") :
       node===item ? node : null;
     if (isVisible(anchor)) return anchor;
   }
@@ -84,6 +83,7 @@ function flyMessage(entry) {
   const source=entry.source;
   // 跨组路线由全局快照处理。同一条多收件人消息仍可包含需要在本组播放的路线。
   if (entry.replyTopic || (topicOfAgent(source)??entry.topic)!==entry.topic) return;
+  if (inWorkstationOverview()) return animateWorkstationMessage(entry);
   let targets=entry.receipts?.map(receipt=>receipt.target)??[];
   if (!targets.length) {
     targets=(entry.recipients??[]).map(name=>name==="工作台用户" ? "workbench-user" :
@@ -148,28 +148,31 @@ function flightPath(a,b,rail) {
   if (rail) {
     // 两个树节点通常在同一列，向群聊一侧绕出再落回收件行。
     const bend=Math.min(innerWidth-12,rail.getBoundingClientRect().right+Math.min(190,100+Math.abs(b.y-a.y)*.45));
-    return start+" C "+bend+" "+Math.max(8,a.y-30)+" "+bend+" "+Math.min(innerHeight-8,b.y+30)+" "+end;
+    return start+" C "+bend+" "+a.y+" "+bend+" "+b.y+" "+end;
   }
   return start+" Q "+(a.x+b.x)/2+" "+Math.max(8,(a.y+b.y)/2-48)+" "+end;
 }
 
 function flashRecipient(item) {
   item.animate([
-    {boxShadow:"inset 0 0 0 1px #7dd3fc, 0 0 9px #38bdf899"},
+    {boxShadow:"inset 0 0 0 1px var(--accent), 0 0 9px color-mix(in srgb,var(--accent) 60%,transparent)"},
     {boxShadow:"inset 0 0 0 1px transparent, 0 0 0 transparent"}
   ], {duration:450,easing:"ease-out"});
 }
 
-function envelopeFrames(path) {
+function envelopeFrames(path, returning) {
   const length=path.getTotalLength();
   const start=path.getPointAtLength(0), end=path.getPointAtLength(length);
   const turns=Math.max(1,Math.min(5,Math.round(length/300)));
   const degrees=(end.x>=start.x?1:-1)*turns*360;
   return Array.from({length:25},(_,i)=>{
-    const progress=i/24, p=path.getPointAtLength(length*progress);
+    const time=i/24;
+    // 非零初速度，弧线中段放缓，转向后重新提速。
+    const progress=returning ? time+.125*Math.sin(2*Math.PI*time) : time;
+    const p=path.getPointAtLength(length*progress);
     const rotation=Math.min(1,progress/.92)*degrees;
     return {transform:"translate("+Math.round(p.x-9)+"px,"+Math.round(p.y-6)+"px) rotate("+rotation+"deg)",
-      opacity:Math.min(1,(1-progress)/.08)};
+      opacity:Math.min(1,(1-time)/.08)};
   });
 }
 
@@ -189,7 +192,7 @@ async function fly(from, anchors) {
     const envelope=sprite("chat-envelope-flight","0 0 24 18",
       '<rect x="1" y="1" width="22" height="16" rx="3"/><path d="m2 3 10 7L22 3"/>');
     document.body.append(envelope);
-    const motion=envelope.animate(envelopeFrames(path),{duration,easing:"ease-in-out",fill:"both"});
+    const motion=envelope.animate(envelopeFrames(path,!!treeRoute),{duration,easing:treeRoute?"linear":"ease-in-out",fill:"both"});
     // 收件人可能因上线而重排，按旧版的低频校位跟随落点。
     const tracking=setInterval(()=>{
       if (!target.isConnected || current!==selectedTopicId) return;
@@ -197,7 +200,7 @@ async function fly(from, anchors) {
       if (Math.abs(next.x-b.x)>1 || Math.abs(next.y-b.y)>1) {
         b=next;
         path.setAttribute("d",flightPath(a,b,treeRoute));
-        motion.effect.setKeyframes(envelopeFrames(path));
+        motion.effect.setKeyframes(envelopeFrames(path,!!treeRoute));
       }
     },120);
     try {

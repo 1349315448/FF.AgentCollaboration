@@ -2,15 +2,18 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { engineNames, installGuides, traeAccountNotice } from "../../services/engines";
 import { request } from "../../services/api";
 import { navigation } from "../../services/navigation";
+import { AvatarPicker } from "../common/AvatarPicker";
+import type { AvatarId } from "../../services/agentAvatars";
 
 export function NewAgentDialog() {
   const dialog=useRef<HTMLDialogElement>(null);
   const [external,setExternal]=useState(false);
+  const [avatar,setAvatar]=useState<AvatarId | "">("");
   const [feedback,setFeedback]=useState("");
   const [sending,setSending]=useState(false);
   useEffect(()=>{
     const form=dialog.current!;
-    const reset=()=>{setExternal(false);setFeedback("");};
+    const reset=()=>{setExternal(false);setAvatar("");setFeedback("");};
     form.addEventListener("ff:new-agent",reset);
     return ()=>form.removeEventListener("ff:new-agent",reset);
   },[]);
@@ -41,10 +44,17 @@ export function NewAgentDialog() {
       </nav>
       <form id="new-form" hidden={external}>
         <div className="dialog-body">
-          <label className="field"><span><span className="required">*必填</span> 窗口别名</span>
-            <input id="agent-name" type="text" maxLength={40} placeholder="例如 后端GPT" required ref={input => { if (input) input.autofocus = true; }} />
-          </label>
-          <label className="field">身份 / 职责描述（选填）<input id="agent-role" maxLength={200} placeholder="例如：负责接口开发与联调" /></label>
+          <div className="field-pair">
+            <label className="field"><span><span className="required">*必填</span> 窗口别名</span>
+              <input id="agent-name" type="text" maxLength={40} placeholder="例如 后端GPT" required ref={input => { if (input) input.autofocus = true; }} />
+            </label>
+            <label className="field"><span>身份 / 职责描述（选填）</span><input id="agent-role" maxLength={200} placeholder="例如：负责接口开发与联调" /></label>
+          </div>
+          <div className="field">
+            <span>工位角色形象</span>
+            <input id="agent-avatar" type="hidden" value={avatar} readOnly />
+            <AvatarPicker value={avatar} onChange={setAvatar} />
+          </div>
           <div className="field">
             <span id="new-project-label"><span className="required">*必填</span> 项目文件夹</span>
             <button className="select-project" id="agent-project" type="button" aria-labelledby="new-project-label agent-project-name">
@@ -52,6 +62,14 @@ export function NewAgentDialog() {
               <span className="selected-folder"><strong id="agent-project-name"></strong><span id="agent-project-path"></span></span>
               <span className="change-label">更改</span>
             </button>
+          </div>
+          <div className="field-pair">
+            <label className="field"><span>任务工作区</span><select id="agent-workspace"><option value="">项目目录</option></select></label>
+            <div className="field">
+              <label htmlFor="new-workspace-name">新建隔离工作区</label>
+              <div className="field-actions"><input id="new-workspace-name" maxLength={70} placeholder="任务名称" />
+                <button id="new-workspace" type="button" className="button compact">创建并选用</button></div>
+            </div>
           </div>
           <div className="field">
             <span id="engine-label"><span className="required">*必填</span> 引擎</span>
@@ -62,25 +80,31 @@ export function NewAgentDialog() {
               </div>)}
             </div>
           </div>
-          <label className="field" id="released-field" hidden>用旧会话创建 Agent
-            <select id="released-window"><option value="">选择已释放的会话</option></select>
-          </label>
-          <div className="field"><label htmlFor="session-source"><span className="required">*必填</span> 会话</label>
-            <select id="session-source" disabled><option value="" disabled>请选择会话</option><option value="new">新建</option><option value="latest" hidden disabled>恢复最近会话</option><option value="history">选择原生历史会话</option></select>
-            <button className="button" type="button" id="open-engine-login" hidden>打开登录终端</button>
+          <div className="field-auto-grid">
+            <label className="field" id="released-field" hidden><span>用旧会话创建 Agent</span>
+              <select id="released-window"><option value="">选择已释放的会话</option></select>
+            </label>
+            <div className="field"><label htmlFor="session-source"><span className="required">*必填</span> 会话</label>
+              <div className="field-actions">
+                <select id="session-source" disabled><option value="" disabled>请选择会话</option><option value="new">新建</option><option value="latest" hidden disabled>恢复最近会话</option><option value="history">选择原生历史会话</option></select>
+                <button className="button compact" type="button" id="open-engine-login" hidden>打开登录终端</button>
+              </div>
+            </div>
           </div>
           <p id="trae-create-notice" className="field-hint" hidden>{traeAccountNotice}</p>
-          <label className="field" id="history-field" hidden><span><span className="required">*必填</span> 历史会话</span><select id="history-session" required disabled></select></label>
-          <fieldset id="history-action" hidden><legend>打开方式</legend>
-            <label><input type="radio" name="historyAction" value="resume" defaultChecked /> 使用原会话</label>
-            <label><input type="radio" name="historyAction" value="fork" /> 创建分支</label>
-          </fieldset>
-          <div className="field-pair">
+          <div className="field-auto-grid">
+            <label className="field" id="history-field" hidden><span><span className="required">*必填</span> 历史会话</span><select id="history-session" required disabled></select></label>
+            <fieldset id="history-action" hidden><legend>打开方式</legend>
+              <label><input type="radio" name="historyAction" value="resume" defaultChecked /> 使用原会话</label>
+              <label><input type="radio" name="historyAction" value="fork" /> 创建分支</label>
+            </fieldset>
+          </div>
+          <div className="field-auto-grid">
             <label className="field"><span>初始模型</span><select id="agent-model"></select></label>
             <label className="field"><span>推理档位</span><select id="agent-effort"></select></label>
+            <label className="field"><span id="mode-label">初始模式</span><select id="agent-mode"></select></label>
+            <label className="field" id="copilot-approval-field" hidden><span>审批权限</span><select id="copilot-approval"><option value="">跟随引擎默认</option><option value="ask">需要审批</option><option value="auto">自动审批</option></select></label>
           </div>
-          <label className="field"><span id="mode-label">初始模式</span><select id="agent-mode"></select></label>
-          <label className="field" id="copilot-approval-field" hidden><span>审批权限</span><select id="copilot-approval"><option value="">跟随引擎默认</option><option value="ask">需要审批</option><option value="auto">自动审批</option></select></label>
           <div className="quota-row"><div className="quota-info" id="engine-quota" role="status"></div><button className="text-button" id="refresh-quota" type="button">刷新额度</button></div>
           <div className="model-feedback"><span id="catalog-status" role="status"></span><button id="reload-catalog" className="text-button" type="button" hidden>重新读取</button></div>
           <p id="create-error" className="form-error" role="alert" hidden></p>
@@ -94,7 +118,7 @@ export function NewAgentDialog() {
           <p className="field-hint">对方会在群聊中收到协作申请，你也会在群聊看到结果。</p>
           {feedback&&<p className="form-error" role="alert">{feedback}</p>}
         </div>
-        <footer className="dialog-footer"><button className="button" type="button" onClick={()=>dialog.current?.close()}>取消</button>
+        <footer className="dialog-footer"><button className="button" data-dialog-cancel type="button" onClick={()=>dialog.current?.close()}>取消</button>
           <button className="button primary" type="submit" disabled={sending}>发送 Agent 协作申请</button></footer>
       </form>}
     </dialog>
@@ -103,7 +127,7 @@ export function NewAgentDialog() {
       <div id="zcode-login-providers" className="dialog-body" hidden><button type="button" className="button" value="bigmodel">智谱 BigModel 登录</button> <button type="button" className="button" value="zai">Z.AI 登录</button></div>
       <p id="trae-login-notice" className="field-hint" hidden>{traeAccountNotice}</p>
       <div id="engine-login-terminal" />
-      <footer className="dialog-footer"><span id="engine-login-status" role="status"></span><button type="button" className="button primary" id="verify-engine-login">检查登录状态</button></footer>
+      <footer className="dialog-footer"><button className="button" data-close="" type="button">取消</button><span id="engine-login-status" role="status"></span><button type="button" className="button primary" id="verify-engine-login">检查登录状态</button></footer>
     </dialog>
     <dialog id="approval-dialog" aria-labelledby="approval-title">
       <form method="dialog">

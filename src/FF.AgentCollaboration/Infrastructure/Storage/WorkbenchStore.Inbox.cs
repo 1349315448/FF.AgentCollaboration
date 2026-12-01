@@ -373,7 +373,7 @@ internal sealed partial class WorkbenchStore
     // 频道推送只携带编号。只在本次启动尚未确认过频道且编号仍未领取时允许兼容路径认领。
     internal bool AwaitingCompatibility(string id) => Read("""
         SELECT 1 FROM inbox i JOIN windows w ON w.id=i.target WHERE i.id=$p0 AND i.state='pending'
-        AND i.acknowledged=0 AND w.channel_confirmed=0 AND i.native_offered_at<=unixepoch()-15
+        AND i.acknowledged=0 AND w.engine<>'dsh' AND w.channel_confirmed=0 AND i.native_offered_at<=unixepoch()-15
         """, r=>r.GetInt32(0),id).Count != 0;
 
     internal bool ClaimMessage(string id, bool automatic, bool immediate = false)

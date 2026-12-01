@@ -69,8 +69,9 @@ export const FileTreeView=memo(function FileTreeView(props:Props) {
     <div className="tree-search"><WorkspaceIcon name="search"/><input type="search" placeholder="搜索文件名" aria-label="搜索文件名" value={query} onChange={e=>setQuery(e.target.value)}/></div>
     <div className="tree-options"><label><input type="checkbox" checked={ignored} onChange={e=>setIgnored(e.target.checked)}/>显示忽略目录</label>
       <button aria-label="刷新文件树" title="刷新文件树" onClick={()=>setRefresh(n=>n+1)}><WorkspaceIcon name="refresh"/></button></div>
-    <div className="tree-list">{query.trim()?<><ul>{files.map(path=><li key={path}>
+    <div className="tree-list"><div hidden={!!query.trim()}><Directory key={refresh} {...props} path="" ignored={ignored}/></div>
+    {query.trim()&&<><ul>{files.map(path=><li key={path}>
       <button title={path} onClick={()=>props.open(path)}><WorkspaceIcon name="docs"/><span>{path}</span></button>
-    </li>)}</ul>{status && <small role="status">{status}</small>}</>:<Directory key={refresh} {...props} path="" ignored={ignored}/>}</div>
+    </li>)}</ul>{status && <small role="status">{status}</small>}</>}</div>
   </nav>;
 });

@@ -5,7 +5,7 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { viewApplication } from "../federation/Federation";
 import { request } from "../../services/api";
 import { openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
-import { deliveryLabels, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget } from "./chatModel";
+import { deliveryLabels, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { ChatMarkedText,findChatTextMarks } from "./ChatMarkedText";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
@@ -38,7 +38,7 @@ function Receipts({post}:{post:ChatPost}) {
       {failed>0 && post.receipts.length>1 && <span> · {failed} 条需核对</span>}
       <span aria-hidden="true">{open?" ▴":" ▾"}</span>
     </button>
-    {open && <ul>{post.receipts.map(receipt=><li key={receipt.id}><strong>{receipt.name}</strong>
+    {open && <ul className="ui-artifact">{post.receipts.map(receipt=><li key={receipt.id}><strong>{receipt.name}</strong>
       <span data-delivered={receipt.delivery==="delivered"&&!receipt.acknowledged}>
         {receipt.acknowledged?"已忽略":deliveryLabels[receipt.delivery]??"投递失败"}
         {receipt.work && workLabels[receipt.work]?" · "+workLabels[receipt.work]:""}
@@ -51,7 +51,7 @@ function ApplicationActions({id,status,group,notice}:{id:string;status?:string;g
   const [decision,setDecision]=useState("");
   if (status!=="pending" || decision) {
     const label:Record<string,string>={approved:"已同意",rejected:"已拒绝",revoked:"已解除",paused:"已同意 · 合作暂停"};
-    return <span className="chat-application-status">{label[(status==="pending"?decision:status)??""]??"已结束"}</span>;
+    return <div className="ui-artifact chat-application-card chat-application-status">{label[(status==="pending"?decision:status)??""]??"已结束"}</div>;
   }
   async function decide(action:"approve"|"reject") {
     if (sending) return;
@@ -64,7 +64,7 @@ function ApplicationActions({id,status,group,notice}:{id:string;status?:string;g
     } catch(error) {notice((error as Error).message);}
     finally {setSending(false);}
   }
-  return <div className="chat-application-actions">
+  return <div className="ui-artifact chat-application-card chat-application-actions">
     {group?.memberMode==="all"&&<small>全组参与 · 只读审阅 · 每日 {group.policy.quotaLimit} 次</small>}
     <button className="button compact" type="button" disabled={sending} onClick={()=>{
       if (!group) viewApplication(id);
@@ -72,6 +72,30 @@ function ApplicationActions({id,status,group,notice}:{id:string;status?:string;g
       else openGroupCollaboration(id);
     }}>同意</button>
     <button className="text-button" type="button" disabled={sending} onClick={()=>void decide("reject")}>拒绝</button>
+  </div>;
+}
+
+function UpdateApproval({approval,notice}:{approval:UpdateAuthorization;notice:(message:string)=>void}) {
+  const [busy,setBusy]=useState(false);
+  async function decide(decision:string) {
+    setBusy(true);
+    try {await request("/updates/authorizations/"+approval.id,{method:"POST",body:{decision}});}
+    catch (error) {notice((error as Error).message);}
+    finally {setBusy(false);}
+  }
+  const statuses:Record<string,string>={scheduling:"安排中",scheduled:"已安排",applied:"已完成",failed:"执行失败",
+    cancelled:"已取消",rejected:"已拒绝",interrupted:"需核对执行状态"};
+  return <div className="ui-artifact chat-application-card">
+    <strong>{approval.name} 申请{approval.action==="restart"?"重启本机工作台":"将本机工作台更新到 "+approval.version}</strong>
+    <small>{approval.mode==="idle"?"等空闲后执行":"立即执行"}</small>
+    {approval.status==="pending"?<div className="chat-application-actions">
+      <button type="button" className="button compact" disabled={busy} onClick={()=>void decide("once")}>允许本次</button>
+      <button type="button" className="text-button" disabled={busy} onClick={()=>void decide("remember")}>以后允许同范围操作</button>
+      <button type="button" className="text-button" disabled={busy} onClick={()=>void decide("reject")}>拒绝</button>
+    </div>:<div className="chat-application-actions">
+      <span role="status">{statuses[approval.status]??approval.status}</span>
+      {approval.remembered&&<button type="button" className="text-button" disabled={busy} onClick={()=>void decide("revoke")}>撤销后续授权</button>}
+    </div>}
   </div>;
 }
 
@@ -83,13 +107,13 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
   const quoted=new Map(posts.map(post=>[post.id,post]));
-  const names=new Map(targets.map(target=>[target.key,target.name]));
+  const names=new Map<string,string>();
+  for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
   const references=targets.map(target=>"#"+target.name.slice(1));
   for(const post of posts) for(const receipt of post.receipts) quoted.set(receipt.id,post);
   function locate(post:ChatPost,file:Attachment) {
-    if(file.project && file.path) window.dispatchEvent(new CustomEvent("ff:locate-file",{detail:{project:file.project,path:file.path}}));
-    else window.dispatchEvent(new CustomEvent("ff:open-chat-files",{detail:{
-      selected:file.key,files:post.attachments.map(f=>({name:f.name,key:f.key,route:attachmentRoute(topic,post.id,f.key)}))
+    window.dispatchEvent(new CustomEvent("ff:open-chat-files",{detail:{
+      selected:file.key,files:post.attachments.map(f=>({name:f.name,key:f.key,route:attachmentRoute(topic,post.id,f.key),project:f.project,path:f.path}))
     }}));
   }
   return <div className="chat-thread" aria-label="群聊消息" ref={listRef} onScroll={onScroll} aria-busy={busy}>
@@ -129,16 +153,17 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
             post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>
           {post.application && <ApplicationActions id={post.application} group={groupApplications.get(post.application)}
             status={post.kind==="group-application"?groupApplications.get(post.application)?.status:applications.get(post.application)} notice={notice}/>}
+          {post.authorizations?.map(approval=><UpdateApproval key={approval.id} approval={approval} notice={notice}/>)}
           {post.attachments.length>0&&<div className="chat-attachments">{post.attachments.map(file=>{
             const route=attachmentRoute(topic,post.id,file.key);
             const expired=file.expiresAt!=null && file.expiresAt*1000<=Date.now();
-            if(expired) return <div className="chat-attachment" key={file.key}><span className="chat-attachment-name">{file.name} · 已过期</span></div>;
-            return <div className="chat-attachment" key={file.key}>
+            if(expired) return <div className="ui-artifact chat-attachment" key={file.key}><span className="chat-attachment-name">{file.name} · 已过期</span></div>;
+            return <div className="ui-artifact chat-attachment" key={file.key}>
               {raster.test(file.name)&&<button type="button" className="chat-image" aria-label={"预览 "+file.name}
                 onClick={()=>locate(post,file)}><img loading="lazy" src={"/api"+route+"?view=inline"} alt={file.name}/></button>}
               <button type="button" className="chat-attachment-name" title={file.path??file.name}
                 onClick={()=>locate(post,file)}><WorkspaceIcon name="docs"/><span>{file.name}</span></button>
-              <div className="chat-attachment-tools"><button type="button" className="text-button" onClick={()=>locate(post,file)}>立即查看</button><a download={file.name} href={"/api"+route}>立即下载</a></div>
+              <div className="chat-attachment-tools"><button type="button" className="attachment-link" onClick={()=>locate(post,file)}>立即查看</button><a className="attachment-link" download={file.name} href={"/api"+route}>立即下载</a></div>
             </div>;
           })}</div>}
           <Receipts post={post}/>

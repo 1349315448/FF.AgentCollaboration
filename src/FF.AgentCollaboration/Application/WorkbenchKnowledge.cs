@@ -214,7 +214,7 @@ internal static class WorkbenchKnowledge
 
     internal static object TeamContext(WorkbenchStore db, AgentWindow caller)
     {
-        string project = Project(db, caller.Project, caller);
+        string project = Project(db, db.LogicalProject(caller.Project), caller);
         return InProject(project, () =>
         {
             var files = RequireFiles(db, project);
@@ -251,7 +251,7 @@ internal static class WorkbenchKnowledge
 
     private static void CheckCaller(WorkbenchStore db, string project, AgentWindow caller)
     {
-        if (!ProjectFolders.Same(project, caller.Project) || db.DedicatedReader(caller.Id)) throw Forbidden();
+        if (!ProjectFolders.Same(project, db.LogicalProject(caller.Project)) || db.DedicatedReader(caller.Id)) throw Forbidden();
     }
 
     private static string Project(WorkbenchStore db, string project, AgentWindow? caller)

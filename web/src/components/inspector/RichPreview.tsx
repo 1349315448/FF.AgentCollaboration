@@ -1,11 +1,11 @@
-import { lazy, Suspense, useState, useCallback } from "react";
+import { lazy, Suspense, useState, useCallback, useEffect, useRef, type PointerEvent } from "react";
 import type { FileView } from "./workspaceFiles";
 
 const OfficePreview=lazy(()=>import("./OfficePreview"));
 export default function RichPreview({file,url}:{file:FileView;url:string}) {
   if(file.kind==="pdf") return <iframe className="document-frame" title={"PDF · "+file.path} src={url}/>;
   if(file.kind==="excel" || file.kind==="ppt") return <Suspense fallback={<p className="inspector-empty">正在加载文档…</p>}><OfficePreview kind={file.kind} url={url} path={file.path}/></Suspense>;
-  if(file.kind==="image") return <ImagePreview file={file} url={url}/>;
+  if(file.kind==="image") return <ImagePreview key={url} file={file} url={url}/>;
   if(file.kind==="video") return <VideoPreview path={file.path} url={url}/>;
   return <p className="inspector-empty">{file.kind==="legacy-ppt"?"请将旧版 .ppt 另存为 .pptx 后预览":file.kind==="large"?"文件超过预览上限（文本 512 KiB，图片与办公文档 20 MiB，视频 100 MiB）":"此文件格式暂不支持预览"}</p>;
 }
@@ -15,20 +15,67 @@ function VideoPreview({path,url}:{path:string;url:string}) {
   return failed ? <p className="inspector-empty">浏览器无法播放此视频，请检查文件编码。</p> :
     <video className="workspace-video" controls preload="metadata" src={url} aria-label={path} onError={()=>setFailed(true)}/>;
 }
+const centered = { x: 0, y: 0 };
+
 function ImagePreview({file,url}:{file:FileView;url:string}) {
   const [scale,setScale]=useState<number|null>(null),[turn,rotate]=useState(0),[dims,measure]=useState([0,0]);
   const [area,setArea]=useState([0,0]);
+  const [dragging,setDragging]=useState(false);
+  const [pan,setPan]=useState(centered);
+  const canvasRef=useRef<HTMLDivElement|null>(null);
+  const dragRef=useRef<{id:number;clientX:number;clientY:number;x:number;y:number}|null>(null);
   const [observer]=useState(()=>new ResizeObserver(([entry])=>setArea([entry.contentRect.width,entry.contentRect.height])));
-  const watch=useCallback((el:HTMLDivElement|null)=>{if(el)observer.observe(el);return ()=>observer.disconnect();},[observer]);
+  const watch=useCallback((el:HTMLDivElement|null)=>{
+    canvasRef.current=el;
+    if(el)observer.observe(el);
+    return ()=>observer.disconnect();
+  },[observer]);
   const [width,height]=dims, odd=turn%2===1, w=odd?height:width, h=odd?width:height;
   const zoom=scale??(w&&h&&area[0]&&area[1]?Math.min(1,area[0]/w,area[1]/h):1);
-  const step=(factor:number)=>setScale(Math.max(.05,Math.min(8,zoom*factor)));
+  const boxW=w*zoom, boxH=h*zoom;
+  const maxX=Math.max(0,(boxW-area[0])/2), maxY=Math.max(0,(boxH-area[1])/2);
+  const canPan=maxX>.5 || maxY>.5;
+  const limit=(x:number,y:number)=>({x:Math.max(-maxX,Math.min(maxX,x)),y:Math.max(-maxY,Math.min(maxY,y))});
+  const position=limit(pan.x,pan.y);
+  const step=useCallback((factor:number)=>setScale(current=>Math.max(.05,Math.min(8,(current??zoom)*factor))),[zoom]);
+  useEffect(()=>{
+    const canvas=canvasRef.current!;
+    function wheel(event:WheelEvent){
+      if(!event.deltaY)return;
+      event.preventDefault();
+      if(!dragRef.current)step(event.deltaY<0?1.1:1/1.1);
+    }
+    canvas.addEventListener("wheel",wheel,{passive:false});
+    return ()=>canvas.removeEventListener("wheel",wheel);
+  },[step]);
+  const resetFit=()=>{
+    setScale(null);
+    setPan(centered);
+  };
+  const onPointerDown=(e:PointerEvent<HTMLDivElement>)=>{
+    if(e.button!==0 || !e.isPrimary || !canPan) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current={id:e.pointerId,clientX:e.clientX,clientY:e.clientY,...position};
+    setDragging(true);
+  };
+  const onPointerMove=(e:PointerEvent<HTMLDivElement>)=>{
+    const drag=dragRef.current;
+    if(drag?.id!==e.pointerId) return;
+    setPan(limit(drag.x+e.clientX-drag.clientX,drag.y+e.clientY-drag.clientY));
+  };
+  const endDrag=(e:PointerEvent<HTMLDivElement>)=>{
+    if(dragRef.current?.id!==e.pointerId) return;
+    dragRef.current=null;
+    setDragging(false);
+  };
   return <section className="rich-preview">
     <div className="preview-tools"><button aria-label="缩小图片" onClick={()=>step(.8)}>−</button><button onClick={()=>setScale(1)}>100%</button>
-    <button aria-label="放大图片" onClick={()=>step(1.25)}>＋</button><button onClick={()=>setScale(null)}>适应窗口</button><button onClick={()=>rotate(n=>(n+1)%4)}>旋转 90°</button>
+    <button aria-label="放大图片" onClick={()=>step(1.25)}>＋</button><button onClick={resetFit}>适应窗口</button><button onClick={()=>rotate(n=>(n+1)%4)}>旋转 90°</button>
     <small>{width} × {height} · {Math.round(zoom*100)}% · {(file.size/1024).toFixed(1)} KiB</small></div>
-    <div className="image-canvas" ref={watch} onWheel={e=>{if(!e.deltaY)return;step(e.deltaY<0?1.1:1/1.1);}}>
-      <div className="image-box" style={{width:w*zoom,height:h*zoom}}><img src={url} alt={file.path}
+    <div className="image-canvas" data-pannable={canPan||undefined} data-dragging={dragging||undefined}
+      ref={watch} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onLostPointerCapture={endDrag}>
+      <div className="image-box" style={{width:boxW,height:boxH,translate:`calc(-50% + ${position.x}px) calc(-50% + ${position.y}px)`}}><img src={url} alt={file.path} draggable={false}
         style={{width:width?width*zoom:undefined,height:height?height*zoom:undefined,transform:"translate(-50%, -50%) rotate("+turn*90+"deg)"}}
         onLoad={e=>measure([e.currentTarget.naturalWidth,e.currentTarget.naturalHeight])}/></div>
     </div></section>;

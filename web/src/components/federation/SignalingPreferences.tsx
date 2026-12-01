@@ -1,5 +1,6 @@
 import {useEffect, useState} from "react";
 import {request} from "../../services/api";
+import {confirmAction} from "../../services/feedback";
 import type {ReleaseStatus} from "../layout/PlatformUpdates";
 import {WorkspaceIcon} from "../layout/WorkspaceIcon";
 import "./federation.css";
@@ -157,7 +158,7 @@ export function SignalingPreferences() {
       {release&&!release.managed&&<small>服务使用支持更新的启动器后可应用更新。</small>}
       {release?.managed&&release?.available&&<>
         <button type="button" className="button" disabled={busy||!!updateId||maintenanceKey.trim().length!==64}
-          onClick={()=>{if(window.confirm("信令服务会短暂重启，跨内网连接随后自动恢复。确认更新？"))void perform(async()=>{
+          onClick={async()=>{if(await confirmAction("信令服务会短暂重启，跨内网连接随后自动恢复。确认更新？", {confirmLabel:"更新"}))await perform(async()=>{
             const result=await request<{id:string}>(path+"/updates",{method:"POST",body:{adminKey:maintenanceKey.trim(),version:release.available}});
             setMaintenanceKey("");setUpdateId(result.id);setFeedback("已安排信令更新");
           });}}>更新信令到 v{release.available}</button>

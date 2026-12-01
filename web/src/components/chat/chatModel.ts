@@ -1,4 +1,4 @@
-import { peerPresence, remoteOnline } from "../../services/navigation";
+import { peerPresence, projectKey, remoteOnline } from "../../services/navigation";
 import { crossProjectTopics, eligibleLocalGroups, groupLinkSides, includedMember } from "../../services/groupLinks";
 import { engineNames } from "../../services/engines";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
@@ -6,13 +6,16 @@ import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenc
 
 export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean }
 export interface Attachment { name:string; key:string; project?:string; path?:string; expiresAt?:number|null }
+export interface UpdateAuthorization { id:string; name:string; status:string; action:"apply"|"restart"; version:string; mode:"now"|"idle"; remembered?:boolean }
 export interface ChatPost {
   id:string; topic:string; source:string; sender:string; text:string; createdAt:string; replyTo?:string;
   attachments:Attachment[]; receipts:Receipt[]; recipients?:string[]; peerSeq?:number; kind?:string; application?:string; replyTopic?:string;
+  authorizations?:UpdateAuthorization[];
 }
+export type ChatFlight = ChatPost & {finalResult?:boolean};
 export interface ChatLink { id:string; name:string; leaderId?:string; leaderName?:string; peerMembers:string[]; peerMode:string }
 export interface ChatPresence { activity:Activity; label?:string }
-export interface ChatTarget { key:string; name:string; groupId?:string; groupName?:string; detail?:string; project?:string; engine?:string; activity?:Activity; status?:string; kind:"agent"|"human"|"group-user" }
+export interface ChatTarget { key:string; name:string; groupId?:string; groupName?:string; detail?:string; project?:string; engine?:string; activity?:Activity; status?:string; linked?:boolean; referenceOnly?:boolean; kind:"agent"|"human"|"group-user" }
 export const deliveryLabels:Record<string,string> = {
   pending:"排队中", writing:"投递中", sent:"已发出", accepted:"对端已入队", delivered:"已接收",
   delivery_uncertain:"待核对", ignored:"已忽略", blocked:"已拦截", cancelled:"已撤回", superseded:"已覆盖",
@@ -27,14 +30,15 @@ export function mergePosts(older:ChatPost[], latest:ChatPost[]) {
 }
 export function groupLinks(snapshot:Snapshot|undefined,topic:Topic): ChatLink[] {
   const links = new Map(groupLinkSides(snapshot?.groupLinks,topic.id).map(link=>[link.id,link]));
+  if (!links.size) return [];
   return eligibleLocalGroups(snapshot,topic).filter(group=>links.has(group.id)).map(group=>{
     const leader=snapshot?.windows.find(view=>view.agent.id===group.leaderWindowId)?.agent;
     return {id:group.id,name:group.name,leaderId:leader?.id,leaderName:leader?.name,peerMembers:links.get(group.id)!.peerMembers,peerMode:links.get(group.id)!.peerMode};
   });
 }
 
-function localTarget({agent,activity}:WindowView, name:string, groupName:string, detail?:string): ChatTarget {
-  return {key:agent.id,name,groupId:agent.topicId,groupName,detail,engine:engineNames[agent.engine]??agent.engine,activity,kind:"agent"};
+function localTarget({agent,activity}:WindowView, name:string, detail?:string): ChatTarget {
+  return {key:agent.id,name,detail,engine:engineNames[agent.engine]??agent.engine,activity,kind:"agent"};
 }
 
 const available = (target:ChatTarget) => target.activity!=null && target.activity!=="offline" && target.activity!=="finished";
@@ -51,16 +55,71 @@ function nodePresence(snapshot:Snapshot,routes:UserRoute[]):Pick<ChatTarget,"act
   return {activity:"offline",status:unavailable?"状态暂不可用":"断联"};
 }
 
+function agentTargets(snapshot:Snapshot,topic:Topic,links:ChatLink[]): ChatTarget[] {
+  const otherProjects = crossProjectTopics(snapshot,topic);
+  const rosters = new Map<string,WindowView[]>();
+  for (const view of snapshot.windows) {
+    const id=view.agent.topicId;
+    if (!rosters.has(id)) rosters.set(id,[]);
+    rosters.get(id)!.push(view);
+  }
+  const byProject=new Map<string,ChatTarget[]>();
+  const currentLinks=new Map(links.filter(link=>topic.leaderWindowId && link.leaderId).map(link=>[link.id,link]));
+  function canAddress({agent}:WindowView) {
+    if (agent.dedicatedReadOnly) return false;
+    if (agent.topicId===topic.id || otherProjects.has(agent.topicId)) return true;
+    const link=currentLinks.get(agent.topicId);
+    return !!link && includedMember(link.peerMode,link.peerMembers,agent.id,agent.id===link.leaderId);
+  }
+  const otherTopics=(snapshot.topics??[]).filter(group=>group.id!==topic.id && group.status==="active");
+  for (const owner of [topic,...otherTopics]) {
+    const project=projectKey(owner.project??"");
+    if (!byProject.has(project)) byProject.set(project,[]);
+    const agents=byProject.get(project)!;
+    const seen=new Set<string>();
+    function section(groupId:string,groupName:string,rows:ChatTarget[]) {
+      for (const target of rows.sort(onlineFirst)) {
+        if (seen.has(target.key)) continue;
+        seen.add(target.key);
+        agents.push({...target,project:owner.project,groupId,groupName});
+      }
+    }
+    const own=owner.id===topic.id;
+    const label=own?"本组":owner.name+" · ";
+    const prefix=own?"@":"@"+owner.name+"/";
+    const members:ChatTarget[]=(rosters.get(owner.id)??[]).map(view=>({
+      ...localTarget(view,prefix+view.agent.name),referenceOnly:!canAddress(view)
+    }));
+    for (const remote of snapshot.federation?.remotes??[]) {
+      if (remote.topicId!==owner.id || remote.status!=="approved") continue;
+      const online=remoteOnline(remote);
+      members.push({key:remote.id,name:prefix+remote.agentName,detail:remote.nodeName+" · 外部 Agent",kind:"agent",
+        linked:true,activity:online?"idle":"offline",status:peerPresence(online,remote.connected),referenceOnly:!own});
+    }
+    section(owner.id+"/members",label+"成员",members);
+
+    const partners:ChatTarget[]=[];
+    for (const link of own?links:groupLinks(snapshot,owner)) {
+      if (link.id===topic.id) continue;
+      const participants=(rosters.get(link.id)??[]).filter(({agent})=>includedMember(link.peerMode,link.peerMembers,agent.id,agent.id===link.leaderId));
+      for (const view of participants) partners.push({
+        ...localTarget(view,"@"+link.name+"/"+view.agent.name,view.agent.id===link.leaderId?"合作组长":"合作成员"),
+        linked:true,referenceOnly:!canAddress(view)
+      });
+    }
+    for (const person of approvedGroupRecipients(snapshot.federation?.groups,owner.id)) {
+      if (!person.engine) continue;
+      partners.push({key:person.key,name:prefix+person.name,detail:[person.topic,person.user].filter(Boolean).join(" · "),
+        engine:engineNames[person.engine]??person.engine,kind:"agent",activity:person.online?"idle":"offline",
+        status:peerPresence(person.online,person.connected),linked:true,referenceOnly:!own});
+    }
+    section(owner.id+"/partners",own?"协作小组":label+"协作小组",partners);
+  }
+  return [...byProject.values()].flat();
+}
+
 export function chatTargets(snapshot:Snapshot|undefined,topic:Topic,links:ChatLink[]): ChatTarget[] {
   if (!snapshot) return [];
-  const members = snapshot.windows.filter(w=>w.agent.topicId===topic.id).map(w=>localTarget(w,"@"+w.agent.name,"本组")).sort(onlineFirst);
-  const otherProjects = crossProjectTopics(snapshot,topic);
-  const crossProject = snapshot.windows.flatMap(view=>{
-    const group = otherProjects.get(view.agent.topicId);
-    return group && !view.agent.dedicatedReadOnly
-      ? [{...localTarget(view,"@"+group.name+"/"+view.agent.name,group.name),project:group.project}] : [];
-  }).sort(onlineFirst);
-  const external:ChatTarget[]=[];
   const users = new Map<string,UserRoute[]>();
   function addUser(nodeId:string,route:UserRoute) {
     const node=nodeId||route.link;
@@ -70,25 +129,13 @@ export function chatTargets(snapshot:Snapshot|undefined,topic:Topic,links:ChatLi
   }
   for (const recipient of approvedGroupRecipients(snapshot.federation?.groups,topic.id)) {
     const target={key:recipient.key,name:"@"+recipient.name,detail:recipient.topic+" · "+recipient.user};
-    if (recipient.engine) {
-      external.push({...target,groupId:recipient.nodeId+"/"+recipient.remoteTopic,groupName:recipient.topic,engine:engineNames[recipient.engine]??recipient.engine,kind:"agent",
-        activity:recipient.online?"idle":"offline",status:peerPresence(recipient.online,recipient.connected)});
-    } else {
+    if (!recipient.engine) {
       addUser(recipient.nodeId,{link:recipient.link,connected:recipient.connected,destination:"topic:"+recipient.remoteTopic,
         target:{...target,kind:"group-user"}});
     }
   }
-  for (const link of topic.leaderWindowId?links:[]) {
-    if (!link.leaderId || otherProjects.has(link.id)) continue;
-    for (const view of snapshot.windows.filter(({agent})=>agent.topicId===link.id&&
-      includedMember(link.peerMode,link.peerMembers,agent.id,agent.id===link.leaderId)))
-      external.push(localTarget(view,"@"+link.name+"/"+view.agent.name,link.name,view.agent.id===link.leaderId?"合作组长":"合作成员"));
-  }
   for (const remote of snapshot.federation?.remotes ?? []) {
     if (remote.topicId!==topic.id || remote.status!=="approved") continue;
-    const online = remoteOnline(remote);
-    external.push({key:remote.id,name:"@"+remote.agentName,groupId:remote.nodeId+"/capsule/"+(remote.groupName??""),groupName:remote.groupName||remote.nodeName,detail:remote.nodeName+" · 外部 Agent",kind:"agent",
-      activity:online?"idle":"offline",status:peerPresence(online,remote.connected)});
     if (topic.leaderWindowId&&!remote.deniedAgentIds?.includes(topic.leaderWindowId))
       addUser(remote.nodeId,{link:remote.id,connected:remote.connected,
         target:{key:"remote:"+remote.id,name:"@"+remote.nodeName+" · 用户",detail:"跨端用户",kind:"human"}});
@@ -119,12 +166,5 @@ export function chatTargets(snapshot:Snapshot|undefined,topic:Topic,links:ChatLi
     const presence=nodePresence(snapshot,routes);
     people.push(...selected.map(target=>({...target,...presence})));
   }
-  const groups = new Map<string,ChatTarget[]>();
-  for (const agent of [...crossProject,...external]) {
-    const key = agent.groupId!;
-    const group = groups.get(key);
-    if (group) group.push(agent);
-    else groups.set(key,[agent]);
-  }
-  return [...members,...Array.from(groups.values()).flatMap(group=>group.sort(onlineFirst)),...people.sort(onlineFirst)];
+  return [...agentTargets(snapshot,topic,links),...people.sort(onlineFirst)];
 }

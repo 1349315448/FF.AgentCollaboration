@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {request} from "../../services/api";
+import {confirmAction} from "../../services/feedback";
 
 export interface ReleaseStatus {
   current:string;
@@ -98,9 +99,9 @@ export function PlatformUpdates({version}:{version:string}) {
       </div>
       <footer className="dialog-footer">
         <button type="button" className="text-button" disabled={busy} onClick={()=>void check()}>重新检查</button>
-        <button type="button" className="button primary" disabled={busy||!release?.managed||!release?.available} onClick={()=>{
+        <button type="button" className="button primary" disabled={busy||!release?.managed||!release?.available} onClick={async()=>{
           const pending=state?.tasks.filter(task=>!task.assigned).length??0;
-          if(window.confirm("更新会重启工作台并关闭正在运行的终端。"+(pending?"重启后将恢复 "+pending+" 条已登记的任务。":"")+"确认继续？"))void start();
+          if(await confirmAction("更新会重启工作台并关闭正在运行的终端。"+(pending?"重启后将恢复 "+pending+" 条已登记的任务。":""), {confirmLabel:"更新并重启", danger:true})) await start();
         }}>立即更新</button>
       </footer>
     </dialog>

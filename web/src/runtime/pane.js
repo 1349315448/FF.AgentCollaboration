@@ -6,13 +6,14 @@ import { byId, feedback } from "./dom.js";
 import { openFiles } from "./files.js";
 import { fitPaneToolbar, focusAgent, isLayoutAnimating, renderLayout, saveLayout, togglePaneFocus } from "./layout.js";
 import { finishPicker, labelMentionButton, mentionChord, mentionPicker, openPeers, picking } from "./mentions.js";
-import { activityLabels } from "../services/navigation";
 import { showPreview } from "./preview.js";
+import { supervisionStatus } from "../components/workspace/agentSupervision";
+import { toast } from "../services/feedback";
 import { loadQuota } from "./quota.js";
 import { presentPane, mountTerminal, panes } from "../services/terminalRegistry";
 import { openPaneSessions } from "./session-history.js";
 import { loadShortcuts } from "./shortcuts.js";
-import { layout, mentionShortcut, selectedTopicId } from "../store/workbenchStore";
+import { layout, mentionShortcut, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
 import { fitPane, replayReports, sendBytes, syncTerminal } from "./terminal.js";
 import { refresh, refreshing } from "./workbench.js";
 
@@ -29,20 +30,22 @@ function makePane(agent) {
   element.dataset.engine = agent.engine;
   const surface = element.querySelector(".terminal-surface");
   surface.addEventListener("focusin", () => {
-    if (layout?.workspaceMode === "agent" && selectedTopicId === agent.topicId && layout.activeWindowId !== agent.id) {
+    if (layout?.workspaceMode === "tiles" && selectedTopicId === agent.topicId && layout.activeWindowId !== agent.id) {
       layout.activeWindowId = agent.id;
       saveLayout();
+      publishFrame();
     }
   });
   surface.id = "terminal-" + agent.id;
   const collapse = element.querySelector(".toggle-collapse");
   collapse.setAttribute("aria-controls", surface.id);
   collapse.onclick = () => {
-    if (layout.workspaceMode === "code" || surface.hidden) return focusAgent(agent.id);
+    if (layout.workspaceMode !== "tiles" || surface.hidden) return focusAgent(agent.id);
     layout.openedIds = layout.openedIds.filter(id => id !== agent.id);
     layout.focusedWindowId = null;
     saveLayout();
     renderLayout(pane);
+    publishFrame();
   };
   const actions = element.querySelector(".terminal-actions"), more = actions.querySelector(".pane-more");
   const moreMenu = actions.querySelector(".pane-more-menu");
@@ -159,10 +162,9 @@ function makePane(agent) {
   menu.addEventListener("toggle", event => {
     if (event.newState === "open") loadShortcuts(pane, menu);
   });
-  element.querySelector(".pane-sessions").addEventListener("click", () => openPaneSessions(pane));
   const title = element.querySelector(".terminal-title");
   title.onclick = event => {
-    if (layout.workspaceMode === "code") openPaneSessions(pane, "basic");
+    if (layout.workspaceMode !== "tiles") openPaneSessions(pane, "basic");
     else if (event.detail === 0) togglePaneFocus(pane);
   };
   element.querySelector(".pane-header").ondblclick = event => {
@@ -219,10 +221,10 @@ function makePane(agent) {
       }
     }
   }
-  power.onclick = () => changePower(!pane.view.agent.online);
+  pane.togglePower = () => changePower(!pane.view.agent.online);
+  power.onclick = pane.togglePower;
   launcher.onclick = () => changePower(true);
-  element.querySelector(".close-pane").addEventListener("click", () => paneAction(pane, () =>
-    request(windowRoute(pane), { method: "DELETE" })));
+  pane.removeAgent = () => paneAction(pane, () => request(windowRoute(pane), { method:"DELETE" }));
   element.querySelector(".auto-receive input").addEventListener("change", event => paneAction(pane, () =>
     request(windowRoute(pane) + "/auto-receive", { method: "PUT", body: { enabled: event.target.checked } })));
   element.querySelector(".receive-mode").addEventListener("change", event => paneAction(pane, () =>
@@ -239,7 +241,7 @@ function animatePowerOn(button, origin) {
   button.classList.add("power-arriving");
   const motion = button.animate([
     {transform:`translate(${dx}px, ${dy}px) scale(${origin.width / end.width})`, color:"var(--muted)", backgroundColor:"var(--surface)", borderRadius:"50%", easing:"cubic-bezier(.4,0,.2,1)"},
-    {offset:.65, transform:"scale(.80)", color:"var(--agent-green)", easing:"ease-out"},
+    {offset:.65, transform:"scale(.80)", color:"var(--done-text)", easing:"ease-out"},
     {offset:.80, transform:"scale(1.22)", easing:"ease-in-out"},
     {transform:"scale(1)"}
   ], {duration:620});
@@ -281,9 +283,9 @@ function updatePane(pane, view) {
   const receipt = message?.state !== "pending" || !agent.online ? "" : message.nativeOffer ? " · 等待会话领取" :
     !agent.autoReceive ? " · 自动接收已关闭" : !view.nativeInbox && !view.inputReady ? " · 等待终端可接收" : "";
   presentPane(pane, {
-    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], online: agent.online, isLeader: agent.isLeader,
+    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: agent.model, online: agent.online, isLeader: agent.isLeader,
     powerAction: pane.presentation?.powerAction,
-    status: activity === "offline" ? "未启动" : activity === "waiting" ? "待处理" : activityLabels[activity],
+    ...supervisionStatus(view,snapshot),
     exitText: !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
     continuation: view.continuation,
     caption: message ? prefix + "来自 @" + message.from + " 的" + label + receipt + (inbox.length > 1 ? " · " + inbox.length + " 条" : "") : "",
@@ -314,6 +316,7 @@ async function paneAction(pane, action, messageId = null) {
   } catch (error) {
     pane.receiptErrorId = messageId;
     feedback(pane.element.querySelector(".pane-error"), error.message);
+    if (!pane.element.getClientRects().length) toast(error.message,"error");
     await refresh();
   }
 }

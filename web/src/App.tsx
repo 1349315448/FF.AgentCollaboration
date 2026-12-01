@@ -1,6 +1,4 @@
 import { TopBar } from "./components/layout/TopBar";
-import { ProjectRail } from "./components/layout/ProjectRail";
-
 import { WorkspaceLayout } from "./components/workspace/WorkspaceLayout";
 import { InspectorShell } from "./components/inspector/InspectorShell";
 import { GitWorkspace } from "./components/inspector/gitWorkspace";
@@ -19,19 +17,19 @@ import { FilesDialog } from "./components/dialogs/FilesDialog";
 import { PreviewDialog } from "./components/dialogs/PreviewDialog";
 import { FederationDialog } from "./components/federation/Federation";
 import { GroupCollaborationDialog } from "./components/federation/GroupCollaboration";
+import { ConfirmDialog, Toast } from "./components/common/ConfirmDialog";
 
 export function App() {
   return (
     <GitWorkspace>
       <div id="topic-shell" className="topic-shell">
-        <ProjectRail />
         <TopBar />
         <main className="workspace" aria-label="终端工作区">
           <p id="mention-notice" className="banner" role="status" hidden></p>
           <p id="connection-error" className="banner" role="alert" hidden></p>
           <div id="navigation-loading" role="status" aria-atomic="true" hidden>
             <span className="navigation-mark" aria-hidden="true">
-              <img src={new URL("./assets/ff-scene-mark.png", import.meta.url).href} width="64" height="64" alt="" />
+              <img src="/platform-mark.svg" width="22" height="22" alt="" />
             </span>
             <span id="navigation-target"/>
           </div>
@@ -47,7 +45,7 @@ export function App() {
               <EmptyWorkspace />
             </section>
             <div id="inspector-divider" className="pane-divider" role="separator" tabIndex={0} aria-orientation="vertical"
-              aria-label="调整 Agent 与代码面板宽度" aria-controls="agent-stage inspector-shell" aria-valuemin={22} aria-valuemax={45} aria-valuenow={30} hidden/>
+              aria-label="调整右侧预览宽度" aria-controls="agent-stage inspector-shell" aria-valuemin={22} aria-valuemax={90} aria-valuenow={32} hidden/>
             <InspectorShell />
           </div>
         </main>
@@ -65,6 +63,8 @@ export function App() {
       <PreviewDialog />
       <FederationDialog />
       <GroupCollaborationDialog />
+      <ConfirmDialog />
+      <Toast />
     </GitWorkspace>
   );
 }

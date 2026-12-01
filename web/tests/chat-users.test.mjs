@@ -2,6 +2,37 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "vite";
 
+test("member picker groups native, direct and partner agents by the owning topic and respects send scope", async () => {
+  const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {chatTargets,groupLinks}=await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    const topic=(id,project)=>({id,name:id,status:"active",project,leaderWindowId:id+"-lead"});
+    const home=topic("开发","/one"), other=topic("运维","/two"), partner=topic("联调","/one");
+    const window=(group,id=group.leaderWindowId)=>({activity:"offline",agent:{id,name:id,topicId:group.id,engine:"codex"}});
+    const capsule=(owner,id,status="approved")=>({id,topicId:owner.id,nodeId:"node",nodeName:"节点",groupName:"来源组",
+      agentName:"同名协作者",status,online:true,connected:true});
+    const team=owner=>({topic:owner.id,status:"approved",policy:{nodeId:"node"},remote:{topic:"peer"},
+      recipients:[{key:owner.id+"-peer",engine:"codex",topic:"跨端组",name:"评审",online:true}],connected:true});
+    const state={topics:[other,home,partner],windows:[window(other),window(home),window(partner),window(partner,"旁听")],
+      groupLinks:[{first:home.id,second:partner.id,secondMode:"selected",secondMembers:[partner.leaderWindowId]}],
+      federation:{remotes:[capsule(other,"outside"),capsule(home,"own"),capsule(home,"pending","pending")],
+        groups:[team(other),team(home)]}};
+    const agents=chatTargets(state,home,groupLinks(state,home)).filter(row=>row.kind==="agent");
+    assert.deepEqual(agents.map(row=>row.project),["/one","/one","/one","/one","/one","/one","/two","/two","/two"]);
+    const homeRows=agents.filter(row=>row.groupId.startsWith(home.id+"/"));
+    assert.deepEqual(homeRows.map(row=>[row.groupName,row.key,!!row.linked]),[
+      ["本组成员","own",true],["本组成员","开发-lead",false],
+      ["协作小组","开发-peer",true],["协作小组","联调-lead",true]]);
+    assert.deepEqual(agents.filter(row=>row.project==="/two").map(row=>[row.groupName,row.key]),[
+      ["运维 · 成员","outside"],["运维 · 成员","运维-lead"],["运维 · 协作小组","运维-peer"]]);
+    assert.deepEqual(new Set(agents.filter(row=>!row.referenceOnly).map(row=>row.key)),
+      new Set(["开发-lead","own","联调-lead","开发-peer","运维-lead"]));
+    assert(agents.find(row=>row.key==="旁听").referenceOnly);
+    assert(!agents.some(row=>row.key==="pending"));
+  } finally { await server.close(); }
+});
+
 test("chat merges group and direct user routes by node and keeps distinct destination groups", async () => {
   const server = await createServer({configFile:false,server:{middlewareMode:true,ws:false},
     optimizeDeps:{noDiscovery:true},logLevel:"error"});
@@ -14,7 +45,7 @@ test("chat merges group and direct user routes by node and keeps distinct destin
     const roster={topics:[own,qa,ops],windows:[member(qa,"a","idle"),member(ops,"b","idle"),
       member(own,"c","offline"),member(qa,"d","offline")]};
     assert.deepEqual(chatTargets(roster,own,[]).map(t=>[t.groupName,t.key]),[
-      ["本组","c"],["测试","a"],["测试","d"],["运维","b"]]);
+      ["本组成员","c"],["测试 · 成员","a"],["测试 · 成员","d"],["运维 · 成员","b"]]);
     const topic = {id:"local",leaderWindowId:"leader"};
     const group = (id, remoteTopic, nodeId, connected=false) => ({
       id, topic:topic.id, status:"approved", connected, policy:{nodeId}, remote:{topic:remoteTopic},

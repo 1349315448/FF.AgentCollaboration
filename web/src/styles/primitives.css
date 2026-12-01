@@ -1,0 +1,77 @@
+.ui-button {
+  --button-fg: var(--text);
+  --button-bg: var(--raised);
+  --button-border: var(--line-hover);
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--button-border);
+  border-radius: var(--radius-small);
+  background: var(--button-bg);
+  color: var(--button-fg);
+  font-size: var(--font-control);
+  white-space: nowrap;
+}
+.ui-button--primary { --button-bg: var(--accent-fill); --button-fg: var(--on-accent); --button-border: var(--accent-fill); }
+.ui-button--danger { --button-border: var(--danger); --button-fg: var(--danger); --button-bg: var(--surface); }
+.ui-button--ghost { --button-bg: transparent; --button-border: transparent; --button-fg: var(--muted); }
+.ui-button--secondary { --button-bg: var(--raised); }
+.ui-button--compact { min-height: var(--control-compact); padding-inline: var(--space-2); }
+.ui-button:hover:enabled { filter: brightness(1.07); }
+.ui-button--ghost:hover:enabled { background:var(--wash); color:var(--text); }
+.ui-button:focus-visible { outline:1.5px solid var(--accent-text); }
+
+dialog.ui-dialog {
+  width: min(var(--ui-dialog-width, var(--dialog-medium)), calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100dvh - 2 * var(--space-4));
+  padding: 0;
+  border: 1px solid var(--line-hover);
+  border-radius: var(--radius-large);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-floating);
+}
+.ui-dialog--small { --ui-dialog-width: var(--dialog-small); }
+.ui-dialog--medium { --ui-dialog-width: var(--dialog-medium); }
+.ui-dialog--large { --ui-dialog-width: var(--dialog-large); }
+.ui-dialog::backdrop { background: var(--modal-backdrop); }
+.ui-dialog-header, .ui-dialog-body, .ui-dialog-footer { padding: var(--space-3) var(--space-4); }
+.ui-dialog-header h2 { font-size: var(--font-title); }
+.ui-dialog-body { font-size: var(--font-body); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.ui-dialog-footer, .dialog-footer { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:var(--space-2); border-top:1px solid var(--line); }
+:is(.ui-dialog-footer,.dialog-footer) > :is([data-close],[data-dialog-cancel],[value="cancel"]) { margin-inline-end:auto; }
+.ui-form { display: grid; gap: var(--space-3); }
+.ui-field, .field { display:grid; min-width:0; gap:var(--space-1); color:var(--muted); font-size:var(--font-control); }
+.ui-field :is(small,.field-hint), .field :is(small,.field-hint) { color:var(--muted); font-size:var(--font-caption); }
+dialog :is(input:not([type=checkbox],[type=radio],[type=file]),select) { min-height:var(--control-height); padding-block:3px; }
+dialog :is(input,textarea,select):disabled { opacity:.55; }
+dialog :is(input,textarea,select):is([aria-invalid=true],:user-invalid) { border-color:var(--danger); }
+.theme-field { max-width:240px; }
+.ui-artifact { min-width:0; border:1px solid var(--line); border-radius:var(--radius-small); background:var(--stage); }
+.attachment-link { padding:2px 0; border:0; color:var(--accent-text); background:transparent; text-decoration:none; }
+.attachment-link:hover { text-decoration:underline; text-underline-offset:2px; }
+.ui-required { color: var(--danger); }
+.ui-list-row { min-height: var(--control-height); }
+
+.ui-toast {
+  position: fixed;
+  inset: auto var(--space-4) var(--space-4) auto;
+  width: max-content;
+  max-width: min(var(--dialog-medium), calc(100vw - 2 * var(--space-4)));
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-hover);
+  border-inline-start: 3px solid var(--accent);
+  border-radius: var(--radius-medium);
+  background: var(--elevated);
+  color: var(--text);
+  box-shadow: var(--shadow-floating);
+  font-size: var(--font-body);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.ui-toast[data-kind=success] { border-inline-start-color: var(--emerald); }
+.ui-toast[data-kind=error] { border-inline-start-color: var(--danger); }

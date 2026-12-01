@@ -1,7 +1,8 @@
 import { createContext, useContext } from "react";
+import type { AgentSupervision } from "./agentSupervision";
 
-export interface PanePresentation {
-  id: string; name: string; engine: string; project: string; online: boolean; status: string; exitText: string;
+export interface PanePresentation extends AgentSupervision {
+  id: string; name: string; engine: string; model?: string; project: string; online: boolean; exitText: string;
   isLeader?: boolean;
   continuation?: string;
   powerAction?: "start" | "stop";

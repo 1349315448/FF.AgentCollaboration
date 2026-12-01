@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
 import { useWorkbench } from "../../store/workbenchStore";
 import { CatalogItem, ResourceCatalog } from "./ResourceCatalog";
 import { engineNames as labels } from "../../services/engines";
@@ -39,6 +40,7 @@ export function ManagedMcps() {
   const [nativeItem,selectNative]=useState<Native>(),[bridge,showBridge]=useState(false);
   const [source,setSource]=useState(""),[args,setArgs]=useState("[]"),[env,setEnv]=useState<[string,string|null][]>([]),[headers,setHeaders]=useState<[string,string|null][]>([]);
   const [notice,tell]=useState(""),[busy,working]=useState(false);
+  const [invalidJson,setInvalidJson]=useState<"source"|"args">();
   useEffect(()=>{
     const controller=new AbortController();
     request<Catalog>(base+(project?"?"+new URLSearchParams({project}):""),{signal:controller.signal}).then(v=>{if(!controller.signal.aborted)setData(v);})
@@ -46,7 +48,7 @@ export function ManagedMcps() {
     return ()=>controller.abort();
   },[project,epoch]);
   function edit(m:Server,isImport=false) {
-    setDraft({...m});showImport(isImport);setSource("");setArgs(JSON.stringify(m.args));setEnv(Object.entries(m.env));setHeaders(Object.entries(m.headers));tell("");
+    setDraft({...m});showImport(isImport);setSource("");setArgs(JSON.stringify(m.args));setEnv(Object.entries(m.env));setHeaders(Object.entries(m.headers));setInvalidJson(undefined);tell("");
   }
   function update(change:Partial<Server>) {setDraft(m=>m?{...m,...change}:m);}
   async function act(task:()=>Promise<void>) {
@@ -56,12 +58,12 @@ export function ManagedMcps() {
   async function save() {
     if(!draft)return;
     if(importing) {
-      let input;try{input=JSON.parse(source);}catch{throw new Error("请检查 mcpServers JSON 格式");}
+      let input;try{input=JSON.parse(source);}catch{setInvalidJson("source");return;}
       await request(base+"/import",{method:"POST",body:{mcpServers:input?.mcpServers,scope:draft.scope,
         projectPath:draft.projectPath,engines:draft.engines,enabled:draft.enabled}});
       setSource("");setDraft(undefined);tell("已导入");
     } else {
-      let argv;try{argv=JSON.parse(args);}catch{throw new Error("参数应为 JSON 字符串数组");}
+      let argv;try{argv=JSON.parse(args);}catch{setInvalidJson("args");return;}
       const local=draft.transport==="stdio";
       const body={...draft,command:local?draft.command:null,args:local?argv:[],env:local?fieldMap(env):{},
         url:local?null:draft.url,headers:local?{}:fieldMap(headers)};
@@ -92,11 +94,15 @@ export function ManagedMcps() {
       <dt>窗口配置</dt><dd>{nativeItem.activeInWindow?"原生配置优先":"此用户配置位于窗口隔离目录之外"}</dd></dl>
       {data?.managed.some(m=>matches(m,nativeItem,project))&&<em>同名冲突</em>}{nativeItem.issue&&<p>{nativeItem.issue}</p>}</div>:
     draft?<form onSubmit={e=>{e.preventDefault();void act(save);}}><fieldset disabled={busy}>
-      {importing?<label>mcpServers JSON<textarea value={source} onChange={e=>setSource(e.target.value)} required spellCheck={false}/></label>:
+      {importing?<label>mcpServers JSON<textarea value={source} onChange={e=>{setSource(e.target.value);setInvalidJson(undefined);}}
+        aria-invalid={invalidJson==="source"} aria-describedby={invalidJson==="source"?"mcp-source-error":undefined} required spellCheck={false}/>
+        {invalidJson==="source"&&<small className="form-error" id="mcp-source-error" role="alert">请检查 mcpServers JSON 格式</small>}</label>:
       <><label>名称<input value={draft.name} onChange={e=>update({name:e.target.value})} required/></label>
       <label>传输<select value={draft.transport} onChange={e=>update({transport:e.target.value})}>{["stdio","http","sse"].map(t=><option key={t}>{t}</option>)}</select></label>
       {draft.transport==="stdio"?<><label>启动命令<input value={draft.command??""} onChange={e=>update({command:e.target.value})} required/></label>
-        <label>参数（JSON 数组）<input value={args} onChange={e=>setArgs(e.target.value)}/></label><Secrets label="环境变量" rows={env} set={setEnv}/></>:
+        <label>参数（JSON 数组）<input value={args} onChange={e=>{setArgs(e.target.value);setInvalidJson(undefined);}}
+          aria-invalid={invalidJson==="args"} aria-describedby={invalidJson==="args"?"mcp-args-error":undefined}/>
+          {invalidJson==="args"&&<small className="form-error" id="mcp-args-error" role="alert">参数应为 JSON 字符串数组</small>}</label><Secrets label="环境变量" rows={env} set={setEnv}/></>:
         <><label>服务地址<input type="url" required value={draft.url??""} onChange={e=>update({url:e.target.value})}/></label><Secrets label="请求头" rows={headers} set={setHeaders}/></>}</>}
       {(projects.length>0 || draft.scope==="project") && <label>作用范围<select value={draft.scope} onChange={e=>update({scope:e.target.value,projectPath:draft.projectPath??project})}><option value="global">全局</option><option value="project">指定项目</option></select></label>}
       {draft.scope==="project"&&<label>目标项目<select required value={draft.projectPath??""} onChange={e=>update({projectPath:e.target.value})}><option value="">选择项目</option>{projects.map(p=><option key={p}>{p}</option>)}</select></label>}
@@ -107,7 +113,7 @@ export function ManagedMcps() {
       <label><input type="checkbox" checked={draft.enabled} onChange={e=>update({enabled:e.target.checked})}/>启用</label>
       <div className="mcp-actions"><button className="button primary">{importing?"确认导入":"保存 MCP"}</button>
       {draft.id&&<><button type="button" className="button" onClick={()=>void act(async()=>{const r=await request<{message:string}>(base+"/"+draft.id+"/preflight?"+new URLSearchParams(project?{project}:{}),{method:"POST"});tell(r.message);})}>预检已保存配置</button>
-      <button type="button" className="text-button" onClick={()=>{if(window.confirm("删除 "+draft.name+"？"))void act(async()=>{
+      <button type="button" className="text-button" onClick={async()=>{if(await confirmAction("删除 "+draft.name+"？", {confirmLabel:"删除", danger:true}))await act(async()=>{
         await request(base+"/"+draft.id+"?"+new URLSearchParams({revision:draft.updatedAt!}),{method:"DELETE"});setDraft(undefined);reload(v=>v+1);tell("已删除");});}}>删除</button></>}</div>
     </fieldset></form>:
     <div className="catalog-list">

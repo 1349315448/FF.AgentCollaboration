@@ -1,8 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
 import { copyText } from "../../services/clipboard";
 import { layout, selectedTopicId, snapshot } from "../../store/workbenchStore";
-import { codeViewport } from "../../runtime/workspaceModes.js";
+import { activeTerminal } from "../../runtime/workspaceModes.js";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { FileTreeView } from "./FileTreeView";
 import { InspectorDivider } from "./InspectorDivider";
@@ -16,8 +17,7 @@ function currentAgent() {
   const members=snapshot?.windows.filter(w=>w.agent.topicId===selectedTopicId)??[];
   if (!layout) return;
   const ids=members.map(w=>w.agent.id);
-  const id=layout.workspaceMode==="code"?codeViewport(ids,layout).active:
-    [layout.activeWindowId,layout.primaryWindowId,...ids].find(x=>x && ids.includes(x));
+  const id=activeTerminal(ids,layout);
   return members.find(w=>w.agent.id===id)?.agent;
 }
 function normalizeEdit(text:string, previous:string) {
@@ -87,8 +87,8 @@ export default function CodeViewer({project,reveal}:{project:string;reveal?:{pat
       setNotice("已插入 @"+target.name+" 的输入行");
     } catch(e){setNotice((e as Error).message);}
   }
-  function reload(item:FileTab) {
-    if (!dirty(item) || window.confirm("重新读取会放弃当前草稿，继续？")) void session.load(item.path);
+  async function reload(item:FileTab) {
+    if (!dirty(item) || await confirmAction("重新读取会放弃当前草稿，继续？", {confirmLabel:"重新读取", danger:true})) await session.load(item.path);
   }
   return <div className="files-workbench" data-tree={treeOpen} style={{"--file-tree-width":treeWidth+"px"} as CSSProperties} onKeyDown={e=>{
     if (e.key.toLowerCase()==="s" && (e.ctrlKey||e.metaKey)) {e.preventDefault();if(tab && dirty(tab)) void session.save(tab).then(git.refresh);}
@@ -116,7 +116,7 @@ export default function CodeViewer({project,reveal}:{project:string;reveal?:{pat
         <button title="复制相对路径" onClick={async()=>{try {await copyText(active);setNotice("已复制相对路径");} catch {setNotice("浏览器未允许复制路径");}}}><WorkspaceIcon name="copy"/>复制路径</button>
         <button disabled={!agent?.online} title={agent?"插入 @"+agent.name+" 的输入行":"当前话题没有 Agent"} onClick={sendPath}><WorkspaceIcon name="send"/>发给当前 Agent</button>
         {file.kind==="text" && (tab.draft===undefined?<button onClick={()=>session.update(active,{draft:file.content??""})}><WorkspaceIcon name="edit"/>编辑</button>:<>
-          <button disabled={tab.saving} onClick={()=>{if (!dirty(tab) || window.confirm("放弃未保存的修改？")) {if(tab.conflict) void session.load(active);else session.update(active,{draft:undefined});}}}>取消</button>
+          <button disabled={tab.saving} onClick={async()=>{if (!dirty(tab) || await confirmAction("放弃未保存的修改？", {confirmLabel:"放弃", danger:true})) {if(tab.conflict) await session.load(active);else session.update(active,{draft:undefined});}}}>取消</button>
           <button disabled={!dirty(tab)||tab.saving||tab.loading||tab.conflict} onClick={()=>void session.save(tab).then(git.refresh)}>{tab.saving?"保存中…":"保存"}</button>
         </>)}
       </div>}

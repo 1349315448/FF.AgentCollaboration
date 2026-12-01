@@ -36,10 +36,19 @@ def verify(exe, case):
                            [(uuid4().hex, f"开发成员{i:02}", topic["id"], str(project), "codex") for i in range(12)])
             db.execute("INSERT INTO windows(id,name,topic_id,project,engine) VALUES(?,?,?,?,?)",
                        (uuid4().hex,"跨组成员",external["id"],str(other),"codex"))
+            for owner, name in [(topic, "运维-Codebuddy"), (external, "外组协作者")]:
+                remote = uuid4().hex
+                db.execute("""INSERT INTO fed_remote(id,window_id,endpoint,pin,provider,claim,purpose,name,agent,status)
+                           VALUES(?,?,'https://127.0.0.1:1',?,?,?,'顺序验证','测试节点',?,'approved')""",
+                           (remote,uuid4().hex,"a"*64,uuid4().hex,uuid4().hex,name))
+                db.execute("INSERT INTO fed_remote_topic VALUES(?,?)",(remote,owner["id"]))
             db.commit()
         subprocess.run(["node", tests / "check_pane_composer.cjs", base, project, topic["id"]], timeout=115, check=True)
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="ff-pane-ui-") as tmp:
+    fixtures = Path(__file__).resolve().parents[1] / "bin"
+    fixtures.mkdir(exist_ok=True)
+    # The attachment test needs a project the workbench host can write to under the sandbox.
+    with tempfile.TemporaryDirectory(dir=fixtures, prefix="ff-pane-ui-") as tmp:
         verify(Path(sys.argv[1]).resolve(), Path(tmp))

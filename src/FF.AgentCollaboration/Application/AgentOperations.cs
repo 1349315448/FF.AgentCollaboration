@@ -57,9 +57,9 @@ internal static class AgentOperations
         new { name=CollaborationTools.ResumeAfterRestart, description="Save a task for this Agent's current session. The user must select it for an update or restart. It is delivered only after the new host confirms that operation. Calling again replaces this Agent's unassigned draft.",
             inputSchema=new {type="object",properties=new {message=new {type="string",maxLength=4000}},
                 required=new[]{"message"},additionalProperties=false} },
-        new { name=CollaborationTools.WorkbenchUpdate,description="Check the configured signed workbench release channel or request a local update/restart. Apply and restart require the user's per-Agent permission. Save your own continuation first with resume-after-restart. Use mode idle to wait for screens to be safe.",
+        new { name=CollaborationTools.WorkbenchUpdate,description="Check, apply, or restart the local workbench. Set messageId to the original workbench user's task to reuse the same authorization card and execution. When awaiting_user, the user can approve from the original group. Save continuation first with resume-after-restart.",
             inputSchema=new {type="object",properties=new {action=new {type="string",@enum=new[]{"check","apply","restart"}},
-                version=new {type="string"},mode=new {type="string",@enum=new[]{"idle","now"}}},required=new[]{"action"},additionalProperties=false} },
+                version=new {type="string"},mode=new {type="string",@enum=new[]{"idle","now"}},messageId=new {type="string"}},required=new[]{"action"},additionalProperties=false} },
         Mcp.Tool(CollaborationTools.ShowExternalApproval, "Show the human approval dialog for an external collaboration application addressed to this Agent. Use only the application ID from the workbench notice. This tool cannot approve or reject.", "applicationId"),
         new { name=CollaborationTools.SendPeerFiles,
             description="Send files to an authorized external Agent. For a new message use target + message; use attachTo instead to supplement an original message sent by this Agent. Only relative project paths. The workbench asks the user unless this Agent already has permanent approval.",
@@ -229,7 +229,7 @@ internal static class AgentOperations
                 string? knowledgePath=(string?)input["knowledgePath"];
                 if (knowledgePath!=null)
                 {
-                    var checkpoint=WorkbenchKnowledge.Read(state,caller.Project,knowledgePath,caller);
+                    var checkpoint=WorkbenchKnowledge.Read(state,state.LogicalProject(caller.Project),knowledgePath,caller);
                     if (checkpoint.Frontmatter.Scope!="agent" || checkpoint.Frontmatter.AgentId!=caller.Id)
                         throw new WorkbenchError("请提供自己的知识库交接记录",WorkbenchFailure.Forbidden);
                     knowledgePath=checkpoint.Path;
@@ -257,13 +257,13 @@ internal static class AgentOperations
             case CollaborationTools.ReadKnowledgeSkill:
                 return CollaborationSkill.ReadFile(PlatformSkill.Knowledge);
             case CollaborationTools.KnowledgeSearch:
-                return JsonSerializer.Serialize(WorkbenchKnowledge.Search(state, caller.Project,
+                return JsonSerializer.Serialize(WorkbenchKnowledge.Search(state, state.LogicalProject(caller.Project),
                     input.Deserialize<KnowledgeQuery>(KnowledgeJson)!, caller), KnowledgeJson);
             case CollaborationTools.KnowledgeRead:
-                return JsonSerializer.Serialize(WorkbenchKnowledge.Read(state, caller.Project,
+                return JsonSerializer.Serialize(WorkbenchKnowledge.Read(state, state.LogicalProject(caller.Project),
                     WorkbenchInput.Text((string?)input["path"], "知识库路径", 512), caller), KnowledgeJson);
             case CollaborationTools.KnowledgeWrite:
-                return JsonSerializer.Serialize(WorkbenchKnowledge.Write(state, caller.Project,
+                return JsonSerializer.Serialize(WorkbenchKnowledge.Write(state, state.LogicalProject(caller.Project),
                     input.Deserialize<KnowledgeWrite>(KnowledgeJson)!, caller, grant), KnowledgeJson);
             case CollaborationTools.KnowledgeTeam:
                 return JsonSerializer.Serialize(WorkbenchKnowledge.TeamContext(state, caller), KnowledgeJson);

@@ -1,8 +1,14 @@
 #group-collaboration-dialog { width:min(720px,calc(100vw - 24px)); }
 .group-collab-body { padding:14px; display:grid; gap:12px; overflow:auto; max-height:calc(100dvh - 76px); }
-.group-collab-tabs { display:flex; gap:14px; border-bottom:1px solid var(--line); }
-.group-collab-tabs button { padding:7px 3px; border-bottom:2px solid transparent; }
-.group-collab-tabs button[aria-pressed=true] { color:var(--text); border-bottom-color:var(--accent); }
+.group-collab-tabs { display:flex; gap:18px; border-bottom:1px solid var(--line); }
+.group-collab-tabs button {
+  position:relative; padding:8px 2px; border:0; border-radius:0; background:transparent; color:var(--muted);
+}
+.group-collab-tabs button:not(:disabled):hover { background:transparent; color:var(--text); }
+.group-collab-tabs button[aria-pressed=true] { color:var(--text); font-weight:600; }
+.group-collab-tabs button[aria-pressed=true]::after {
+  content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--accent);
+}
 .group-collab-tabs small,.group-collab-members small { margin-inline-start:6px; color:var(--muted); }
 .group-collab-own,.group-collab-context { display:grid; gap:5px; min-width:0; }
 .group-collab-context small,.group-link-detail p { color:var(--muted); }
@@ -38,11 +44,11 @@
 .tree-members > li > .tree-agent-line > .tree-agent {padding-inline-start:9px;}
 .tree-members details .tree-agent {padding-inline-start:23px;}
 .tree-members details > summary {height:24px;line-height:24px;cursor:pointer;color:var(--muted);padding-inline:9px 4px;
-  font-size:11px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
+  font-size:var(--font-caption);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;}
 .tree-members details details > summary {padding-inline-start:23px;color:var(--text)}
 .tree-members details details .tree-group-person {padding-inline-start:37px}
 .tree-group-person {display:flex;align-items:center;gap:4px;width:100%;height:28px;min-width:0;border:0;
-  border-radius:4px;background:transparent;text-align:left;color:var(--text);font-size:11px;}
+  border-radius:4px;background:transparent;text-align:left;color:var(--text);font-size:var(--font-caption);}
 .tree-group-person:hover,.tree-group-person:focus-visible {background:var(--surface)}
 .tree-group-person strong,.tree-group-person small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tree-group-person svg {width:10px;height:10px;flex:none}
@@ -56,7 +62,7 @@
 }
 .tree-cooperation-toggle { flex:none; font-size:10px; padding:3px 4px; }
 .tree-cooperation-toggle svg,.tree-loan-group svg { width:12px; height:12px; flex:none; }
-.tree-loan-group { height:28px; width:100%; min-width:0; padding-inline-start:38px; text-align:left; font-size:11px; }
+.tree-loan-group { height:28px; width:100%; min-width:0; padding-inline-start:38px; text-align:left; font-size:var(--font-caption); }
 .tree-loan-group span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tree-loan-group small { flex:none; margin-left:auto; color:var(--muted); font-size:10px; }
 .tree-members details > ul > li > .tree-loan-group { padding-inline:23px 4px; color:var(--text); }

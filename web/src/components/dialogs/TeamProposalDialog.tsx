@@ -238,7 +238,8 @@ function TeamProposalForm({proposal, project, active, close, onBusy}:{
     </div>
     <footer className="dialog-footer">
       {(active || busy) && !outcome ? <>
-        <button type="button" className="button" disabled={busy} onClick={()=>void resolve("reject")}>拒绝提案</button>
+        <button type="button" className="ui-button ui-button--secondary" data-dialog-cancel disabled={busy} onClick={close}>取消</button>
+        <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>void resolve("reject")}>拒绝提案</button>
         <button type="submit" className="button primary" disabled={!ready || busy}>
           {busy ? "正在处理…" : (localRows.length===selected.length ? "确认并创建已选 Agent" : "确认组队")+" ("+selected.length+")"}
         </button>
@@ -254,7 +255,10 @@ export function TeamProposalControl() {
   const busy = useRef(false);
   const [opened,setOpened] = useState<{proposal:TeamProposal; project:string}>();
   const local = location.hostname==="127.0.0.1";
-  const proposal = snapshot?.teamProposals?.find(item=>item.status==="pending" && item.topicId===topic?.id);
+  const pending = snapshot?.teamProposals?.filter(item=>item.status==="pending")??[];
+  const proposal = pending.find(item=>item.topicId===topic?.id);
+  const nextProposal = proposal??pending[0];
+  const nextTopic = snapshot?.topics.find(item=>item.id===nextProposal?.topicId);
   const active = snapshot?.teamProposals?.some(item=>item.status==="pending" && item.id===opened?.proposal.id) ?? false;
 
   useEffect(()=>{
@@ -265,13 +269,27 @@ export function TeamProposalControl() {
   useEffect(()=>{
     if (opened && !dialog.current?.open) dialog.current?.showModal();
   },[opened]);
+  useEffect(()=>{
+    if (!local) return;
+    const show=(event:Event)=>{
+      const id=(event as CustomEvent<string>).detail;
+      const target=snapshot?.topics.find(item=>item.id===id);
+      const pending=snapshot?.teamProposals?.find(item=>item.topicId===id&&item.status==="pending");
+      if (target && pending) {
+        previouslyShown.current=pending.id;
+        setOpened({proposal:pending,project:target.project});
+      }
+    };
+    window.addEventListener("ff:team-proposal",show);
+    return ()=>window.removeEventListener("ff:team-proposal",show);
+  },[local,snapshot]);
   if (!local) return null;
 
   const close = ()=>dialog.current?.close();
   return <>
-    {proposal && topic && <button type="button" className="team-proposal-launcher" aria-label="团队提案" title="查看待确认的团队提案"
-      onClick={()=>{previouslyShown.current=proposal.id; setOpened({proposal,project:topic.project});}}>
-      <WorkspaceIcon name="flag"/><span>团队提案</span>
+    {nextProposal && nextTopic && <button type="button" className="team-proposal-launcher" aria-label="团队提案" title={pending.length+" 份待确认的团队提案"}
+      onClick={()=>{previouslyShown.current=nextProposal.id;setOpened({proposal:nextProposal,project:nextTopic.project});}}>
+      <WorkspaceIcon name="flag"/><span>团队提案</span><small aria-hidden="true">{pending.length}</small>
     </button>}
     {createPortal(<dialog id="team-proposal-dialog" ref={dialog} aria-labelledby="team-proposal-title" onClose={()=>setOpened(undefined)}
       onCancel={event=>{if (busy.current) event.preventDefault();}}>

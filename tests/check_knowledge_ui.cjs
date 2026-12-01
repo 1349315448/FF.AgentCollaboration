@@ -34,21 +34,25 @@ async function run() {
       await settings.waitFor({state:"hidden"});
     }
     const projectRow=page.locator("#current-project .project-select");
+    async function openProjectSettings() {
+      await projectRow.click({button:"right"});
+      await page.locator("#current-project").getByRole("button",{name:"项目设置",exact:true}).click();
+    }
     assert(!fs.existsSync(vault(original)),"legacy registration must leave the project unchanged");
-    await projectRow.dblclick();
+    await openProjectSettings();
     assert.equal(await settingsMode.inputValue(),"disabled");
     await saveMode("local_only");
     assert(fs.existsSync(path.join(vault(original),".index","knowledge.db")));
     const ignored = ".ff-acp-knowledge/project/INDEX.md";
     assert.match(execFileSync("git",["-C",original,"check-ignore","--no-index",ignored],{encoding:"utf8"}),/\.ff-acp-knowledge/);
-    await projectRow.dblclick();
+    await openProjectSettings();
     assert.equal(await settingsMode.inputValue(),"local_only");
     await saveMode("shared");
     assert.match(fs.readFileSync(path.join(vault(original),".gitignore"),"utf8"),/\.index\//);
     assert.match(execFileSync("git",["-C",original,"status","--short","--",".ff-acp-knowledge"],{encoding:"utf8"}),/\?\?/);
     const index=path.join(vault(original),"project","INDEX.md");
     const preserved=fs.readFileSync(index,"utf8");
-    await projectRow.dblclick();
+    await openProjectSettings();
     await saveMode("disabled");
     assert.equal(fs.readFileSync(index,"utf8"),preserved);
 
@@ -113,12 +117,9 @@ async function run() {
     if (await agentSettings.isVisible()) await agentSettings.getByRole("button",{name:"关闭会话记录"}).click();
     console.log("PASS Chromium leader confirmation, transfer and removal across the tree, top bar and pane");
 
-    const launchers=page.locator(".resource-launchers");
-    assert.deepEqual(await launchers.getByRole("button").allTextContents(),["知识库","MCP 管理","Skills 管理"]);
-    await launchers.getByRole("button",{name:"知识库",exact:true}).click();
-    await page.getByRole("tab",{name:"Agent 协作文档",selected:true}).waitFor();
-    const views=page.getByRole("group",{name:"协作文档来源"});
-    await views.getByRole("button",{name:"知识库",exact:true,pressed:true}).waitFor();
+    const knowledgeTab=page.getByRole("tab",{name:"知识库",exact:true});
+    await knowledgeTab.click();
+    await page.getByRole("tab",{name:"知识库",selected:true}).waitFor();
     const search=async (term,check=rows=>rows.some(entry=>entry.path==="project/review.md"))=>{
       const result=page.waitForResponse(response=>{
         const url=new URL(response.url());

@@ -102,6 +102,7 @@ internal static class WorkbenchHost
             .PersistKeysToFileSystem(keyDirectory);
         if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
         var events = new WorkbenchEvents();
+        builder.Services.AddSingleton(events);
         builder.Services.AddSingleton(services => new SignalingSettings(startup,
             services.GetRequiredService<IDataProtectionProvider>()));
         builder.Services.AddSingleton(services => new RtcTransport(startup, network, builder.Configuration,

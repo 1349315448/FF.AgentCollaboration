@@ -65,6 +65,7 @@ internal static class EngineExecutable
                 return Path.GetFullPath(configured);
         }
         if (!OperatingSystem.IsWindows()) return FindUnixExecutable(name);
+        if (name == "dsh") return WindowsCommand.Dependency("dsh.exe","dsh.cmd");
         if (name == "cursor") return CursorEngine.FindExecutable();
         if (name == "opencode") return OpenCodeEngine.FindExecutable();
         if (name == "antigravity") return AntigravityEngine.FindExecutable();

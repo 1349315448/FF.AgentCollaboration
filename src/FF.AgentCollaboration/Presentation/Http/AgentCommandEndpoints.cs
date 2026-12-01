@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Runtime.CompilerServices;
 using FF.AgentCollaboration.Application;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Storage;
@@ -45,5 +46,23 @@ internal static class AgentCommandEndpoints
             state.ConfirmNativeRead(context.Request.Headers["X-FF-Window-Grant"].ToString(),WorkbenchInput.Id(id));
             return Results.NoContent();
         });
+        group.MapGet("/native-inbox",(HttpContext context,WorkbenchEvents events)=>
+        {
+            string grant=context.Request.Headers["X-FF-Window-Grant"].ToString();
+            using var db=new WorkbenchStore(startup.Root);
+            if (AgentOperations.Caller(db,grant).Engine!="dsh") return Results.StatusCode(403);
+            return TypedResults.ServerSentEvents(Offers(grant,events,context.RequestAborted));
+        });
+        async IAsyncEnumerable<string> Offers(string grant,WorkbenchEvents events,[EnumeratorCancellation] CancellationToken ct)
+        {
+            await foreach (var _ in events.Subscribe(ct))
+            {
+                using var db=new WorkbenchStore(startup.Root);
+                string? offer;
+                try { offer=db.NextNativeOffer(grant); }
+                catch (WorkbenchError) { yield break; }
+                yield return offer ?? "-";
+            }
+        }
     }
 }

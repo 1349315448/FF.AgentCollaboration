@@ -24,7 +24,8 @@ internal sealed partial class WorkbenchStore
     {
         string? selected = ProjectSetting();
         associated ??= Read("SELECT project FROM topics WHERE deleted_at IS NULL UNION ALL SELECT project FROM windows WHERE closed=0", row => row.GetString(0));
-        var paths = Projects(selected == null ? associated : associated.Prepend(selected));
+        var workspaces=TaskWorkspaces().Select(item=>item.Path).ToHashSet(ProjectFolders.Comparer);
+        var paths = Projects((selected == null ? associated : associated.Prepend(selected)).Where(path=>!workspaces.Contains(path)));
         return (paths.FirstOrDefault(path => ProjectFolders.Same(path, selected)) ?? paths.FirstOrDefault(), paths);
     }
 

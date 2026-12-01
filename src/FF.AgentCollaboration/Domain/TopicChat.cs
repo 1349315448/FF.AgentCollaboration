@@ -10,5 +10,10 @@ internal sealed record ChatReceipt(string Id, string Target, string Name, string
 internal sealed record ChatAttachment(string Name, string Key, string? Project = null, string? Path = null, long? ExpiresAt=null);
 internal sealed record ChatPost(string Id, string Topic, string Source, string Sender, string Text, string CreatedAt,
     string? ReplyTo, ChatAttachment[] Attachments, ChatReceipt[] Receipts, long? PeerSeq = null, string? Kind = null,
-    string? Application = null, string? ReplyTopic = null, string[]? Recipients = null);
+    string? Application = null, string? ReplyTopic = null, string[]? Recipients = null,
+    UpdateAuthorization[]? Authorizations = null);
+internal sealed record UpdateAuthorization(string Id,string Post,string Window,string Name,string Action,string Version,string Mode,string Status,string? Operation)
+{
+    public bool Remembered { get; init; }
+}
 internal sealed record ChatUpload(string Name, Stream Content);

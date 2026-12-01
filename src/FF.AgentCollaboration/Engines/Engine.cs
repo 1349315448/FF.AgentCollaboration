@@ -18,6 +18,7 @@ internal abstract class Engine : IDisposable
         "cursor" => new CursorEngine(cwd),
         "opencode" => new OpenCodeEngine(cwd),
         "antigravity" => new AntigravityEngine(cwd),
+        "dsh" => new DeepSeekEngine(cwd),
         _ => throw new WorkbenchError("请选择受支持的引擎")
     };
 

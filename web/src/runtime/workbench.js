@@ -1,4 +1,5 @@
 import { animateGroupHandoffs } from "./activity.js";
+import { animateWorkstationSnapshot } from "../components/workspace/workstationFx";
 import { request } from "../services/api";
 import { pageRetired } from "../services/workbenchPage";
 import { byId, feedback, setBusy } from "./dom.js";
@@ -30,7 +31,7 @@ function refresh() {
         const pane = panes.get(w.agent.id);
         return pane && pane.generation === w.terminal && pane.view.agent.online === w.agent.online;
       });
-      const previousHandoffs = snapshot?.recentHandoffs;
+      const previous = snapshot;
       setSnapshot(data);
       applyMentionShortcut(data.mentionShortcut);
       if (formOpen && samePanes) {
@@ -41,7 +42,8 @@ function refresh() {
         render();
         if (picking) renderPeers();
       }
-      animateGroupHandoffs(data, previousHandoffs);
+      animateGroupHandoffs(data, previous?.recentHandoffs);
+      animateWorkstationSnapshot(data,previous,requestedTopic);
       byId("connection").textContent = "已连接";
       byId("connection").title = "已连接";
       byId("connection").setAttribute("aria-label", "已连接");

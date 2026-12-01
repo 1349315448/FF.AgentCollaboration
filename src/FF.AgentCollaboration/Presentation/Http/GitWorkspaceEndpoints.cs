@@ -13,7 +13,7 @@ internal static class GitWorkspaceEndpoints
         GitWorkspaceService Service(string project)
         {
             using var store = new WorkbenchStore(startup.Root);
-            return new(store.RegisteredProject(project));
+            return new(store.WorkspacePath(project));
         }
 
         var git = app.MapGroup("/api/git");

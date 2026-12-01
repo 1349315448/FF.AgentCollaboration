@@ -15,6 +15,12 @@ async function watchFlight(page,reducedMotion="no-preference"){
         const motion=node.getAnimations()[0],frames=motion.effect.getKeyframes();
         const right=Math.max(...frames.map(frame=>Number(frame.transform.match(/translate\((-?\d+)px/)[1])+9));
         const record=[frames[0].transform,frames.at(-1).transform,right,!!document.querySelector(".chat-flight-trail,.chat-flick-hand"),motion.effect.getTiming().duration];
+        const xy=frame=>frame.transform.match(/translate\((-?\d+)px,\s*(-?\d+)px\)/).slice(1,3).map(Number);
+        const distance=(first,last)=>{
+          const [ax,ay]=xy(frames[first]), [bx,by]=xy(frames[last]);
+          return Math.hypot(bx-ax,by-ay);
+        };
+        record.push([distance(0,4),distance(10,14),distance(20,24)]);
         window.chatFlightFrames.push(record);
         motion.finished.then(()=>{record[1]=motion.effect.getKeyframes().at(-1).transform;});
       }
@@ -171,13 +177,13 @@ async function checkLayout(page, ids) {
   assert.deepEqual(await positions(),rectangles);
 
   for(const accept of [false,true]){
-    let prompt;
-    page.once("dialog",async dialog=>{
-      prompt=dialog.message();
-      await (accept?dialog.accept():dialog.dismiss());
-    });
     await agent(ids[9]).press("Enter");
+    const dialog=page.locator("#confirm-action");
+    await dialog.waitFor();
+    const prompt=await dialog.locator(".ui-dialog-body").textContent();
     assert.match(prompt,/达到 9 个.*\n收起最早打开的 @窗格 03/);
+    await dialog.locator(accept?'[value="confirm"]':'[value="cancel"]').click();
+    await tile(accept?ids[9]:ids[2]).waitFor();
     assert.equal(await visible().count(),9);
     assert.equal(await tile(ids[2]).isVisible(),!accept);
     assert.equal(await tile(ids[9]).isVisible(),accept);
@@ -201,6 +207,44 @@ async function run() {
   try {
     const context = await browser.newContext({ viewport: { width: 1460, height: 900 } });
     const page = await context.newPage();
+    if (member==="--revoke") {
+      const [method, path]=process.argv.slice(6);
+      await page.goto(base);
+      const row=page.locator('.topic-choice[data-topic="'+group+'"]');
+      await row.locator(".topic-label").press("Enter");
+      const expand=row.getByRole("button",{name:/展开.*的 Agent/});
+      if (await expand.count()) await expand.click();
+      const revoke=page.locator('[data-nav-topic="'+group+'"]').locator(linked);
+      const dialog=page.getByRole("dialog",{name:"解除协作"});
+      const outcome=page.locator(".ui-toast");
+      async function openConfirmation() {
+        await revoke.locator("..").hover();
+        await revoke.click();
+        await dialog.waitFor();
+      }
+      await openConfirmation();
+      assert.equal(await page.evaluate(()=>document.activeElement.value),"cancel");
+      if (process.env.FF_REVOKE_SCREENSHOT && path.includes("/contacts/"))
+        await page.screenshot({path:process.env.FF_REVOKE_SCREENSHOT});
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden"});
+      assert(await revoke.isVisible());
+      await page.route(url=>url.pathname+url.search===path,route=>route.fulfill({status:409,json:{error:"协作状态已变更，请重试。"}}),{times:1});
+      await openConfirmation();
+      await dialog.getByRole("button",{name:"解除",exact:true}).click();
+      await page.locator('.ui-toast[data-kind="error"]').getByText("协作状态已变更，请重试。").waitFor();
+      assert(await revoke.isVisible());
+      await openConfirmation();
+      const [result]=await Promise.all([
+        page.waitForResponse(r=>r.request().method()===method && r.url()===base+path),
+        dialog.getByRole("button",{name:"解除",exact:true}).click()
+      ]);
+      assert(result.ok(),await result.text());
+      await revoke.waitFor({state:"detached"});
+      await outcome.getByText(/已解除与/).waitFor({timeout:12000});
+      console.log("PASS revoke confirmation, Escape, error recovery, scoped request, row refresh and queued success toast: "+path);
+      return;
+    }
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     if (member==="--layout") {
@@ -254,6 +298,7 @@ async function run() {
       await contact.waitFor();
       await input.fill("@提供");
       await chat.getByRole("option",{name:/@提供组组长/}).click();
+      await chat.getByRole("group",{name:"发送目标"}).getByText("@提供组组长",{exact:true}).waitFor();
       await page.keyboard.insertText("请核对接口");
       await input.press("Enter");
       await chat.locator(".chat-message").filter({hasText:"@提供组组长 请核对接口"}).locator(".chat-receipts").waitFor();
@@ -286,6 +331,7 @@ async function run() {
         await peer.waitFor();
         assert.equal(await peer.locator("xpath=ancestor::li[@data-cooperation-owner]").getAttribute("data-cooperation-owner"),member);
         await badge.click();
+        await page.getByRole("button",{name:"多窗口",exact:true}).click();
         await watchFlight(page);
         const endpoint=await badge.boundingBox();
         await page.evaluate(({topic,target,source})=>window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:{
@@ -425,6 +471,7 @@ async function run() {
     if(await localBranch.getAttribute("aria-expanded")==="false") await localBranch.click();
     const memberRowInGroup=page.locator('[data-nav-topic="'+group+'"] .tree-agent[data-agent="'+member+'"]');
     const leadRow=page.locator('[data-nav-topic="'+group+'"] .tree-agent').filter({hasText:"@组长"});
+    await page.getByRole("button",{name:"多窗口",exact:true}).click();
     await watchFlight(page);
     await input.press("Enter");
     const inline="请@开发 看看接口测试 请找 #离线成员 核对";
@@ -454,6 +501,8 @@ async function run() {
     assert(frameAt(between[0],await leadRow.boundingBox())&&frameAt(between[1],await memberRowInGroup.boundingBox()),"member to member");
     const rail=await page.locator("#project-tabs").boundingBox();
     assert(between[2]>rail.x+rail.width,"path leaves the tree before returning");
+    const [outSpeed,turnSpeed,returnSpeed]=between[5];
+    assert(outSpeed>2*turnSpeed && returnSpeed>2*turnSpeed,"launch and return are faster than the turn");
     await page.waitForFunction(()=>!document.querySelector(".chat-envelope-flight"));
     await watchFlight(page);
     sendAsLeader({target:"@工作台用户",message:"新交付回复飞行测试",files:["接口说明.md"]});
@@ -567,6 +616,19 @@ async function run() {
     assert(frames.some(frame=>frameAt(frame[1],endpoint)));
     const localEnd=await memberRowInGroup.boundingBox();
     assert(frames.some(frame=>frameAt(frame[1],localEnd)));
+    const revoke = page.locator('[data-nav-topic="'+group+'"]').getByRole("button",{name:"解除与测试 · 本机的协作"});
+    await revoke.click();
+    await page.locator('#confirm-action button[value="cancel"]').click();
+    assert(await partner.isVisible());
+    const unlinked = page.waitForResponse(response=>response.request().method()==="DELETE" &&
+      new URL(response.url()).pathname.startsWith("/api/topics/"+group+"/chat/links/"));
+    await revoke.click();
+    await page.locator('#confirm-action button[value="confirm"]').click();
+    assert((await unlinked).ok());
+    await revoke.waitFor({state:"detached"});
+    await partner.waitFor({state:"detached"});
+    await page.locator('.ui-toast[data-kind="success"]').getByText(/已解除与「测试/).waitFor();
+    await post("左侧跨组动画").waitFor();
     const groupRow = page.locator('.topic-choice[data-topic="'+group+'"]');
     const branch = groupRow.getByRole("button",{name:/展开|收起/});
     if (await branch.getAttribute("aria-expanded")==="false") await branch.click();

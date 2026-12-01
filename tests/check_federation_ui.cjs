@@ -185,9 +185,9 @@ with closing(sqlite3.connect(root / "workbench.sqlite")) as db:
       assert.equal((await sharing()).dedicatedReadOnly,mode==="restricted");
       await a.waitForFunction(({id,generation})=>panes.get(id)?.generation===generation,{id:windowId,generation:current.terminal});
     }
-    a.once("dialog",d=>d.accept());
     await modes.selectOption("read_write");
     await dialog.getByRole("button",{name:"保存并重启此 Agent"}).click();
+    await a.locator('#confirm-action button[value="confirm"]').click();
     await dialog.getByText("已保存，终端已重启。",{exact:true}).waitFor();
     const regular=await agent();
     await modes.selectOption("read_only");
@@ -222,8 +222,8 @@ with closing(sqlite3.connect(root / "workbench.sqlite")) as db:
       await a.waitForFunction(({id,gen})=>panes.get(id)?.generation===gen,{id:windowId,gen:restricted.terminal});
       await enabled.uncheck();
       await dialog.getByText(/恢复本机终端原有权限/).waitFor();
-      a.once("dialog",d=>d.accept());
       await save.click();
+      await a.locator('#confirm-action button[value="confirm"]').click();
       await dialog.getByText(online?"已保存，终端已重启。":"已保存。",{exact:true}).waitFor();
       const disabled=await sharing(), local=await agent();
       assert(!disabled.enabled && !disabled.dedicatedReadOnly && !disabled.link);

@@ -81,16 +81,14 @@ async function readLaunch(file) {
     console.log("PASS native inventories, reserved grants/names, masked round trip, atomic imports, revision conflict, TCP and executable preflight");
 
     await page.goto(base);
-    const launch=page.getByRole("button",{name:"MCP 管理",exact:true});
-    await launch.waitFor();
-    for (const mode of ["code","agent"]) {
-      await page.locator('#workspace-mode-switch [data-mode="'+mode+'"]').click();
-      assert(await launch.isVisible() && await page.getByRole("button",{name:"Skills 管理",exact:true}).isVisible());
-      assert(await launch.evaluate(el=>el.getBoundingClientRect().top>=document.getElementById("workspace-mode-switch").getBoundingClientRect().bottom-1));
+    const settings=page.getByRole("dialog",{name:"工作台设置"});
+    async function openManager() {
+      await page.locator("#open-settings").click();
+      await settings.getByRole("button",{name:"MCP 管理",exact:true}).click();
     }
-    await page.getByRole("button",{name:"MCP 管理",exact:true}).click();
+    await openManager();
     const manager=page.getByRole("region",{name:"MCP 管理"});
-    assert((await page.locator("#resource-dialog").boundingBox()).width>=900);
+    assert((await settings.boundingBox()).width>=700);
     assert.equal(await manager.getByLabel("查看项目").count(),0);
     await manager.getByRole("button",{name:"lx_collab",exact:true}).click();
     await manager.getByText("stdio",{exact:true}).waitFor();
@@ -112,8 +110,8 @@ async function readLaunch(file) {
     await manager.getByRole("button",{name:"保存 MCP"}).click();
     await manager.getByText("已保存",{exact:true}).waitFor();
     assert.equal((await catalog()).managed.find(m=>m.name==="ui-entry").enabled,false);
-    page.once("dialog",d=>d.accept());
     await manager.getByRole("button",{name:"删除",exact:true}).click();
+    await page.locator('#confirm-action button[value="confirm"]').click();
     await manager.getByText("已删除",{exact:true}).waitFor();
     await manager.getByRole("button",{name:"导入 JSON"}).click();
     await manager.getByLabel("mcpServers JSON").fill(JSON.stringify({mcpServers:{"ui-only":{command:"missing-fixture-executable"}}}));
@@ -122,10 +120,10 @@ async function readLaunch(file) {
     const uiOnly=(await catalog()).managed.find(m=>m.name==="ui-only");
     assert(!(await api("POST",route+"/"+uiOnly.id+"/preflight")).ok);
     await api("DELETE",route+"/"+uiOnly.id+"?"+new URLSearchParams({revision:uiOnly.updatedAt}),undefined,204);
-    await page.getByRole("button",{name:"关闭管理面板"}).click();
+    await settings.getByRole("button",{name:"关闭配置"}).click();
     await api("DELETE","/project?"+new URLSearchParams({path:project}),undefined,204);
     await page.waitForFunction(()=>document.querySelectorAll("#project-tabs [data-project]").length===0);
-    await launch.click();
+    await openManager();
     await manager.getByRole("button",{name:"fixture-stdio",exact:true}).waitFor();
     await manager.getByRole("button",{name:"Codex",exact:true}).click();
     await manager.getByRole("button",{name:"native-one",exact:true}).waitFor();
@@ -183,7 +181,10 @@ async function readLaunch(file) {
         }
         const disclosure=page.locator(".project-select").filter({has:page.getByTitle(dir,{exact:true})});
         if(await disclosure.getAttribute("aria-expanded")==="false") await disclosure.click();
-        await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').click();
+        await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').press("Enter");
+        await page.waitForFunction(id=>selectedTopicId===id && !document.getElementById("workspace-stage").inert,topic.id);
+        await page.locator('.tree-agent[data-agent="'+window.id+'"] .member-name').press("Enter");
+        await page.locator('.pane[data-window="'+window.id+'"] .pane-header').waitFor();
         const state=async()=>(await api("GET","/state")).windows.find(w=>w.agent.id===window.id);
         assert(!(await state()).mcpRestartRequired);
         const duplicate=(await catalog()).managed.find(m=>m.name==="native-one");

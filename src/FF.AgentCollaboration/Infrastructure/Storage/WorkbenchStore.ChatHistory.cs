@@ -58,6 +58,7 @@ internal sealed partial class WorkbenchStore
             throw new WorkbenchError("最多刷新 40 条消息");
         var rows = ChatRecords(topic,before,null,40,changes);
         var postIds = rows.Where(row=>row.Kind=="post").Select(row=>row.Id).ToArray();
+        var approvals=UpdateApprovals(postIds);
         var addresses = Read("""
             SELECT d.post,CASE WHEN d.target=$p2 THEN '工作台用户' ELSE d.name END
             FROM chat_delivery d JOIN chat_post p ON p.id=d.post
@@ -82,7 +83,8 @@ internal sealed partial class WorkbenchStore
             if (recipients.Length==0 && row.Kind=="post" && row.Source!=InboxItem.ChatUser)
                 recipients=["工作台用户"];
             return new ChatPost(row.Id,row.Topic,row.Source,sender,row.Body,row.At,row.Reply,
-                files.Select(file => Attachment(file,row.GroupIncoming?null:row.Project)).ToArray(),receipts,row.Peer,row.Kind,row.Application,row.ReplyTopic,recipients);
+                files.Select(file => Attachment(file,row.GroupIncoming?null:row.Project)).ToArray(),receipts,row.Peer,row.Kind,row.Application,row.ReplyTopic,recipients,
+                approvals[row.Id].Any()?approvals[row.Id].ToArray():null);
         }).ToArray();
     }
 

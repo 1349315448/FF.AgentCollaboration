@@ -19,7 +19,7 @@ async function verify() {
     await page.goto(base);
     await page.locator('#connection[data-state="online"]').waitFor();
     await page.locator(".topic-choice[data-topic='"+topicId+"'] .topic-label").click();
-    await page.waitForFunction(id=>document.querySelector("#mobile-topic")?.value===id,topicId);
+    await page.waitForFunction(id=>document.querySelector('.topic-choice[data-topic="'+id+'"]')?.dataset.selected==="true",topicId);
 
     const topic = (await state()).topics.find(item=>item.id===topicId);
     const startMembers = (await state()).windows.filter(window=>window.agent.topicId===topicId);

@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {useWorkbench,type Topic,type WindowView} from "../../store/workbenchStore";
 import {request} from "../../services/api";
+import {confirmAction,toast} from "../../services/feedback";
 import {groupStates,groupConnectionLabel,openGroupCollaboration,type GroupCollaborationEntry,type GroupCollaborationView,type GroupPolicy} from "../../services/permanentGroups";
 import {copyText} from "../../services/clipboard";
 import {LocalGroupLinks,GroupMembers} from "./LocalGroupLinks";
-import {openShareSettings} from "./Federation";
+import {openRemoteDetails,openShareSettings,viewReturnContact} from "./Federation";
 import "./groupCollaboration.css";
 
 const policyDefaults:GroupPolicy={permissionMode:"read_only",quotaMode:"daily",quotaLimit:20,paused:false,allowUpload:true};
@@ -33,14 +34,14 @@ export function GroupCollaborationDialog() {
   const dialog=useRef<HTMLDialogElement>(null);
   const [selected,select]=useState<string>();
   const [member,setMember]=useState<string>();
-  const [tab,setTab]=useState<"local"|"external">("local");
+  const [tab,setTab]=useState<"local"|"external"|"people">("local");
   const [own,setOwn]=useState("");
   const [action,setAction]=useState<GroupCollaborationEntry["action"]>("invite");
   const [scoped,setScoped]=useState(false);
   const [opening,setOpening]=useState(0);
   useEffect(()=>{
     const open=(event:Event)=>{
-      const detail=(event as CustomEvent<{id?:string;tab:"local"|"external";member?:string;entry?:GroupCollaborationEntry}>).detail;
+      const detail=(event as CustomEvent<{id?:string;tab:"local"|"external"|"people";member?:string;entry?:GroupCollaborationEntry}>).detail;
       select(detail.id);setMember(detail.member);setTab(detail.tab);setOwn(detail.entry?.topicId??topic?.id??"");
       setAction(detail.entry?.action??"invite");setScoped(!!detail.entry);setOpening(value=>value+1);
       if (!dialog.current?.open) dialog.current?.showModal();
@@ -66,8 +67,10 @@ export function GroupCollaborationDialog() {
       {(!scoped||action!=="invite")&&<nav className="group-collab-tabs" aria-label="合作范围">
         <button type="button" className="text-button" aria-pressed={tab==="local"} onClick={()=>setTab("local")}>本机小组</button>
         <button type="button" className="text-button" aria-pressed={tab==="external"} onClick={()=>setTab("external")}>外部小组{pending.length>0&&<small>{pending.length}</small>}</button>
+        {action==="manage"&&<button type="button" className="text-button" aria-pressed={tab==="people"} onClick={()=>setTab("people")}>协作用户</button>}
       </nav>}
-      {tab==="local" ? current&&<LocalGroupLinks key={current.id+opening} topic={current} done={close}/> : <>
+      {tab==="local" ? current&&<LocalGroupLinks key={current.id+opening} topic={current} done={close}/> : tab==="people" ?
+        current&&<CooperationPeople topic={current.id} close={close}/> : <>
         {!scoped&&<nav className="group-collab-list" aria-label="外部合作操作">
           <button type="button" className="text-button" aria-pressed={!link&&action==="invite"} onClick={()=>start("invite")}>创建邀请</button>
           <button type="button" className="text-button" aria-pressed={!link&&action==="join"} onClick={()=>start("join")}>接受邀请</button>
@@ -93,6 +96,20 @@ export function GroupCollaborationDialog() {
       </>}
     </div>
   </dialog>;
+}
+
+function CooperationPeople({topic,close}:{topic:string;close:()=>void}) {
+  const {snapshot,rosters}=useWorkbench();
+  const ids=new Set(rosters.get(topic)?.members.map(view=>view.agent.id));
+  const contacts=snapshot?.federation?.contacts?.filter(contact=>ids.has(contact.windowId))??[];
+  const remotes=snapshot?.federation?.remotes.filter(remote=>remote.topicId===topic)??[];
+  if (!contacts.length && !remotes.length) return <p>暂无协作用户或外部 Agent。</p>;
+  return <div className="group-collab-list" aria-label="本组协作用户">
+    {contacts.map(contact=><button key={contact.id} type="button" className="ui-button ui-button--ghost"
+      onClick={()=>{close();viewReturnContact(contact.id);}}>@{contact.name}<small>{contact.nodeName}</small></button>)}
+    {remotes.map(remote=><button key={remote.id} type="button" className="ui-button ui-button--ghost"
+      onClick={()=>{close();openRemoteDetails(remote.id,topic);}}>@{remote.agentName}<small>{remote.nodeName}</small></button>)}
+  </div>;
 }
 
 function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,shareSettings,presence}:{suggested?:string;fullGroup:boolean;action:"invite"|"join";topic:Topic;group?:GroupCollaborationView;roster:WindowView[];presence?:string;
@@ -131,9 +148,11 @@ function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,sha
       suggestedMember:fullGroup?undefined:preview?.suggestedMember??undefined,
       members:fullGroup?[]:members.filter(id=>roster.some(view=>view.agent.id===id&&view.agent.topicId===topic.id)),policy:{...policy,action:decision,confirmWrite}};
     try {
+      if (decision==="revoke" && !await confirmAction("解除与此小组的合作？", {title:"解除协作", confirmLabel:"解除", danger:true})) return;
       if (editable && decision!=="reject" && decision!=="revoke" && memberMode==="selected" && !selection.members.length) throw new Error("请选择参与合作的 Agent。");
       if (group) {
         await request("/peers/groups/"+group.id,{method:"PUT",body:selection});
+        if (decision==="revoke") toast("已解除小组协作。","success");
         if (decision==="reject"||decision==="revoke") done(undefined);
         else setFeedback("已保存");
       } else if (creating) {
@@ -159,7 +178,11 @@ function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,sha
         const result=await request<{id:string}>("/peers/groups",{method:"POST",body:{topicId:topic.id,link:preview.url,purpose,selection}});
         done(result.id);
       }
-    } catch(error) { setFeedback((error as Error).message); }
+    } catch(error) {
+      const message=(error as Error).message;
+      if (decision==="revoke") toast(message,"error");
+      else setFeedback(message);
+    }
     finally { setBusy(false); }
   }
   return <form className="group-collab-form" onSubmit={event=>void commit(event)}>
@@ -206,12 +229,12 @@ function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,sha
       {needsSharing&&<button type="button" className="button" onClick={shareSettings}>打开组长分享设置</button>}
       {createdInvite&&<button type="button" className="button" disabled={busy} onClick={()=>void copyText(createdInvite)
         .then(()=>setFeedback("邀请已复制。")).catch(error=>setFeedback(error.message))}>复制链接</button>}
+      {group&&available(group)&&<button className="ui-button ui-button--danger" type="button" disabled={busy}
+        onClick={event=>void commit(event,incoming?"reject":"revoke")}>
+        {incoming?"拒绝":"解除协作"}
+      </button>}
       {editable&&<button type="submit" className="button primary" disabled={busy||(creating&&!connection)}>
         {!group?(creating?"生成小组邀请":fullGroup?"发送小组协作申请":"提交本组名单"):incoming?"确认合作":"保存"}
-      </button>}
-      {group&&available(group)&&<button className="button danger" type="button" disabled={busy}
-        onClick={event=>{if(incoming||window.confirm("解除与此小组的合作？"))void commit(event,incoming?"reject":"revoke");}}>
-        {incoming?"拒绝":"解除协作"}
       </button>}
     </div>
   </form>;

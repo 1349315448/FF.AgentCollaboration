@@ -10,8 +10,9 @@ export function ShortcutsDialog() {
           <p id="shortcut-error" className="form-error" role="alert" hidden></p>
         </div>
         <footer className="dialog-footer">
+          <button type="button" className="button" data-close="">取消</button>
           <button type="button" className="text-button" id="shortcuts-reset">恢复默认</button>
-          <button type="button" className="button" id="shortcut-delete">删除</button>
+          <button type="button" className="ui-button ui-button--danger" id="shortcut-delete">删除</button>
           <button type="submit" className="button primary">保存</button>
         </footer>
       </form>

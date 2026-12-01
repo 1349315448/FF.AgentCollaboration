@@ -42,10 +42,14 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
     async function verifyPicker(form,field) {
       await field.fill("#");
       const list=form.getByRole("listbox",{name:"引用成员"});
-      assert.deepEqual(await list.locator(".chat-member-divider").allTextContents(),["本组","回归协作组"]);
+      assert.deepEqual(await list.locator(".chat-member-divider").allTextContents(),
+        ["本组成员","回归协作组 · 成员"]);
+      assert.deepEqual(await list.locator(".chat-member-project").allTextContents(),["project","other"]);
+      assert.equal(await list.getByRole("option",{name:/运维-Codebuddy/}).locator(".chat-member-link").count(),1);
+      assert.equal(await list.getByRole("option",{name:/Cursor/}).locator(".chat-member-link").count(),0);
       const more=form.getByRole("button",{name:"查看更多成员"});
       await more.waitFor();
-      assert.equal(await list.getByRole("option").count(),14);
+      assert.equal(await list.getByRole("option").count(),16);
       assert.equal(await list.evaluate(el=>getComputedStyle(el).scrollbarWidth),"none");
       assert.match(await list.getByRole("option").first().innerText(),/Cursor/);
       await more.hover();
@@ -69,7 +73,7 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
       assert.equal(await list.getByRole("option").last().getAttribute("aria-selected"),"true");
       const last=list.getByRole("option").last();
       await last.click();
-      assert.match(await field.inputValue(),/#回归协作组\/跨组成员/);
+      assert.match(await field.inputValue(),/#回归协作组\/外组协作者/);
       await field.fill("#");
       await field.press("ArrowUp");
       await field.press("ArrowDown");
@@ -83,9 +87,13 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
     await groupInput.fill("@");
     const localMembers=page.getByRole("listbox",{name:"选择收件人"});
     await localMembers.getByRole("option").first().waitFor();
-    assert.deepEqual(await localMembers.locator(".chat-member-divider").allTextContents(),["本组","回归协作组"]);
+    assert.deepEqual(await localMembers.locator(".chat-member-divider").allTextContents(),
+      ["本组成员","回归协作组 · 成员"]);
+    await groupInput.fill("@运维-Codebuddy");
+    await localMembers.getByRole("option",{name:/运维-Codebuddy/}).click();
+    assert.match(await groupInput.inputValue(),/@运维-Codebuddy/);
     await groupInput.fill("@跨组成员");
-    assert.deepEqual(await localMembers.locator(".chat-member-divider").allTextContents(),["回归协作组"]);
+    assert.deepEqual(await localMembers.locator(".chat-member-divider").allTextContents(),["回归协作组 · 成员"]);
     await groupInput.press("Escape");
     await verifyPicker(page.locator("#group-chat"),groupInput);
     await wait("ready",v=>v.inputReady);
@@ -122,7 +130,12 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
     assert.match(await composer.getByRole("alert").innerText(),/20 MiB/);
     await upload.setInputFiles([{name:"photo.png",mimeType:"image/png",buffer:png},
       {name:"notes.txt",mimeType:"text/plain",buffer:Buffer.from("notes")}]);
-    await composer.getByRole("button",{name:"发送给此终端"}).click();
+    const [uploadResponse]=await Promise.all([
+      page.waitForResponse(response=>response.request().method()==="POST" &&
+        new URL(response.url()).pathname==="/api/windows/"+agent.id+"/messages"),
+      composer.getByRole("button",{name:"发送给此终端"}).click()
+    ]);
+    assert(uploadResponse.ok(),"pane attachment POST returned "+uploadResponse.status()+": "+await uploadResponse.text());
     await delivered("cursor-inline-approval Enter to confirm");
     assert(received().includes("ATTACH_FILES:") && received().includes("photo.png") && received().includes("notes.txt"));
     const history=await (await page.request.get(base+"/api/topics/"+topic.id+"/chat")).json();
@@ -161,6 +174,7 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
     assert.match(await pendingRow.innerText(),/待发送/);
     assert((await pendingRow.boundingBox()).y < (await input.boundingBox()).y);
     await page.reload();
+    await page.getByRole("region",{name:"工位总览",exact:true}).getByRole("button",{name:/聚焦 @Cursor/}).click();
     await pendingRow.waitFor();
     await page.waitForTimeout(5200);
     assert(!received().includes("hold-while-busy"));

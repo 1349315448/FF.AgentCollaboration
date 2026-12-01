@@ -61,7 +61,7 @@ async function loadFolders(path) {
   }
 }
 
-byId("add-project").addEventListener("click", () => openProjectFolders(snapshot.project));
+byId("add-project")?.addEventListener("click", () => openProjectFolders(snapshot.project));
 byId("agent-project").addEventListener("click", () => {
   if (byId("new-dialog").dataset.busy !== "true")
     openFolders(selectedProject, path => { setSelectedProject(path); loadCatalogs(); });

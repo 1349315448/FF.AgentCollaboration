@@ -3,8 +3,9 @@ import { flushSync } from "react-dom";
 import { createElement } from "react";
 import type { PanePresentation } from "../components/workspace/panePresentation";
 import { AgentPane } from "../components/workspace/AgentPane";
+import { subscribeTheme, terminalTheme } from "./theme";
 
-interface TerminalHandle { dispose(): void; open(element: HTMLElement): void; loadAddon(addon: FitHandle): void; options: { cursorBlink: boolean } }
+interface TerminalHandle { dispose(): void; open(element: HTMLElement): void; loadAddon(addon: FitHandle): void; options: { cursorBlink: boolean; theme: Record<string, string> } }
 interface FitHandle { fit(): void }
 interface PaneHost {
   root: Root; element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation;
@@ -18,6 +19,10 @@ declare const FitAddon: { FitAddon: new() => FitHandle };
 
 // One runtime per window ID, including windows outside the currently selected topic.
 export const panes = new Map<string, PaneRuntime>();
+subscribeTheme(() => {
+  const theme = terminalTheme();
+  for (const {term} of panes.values()) term.options.theme = theme;
+});
 export function mountTerminal(container: HTMLElement) {
   const element = document.createElement("article");
   element.className = "pane";
@@ -27,7 +32,7 @@ export function mountTerminal(container: HTMLElement) {
   const term = new Terminal({
     fontFamily: '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
     fontSize: 13, cursorBlink: true, scrollback: 4000,
-    theme: { background: "#0a0a0d", foreground: "#e4e4e7", cursor: "#f4f4f5", selectionBackground: "#27272a" },
+    theme: terminalTheme(),
     windowsPty: { backend: "conpty" }
   });
   const fit = new FitAddon.FitAddon();

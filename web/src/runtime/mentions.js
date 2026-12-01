@@ -124,28 +124,30 @@ function renderPeers(reset = false) {
     .filter(group=>group.leaderWindowId).map(group=>group.id) : []);
   const linked = new Map(groupLinkSides(snapshot.groupLinks,pane.agent.topicId)
     .filter(link=>allowedGroups.has(link.id)&&includedMember(link.mode,link.members,pane.agent.id,leader)).map(link=>[link.id,link]));
-  const locals = snapshot.windows.filter(w => w.agent.online && w.agent.id !== pane.agent.id &&
+  const locals = snapshot.windows.filter(w => w.agent.id !== pane.agent.id &&
     (w.agent.topicId===pane.agent.topicId ||
       !pane.agent.dedicatedReadOnly && !w.agent.dedicatedReadOnly && linked.has(w.agent.topicId) &&
       includedMember(linked.get(w.agent.topicId).peerMode,linked.get(w.agent.topicId).peerMembers,w.agent.id,w.agent.isLeader))).map(({agent,terminal}) => {
     const topic = topics.get(agent.topicId) ?? "", same = agent.topicId === pane.agent.topicId;
     const project = otherProjects.get(agent.topicId)?.project;
-    return {id:agent.id, terminal, name:agent.name, title:agent.sessionTitle || "", topic, same,
-      label:project ? project + " · " + topic : undefined,address:"@" + (same ? "" : topic + "/") + agent.name};
+    const baseLabel = project ? project + " · " + topic : (same ? "" : topic);
+    const label = agent.online ? (baseLabel || undefined) : [baseLabel, "离线 · 可唤醒"].filter(Boolean).join(" · ");
+    return {id:agent.id, terminal:agent.online ? (terminal ?? "") : "", online:agent.online, name:agent.name, title:agent.sessionTitle || "", topic, same,
+      label, address:"@" + (same ? "" : topic + "/") + agent.name};
   });
   const remotes = (snapshot.federation?.remotes ?? []).filter(r => leader && r.topicId === pane.agent.topicId && remoteOnline(r) && !r.deniedAgentIds?.includes(pane.agent.id))
-    .map(r => ({id:r.id, name:r.agentName, title:r.nodeName, topic:topics.get(r.topicId) ?? "", same:true,
+    .map(r => ({id:r.id, online:true, name:r.agentName, title:r.nodeName, topic:topics.get(r.topicId) ?? "", same:true,
       address:"@" + r.id, label:"外部 · " + r.nodeName}));
   const contacts = (snapshot.federation?.contacts ?? []).filter(c=>leader && c.windowId===pane.agent.id && c.online && c.canMention)
-    .map(c=>({id:c.id,name:c.name,title:c.nodeName,topic:"",same:true,address:"@"+c.id,label:"回信 · "+c.nodeName}));
+    .map(c=>({id:c.id, online:true, name:c.name, title:c.nodeName, topic:"", same:true, address:"@"+c.id, label:"回信 · "+c.nodeName}));
   const groupMembers=approvedGroupRecipients(snapshot.federation?.groups,pane.agent.topicId,pane.agent.id)
-    .filter(member=>member.online&&member.engine).map(member=>({id:member.key,name:member.name,title:member.user,topic:member.topic,
-      same:false,address:"@"+member.key,label:member.topic+" · "+member.user}));
+    .filter(member=>member.online&&member.engine).map(member=>({id:member.key, online:true, name:member.name, title:member.user, topic:member.topic,
+      same:false, address:"@"+member.key, label:member.topic+" · "+member.user}));
   const rows = [...locals, ...remotes, ...contacts, ...groupMembers].filter(row => [row.name,row.title,row.topic,row.address,row.label??""].some(field => matchesPeer(field, query)))
-    .sort((a,b) => Number(b.same) - Number(a.same));
+    .sort((a,b) => Number(b.same) - Number(a.same) || Number(b.online) - Number(a.online));
   if (snapshot.topics.some(topic=>topic.id===pane.agent.topicId && topic.leaderWindowId===pane.agent.id && topic.status==="active")
       && matchesPeer("全部", query))
-    rows.push({id:"@全部",name:"全部",address:"@全部",label:"群发 · 本话题组员"});
+    rows.push({id:"@全部", online:true, name:"全部", address:"@全部", label:"群发 · 本话题组员"});
   const signature = JSON.stringify(rows);
   if (!reset && state.signature === signature) return;
   state.signature = signature;
@@ -156,7 +158,7 @@ function renderPeers(reset = false) {
     button.id = "peer-" + row.id;
     button.tabIndex = -1;
     button.dataset.id = row.id;
-    if (row.terminal) button.dataset.terminal = row.terminal;
+    if (row.terminal !== undefined) button.dataset.terminal = row.terminal;
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", "false");
     button.append(node("strong", "", "@" + row.name), node("small", "", row.label ?? row.topic));
@@ -169,7 +171,7 @@ function renderPeers(reset = false) {
   if (!reset && previous && !keep) state.reselect = true;
   if (reset) state.reselect = false;
   selectPeer(!reset && keep || (!state.reselect && peerOptions.firstElementChild));
-  peerStatus.textContent = state.reselect ? "上次选择的 Agent 已离线或切换会话，请重新选择。" : rows.length ? "" : "没有匹配的在线 Agent";
+  peerStatus.textContent = state.reselect ? "上次选择的 Agent 状态已变化，请重新选择。" : rows.length ? "" : "没有匹配的 Agent";
   positionPeers();
 }
 

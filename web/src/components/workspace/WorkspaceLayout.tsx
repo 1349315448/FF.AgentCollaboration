@@ -1,19 +1,34 @@
 import { useWorkbench } from "../../store/workbenchStore";
+import { navigation } from "../../services/navigation";
+import { WorkstationGrid, localDesks, externalDesks } from "./WorkstationGrid";
+import { WorkstationStrip } from "./WorkstationStrip";
 
 export function WorkspaceLayout() {
-  const { topic, rosters } = useWorkbench();
+  const {topic,rosters,snapshot,workstationFocusedId,selectedAgentId}=useWorkbench();
+  const members=localDesks(topic ? rosters.get(topic.id)?.members??[] : [],snapshot);
+  const external=topic && snapshot ? externalDesks(topic,snapshot,members) : [];
+  const allMembers=[...members,...external];
+  const canAdd=topic?.status==="active";
   return (
-    <div id="workspace-layout" className="workspace-layout" hidden={!topic || !rosters.get(topic.id)?.members.length}>
-      <button id="return-to-chat" type="button" className="button compact"
-        onClick={()=>window.dispatchEvent(new Event("ff:focus-chat"))}>返回群聊</button>
-      <section id="primary-panes" className="primary-panes" aria-label="主对话" hidden></section>
-      <div id="pane-divider" className="pane-divider" role="separator" tabIndex={0} aria-orientation="vertical"
-        aria-label="调整主对话宽度" aria-controls="primary-panes" aria-valuemin={0} aria-valuemax={100} aria-valuenow={45} hidden></div>
-      <section id="collaboration" className="collaboration" aria-label="协作区">
+    <div id="workspace-layout" className="workspace-layout" hidden={!topic}>
+      <WorkstationGrid key={topic?.id} topic={topic} members={members} external={external}/>
+      <div id="workstation-focus" className="workstation-focus" hidden>
+        <WorkstationStrip members={allMembers} focused={workstationFocusedId} topicId={topic?.id} canAdd={canAdd}/>
+        <section id="primary-panes" className="primary-panes" aria-label="聚焦终端"></section>
+      </div>
+      <section id="collaboration" className="collaboration" aria-label="多窗口" hidden>
+        <WorkstationStrip id="tiles-strip" members={allMembers} focused={selectedAgentId} topicId={topic?.id} canAdd={canAdd} showBack={false}/>
         <div className="collaboration-scroll">
           <section id="panes" className="panes" aria-label="协作终端"></section>
         </div>
       </section>
+      <div id="tiles-empty" className="workstation-empty" hidden>
+        <p>{members.length?"点击上方或工位中的 Agent 打开终端。":"本组还没有 Agent。"}</p>
+        {canAdd && !members.length && <button type="button" className="ui-button ui-button--primary"
+          onClick={()=>navigation.addAgent(topic.id)}>＋ 添加 Agent</button>}
+        {members.length>0 && <button type="button" className="ui-button ui-button--secondary"
+          onClick={()=>navigation.setWorkspaceMode("workstation")}>查看工位</button>}
+      </div>
     </div>
   );
 }
