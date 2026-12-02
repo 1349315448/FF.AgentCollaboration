@@ -5,7 +5,7 @@
     <_WorkbenchPackageDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../output', '$(_WorkbenchPackagePlatform)'))</_WorkbenchPackageDir>
     <PublishDir Condition="'$(PublishDir)' == ''">$(_WorkbenchPackageDir)</PublishDir>
     <AssemblyName>FF.AgentCollaboration</AssemblyName>
-    <Version>1.0.12</Version>
+    <Version>1.0.13</Version>
     <RootNamespace>FF.AgentCollaboration</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -30,10 +30,13 @@
     <None Update="启动工作台.bat" Condition="'$(ConPtyWindowsRuntime)' == 'true'" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Remove="Skills/**/SKILL.md" />
+    <None Remove="Skills/**/references/**/*" />
     <None Remove="Plugins/Copilot/**/*" />
     <None Include="Plugins/Copilot/**/*" TargetPath="plugins/copilot/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="Skills/**/SKILL.md" TargetPath="plugins/skills/%(RecursiveDir)SKILL.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="Skills/**/references/**/*" TargetPath="plugins/skills/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="Plugins/Mcp/README.md" TargetPath="plugins/mcp/README.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
