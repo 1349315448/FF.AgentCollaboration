@@ -4,7 +4,7 @@ import { WorkstationGrid, localDesks, externalDesks } from "./WorkstationGrid";
 import { WorkstationStrip } from "./WorkstationStrip";
 
 export function WorkspaceLayout() {
-  const {topic,rosters,snapshot,workstationFocusedId,selectedAgentId}=useWorkbench();
+  const {topic,rosters,snapshot,workstationFocusedId,selectedAgentId,openedIds}=useWorkbench();
   const members=localDesks(topic ? rosters.get(topic.id)?.members??[] : [],snapshot);
   const external=topic && snapshot ? externalDesks(topic,snapshot,members) : [];
   const allMembers=[...members,...external];
@@ -17,7 +17,7 @@ export function WorkspaceLayout() {
         <section id="primary-panes" className="primary-panes" aria-label="聚焦终端"></section>
       </div>
       <section id="collaboration" className="collaboration" aria-label="多窗口" hidden>
-        <WorkstationStrip id="tiles-strip" members={allMembers} focused={selectedAgentId} topicId={topic?.id} canAdd={canAdd} showBack={false}/>
+        <WorkstationStrip id="tiles-strip" members={allMembers} focused={selectedAgentId} openedIds={openedIds} topicId={topic?.id} canAdd={canAdd} showBack={false}/>
         <div className="collaboration-scroll">
           <section id="panes" className="panes" aria-label="协作终端"></section>
         </div>

@@ -140,6 +140,18 @@
   padding:1px 5px; border-radius:999px; white-space:nowrap;
   background:color-mix(in srgb,var(--agent-signal) 16%,var(--surface)); color:var(--agent-state-text); font-size:11px; line-height:1.25;
 }
+.desk-duration {
+  flex:none; padding:1px 6px; border-radius:999px; white-space:nowrap;
+  font:11px/1.25 var(--font-mono); font-variant-numeric:tabular-nums;
+  background:color-mix(in srgb,var(--agent-signal,var(--accent)) 14%,var(--surface));
+  color:var(--agent-state-text,var(--accent-text));
+}
+.desk-duration[data-long="true"] {
+  background:color-mix(in srgb,var(--warn-text,#d97706) 16%,var(--surface));
+  color:var(--warn-text,#d97706);
+}
+.desk-duration[data-paused="true"] { opacity:.75; }
+.desk-duration--meta { padding:0 5px; font-size:10.5px; }
 .workstation-power {
   display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0;
   border:0; border-radius:999px; background:var(--raised); color:var(--muted);
@@ -166,43 +178,34 @@
 .workstation-more:hover { background:var(--raised); color:var(--text); }
 
 .cubicle-scene { position:relative; z-index:2; display:block; width:332px; height:222px; }
-/* Layer 1: empty cubicle desk, monitor, partition, chair seat & base (top-left cell of 2x2) */
+/* Layer 1: full integrated desk + chair + character (empty base 2x2 or 3x1 role sheet: phone, typing-1, typing-2) */
 .cubicle-sprite {
   position:absolute; inset:0; z-index:1; display:block;
-  background-image:var(--cubicle-sheet);
-  background-size:200% 200%;
-  background-position:0% 0%;
   background-repeat:no-repeat;
   filter:drop-shadow(0 6px 10px rgba(0,0,0,.22));
 }
-
-/* Layer 2: full-head selectable character seated in chair (4x2 sheet, row 0: phone x2, typing x2) */
-.cubicle-avatar-pose {
-  position:absolute; z-index:2; display:block;
-  background-image:var(--avatar-sheet);
-  background-size:400% 200%;
-  background-repeat:no-repeat;
-  pointer-events:none;
-}
-.cubicle-avatar-pose[data-pose=phone] {
-  left:27.20%; top:37.00%; width:26.50%; height:53.00%;
+.cubicle-sprite[data-pose=empty] {
+  background-image:var(--cubicle-sheet);
+  background-size:200% 200%;
   background-position:0% 0%;
 }
-.cubicle-avatar-pose[data-pose=typing] {
-  left:29.20%; top:34.80%; width:27.50%; height:55.00%;
-  background-position:66.6667% 0%;
+.cubicle-sprite[data-pose=phone] {
+  background-image:var(--cubicle-role-sheet);
+  background-size:300% 100%;
+  background-position:0% 0%;
+}
+.cubicle-sprite[data-pose=typing] {
+  background-image:var(--cubicle-role-sheet);
+  background-size:300% 100%;
+  background-position:50% 0%;
 }
 
-/* Layer 3: ergonomic high-back chair foreground shell (1:1 aligned to 768x512 cubicle) */
-.cubicle-chair-back {
-  position:absolute; inset:0; z-index:3; display:block;
-  background-image:var(--chair-back-img);
-  background-size:100% 100%;
-  background-repeat:no-repeat;
-  pointer-events:none;
+/* Anchor point for reception secretary & peer agent walking visits */
+.cubicle-chair-anchor {
+  position:absolute; left:34%; top:72%; width:2px; height:2px; pointer-events:none;
 }
 
-/* Layer 4: official engine SVG logo emblazoned on the chair backrest */
+/* Layer 3: official engine SVG logo emblazoned on the chair backrest */
 .cubicle-chair-logo {
   position:absolute; z-index:4; left:32.0%; top:62.6%;
   width:32px; height:32px;
@@ -225,16 +228,11 @@
 .cubicle-art { display:block; width:100%; height:100%; overflow:visible; }
 .cubicle-fx-svg { position:absolute; inset:0; z-index:5; pointer-events:none; }
 
-.cubicle-desk-glow {
-  fill:var(--agent-signal,transparent); opacity:.11; mix-blend-mode:screen;
-}
-.cubicle-scene[data-supervision=working] .cubicle-desk-glow { opacity:.22; }
-.cubicle-scene[data-supervision=idle] .cubicle-desk-glow { opacity:.06; }
-
 .cubicle-screen-tint {
   fill:var(--agent-signal,transparent); opacity:.14; mix-blend-mode:screen;
 }
 .cubicle-scene[data-supervision=working] .cubicle-screen-tint { opacity:.24; }
+.cubicle-scene[data-supervision=starting] .cubicle-screen-tint { opacity:.08; }
 .cubicle-scene:is([data-supervision=attention],[data-supervision=review],[data-supervision=danger]) .cubicle-screen-tint {
   opacity:.34;
 }
@@ -252,63 +250,35 @@
   filter:drop-shadow(0 0 6px var(--agent-signal));
 }
 
-/* Cyan phone screen flicker anchored directly on the held smartphone */
+/* Cyan phone screen flicker anchored directly on the held smartphone in col 0 of 3x1 sheet */
 .cubicle-phone-glow {
-  position:absolute; z-index:5; left:42.38%; top:57.50%;
-  width:14px; height:14px; border-radius:50%;
+  position:absolute; z-index:5; left:43.91%; top:43.05%;
+  width:15px; height:15px; border-radius:50%;
   transform:translate(-50%,-50%);
-  background:radial-gradient(circle, rgba(186,230,253,.9) 0%, rgba(56,189,248,.52) 48%, transparent 74%);
+  background:radial-gradient(circle, rgba(186,230,253,.92) 0%, rgba(56,189,248,.55) 48%, transparent 74%);
   mix-blend-mode:screen; pointer-events:none;
 }
 
 @media (prefers-reduced-motion:no-preference) {
-  .cubicle-avatar-pose[data-pose=phone] {
-    animation:
-      avatar-phone-2f 0.86s steps(1,end) infinite,
-      avatar-phone-bob 2.2s ease-in-out infinite;
-  }
-  .cubicle-avatar-pose[data-pose=typing] {
-    animation:
-      avatar-typing-2f 0.36s steps(1,end) infinite,
-      avatar-typing-bob 0.72s ease-in-out infinite;
+  .cubicle-sprite[data-pose=typing] {
+    animation:cubicle-typing-2f 0.34s steps(1,end) infinite;
   }
   .cubicle-scene[data-supervision=working] .cubicle-screen-tint {
     animation:monitor-screen-flicker 1.1s ease-in-out infinite;
-  }
-  .cubicle-scene[data-supervision=working] .cubicle-desk-glow {
-    animation:desk-reflection-flicker 1.1s ease-in-out infinite;
   }
   .cubicle-scene[data-supervision=working] .cubicle-code-sweep {
     animation:cubicle-sweep-x 2.1s linear infinite;
   }
   .cubicle-phone-glow {
-    animation:
-      phone-screen-flicker 1.35s ease-in-out infinite,
-      phone-glow-bob 2.2s ease-in-out infinite;
+    animation:phone-screen-flicker 1.35s ease-in-out infinite;
   }
 }
-[data-workstation-fx-paused] :is(.cubicle-avatar-pose,.cubicle-screen-tint,.cubicle-desk-glow,.cubicle-code-sweep,.cubicle-phone-glow,.sprite-walker-frame) {
+[data-workstation-fx-paused] :is(.cubicle-sprite,.cubicle-screen-tint,.cubicle-code-sweep,.cubicle-phone-glow,.sprite-walker-frame) {
   animation-play-state:paused;
 }
-@keyframes avatar-phone-2f {
-  0%,49% { background-position:0% 0%; }
-  50%,100% { background-position:33.3333% 0%; }
-}
-@keyframes avatar-typing-2f {
-  0%,49% { background-position:66.6667% 0%; }
+@keyframes cubicle-typing-2f {
+  0%,49% { background-position:50% 0%; }
   50%,100% { background-position:100% 0%; }
-}
-@keyframes avatar-phone-bob {
-  0%,100% { transform:translateY(0); }
-  50% { transform:translateY(-1.5px); }
-}
-@keyframes phone-glow-bob {
-  0%,100% { transform:translate(-50%,-50%); }
-  50% { transform:translate(-50%,calc(-50% - 1.5px)); }
-}
-@keyframes avatar-typing-bob {
-  0%,100% { transform:translate(0, 0); }
-  50% { transform:translate(0.8px, -1.5px); }
 }
 @keyframes cubicle-sweep-x {
   from { transform:translateX(0); }
@@ -350,6 +320,8 @@
 .monitor-led { fill:var(--agent-signal,var(--muted)); }
 .monitor-led-halo { fill:var(--agent-signal,transparent); opacity:.28; }
 [data-supervision=working] .monitor-led-halo { opacity:.62; transform-box:fill-box; transform-origin:center; }
+/* 开机中只保留柔和的呼吸灯，不触发工作的闪屏与打字动画。 */
+[data-supervision=starting] .monitor-led-halo { opacity:.34; }
 [data-supervision=offline] .monitor-led { fill:var(--faint); opacity:.5; }
 [data-supervision=offline] .monitor-led-halo { opacity:0; }
 
@@ -363,6 +335,7 @@
   .office-cursor { animation:desk-cursor-blink 1.7s ease-in-out infinite; }
   [data-supervision=idle] .desk-bubble .agent-light { animation:none; }
   [data-supervision=working] .monitor-led-halo { animation:monitor-working-breathe 1.65s ease-in-out infinite; }
+  [data-supervision=starting] .monitor-led-halo { animation:monitor-working-breathe 2.6s ease-in-out infinite; }
   [data-supervision=working] .cubicle-scene .desk-screen { animation:monitor-screen-flicker 1.1s ease-in-out infinite; }
   [data-supervision=working] .cubicle-desk-reflection { animation:desk-reflection-flicker 1.1s ease-in-out infinite; }
 }
@@ -414,13 +387,20 @@
 }
 .workstation-chip-group:hover { background:var(--wash); }
 .workstation-chip-group[data-current=true] { background:var(--selected); }
+.workstation-chip-group[data-tile-open=false] { opacity:.68; border:1px dashed var(--line); }
+.workstation-chip-group[data-tile-open=false]:hover { opacity:1; border-color:var(--accent); }
 .workstation-chip {
-  display:inline-flex; flex:none; align-items:center; gap:5px; max-width:154px; height:26px;
+  display:inline-flex; flex:none; align-items:center; gap:5px; max-width:248px; height:26px;
   padding:0 7px; border:0; border-radius:var(--radius-medium); background:transparent;
   color:var(--muted); font-size:var(--font-control);
 }
-.workstation-chip .agent-light { width:6px; height:6px; }
-.workstation-chip span:last-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.workstation-chip .agent-light { width:6px; height:6px; flex:none; }
+.workstation-chip-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.work-duration--chip {
+  flex:none; display:inline-block; width:56px; text-align:right; white-space:nowrap;
+  font-size:11px; color:var(--agent-state-text,var(--muted));
+}
+.work-duration--chip[data-empty=true] { color:var(--faint); font-family:var(--font-sans); }
 .workstation-chip-group:hover .workstation-chip,
 .workstation-chip[aria-current=true] { color:var(--text); }
 .workstation-chip[aria-current=true] { font-weight:600; }
@@ -439,28 +419,56 @@
 .workstation-add-agent:hover { color:var(--text); }
 .workstation-zoom-add { font-size:var(--font-caption); padding:0 8px; color:var(--text); }
 .workstation-zoom-sep { width:1px; height:14px; background:var(--line); margin:0 2px; flex:none; }
+.workstation-style-toggle { display:inline-flex; align-items:center; gap:2px; }
+.workstation-style-toggle button {
+  font-size:var(--font-caption); padding:2px 8px; border-radius:6px; color:var(--muted);
+}
+.workstation-style-toggle button[aria-pressed=true] {
+  background:var(--selected); color:var(--text); font-weight:600;
+}
+
+/* Minimalist pure-SVG workspace style overrides */
+.workstation-stage[data-office-style="minimal"] .office-room {
+  min-width:420px; padding:108px 84px 72px;
+}
+.workstation-stage[data-office-style="minimal"] .office-floor-plan--minimal {
+  display:block;
+}
+.workstation-stage[data-office-style="minimal"] .workstation-cubicle,
+.workstation-stage[data-office-style="minimal"] .workstation-open {
+  width:264px; height:156px;
+}
+.workstation-stage[data-office-style="minimal"] .workstation-open::after {
+  clip-path:polygon(50% 10%, 84% 46%, 84% 72%, 52% 96%, 16% 68%, 16% 42%);
+}
+.workstation-stage[data-office-style="minimal"] .cubicle-scene--minimal {
+  width:264px; height:156px;
+}
+.workstation-stage[data-office-style="minimal"] .desk-bubble {
+  left:134px; bottom:126px;
+}
+.office-floor-shadow { fill:var(--office-shadow); opacity:.42; }
+.office-pad-top { fill:color-mix(in srgb,var(--office-walkway) 88%,var(--surface)); stroke:var(--office-floor-edge); stroke-width:.75px; stroke-linejoin:round; }
+.office-pad-left { fill:var(--office-left); stroke:var(--office-floor-edge); stroke-width:.65px; }
+.office-pad-right { fill:var(--office-right); stroke:var(--office-floor-edge); stroke-width:.65px; }
 
 .workstation-fx-layer {
   position:fixed; inset:0; pointer-events:none; z-index:var(--layer-popover); overflow:hidden;
 }
 .workstation-fx-flight {
   position:absolute; top:0; left:0; display:grid; place-items:center;
-  color:var(--accent-text); width:18px; height:18px;
+  width:18px; height:13px; will-change:transform,opacity;
+  filter:drop-shadow(0 0 5px var(--accent));
 }
 .workstation-fx-flight svg {
-  position:relative; width:100%; height:100%; fill:none; stroke:currentColor;
-  stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round;
+  position:relative; width:100%; height:100%;
+  fill:var(--accent-fill); stroke:var(--on-accent); stroke-width:1.6;
 }
+.workstation-fx-flight svg path { fill:none; }
 .workstation-fx-flight[data-effect=leader] {
   width:26px; height:27px; filter:drop-shadow(0 2px 3px var(--office-shadow));
 }
-.workstation-fx-flight[data-effect=leader] svg { stroke:none; }
-.workstation-fx-flight[data-effect=dispatch] path { fill:var(--selected); }
-.workstation-fx-flight[data-effect=dispatch]::before {
-  content:""; position:absolute; right:85%; top:calc(50% - 1px); width:8px; height:2px; border-radius:2px;
-  background:linear-gradient(90deg,transparent,currentColor); opacity:.55;
-}
-.workstation-fx-flight[data-effect=result] { width:16px; height:16px; color:var(--done-text); }
+.workstation-fx-flight[data-effect=leader] svg { fill:none; stroke:none; }
 .workstation-fx-ring {
   position:absolute; border:1px solid color-mix(in srgb,var(--accent) 75%,transparent);
   border-radius:50%; box-shadow:0 0 10px color-mix(in srgb,var(--accent) 25%,transparent);
@@ -585,10 +593,10 @@
   position:absolute; top:0; left:0; width:0; height:0; will-change:transform;
 }
 .sprite-walker {
-  position:absolute; left:-39px; top:-98px; width:78px; height:104px;
+  position:absolute; left:-56px; top:-140px; width:112px; height:148px;
 }
 .sprite-walker-shadow {
-  position:absolute; left:50%; bottom:3px; width:34px; height:12px;
+  position:absolute; left:50%; bottom:4px; width:48px; height:16px;
   transform:translateX(-50%); border-radius:50%;
   background:var(--office-shadow); opacity:.45;
 }
@@ -606,20 +614,20 @@
 .sprite-walker[data-role=secretary] .sprite-walker-frame { background-image:var(--secretary-sheet); }
 .sprite-walker[data-role=employee] .sprite-walker-frame { background-image:var(--employee-sheet); }
 .sprite-engine-pin {
-  position:absolute; left:4px; top:2px; z-index:2;
-  width:24px; height:24px;
+  position:absolute; left:6px; top:4px; z-index:2;
+  width:28px; height:28px;
   display:grid; place-items:center; border-radius:50%;
   background:radial-gradient(circle at 35% 30%,#ffffff 0%,#e2e8f0 100%);
   border:1.4px solid #334155; color:#0f172a;
   box-shadow:0 2px 5px rgba(0,0,0,.3);
 }
-.sprite-engine-pin .sprite-face-logo { width:16px; height:16px; }
-.sprite-engine-pin .sprite-face-letter { font-size:11px; }
+.sprite-engine-pin .sprite-face-logo { width:18px; height:18px; }
+.sprite-engine-pin .sprite-face-letter { font-size:12px; }
 
 .sprite-prop-badge {
-  position:absolute; right:-4px; top:20px;
-  padding:1px 5px; border-radius:999px;
-  font-size:9px; font-weight:700; line-height:1.3; white-space:nowrap;
+  position:absolute; right:-6px; top:24px;
+  padding:2px 6px; border-radius:999px;
+  font-size:10px; font-weight:700; line-height:1.3; white-space:nowrap;
   box-shadow:0 2px 5px rgba(0,0,0,.3);
 }
 .sprite-prop-badge[data-prop=task] { background:#0284c7; color:#f0f9ff; }
@@ -627,7 +635,7 @@
 
 @media (prefers-reduced-motion:no-preference) {
   .sprite-walker[data-walking=true] .sprite-walker-frame {
-    animation:sprite-walk-4f 0.46s steps(1,end) infinite;
+    animation:sprite-walk-4f 0.62s steps(1,end) infinite;
   }
 }
 @keyframes sprite-walk-4f {

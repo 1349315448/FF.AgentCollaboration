@@ -1,6 +1,8 @@
 import { useId, useRef, useState, type ReactNode } from "react";
+import { openDshCredentialsDialog } from "../../runtime/engine-login.js";
 import { setAgentAvatar, useStoredAvatar } from "../../services/agentAvatars";
 import { navigation } from "../../services/navigation";
+import { useWorkbench } from "../../store/workbenchStore";
 import { AvatarPicker } from "../common/AvatarPicker";
 import { TopicLeaderButton } from "../dialogs/TopicLeaderDialog";
 import { PeerBadge } from "../federation/Federation";
@@ -11,6 +13,8 @@ export function PaneActions({id, card=false, children}:{id?:string;card?:boolean
   const menu=useRef<HTMLDivElement>(null);
   const [showAvatars, setShowAvatars] = useState(false);
   const storedAvatar = useStoredAvatar(id);
+  const { snapshot } = useWorkbench();
+  const agent = id ? snapshot?.windows.find(item => item.agent.id === id)?.agent : undefined;
   return <>
     <button type="button" className={card?"text-button workstation-more":"text-button pane-header-more"}
       popoverTarget={menuId} aria-label={card?"更多工位操作":"更多头部操作"}
@@ -23,6 +27,8 @@ export function PaneActions({id, card=false, children}:{id?:string;card?:boolean
           menu.current.hidePopover();
       }}>
       {id && <><TopicLeaderButton agentId={id} /><PeerBadge id={id}/></>}
+      {agent?.engine === "dsh" && <button className="text-button" type="button"
+        onClick={()=>void openDshCredentialsDialog(agent.project)}>配置 API Key</button>}
       {id && <button className="text-button" type="button" data-keep-open=""
         aria-expanded={showAvatars} onClick={()=>setShowAvatars(v=>!v)}>切换形象 {showAvatars?"▴":"▾"}</button>}
       {id && showAvatars && <div className="pane-avatar-panel" data-keep-open="">

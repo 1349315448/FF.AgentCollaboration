@@ -31,18 +31,23 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         {
             terminals.TryGetValue(agent.Id, out var terminal);
             var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
+            var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
             return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
                 inputReady, activity, state.Inbox(agent.Id), wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
                 terminal?.NativeInbox == true || terminal?.Enqueue != null,
-                backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id));
+                backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
+                workingMs, workingSince);
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var topics = state.Topics().Select(topic =>
         {
             var members = byTopic[topic.Id];
+            // 开机中不并入工作：话题先反映进行中与需要处理，其次是正在查看信息与成员正在启动。
             string activity = topic.Status == "finished" ? "finished" :
                 members.Any(w => w.Activity == "working") ? "working" :
-                members.Any(w => w.Activity == "waiting" || w.Inbox.Any(i => i.State is "pending" or "delivery_uncertain")) ? "waiting" : "idle";
+                members.Any(w => w.Activity == "waiting" || w.Inbox.Any(i => i.State is "pending" or "delivery_uncertain")) ? "waiting" :
+                members.Any(w => w.Activity == "reading") ? "reading" :
+                members.Any(w => w.Activity == "starting") ? "starting" : "idle";
             return topic with { Activity = activity };
         }).ToArray();
         var (current, projects) = state.ProjectList(topics.Select(t => t.Project).Concat(windows.Select(w => w.Agent.Project)));
@@ -759,6 +764,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             try
             {
                 await terminal.Enqueue!(message.AsText(), timeout.Token);
+                terminal.NoteReading();
                 state.FinishMessage(message.Id, "delivered");
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
@@ -777,6 +783,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         if (message.Source == "peer-mailbox") await state.BeginPeerAudit(message.Id,ct);
         if (!state.OfferNativeMessage(message,mode)) return;
         waking.TryRemove(new KeyValuePair<string,string>(message.Target, terminal.Generation));
+        terminal.NoteReading();
         events.Changed();
     }
 
@@ -794,6 +801,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 if (claimed)
                 {
                     waking.TryRemove(new KeyValuePair<string,string>(message.Target, terminal.Generation));
+                    terminal.NoteReading();
                     events.RefreshPages();
                 }
                 return claimed;
@@ -877,7 +885,9 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                         {
                             if (entry.NativeOffer != null && state.AwaitingCompatibility(entry.Id))
                                 await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", stoppingToken);
-                            else if (recipient.Engine=="dsh" || recipient.ReceiveMode == "immediate" || terminal.ViewState().Activity == "idle")
+                            // 原生收件是持久队列，开机中也可以先登记，由 CLI 就绪后自行领取。
+                            else if (recipient.Engine=="dsh" || recipient.ReceiveMode == "immediate" ||
+                                terminal.ViewState().Activity is "idle" or "starting")
                                 await OfferNative(state, terminal, entry, recipient.ReceiveMode, stoppingToken);
                         }
                         else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", stoppingToken);

@@ -130,8 +130,8 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
   const active=topic.status==="active";
   return <section id="group-chat" aria-label="小组群聊">
     <header className="chat-header">
-      <div className="chat-header-title">
-        <span className="nav-dot" data-activity={topic.activity} aria-hidden="true"/>
+      <div className="chat-header-title" data-activity={topic.activity}>
+        <span className="nav-dot" aria-hidden="true"/>
         <strong id="chat-anchor" title={topic.project+" / "+topic.name}>群聊</strong>
         <small>{onlineCount}/{totalCount} 在线</small>
       </div>

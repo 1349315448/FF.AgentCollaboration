@@ -115,7 +115,7 @@
 .chat-receipts li span[data-delivered="true"] {color:var(--done-text)}
 .chat-jump {align-self:center;margin:5px 0;color:var(--accent-text)}
 .chat-notice {margin:0 11px 5px;color:var(--muted);font-size:var(--font-caption);display:flex;justify-content:space-between}
-.chat-composer {position:relative;padding:8px 10px;border-top:1px solid var(--line);background:var(--shell)}
+.chat-composer {position:relative;padding:6px 8px;border-top:1px solid var(--line);background:var(--surface)}
 .chat-compose-box {background:var(--stage);border:1px solid var(--line);border-radius:8px}
 .chat-compose-box:focus-within {border-color:var(--line-accent)}
 .chat-composer textarea {width:100%;display:block;padding:7px 8px;min-height:62px;max-height:220px;resize:vertical;font:var(--font-body)/1.5 var(--font-ui)}
@@ -126,7 +126,7 @@
 .pane-composer .chat-editor textarea {min-height:0;max-height:min(9em,22vh);resize:none;scrollbar-gutter:auto}
 .pane-composer .chat-composer-tools {flex:none; gap:1px; padding:2px 3px;}
 .pane-composer .chat-composer-tools > .text-button {width:24px;height:24px;}
-.chat-composer-tools {display:flex;align-items:center;gap:3px;padding:2px 6px 6px}
+.chat-composer-tools {display:flex;align-items:center;gap:3px;padding:2px 6px 4px}
 .chat-composer-tools > .text-button {width:27px;height:27px;display:grid;place-items:center;padding:0;border-radius:5px;font-size:14px}
 .chat-composer-tools > .text-button[aria-expanded=true] {background:var(--raised);color:var(--text)}
 .chat-composer-tools svg {width:16px;height:16px}

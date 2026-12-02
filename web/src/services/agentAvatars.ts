@@ -5,6 +5,12 @@ import devMaleSheet from "../assets/sprites/avatar-dev-male.png";
 import devFemaleSheet from "../assets/sprites/avatar-dev-female.png";
 import casualMaleSheet from "../assets/sprites/avatar-casual-male.png";
 import designFemaleSheet from "../assets/sprites/avatar-design-female.png";
+import leadMaleCubicle from "../assets/sprites/cubicle-lead-male.png";
+import leadFemaleCubicle from "../assets/sprites/cubicle-lead-female.png";
+import devMaleCubicle from "../assets/sprites/cubicle-dev-male.png";
+import devFemaleCubicle from "../assets/sprites/cubicle-dev-female.png";
+import casualMaleCubicle from "../assets/sprites/cubicle-casual-male.png";
+import designFemaleCubicle from "../assets/sprites/cubicle-design-female.png";
 
 export type AvatarId =
   | "lead-male"
@@ -21,15 +27,16 @@ export interface AgentAvatarOption {
   tag: string;
   accent: string;
   sprite: string;
+  cubicleSprite: string;
 }
 
 export const AGENT_AVATARS: readonly AgentAvatarOption[] = [
-  { id: "lead-male", label: "精英男", gender: "男", tag: "西装眼镜", accent: "#1e3a8a", sprite: leadMaleSheet },
-  { id: "lead-female", label: "干练女", gender: "女", tag: "米白西装", accent: "#be185d", sprite: leadFemaleSheet },
-  { id: "dev-male", label: "研发男", gender: "男", tag: "休闲西装", accent: "#0f766e", sprite: devMaleSheet },
-  { id: "dev-female", label: "研发女", gender: "女", tag: "马尾衬衫", accent: "#0369a1", sprite: devFemaleSheet },
-  { id: "casual-male", label: "极客男", gender: "男", tag: "针织开衫", accent: "#15803d", sprite: casualMaleSheet },
-  { id: "design-female", label: "设计女", gender: "女", tag: "丸子头", accent: "#b45309", sprite: designFemaleSheet },
+  { id: "lead-male", label: "精英男", gender: "男", tag: "西装眼镜", accent: "#1e3a8a", sprite: leadMaleSheet, cubicleSprite: leadMaleCubicle },
+  { id: "lead-female", label: "干练女", gender: "女", tag: "米白西装", accent: "#be185d", sprite: leadFemaleSheet, cubicleSprite: leadFemaleCubicle },
+  { id: "dev-male", label: "研发男", gender: "男", tag: "休闲西装", accent: "#0f766e", sprite: devMaleSheet, cubicleSprite: devMaleCubicle },
+  { id: "dev-female", label: "研发女", gender: "女", tag: "马尾衬衫", accent: "#0369a1", sprite: devFemaleSheet, cubicleSprite: devFemaleCubicle },
+  { id: "casual-male", label: "极客男", gender: "男", tag: "针织开衫", accent: "#15803d", sprite: casualMaleSheet, cubicleSprite: casualMaleCubicle },
+  { id: "design-female", label: "设计女", gender: "女", tag: "丸子头", accent: "#b45309", sprite: designFemaleSheet, cubicleSprite: designFemaleCubicle },
 ] as const;
 
 const AVATAR_MAP = new Map<AvatarId, AgentAvatarOption>(AGENT_AVATARS.map(a => [a.id, a]));

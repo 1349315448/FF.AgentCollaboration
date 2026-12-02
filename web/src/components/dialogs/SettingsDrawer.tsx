@@ -4,6 +4,7 @@ import { SignalingPreferences } from "../federation/SignalingPreferences";
 import { LanAccessSettings } from "./LanAccessSettings";
 import { ResourceManager } from "./ResourceManager";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
+import { setOfficeStylePreference, useOfficeStyle, type OfficeStyle } from "../../services/officeStyle";
 
 const categories = [
   ["general","常规"],["connection","协作连接"],["engines","CLI 引擎"],
@@ -13,6 +14,7 @@ const categories = [
 export function SettingsDrawer() {
   const [category,select] = useState<(typeof categories)[number][0]>("general");
   const theme = useSyncExternalStore(subscribeTheme, themePreference);
+  const officeStyle = useOfficeStyle();
   return (
     <dialog id="settings-dialog" className="ui-dialog ui-dialog--large" closedby="any" aria-labelledby="settings-title" onClose={()=>select("general")}>
       <header className="dialog-header"><h2 id="settings-title">工作台设置</h2><button type="button" className="icon-button" id="close-settings" aria-label="关闭配置">×</button></header>
@@ -30,6 +32,12 @@ export function SettingsDrawer() {
                   <option value="system">跟随系统</option>
                   <option value="dark">暗色 · 星穹青墨</option>
                   <option value="light">浅色 · 晴空素瓷</option>
+                </select>
+              </label>
+              <label className="ui-field theme-field" htmlFor="office-style-preference">工作区风格
+                <select id="office-style-preference" value={officeStyle} onChange={event=>setOfficeStylePreference(event.target.value as OfficeStyle)}>
+                  <option value="chibi">Q版工作区 · 2D 办公室</option>
+                  <option value="minimal">简约工作区 · 纯 SVG 等轴工位</option>
                 </select>
               </label>
             </section>

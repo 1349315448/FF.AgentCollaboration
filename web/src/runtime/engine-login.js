@@ -1,12 +1,101 @@
 import { pageSocketUrl } from "../services/workbenchPage";
-import { accountReady, checkAccount, engineNames } from "../services/engines";
-import { byId } from "./dom.js";
+import { accountReady, checkAccount, checkDshCredentials, engineNames, saveDshCredentials } from "../services/engines";
+import { byId, feedback } from "./dom.js";
 import { subscribeTheme, terminalTheme } from "../services/theme";
 
 export { accountReady, checkAccount };
 
+const dshSourceLabels = {
+  credentials: "~/.dsh/.credentials.yaml",
+  env: "系统环境变量",
+  "project-dotenv": "项目 .env",
+  "home-dotenv": "~/.dsh/.env"
+};
+
+export function openDshCredentialsDialog(project, options = {}) {
+  const dialog = byId("dsh-credentials-dialog");
+  if (!dialog || dialog.open) return Promise.resolve(false);
+  const form = byId("dsh-credentials-form");
+  const input = byId("dsh-api-key-input");
+  const toggle = byId("dsh-toggle-key-visibility");
+  const current = byId("dsh-credentials-current");
+  const intro = byId("dsh-credentials-intro");
+  const save = byId("dsh-credentials-save");
+  input.value = "";
+  input.type = "password";
+  toggle.textContent = "显示";
+  save.disabled = false;
+  save.textContent = "保存密钥";
+  feedback("dsh-credentials-error");
+  intro.textContent = options.autoPrompt
+    ? "检测到当前 DeepSeek Harness（dsh）尚未配置 API Key，请先配置 DEEPSEEK_API_KEY；密钥仅保存在本机 .credentials.yaml，保存后自动热加载生效。"
+    : "DeepSeek Harness（dsh）需要有效的 DEEPSEEK_API_KEY 才能调用模型。密钥将仅保存在本机 .credentials.yaml，保存后自动热加载生效。";
+  current.textContent = "正在检查本机凭据状态…";
+  dialog.showModal();
+  input.focus();
+
+  const controller = new AbortController();
+  checkDshCredentials(project, controller.signal).then(status => {
+    if (controller.signal.aborted) return;
+    current.textContent = status.configured
+      ? `当前已配置：${status.maskedKey || "已设置"}（来源：${dshSourceLabels[status.source] || status.source}）· 写入路径：${status.credentialsPath}`
+      : `当前状态：未检测到 DEEPSEEK_API_KEY · 写入路径：${status.credentialsPath}`;
+  }).catch(() => {
+    if (!controller.signal.aborted) current.textContent = "未能读取当前凭据状态，保存后将写入 ~/.dsh/.credentials.yaml";
+  });
+
+  toggle.onclick = () => {
+    const showing = input.type === "text";
+    input.type = showing ? "password" : "text";
+    toggle.textContent = showing ? "显示" : "隐藏";
+  };
+
+  let saved = false;
+  const onSubmit = async event => {
+    event.preventDefault();
+    const apiKey = input.value.trim();
+    if (!apiKey) {
+      feedback("dsh-credentials-error", "请输入有效的 DeepSeek API Key");
+      input.focus();
+      return;
+    }
+    save.disabled = true;
+    save.textContent = "正在保存…";
+    feedback("dsh-credentials-error");
+    try {
+      await saveDshCredentials(apiKey);
+      saved = true;
+      dialog.close();
+    } catch (error) {
+      feedback("dsh-credentials-error", error.message || "保存密钥失败");
+      save.disabled = false;
+      save.textContent = "保存密钥";
+    }
+  };
+  form.addEventListener("submit", onSubmit);
+
+  return new Promise(resolve => dialog.addEventListener("close", () => {
+    controller.abort();
+    form.removeEventListener("submit", onSubmit);
+    input.value = "";
+    input.type = "password";
+    resolve(saved);
+  }, {once:true}));
+}
+
+export async function ensureDshCredentials(project) {
+  try {
+    const status = await checkDshCredentials(project);
+    if (status?.configured) return true;
+    return await openDshCredentialsDialog(project, { autoPrompt: true });
+  } catch {
+    return false;
+  }
+}
+
 // 连接仅属于本次登录。退出弹窗时释放 ConPTY，调用方自行展示会话选择。
 export function openEngineLogin(engine, project) {
+  if (engine === "dsh") return openDshCredentialsDialog(project);
   const dialog = byId("engine-login-dialog");
   if (dialog.open) return Promise.resolve(false);
   const viewport = byId("engine-login-terminal"), status = byId("engine-login-status"), verify = byId("verify-engine-login");

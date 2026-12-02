@@ -50,6 +50,14 @@ func commands(master *os.File, source io.Reader) error {
 }
 
 func run(args []string) (int, error) {
+	// Keep ACP on its redirected pipes. The interactive pane translates foreground
+	// Ctrl+C into session/cancel, so the terminal must not signal the RPC server too.
+	if len(args) >= 2 && args[0] == "--rpc-child" {
+		if err := syscall.Setpgid(0, 0); err != nil {
+			return 1, err
+		}
+		return 1, syscall.Exec(args[1], args[1:], os.Environ())
+	}
 	if len(args) < 3 {
 		return 1, fmt.Errorf("expected columns, rows and executable")
 	}

@@ -2,11 +2,16 @@ import { TerminalPowerButton } from "./TerminalPowerButton";
 import { usePane } from "./panePresentation";
 import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
+import { useWorkDuration } from "./workDuration";
 
 export function PaneHeader() {
   const pane = usePane();
+  const duration = useWorkDuration(pane?.workingMs, pane?.workingSince);
   const engine = pane?.engine === "GitHub Copilot" ? "Copilot" : pane?.engine;
   const engineModel = [engine, pane?.model].filter(Boolean).join(" / ");
+  const statusTitle = duration
+    ? [pane?.statusDetail, (duration.paused ? "已工作（等待审批暂停）" : "已工作") + " " + duration.text].filter(Boolean).join(" · ")
+    : pane?.statusDetail;
 
   return (
     <header className="pane-header" data-supervision={pane?.supervision}>
@@ -20,7 +25,10 @@ export function PaneHeader() {
         </span>
       </div>
       <span className="tile-engine" title={engineModel}>{engineModel}</span>
-      <span className="terminal-status status-label" title={pane?.statusDetail}>{pane?.status}</span>
+      <span className="terminal-status status-label" title={statusTitle}>
+        {pane?.status}
+        {duration && <span className="work-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}> · {duration.text}</span>}
+      </span>
       <button className="text-button pane-quota" type="button" aria-label="查看并刷新剩余额度"><span className="quota-value">额度</span><small className="quota-reset" hidden></small></button>
       <PaneActions id={pane?.id}>
         <small className="approval-current" title="此处显示工作台的启动设置。在 CLI 内修改后，以原生终端为准。">当前模式：引擎默认</small>

@@ -31,7 +31,14 @@ internal sealed class RpcPipe : IDisposable
         child.BeginErrorReadLine();
     }
 
+    private readonly SemaphoreSlim writes = new(1);
     private async Task Write(object payload, CancellationToken ct)
+    {
+        await writes.WaitAsync(ct);
+        try { await WriteFrame(payload,ct); }
+        finally { writes.Release(); }
+    }
+    private async Task WriteFrame(object payload, CancellationToken ct)
     {
         if (contentLength)
         {
@@ -54,6 +61,8 @@ internal sealed class RpcPipe : IDisposable
         await child.StandardInput.FlushAsync(ct);
     }
     internal Task Notify(string method, CancellationToken ct) => Write(new { jsonrpc = "2.0", method }, ct);
+    internal Task Notify(string method,object parameters,CancellationToken ct) =>
+        Write(new {jsonrpc="2.0",method,@params=parameters},ct);
     internal async Task<JsonNode> Request(string method, object parameters, CancellationToken ct)
     {
         int id = ++nextId;

@@ -40,10 +40,18 @@ internal static class AgentCommandEndpoints
                 or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadDocument
                 ? Results.Json(new {text=result}) : Results.Text(result,"application/json");
         });
-        group.MapPost("/receipts/{id}",(string id,HttpContext context)=>
+        group.MapPost("/receipts/{id}",(string id,HttpContext context,WorkbenchEvents events)=>
         {
             using var state=new WorkbenchStore(startup.Root);
             state.ConfirmNativeRead(context.Request.Headers["X-FF-Window-Grant"].ToString(),WorkbenchInput.Id(id));
+            events.Changed();
+            return Results.NoContent();
+        });
+        group.MapPost("/native-inbox/{id}/processing",(string id,bool? failed,HttpContext context,WorkbenchEvents events)=>
+        {
+            using var state=new WorkbenchStore(startup.Root);
+            state.UpdateDshClaim(context.Request.Headers["X-FF-Window-Grant"].ToString(),WorkbenchInput.Id(id),failed==true);
+            if (failed==true) events.Changed();
             return Results.NoContent();
         });
         group.MapGet("/native-inbox",(HttpContext context,WorkbenchEvents events)=>

@@ -17,9 +17,17 @@ export interface EngineCapabilities {
 
 export interface EngineModel {id:string; name:string; isDefault:boolean; efforts:string[]}
 export interface EngineAccount {status:string; message?:string}
+export interface DshCredentialStatus {configured:boolean; source:string; maskedKey?:string|null; credentialsPath:string}
 
 export function checkAccount(engine:string, project:string, signal?:AbortSignal) {
   return request<EngineAccount>("/engines/"+engine+"/account?"+new URLSearchParams({project}), {signal});
+}
+export function checkDshCredentials(project?:string, signal?:AbortSignal) {
+  const qs = project ? "?" + new URLSearchParams({project}) : "";
+  return request<DshCredentialStatus>("/engines/dsh/credentials" + qs, {signal});
+}
+export function saveDshCredentials(apiKey:string) {
+  return request<DshCredentialStatus>("/engines/dsh/credentials", {method:"POST", body:{apiKey}});
 }
 export const accountReady = (account:EngineAccount) => account.status==="authenticated" || account.status==="configured";
 
@@ -32,9 +40,21 @@ export function engineCapabilities() {
   }).catch(error => { capabilities = undefined; throw error; });
 }
 
+// 仅保留尚无官方一键安装渠道的引擎；其余引擎均优先提供「一键安装」。
 export const installGuides: Record<string, string> = {
+  zcode: "https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md"
+};
+
+// 一键安装失败或需要手动排查时的官方文档回退入口。
+export const manualInstallGuides: Record<string, string> = {
+  codex: "https://developers.openai.com/codex/cli/",
+  copilot: "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+  claude: "https://code.claude.com/docs/en/setup",
+  codebuddy: "https://www.codebuddy.ai/docs/cli/troubleshooting",
   traecli: "https://docs.trae.cn/cli_get-started-with-trae-cli-2",
   zcode: "https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md",
+  qwen: "https://qwenlm.github.io/qwen-code-docs/en/users/support/troubleshooting/",
+  qoder: "https://docs.qoder.com/cli/quick-start",
   opencode: "https://opencode.ai/docs/",
   cursor: "https://cursor.com/docs/cli/installation",
   antigravity: "https://antigravity.google/docs/cli-getting-started",

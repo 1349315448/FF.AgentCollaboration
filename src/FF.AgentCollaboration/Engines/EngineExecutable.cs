@@ -65,7 +65,16 @@ internal static class EngineExecutable
                 return Path.GetFullPath(configured);
         }
         if (!OperatingSystem.IsWindows()) return FindUnixExecutable(name);
-        if (name == "dsh") return WindowsCommand.Dependency("dsh.exe","dsh.cmd");
+        if (name == "dsh")
+        {
+            string? path = WindowsCommand.Dependency("dsh.exe", "dsh.cmd");
+            if (path != null) return path;
+            var prefixes = new[] { Environment.GetEnvironmentVariable("NPM_CONFIG_PREFIX"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm") };
+            return prefixes.Where(prefix => Path.IsPathFullyQualified(prefix ?? ""))
+                .SelectMany(prefix => new[] { "dsh.exe", "dsh.cmd" }.Select(file => Path.Combine(prefix!, file)))
+                .FirstOrDefault(File.Exists);
+        }
         if (name == "cursor") return CursorEngine.FindExecutable();
         if (name == "opencode") return OpenCodeEngine.FindExecutable();
         if (name == "antigravity") return AntigravityEngine.FindExecutable();
@@ -88,6 +97,17 @@ internal static class EngineExecutable
                 var prefixes = new[] { Environment.GetEnvironmentVariable("NPM_CONFIG_PREFIX"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm") };
                 path = prefixes.Where(prefix => Path.IsPathFullyQualified(prefix ?? "")).Select(prefix => Path.Combine(prefix!, cli + ".cmd")).FirstOrDefault(File.Exists);
+            }
+            if (path == null && name == "traecli")
+            {
+                string localDir = Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (Path.IsPathFullyQualified(localDir))
+                {
+                    string traeBin = Path.Combine(localDir, "Programs", "TraeCLI", "bin");
+                    path = new[] { "traex.exe", "traecli.exe", "traecli.cmd" }
+                        .Select(file => Path.Combine(traeBin, file))
+                        .FirstOrDefault(File.Exists);
+                }
             }
             if (name == "traecli" && path != null && Path.GetExtension(path).Equals(".cmd", StringComparison.OrdinalIgnoreCase))
             {

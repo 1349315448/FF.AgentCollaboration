@@ -1,4 +1,5 @@
 import { readFramedPrompt } from "./framedPrompt.js";
+import { readDshPrompt } from "./dshPrompt.js";
 import { foldedCodexChars } from "./codexPaste.js";
 import { isLayoutAnimating } from "./layout.js";
 import { isCopilotPlaceholder, matchesCopilotHint } from "./copilotPrompt.js";
@@ -110,9 +111,9 @@ document.addEventListener("visibilitychange", () => {
 function reportPrompt(pane, prompt = observePrompt(pane)) {
   const revision = pane.revision;
   if (prompt.draft && !prompt.placeholderCandidate) pane.draftRevision = revision;
-  const clearedDraft = prompt.clear || prompt.placeholderCandidate ? pane.draftRevision : undefined;
-  if (prompt.clear) pane.draftRevision = undefined;
-  if (prompt.clear && clearedDraft != null) clearSubmitError(pane);
+  const clearedDraft = prompt.clear || prompt.busyInput || prompt.placeholderCandidate ? pane.draftRevision : undefined;
+  if (prompt.clear || prompt.busyInput) pane.draftRevision = undefined;
+  if ((prompt.clear || prompt.busyInput) && clearedDraft != null) clearSubmitError(pane);
   const reviewing = pane.view.inbox.filter(item => item.state === "delivery_uncertain");
   const writing = pane.view.inbox.find(item => item.state === "writing") ||
     (reviewing.length === 1 && reviewing[0]) ||
@@ -173,9 +174,8 @@ function readNativePrompt(pane) {
   const lines = Array.from({ length: term.rows }, (_, offset) =>
     buffer.getLine(buffer.baseY + offset)?.translateToString(true).trimEnd() || "");
   if (pane.agent.engine === "dsh") {
-    const state=lines.findLast((line,offset)=>buffer.getLine(buffer.baseY+offset)?.getCell(0)?.isBold() &&
-      /^(?:dsh >|DeepSeek 正在处理…|DeepSeek 等待审批 ·)/.test(line));
-    return {...unknown,screen:state?.startsWith("dsh >")?"idle":state?.startsWith("DeepSeek 等待审批")?"blocked":"running"};
+    const screen = readDshPrompt(term, lines);
+    return screen ? {...unknown, screen} : unknown;
   }
   if (pane.agent.engine === "cursor") return readCursorPrompt(term, lines);
   if (pane.agent.engine === "traecli") {
@@ -238,7 +238,7 @@ function readNativePrompt(pane) {
     const above = lines.slice(Math.max(turnStart, first - 8), first);
     const below = lines.slice(/^\s*›/.test(lines[first]) ? row + 1 : first, row + 4);
     const codexSpinner = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]|^\s*◦\s|\((?:\d+h\s*)?(?:\d+m\s*)?\d+s\s*[•·]|^\s*└\s*Tip:/m.test([...above, ...below].join("\n"));
-    const codexScreen = blocked ? screen : codexSpinner ? "running" : draft ? "draft" : clear ? "clear" : "unknown";
+    const codexScreen = blocked ? screen : codexSpinner ? "running" : draft ? "draft" : clear ? "clear" : turnStart > 0 ? "idle" : "unknown";
     // Some themes paint the stock hint in the same style as typed text at Home.
     // Only the PTY owner can distinguish an untouched editor from recent keyboard input.
     const placeholderCandidate = codexScreen === "draft" && prompt && buffer.cursorX === prompt[1].length + 2 &&
@@ -292,9 +292,13 @@ function readNativePrompt(pane) {
     ? /^\s*[✻✢✳✶✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(?:…|\.{3})/.test(lines.slice(0, row - 1).findLast(line => line.trim()) || "")
     : /\bworking\b|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◎◉○]/i.test(lines.slice(Math.max(0, row - 3), separator + 2).join("\n"));
   const copilotScreen = blocked ? screen : activeRun ? "running" : draft ? "draft" : clear ? "clear" : "unknown";
+  const approvalDialog = /enter (to )?select|allow this (command|tool)|would you like to run|do you (want to run|trust)|approval request|select model/i;
+  const copilotBusy = pane.agent.engine === "copilot" && copilotScreen === "running" &&
+    (hasStatus || last === separator) && !approvalDialog.test(lines.slice(Math.max(0, row - 5)).join("\n"));
   const placeholderCandidate = pane.agent.engine === "copilot" && copilotScreen === "draft" && interactive &&
     buffer.cursorY === row && buffer.cursorX === (lines[row].match(/^[>❯│┃]\s?/)?.[0].length ?? -1) && matchesCopilotHint(prompt);
   return { clear: clear && !activeRun, draft, draftText: draft ? prompt : null, editableText: draft && interactive && !activeRun ? prompt : null,
+    busyInput: copilotBusy && clear, busyEditable: copilotBusy && draft,
     empty: clear && interactive && !activeRun, screen: copilotScreen, placeholderCandidate };
 }
 

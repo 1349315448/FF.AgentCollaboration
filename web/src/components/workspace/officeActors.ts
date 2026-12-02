@@ -102,8 +102,8 @@ function secretaryAnchor(room: HTMLElement): OfficePoint | undefined {
 
 function deskChairPoint(room: HTMLElement, agentId: string): OfficePoint | undefined {
   const card = room.querySelector(`[data-workstation="${CSS.escape(agentId)}"]`);
-  const chair = card?.querySelector(".office-chair-seat");
-  return roomPointOf(chair, room);
+  const anchor = card?.querySelector("[data-chair-anchor], .office-chair-seat") ?? card?.querySelector(".cubicle-scene");
+  return roomPointOf(anchor, room);
 }
 
 function deskVisitPoint(room: HTMLElement, agentId: string): OfficePoint | undefined {
@@ -176,7 +176,7 @@ function animatePath(
   }
   if (!segments.length) return Promise.resolve(runGen === generation);
 
-  const duration = Math.max(240, Math.min(1800, (totalLen / speedPxPerSec) * 1000));
+  const duration = Math.max(420, Math.min(4800, (totalLen / speedPxPerSec) * 1000));
   const start = performance.now();
 
   return new Promise(resolve => {
@@ -232,7 +232,7 @@ async function runSecretaryQueue(runGen: number) {
       const home = secretaryAnchor(room);
       if (!home) break;
 
-      const speed = queue.length >= 2 ? 320 : 230;
+      const speed = queue.length >= 2 ? 145 : 105;
       awaySet.add(SECRETARY_ID);
 
       let currentPos = actorsMap.get(SECRETARY_ID)
@@ -263,7 +263,7 @@ async function runSecretaryQueue(runGen: number) {
             speech: mission.speech ?? "派发新任务",
           });
           flashDesk(targetId);
-          if (!(await waitMs(520, runGen))) break;
+          if (!(await waitMs(850, runGen))) break;
           updateActor(SECRETARY_ID, { speech: undefined });
         }
       } else if (mission.kind === "report") {
@@ -280,7 +280,7 @@ async function runSecretaryQueue(runGen: number) {
             currentPos = dest;
             updateActor(SECRETARY_ID, { walking: false, facingLeft: false, prop: "report", speech: "取汇报中…" });
             flashDesk(mission.source);
-            if (await waitMs(440, runGen)) {
+            if (await waitMs(750, runGen)) {
               updateActor(SECRETARY_ID, { speech: undefined });
               const liveRoom = getRoom();
               const backHome = liveRoom ? secretaryAnchor(liveRoom) ?? home : home;
@@ -294,7 +294,7 @@ async function runSecretaryQueue(runGen: number) {
                   speech: mission.speech ?? "已呈报群聊",
                 });
                 flashReception();
-                await waitMs(650, runGen);
+                await waitMs(900, runGen);
                 updateActor(SECRETARY_ID, { speech: undefined, prop: undefined });
               }
             }
@@ -337,7 +337,7 @@ async function runAgentQueue(agentId: string, runGen: number) {
       const homeAisle = deskVisitPoint(room, agentId);
       if (!homeSeat || !homeAisle) break;
 
-      const speed = queue.length >= 2 ? 290 : 210;
+      const speed = queue.length >= 2 ? 140 : 100;
       awaySet.add(agentId);
 
       let currentPos = actorsMap.get(agentId)

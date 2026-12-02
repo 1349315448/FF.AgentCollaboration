@@ -4,8 +4,11 @@ interface QuotaLabel {value:string; title:string; loading:boolean}
 const labels=new Map<string,QuotaLabel>();
 const listeners=new Set<()=>void>();
 function subscribe(listener:()=>void) {listeners.add(listener);return ()=>{listeners.delete(listener);};}
-export function useEngineQuota(engine:string) {
-  return useSyncExternalStore(subscribe,()=>labels.get(engine));
+export function quotaKey(engine:string,project?:string|null) {
+  return engine==="dsh" && project ? engine+"|"+project : engine;
+}
+export function useEngineQuota(engine:string,project?:string|null) {
+  return useSyncExternalStore(subscribe,()=>labels.get(quotaKey(engine,project)));
 }
 export function publishEngineQuota(engine:string,value:string,title:string,loading:boolean) {
   const old=labels.get(engine);

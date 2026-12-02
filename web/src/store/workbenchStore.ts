@@ -4,11 +4,11 @@ import type { Federation } from "../components/federation/Federation";
 import type { KnowledgeMode } from "../services/knowledge";
 import type { TeamProposal } from "../services/teamProposals";
 
-export type Activity = "offline" | "idle" | "working" | "waiting" | "finished";
+export type Activity = "offline" | "idle" | "starting" | "reading" | "working" | "waiting" | "finished";
 export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null }
 export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
 export interface Message { id: string; state: string; from: string; source?:string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null; replyTo?: string|null; finalReply?: boolean|null }
-export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string }
+export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null }
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }
 export interface HandoffRoute { id: string; source: string; target: string; state: string; acknowledged: boolean; sourceTopic?:string|null; targetTopic?:string|null; post?:string|null }
 export interface GroupPair { first:string; second:string; firstMembers?:string[]; secondMembers?:string[]; firstMode?:string; secondMode?:string }
@@ -23,7 +23,7 @@ export interface Layout {
   tilesChatHidden: boolean;
   agentInspectorOpen: boolean; agentInspectorRatio: number;
 }
-export interface ProjectTotals { topics: number; agents: number; unread: number; activity: Activity; working: number; idle: number; offline: number }
+export interface ProjectTotals { topics: number; agents: number; unread: number; activity: Activity; starting: number; working: number; idle: number; offline: number }
 
 export let snapshot: Snapshot | undefined;
 export let selectedTopicId: string | undefined;
@@ -51,14 +51,18 @@ function buildFrame() {
   const totals = new Map<string,ProjectTotals>();
   const rosters = new Map<string,{ project: string; members: WindowView[]; unread: number }>();
   for (const path of snapshot?.projects ?? []) {
-    totals.set(projectKey(path), { topics:0, agents:0, unread:0, working:0, idle:0, offline:0, activity:"idle" });
+    totals.set(projectKey(path), { topics:0, agents:0, unread:0, starting:0, working:0, idle:0, offline:0, activity:"idle" });
   }
   for (const topic of snapshot?.topics ?? []) {
     const key = projectKey(topic.project), total = totals.get(key);
     rosters.set(topic.id,{ project:key, members:[], unread:0 });
     if (total) {
       total.topics++;
-      if (topic.activity === "working" || (topic.activity === "waiting" && total.activity !== "working")) total.activity = topic.activity;
+      // 开机中的小组既不算进行中，也不把项目灯压成待命。
+      if (topic.activity === "working") total.activity = "working";
+      else if (topic.activity === "waiting" && total.activity !== "working") total.activity = "waiting";
+      else if (topic.activity === "reading" && (total.activity === "idle" || total.activity === "starting")) total.activity = "reading";
+      else if (topic.activity === "starting" && total.activity === "idle") total.activity = "starting";
     }
   }
   for (const view of snapshot?.windows ?? []) {
@@ -74,6 +78,7 @@ function buildFrame() {
     if (unread && total.activity === "idle") total.activity = "waiting";
     if (view.activity === "idle") total.idle++;
     else if (view.activity === "offline") total.offline++;
+    else if (view.activity === "starting") total.starting++;
     else total.working++;
   }
   const activeTile = layout?.activeWindowId && layout.openedIds.includes(layout.activeWindowId) ? layout.activeWindowId : null;
@@ -81,6 +86,7 @@ function buildFrame() {
   return { snapshot, selectedTopicId, selectedAgentId, switchingTopic, topic:snapshot?.topics.find(t => t.id === selectedTopicId), totals, rosters,
     workspaceMode: layout?.workspaceMode, workspaceSurface:layout?.workspaceSurface,
     workstationFocusedId:layout?.workstationFocusedId, tilesChatHidden:layout?.tilesChatHidden,
+    openedIds: layout?.openedIds ?? [],
     inspectorWide:(layout?.agentInspectorRatio??.32)>.52 };
 }
 let frame = buildFrame();

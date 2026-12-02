@@ -189,10 +189,6 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
   return <form className="chat-composer" onSubmit={send} onDragOver={event=>event.preventDefault()} onDrop={event=>{
     event.preventDefault();if (!disabled && !busy) addFiles(event.dataTransfer.files);
   }}>
-    {recipients.length>0 && <div className="chat-compose-destination" role="group" aria-label="发送目标">
-      {recipients.map(recipient=><span key={recipient.key} className="chat-compose-recipient" data-peer={recipient.kind==="human"}
-        title={recipient.detail || recipient.name}>{recipient.name}</span>)}
-    </div>}
     {draft.files.length>0 && <div className="chat-chips" aria-label="待发送的附件">{draft.files.map((file,index)=>
       <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
         update({...draft,files:draft.files.filter((_,i)=>i!==index)})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}</div>}

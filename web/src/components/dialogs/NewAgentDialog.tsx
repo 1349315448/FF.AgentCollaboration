@@ -2,18 +2,15 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { engineNames, installGuides, traeAccountNotice } from "../../services/engines";
 import { request } from "../../services/api";
 import { navigation } from "../../services/navigation";
-import { AvatarPicker } from "../common/AvatarPicker";
-import type { AvatarId } from "../../services/agentAvatars";
 
 export function NewAgentDialog() {
   const dialog=useRef<HTMLDialogElement>(null);
   const [external,setExternal]=useState(false);
-  const [avatar,setAvatar]=useState<AvatarId | "">("");
   const [feedback,setFeedback]=useState("");
   const [sending,setSending]=useState(false);
   useEffect(()=>{
     const form=dialog.current!;
-    const reset=()=>{setExternal(false);setAvatar("");setFeedback("");};
+    const reset=()=>{setExternal(false);setFeedback("");};
     form.addEventListener("ff:new-agent",reset);
     return ()=>form.removeEventListener("ff:new-agent",reset);
   },[]);
@@ -51,11 +48,6 @@ export function NewAgentDialog() {
             <label className="field"><span>身份 / 职责描述（选填）</span><input id="agent-role" maxLength={200} placeholder="例如：负责接口开发与联调" /></label>
           </div>
           <div className="field">
-            <span>工位角色形象</span>
-            <input id="agent-avatar" type="hidden" value={avatar} readOnly />
-            <AvatarPicker value={avatar} onChange={setAvatar} />
-          </div>
-          <div className="field">
             <span id="new-project-label"><span className="required">*必填</span> 项目文件夹</span>
             <button className="select-project" id="agent-project" type="button" aria-labelledby="new-project-label agent-project-name">
               <span className="folder-icon" aria-hidden="true"></span>
@@ -76,7 +68,7 @@ export function NewAgentDialog() {
             <div role="radiogroup" aria-labelledby="engine-label" id="agent-engine">
               {Object.entries(engineNames).map(([id, label]) => <div className="engine-row" key={id}>
                 <label><input type="radio" name="engine" value={id} defaultChecked={id === "codex"} /> {label}</label>
-                <button type="button" className="text-button" data-install={id} aria-label={(installGuides[id] ? "安装指南 " : "安装 ") + label} hidden>安装</button>
+                <button type="button" className="text-button" data-install={id} aria-label={(installGuides[id] ? "安装指南 " : "一键安装 ") + label} hidden>{installGuides[id] ? "安装指南" : "一键安装"}</button>
               </div>)}
             </div>
           </div>
@@ -106,7 +98,12 @@ export function NewAgentDialog() {
             <label className="field" id="copilot-approval-field" hidden><span>审批权限</span><select id="copilot-approval"><option value="">跟随引擎默认</option><option value="ask">需要审批</option><option value="auto">自动审批</option></select></label>
           </div>
           <div className="quota-row"><div className="quota-info" id="engine-quota" role="status"></div><button className="text-button" id="refresh-quota" type="button">刷新额度</button></div>
-          <div className="model-feedback"><span id="catalog-status" role="status"></span><button id="reload-catalog" className="text-button" type="button" hidden>重新读取</button></div>
+          <div className="model-feedback">
+            <span id="catalog-status" role="status"></span>
+            <button id="quick-install-engine" className="button compact primary" type="button" hidden>一键安装</button>
+            <button id="install-guide-fallback" className="text-button" type="button" hidden>官方指南 ↗</button>
+            <button id="reload-catalog" className="text-button" type="button" hidden>重新读取</button>
+          </div>
           <p id="create-error" className="form-error" role="alert" hidden></p>
         </div>
         <footer className="dialog-footer"><button className="button" type="button" data-close="">取消</button><button className="button primary" type="submit" id="create-agent">打开终端</button></footer>
@@ -128,6 +125,27 @@ export function NewAgentDialog() {
       <p id="trae-login-notice" className="field-hint" hidden>{traeAccountNotice}</p>
       <div id="engine-login-terminal" />
       <footer className="dialog-footer"><button className="button" data-close="" type="button">取消</button><span id="engine-login-status" role="status"></span><button type="button" className="button primary" id="verify-engine-login">检查登录状态</button></footer>
+    </dialog>
+    <dialog id="dsh-credentials-dialog" aria-labelledby="dsh-credentials-title">
+      <form id="dsh-credentials-form" method="dialog">
+        <header className="dialog-header"><h2 id="dsh-credentials-title">配置 DeepSeek API Key</h2><button type="button" className="icon-button" data-close="" aria-label="关闭">×</button></header>
+        <div className="dialog-body">
+          <p id="dsh-credentials-intro" className="field-hint">DeepSeek Harness（dsh）需要有效的 DEEPSEEK_API_KEY 才能调用模型。密钥将仅保存在本机 <code>~/.dsh/.credentials.yaml</code>，保存后自动热加载生效。</p>
+          <p id="dsh-credentials-current" className="field-hint" role="status"></p>
+          <label className="field">
+            <span>DEEPSEEK_API_KEY</span>
+            <div style={{display:"flex", gap:"6px", alignItems:"center"}}>
+              <input id="dsh-api-key-input" type="password" required autoComplete="off" spellCheck={false} placeholder="sk-..." style={{flex:1}}/>
+              <button id="dsh-toggle-key-visibility" className="button compact" type="button">显示</button>
+            </div>
+          </label>
+          <p id="dsh-credentials-error" className="form-error" role="alert" hidden></p>
+        </div>
+        <footer className="dialog-footer">
+          <button className="button" data-close="" type="button">稍后配置</button>
+          <button className="button primary" type="submit" id="dsh-credentials-save">保存密钥</button>
+        </footer>
+      </form>
     </dialog>
     <dialog id="approval-dialog" aria-labelledby="approval-title">
       <form method="dialog">

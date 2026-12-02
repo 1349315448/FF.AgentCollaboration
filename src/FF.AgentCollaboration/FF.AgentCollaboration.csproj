@@ -5,7 +5,7 @@
     <_WorkbenchPackageDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../output', '$(_WorkbenchPackagePlatform)'))</_WorkbenchPackageDir>
     <PublishDir Condition="'$(PublishDir)' == ''">$(_WorkbenchPackageDir)</PublishDir>
     <AssemblyName>FF.AgentCollaboration</AssemblyName>
-    <Version>1.0.11</Version>
+    <Version>1.0.12</Version>
     <RootNamespace>FF.AgentCollaboration</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -36,6 +36,9 @@
     <None Include="Skills/**/SKILL.md" TargetPath="plugins/skills/%(RecursiveDir)SKILL.md"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="Plugins/Mcp/README.md" TargetPath="plugins/mcp/README.md"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Remove="Plugins/DeepSeek/**/*" />
+    <None Include="Plugins/DeepSeek/**/*" TargetPath="plugins/dsh/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="wwwroot/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

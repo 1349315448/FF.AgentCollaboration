@@ -1,6 +1,6 @@
 import type { Snapshot, WindowView } from "../../store/workbenchStore";
 
-export type Supervision = "offline" | "idle" | "working" | "attention" | "review" | "danger";
+export type Supervision = "offline" | "starting" | "reading" | "idle" | "working" | "attention" | "review" | "danger";
 
 export interface AgentSupervision {
   supervision:Supervision;
@@ -27,5 +27,7 @@ export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupe
   if (replies.length)
     return {supervision:"attention",status:"待介入",statusDetail:"有未领取的进度回信"};
   if (!agent.online) return {supervision:"offline",status:"离线"};
+  if (activity==="starting") return {supervision:"starting",status:"开机中",statusDetail:"正在启动终端与加载会话"};
+  if (activity==="reading") return {supervision:"reading",status:"正在查看信息",statusDetail:"消息已投递，等待 Agent 开始处理"};
   return activity==="working" ? {supervision:"working",status:"工作中"} : {supervision:"idle",status:"空闲"};
 }

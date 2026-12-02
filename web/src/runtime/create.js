@@ -1,14 +1,14 @@
 import { request } from "../services/api";
-import { setAgentAvatar } from "../services/agentAvatars";
 import { byId, feedback, folderName, setBusy } from "./dom.js";
 import { openProjectFolders } from "./folders.js";
 import { focusAgent } from "./layout.js";
-import { engineCapabilities, engineNames, installEngine, installGuides } from "../services/engines";
+import { engineCapabilities, engineNames, installEngine, installGuides, manualInstallGuides } from "../services/engines";
 import { loadQuota, quotas } from "./quota.js";
+import { quotaKey } from "../services/engineQuota";
 import { isDialogOpen, selectedProject, selectedTopicId, setSelectedProjectPath, snapshot } from "../store/workbenchStore";
 import { openTopicDialog } from "./topics.js";
 import { normalizeActivities, refresh, render } from "./workbench.js";
-import { accountReady, checkAccount, openEngineLogin } from "./engine-login.js";
+import { accountReady, checkAccount, ensureDshCredentials, openEngineLogin } from "./engine-login.js";
 
 const installingEngines = new Set();
 const selectedEngine = () => byId("new-form").elements.engine.value;
@@ -168,6 +168,8 @@ async function loadCatalogs() {
   byId("engine-quota").replaceChildren();
   summary.textContent = "正在检查引擎登录状态…";
   byId("reload-catalog").hidden = true;
+  byId("quick-install-engine").hidden = true;
+  byId("install-guide-fallback").hidden = true;
   try {
     const [installed, capabilities] = await Promise.all([request("/engines", {signal:controller.signal}), engineCapabilities()]);
     if (controller.signal.aborted) return;
@@ -176,7 +178,7 @@ async function loadCatalogs() {
       button.closest(".engine-row").hidden = !Object.hasOwn(installed, id);
       button.hidden = installed[id];
       button.disabled = installingEngines.has(id);
-      button.textContent = button.disabled ? "安装中…" : installGuides[id] ? "安装指南" : "安装";
+      button.textContent = button.disabled ? "安装中…" : installGuides[id] ? "安装指南" : "一键安装";
     }
     profile = capabilities[engine] || previousHostOptions(engine, installed);
     const actions = profile.sessionActions;
@@ -217,7 +219,26 @@ async function loadCatalogs() {
     if (fork.disabled) byId("new-form").elements.historyAction.value = "resume";
     fork.parentElement.title = fork.disabled ? "重新启动更新后的工作台即可创建分支" : "";
     if (!installed[engine]) {
-      summary.textContent = installingEngines.has(engine) ? "正在安装 " + engineNames[engine] + "…" : engineNames[engine] + " 尚未安装";
+      const busy = installingEngines.has(engine);
+      summary.textContent = busy ? "正在一键安装 " + engineNames[engine] + "…" : engineNames[engine] + " 尚未安装";
+      const quickInstall = byId("quick-install-engine");
+      const fallbackGuide = byId("install-guide-fallback");
+      if (installGuides[engine]) {
+        quickInstall.hidden = true;
+        fallbackGuide.hidden = false;
+        fallbackGuide.dataset.url = installGuides[engine];
+        fallbackGuide.textContent = "打开安装指南 ↗";
+      } else {
+        quickInstall.hidden = false;
+        quickInstall.disabled = busy;
+        quickInstall.dataset.engine = engine;
+        quickInstall.textContent = busy ? "安装中…" : "一键安装 " + engineNames[engine];
+        fallbackGuide.hidden = !manualInstallGuides[engine];
+        if (manualInstallGuides[engine]) {
+          fallbackGuide.dataset.url = manualInstallGuides[engine];
+          fallbackGuide.textContent = "手动指南 ↗";
+        }
+      }
       byId("engine-quota").replaceChildren();
       byId("refresh-quota").disabled = true;
       sessions.replaceChildren(new Option("请先安装引擎", ""));
@@ -231,6 +252,7 @@ async function loadCatalogs() {
       sessions.disabled = true;
       byId("history-field").hidden = byId("history-action").hidden = true;
       byId("open-engine-login").hidden = byId("reload-catalog").hidden = false;
+      byId("open-engine-login").textContent = engine === "dsh" ? "配置 API Key" : "登录账号";
       byId("open-engine-login").hidden = account.status === "unavailable";
       summary.textContent = account.message || (account.status === "signed-out" ? "请先登录，再选择新建或恢复会话" : "无法确认账号状态，请重新检测或打开登录终端");
       return;
@@ -287,30 +309,44 @@ byId("agent-engine").addEventListener("change", () => {
   setSessionSource();
   loadCatalogs();
 });
-byId("agent-engine").addEventListener("click", async event => {
-  const button = event.target.closest("[data-install]");
-  if (!button || button.disabled) return;
-  const engine = button.dataset.install;
+async function runQuickInstall(engine) {
+  if (!engine || installingEngines.has(engine)) return;
   if (installGuides[engine]) { window.open(installGuides[engine], "_blank", "noopener,noreferrer"); return; }
   if (selectedEngine() !== engine) {
     byId("new-form").elements.engine.value = engine;
     setSessionSource();
   }
   installingEngines.add(engine);
-  button.disabled = true;
-  button.textContent = "安装中…";
+  const rowButton = byId("agent-engine").querySelector('[data-install="' + engine + '"]');
+  if (rowButton) { rowButton.disabled = true; rowButton.textContent = "安装中…"; }
   feedback("create-error");
   loadCatalogs();
   try {
     await installEngine(engine);
-    if (!quotas.get(engine)?.loading) quotas.delete(engine);
-  } catch (error) { feedback("create-error", error.message); }
-  finally {
+    const key = quotaKey(engine,selectedProject);
+    if (!quotas.get(key)?.loading) quotas.delete(key);
+  } catch (error) {
+    feedback("create-error", error.message);
+  } finally {
     installingEngines.delete(engine);
-    button.disabled = false;
-    button.textContent = "安装";
+    if (rowButton) { rowButton.disabled = false; rowButton.textContent = "一键安装"; }
     if (isDialogOpen("new-dialog")) loadCatalogs();
   }
+}
+
+byId("agent-engine").addEventListener("click", event => {
+  const button = event.target.closest("[data-install]");
+  if (!button || button.disabled) return;
+  void runQuickInstall(button.dataset.install);
+});
+byId("quick-install-engine").addEventListener("click", event => {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  void runQuickInstall(button.dataset.engine || selectedEngine());
+});
+byId("install-guide-fallback").addEventListener("click", event => {
+  const url = event.currentTarget.dataset.url;
+  if (url) window.open(url, "_blank", "noopener,noreferrer");
 });
 byId("refresh-quota").addEventListener("click", () => loadQuota(selectedEngine(), true));
 byId("session-source").addEventListener("change", () => { delete byId("session-source").dataset.chooseDefault; loadCatalogs(); });
@@ -349,11 +385,10 @@ byId("new-form").addEventListener("submit", async event => {
   feedback("create-error");
   try {
     const agent = await request(body.forkSession ? "/windows/fork" : "/windows", { method: "POST", body });
-    const chosenAvatar = byId("agent-avatar")?.value || "";
-    if (agent?.id && chosenAvatar) setAgentAvatar(agent.id, chosenAvatar);
     dialog.close();
     await refresh();
     focusAgent(agent.id);
+    if (body.engine === "dsh") void ensureDshCredentials(body.project);
   } catch (error) {
     feedback("create-error", error.message);
     if (error.status === 401) { setBusy(dialog, false); await loadCatalogs(); }

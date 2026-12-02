@@ -5,7 +5,7 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { viewApplication } from "../federation/Federation";
 import { request } from "../../services/api";
 import { openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
-import { deliveryLabels, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
+import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { ChatMarkedText,findChatTextMarks } from "./ChatMarkedText";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
@@ -18,18 +18,22 @@ function addressLabel(name:string) {
   return name.startsWith("@") ? name : "@"+name;
 }
 
-function Receipts({post}:{post:ChatPost}) {
+function Receipts({post,presence}:{post:ChatPost;presence:Map<string,ChatPresence>}) {
   const [open,setOpen]=useState(false);
   const received=post.receipts.filter(r=>r.delivery==="delivered"&&!r.acknowledged).length;
   if (!post.receipts.length) return null;
+  const activityOf=(receipt:{target:string})=>presence.get(receipt.target)?.activity;
   const activeWork = ["working","replying","need_info","completed","replied"].flatMap(state=>{
     const count=post.receipts.filter(r=>r.work===state).length;
     return count ? [{label:workLabels[state],count}] : [];
   });
-  const pending=post.receipts.some(r=>["pending","writing","sending","accepted"].includes(r.delivery)&&!r.acknowledged);
+  const waiting=post.receipts.filter(r=>["pending","writing","sending","accepted"].includes(r.delivery)&&!r.acknowledged);
+  const pending=waiting.length>0;
+  // 整条消息都停在同一种等待时，汇总行也直接说明是在等开机还是在等上线。
+  const waitingLabel=[...new Set(waiting.map(receipt=>deliveryLabel(receipt,activityOf(receipt))))];
   const summary = post.receipts.length===1 && !received
-    ? (post.receipts[0].acknowledged?"已忽略":deliveryLabels[post.receipts[0].delivery]??"投递失败")
-    : received===0 && pending ? "排队中" : "已接收 "+received+"/"+post.receipts.length;
+    ? (post.receipts[0].acknowledged?"已忽略":deliveryLabel(post.receipts[0],activityOf(post.receipts[0])))
+    : received===0 && pending ? (waitingLabel.length===1 ? waitingLabel[0] : "排队中") : "已接收 "+received+"/"+post.receipts.length;
   const failed=post.receipts.filter(r=>r.acknowledged || !["pending","writing","sending","accepted","delivered","sent"].includes(r.delivery)).length;
   return <div className="chat-receipts">
     <button className="text-button chat-receipt-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
@@ -40,7 +44,7 @@ function Receipts({post}:{post:ChatPost}) {
     </button>
     {open && <ul className="ui-artifact">{post.receipts.map(receipt=><li key={receipt.id}><strong>{receipt.name}</strong>
       <span data-delivered={receipt.delivery==="delivered"&&!receipt.acknowledged}>
-        {receipt.acknowledged?"已忽略":deliveryLabels[receipt.delivery]??"投递失败"}
+        {receipt.acknowledged?"已忽略":deliveryLabel(receipt,activityOf(receipt))}
         {receipt.work && workLabels[receipt.work]?" · "+workLabels[receipt.work]:""}
       </span></li>)}</ul>}
   </div>;
@@ -166,7 +170,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
               <div className="chat-attachment-tools"><button type="button" className="attachment-link" onClick={()=>locate(post,file)}>立即查看</button><a className="attachment-link" download={file.name} href={"/api"+route}>立即下载</a></div>
             </div>;
           })}</div>}
-          <Receipts post={post}/>
+          <Receipts post={post} presence={presence}/>
         </div>
       </article>;
     })}

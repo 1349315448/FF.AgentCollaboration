@@ -8,7 +8,7 @@ internal static class McpConfig
 {
     internal static bool Supports(string engine,string transport) => transport switch {
         "stdio" or "http" => EngineNames.Supports(engine) && engine != "antigravity",
-        "sse" => EngineNames.Supports(engine) && engine is not ("codex" or "traecli" or "antigravity"),
+        "sse" => EngineNames.Supports(engine) && engine is not ("codex" or "traecli" or "antigravity" or "dsh"),
         _ => false
     };
 
@@ -48,6 +48,27 @@ internal static class McpConfig
                 : "url = "+Quote(m.Url!)+", http_headers = "+Map(m.Headers);
             args.AddRange(["-c","mcp_servers."+m.Name+"={"+settings+"}"]);
         }
+    }
+
+    internal static object[] AcpServers(IEnumerable<ManagedMcp> managed,string project)
+    {
+        static object[] Fields(Dictionary<string,string?> values) =>
+            values.Select(field=>(object)new {name=field.Key,value=field.Value!}).ToArray();
+        return managed.Select<ManagedMcp,object>(m =>
+        {
+            if (m.Transport=="http")
+                return new {type="http",name=m.Name,url=m.Url,headers=Fields(m.Headers)};
+            string command=m.Command!;
+            if (!Path.IsPathFullyQualified(command))
+            {
+                if (command.Contains('/') || command.Contains('\\')) command=Path.GetFullPath(command,project);
+                else command=(OperatingSystem.IsWindows()
+                    ? Infrastructure.Windows.WindowsCommand.Dependency(command,command+".exe",command+".cmd")
+                    : Infrastructure.Processes.HostCommand.OnUnixPath(command))
+                    ?? throw new WorkbenchError($"找不到 dsh 托管 MCP「{m.Name}」的命令，请检查 PATH 或使用绝对路径");
+            }
+            return new {name=m.Name,command,args=m.Args,env=Fields(StdioEnvironment(m))};
+        }).ToArray();
     }
 
     private static Dictionary<string,string?> StdioEnvironment(ManagedMcp m) => new(m.Env,StringComparer.OrdinalIgnoreCase)

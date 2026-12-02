@@ -13,6 +13,7 @@ namespace FF.AgentCollaboration.Presentation.Http;
 
 internal sealed record LogCleanupRequest(int? Days);
 internal sealed record TopicLeaderRequest([property: JsonRequired] string? WindowId, string? ExpectedLeaderWindowId);
+internal sealed record SaveDshCredentialsRequest(string? ApiKey);
 
 internal static class WorkbenchEndpoints
 {
@@ -156,6 +157,19 @@ internal static class WorkbenchEndpoints
         }));
         app.MapGet("/api/engines/{engine}/account", (string engine, string project, SessionCatalog catalog, CancellationToken ct) =>
             catalog.Account(EngineNames.Require(engine), ProjectFolders.Resolve(project), ct));
+        app.MapGet("/api/engines/dsh/credentials", (HttpContext context, string? project) =>
+        {
+            if (!WorkbenchHost.IsLoopback(context))
+                throw new WorkbenchError("请在本机查看 dsh 凭据状态", WorkbenchFailure.Forbidden);
+            string? folder = string.IsNullOrWhiteSpace(project) ? null : ProjectFolders.Resolve(project);
+            return DeepSeekEngine.InspectCredentials(folder);
+        });
+        app.MapPost("/api/engines/dsh/credentials", (HttpContext context, SaveDshCredentialsRequest input) =>
+        {
+            if (!WorkbenchHost.IsLoopback(context))
+                throw new WorkbenchError("请在本机配置 dsh 密钥", WorkbenchFailure.Forbidden);
+            return DeepSeekEngine.SaveApiKey(input.ApiKey);
+        });
         // 登录终端只属于此 WebSocket；离开弹窗即释放，整个过程不创建窗口、会话或 MCP 授权。
         app.MapGet("/api/engines/{engine}/login", async (string engine, string project, string? provider, HttpContext context) =>
         {
@@ -199,8 +213,8 @@ internal static class WorkbenchEndpoints
         });
         app.MapGet("/api/models/{engine}", (string engine, string? project, SessionCatalog catalog, CancellationToken cancellation) =>
             catalog.Models(engine, project, cancellation));
-        app.MapGet("/api/quota/{engine}", (string engine, string? refresh, SessionCatalog catalog, CancellationToken cancellation) =>
-            catalog.Quota(engine, refresh == "1", cancellation));
+        app.MapGet("/api/quota/{engine}", (string engine, string? project,string? refresh, SessionCatalog catalog, CancellationToken cancellation) =>
+            catalog.Quota(engine, project, refresh == "1", cancellation));
         app.MapGet("/api/sessions/{engine}", (string engine, string? project, bool? archived, bool? includeBound,
             SessionCatalog catalog, CancellationToken cancellation) =>
             catalog.Sessions(engine, project, cancellation, archived == true, includeBound == true));

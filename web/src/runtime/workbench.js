@@ -67,7 +67,8 @@ function refresh() {
 function normalizeActivities(data) {
   for (const view of data.windows) {
     const pane = panes.get(view.agent.id);
-    if (!pane || pane.replaying || !view.agent.online || pane.socket?.readyState !== WebSocket.OPEN) continue;
+    // 终端代际不一致时，画面还属于上一代进程；不能用它判定新终端的开机状态。
+    if (!pane || pane.replaying || pane.generation !== view.terminal || !view.agent.online || pane.socket?.readyState !== WebSocket.OPEN) continue;
     const screen = cachedPrompt(pane).screen;
     if (screen === "blocked") view.activity = "waiting";
     else if (screen === "running" || screen === "active") view.activity = "working";
@@ -81,6 +82,8 @@ function normalizeActivities(data) {
     if (!list.length || list.every(w => !w.agent.online)) topic.activity = "offline";
     else if (list.some(w => w.activity === "working")) topic.activity = "working";
     else if (list.some(w => w.activity === "waiting" || w.inbox.some(m => m.state !== "delivered" && !(m.state === "delivery_uncertain" && m.acknowledged)))) topic.activity = "waiting";
+    else if (list.some(w => w.activity === "reading")) topic.activity = "reading";
+    else if (list.some(w => w.activity === "starting")) topic.activity = "starting";
     else topic.activity = "idle";
   }
 }
@@ -94,7 +97,7 @@ function render() {
   for (const view of windows) {
     if (!panes.has(view.agent.id)) {
       panes.set(view.agent.id, makePane(view.agent));
-      loadQuota(view.agent.engine);
+      loadQuota(view.agent.engine, false, view.agent.project);
     }
     updatePane(panes.get(view.agent.id), view);
   }

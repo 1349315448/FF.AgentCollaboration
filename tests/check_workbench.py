@@ -27,9 +27,10 @@ def new_id():
 
 
 @contextmanager
-def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=True, graceful=False, initialize=True, use_defaults=False, lan_http_port=None, federation=False):
-    command = [executable, "workbench", "--port", "0"] if use_defaults else [
-        executable, "workbench", root, "--port", "0", "--handoffs", handoffs or Path(root) / "handoffs"]
+def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=True, graceful=False, initialize=True, use_defaults=False, lan_http_port=None, federation=False, startup_timeout=15):
+    entry = ["dotnet", executable] if Path(executable).suffix == ".dll" else [executable]
+    command = [*entry, "workbench", "--port", "0"] if use_defaults else [
+        *entry, "workbench", root, "--port", "0", "--handoffs", handoffs or Path(root) / "handoffs"]
     if fixed:
         command.append("--fixed-data-dir")
     if lan_http_port:
@@ -66,7 +67,7 @@ def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=Tr
 
         threading.Thread(target=read_output, daemon=True).start()
         try:
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + startup_timeout
             startup = []
             while (line := lines.get(timeout=max(0,deadline-time.monotonic()))) is not None:
                 if line.startswith("LX_WORKBENCH "): break

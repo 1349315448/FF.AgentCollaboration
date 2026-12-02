@@ -174,7 +174,11 @@ Agent 交付文件时会在本组聊天中发送一份文件清单。点击文�
 ### 任务工作区、DeepSeek 和群内更新授权
 
 - 「＋Agent」中可以从仓库当前提交新建任务工作区，或选用本组已有的工作区。各任务有自己的 Git 分支和目录。在代码面板的「代码工作区」选择要查看的文件和变更。
-- 安装支持 ACP 会话恢复的 `dsh`，按 DeepSeek Harness 的配置方式准备模型凭据，再到「＋Agent」选择 DeepSeek Harness。工作台用 `dsh --profile acp` 在窗格里收发消息。工具审批在窗格内按提示确认。[DeepSeek Harness CLI](https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/README.md)
+- 安装支持 ACP 会话恢复的 `dsh`，配置模型凭据后到「＋Agent」选择 DeepSeek Harness。消息在窗格内排队，dsh 开始回复或调用工具时确认送达。工具审批在窗格内按提示确认。
+- 在原生终端的 `dsh >` 输入 `/model`、`/effort` 后按编号选择，或直接输入 `/model deepseek-flash`、`/effort high`。切换后下一轮生效。菜单中回车返回，此前排队的工作台消息会继续投递。
+- `/approval ask` 切换为逐次询问，`/approval auto` 开启当前窗格的自动审批。`/thought on|compact|off` 调整思考过程的显示。运行中按 Ctrl+C 中断当前轮次，空闲时连续按两次退出。`/clear` 重绘终端，`/exit` 关闭当前连接，会话可再次恢复。
+- `/usage` 或 `/balance` 显示上下文 Token、轮次、工具次数及账户余额。金额使用接口返回的币种。「本次」按窗格打开以来的账户余额差估算，其他窗口的用量、充值和赠金变化也会影响该数值。使用中转端点或查询失败时金额显示为 `--`。[DeepSeek 余额接口](https://api-docs.deepseek.com/api/get-user-balance/)
+- dsh 可加载平台内置 Skill 和项目的 `.dsh/skills`、`.agents/skills`。Agent 可用 `ff_agent_command` 运行当前窗格的 `FF.AgentCollaboration agent` 本机命令。应用到 dsh 的托管 MCP 支持 stdio 和 Streamable HTTP，改动后重新打开该窗格生效。[DeepSeek Harness ACP 协议说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)
 - 群里请 Agent 更新或重启本机工作台时，Agent 用原任务编号发起操作。需要批准时，原消息下显示授权卡，可允许本次、记住同范围或拒绝。
 
 工作台 Agent 的本机命令、跨组授权和归档接续见[命令对照与试用步骤](agent-cli.md)。

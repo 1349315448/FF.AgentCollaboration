@@ -9,8 +9,8 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { supervisionStatus } from "./agentSupervision";
 import { WorkstationCard, type DeskMember } from "./WorkstationCard";
 import { stopWorkstationEffects } from "./workstationFx";
-import { ChibiWalkerSprite, OfficeProp, ReceptionDesk } from "./OfficeAvatar";
-import { clearOfficeActors, SECRETARY_ACTOR_ID, useOfficeActors } from "./officeActors";
+import { OfficeProp, ReceptionDesk } from "./OfficeAvatar";
+import { setOfficeStylePreference, useOfficeStyle, type OfficeStyle } from "../../services/officeStyle";
 import officeWallImg from "../../assets/sprites/office-scene-wall.png";
 import officeFloorImg from "../../assets/sprites/office-scene-floor.png";
 
@@ -28,8 +28,10 @@ export function localDesks(members:WindowView[],snapshot?:Snapshot):DeskMember[]
   return members.map(view=>({
     ...supervisionStatus(view,snapshot),
     id:view.agent.id, name:view.agent.name, model:view.agent.model,
-    engine:engineLabel(view.agent.engine), engineId:view.agent.engine, online:view.agent.online,
-    leader:view.agent.isLeader, open:()=>navigation.focusWorkstation(view.agent.id)
+    engine:engineLabel(view.agent.engine), engineId:view.agent.engine, project:view.agent.project, online:view.agent.online,
+    leader:view.agent.isLeader,
+    workingMs:view.workingMs ?? null, workingSince:view.workingSince ?? null,
+    open:()=>navigation.focusWorkstation(view.agent.id)
   }));
 }
 
@@ -89,9 +91,12 @@ export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:D
   const [manual, setManual] = useState<Camera | null>(null);
   const [panning, setPanning] = useState(false);
   const drag = useRef<{ id: number; clientX: number; clientY: number; camera: Camera } | null>(null);
-  const { actors, awayIds } = useOfficeActors();
+  const officeStyle = useOfficeStyle();
+  const isMinimal = officeStyle === "minimal";
 
-  useEffect(() => () => clearOfficeActors(), [topic?.id]);
+  useEffect(() => {
+    setManual(null);
+  }, [isMinimal]);
 
   function focusChatComposer() {
     const input = document.querySelector<HTMLElement>("#group-chat textarea, #group-chat [contenteditable]");
@@ -174,6 +179,7 @@ export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:D
   }
 
   return <section id="workstation-overview" className="workstation-stage" aria-label="工位总览"
+    data-office-style={officeStyle}
     data-panning={panning || undefined} data-details={scale >= 1.2 || undefined}
     style={{
       ...officeSceneVars,
@@ -194,21 +200,23 @@ export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:D
       }}>
       <div className="office-room" ref={roomRef}
         style={{ transform: `translate(${x}px, ${y}px) scale(${scale}) translate(-50%, -50%)` }}>
-        <div className="office-scene-backdrop" aria-hidden="true">
+        {!isMinimal && <div className="office-scene-backdrop" aria-hidden="true">
           <div className="office-scene-ceiling" />
           <div className="office-scene-wall" />
           <div className="office-scene-floor" />
-        </div>
+        </div>}
         {members.length===0 ? <div className="workstation-empty office-empty">
           <WorkspaceIcon name="terminal"/>
           <p>本组还没有 Agent。</p>
           {topic?.status==="active" && <button type="button" className="ui-button ui-button--primary"
             onClick={()=>navigation.addAgent(topic.id)}>＋ 添加 Agent</button>}
+        </div> : isMinimal ? <div className="office-floor-plan office-floor-plan--minimal">
+          <OfficeBanks members={members} styleMode="minimal" />
         </div> : <div className="office-floor-plan">
           <div className="office-reception-zone">
             <OfficeProp kind="cabinet" className="office-prop--reception-cabinet" />
             <OfficeProp kind="plant" className="office-prop--reception-plant" />
-            <ReceptionDesk away={awayIds.has(SECRETARY_ACTOR_ID)} onClick={focusChatComposer} />
+            <ReceptionDesk away={false} onClick={focusChatComposer} />
             <OfficeProp kind="lounge" className="office-prop--lounge" />
           </div>
           <div className="office-main-zone">
@@ -217,29 +225,23 @@ export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:D
             <OfficeProp kind="plant" className="office-prop--wall-plant" />
             <OfficeProp kind="coffee" className="office-prop--coffee" />
             <OfficeProp kind="plant" className="office-prop--corner-plant" />
-            <OfficeBanks members={members} awayIds={awayIds} />
+            <OfficeBanks members={members} styleMode="chibi" />
           </div>
         </div>}
         {external.length>0 && <section className="workstation-external" aria-label="外部协作者">
           <h2>访客工位区 · 外部协作者</h2>
-          <OfficeBanks members={external} visitor awayIds={awayIds}/>
+          <OfficeBanks members={external} visitor styleMode={officeStyle}/>
         </section>}
-        {actors.length > 0 && <div className="office-actors-layer" aria-hidden="true">
-          {[...actors].sort((a, b) => a.y - b.y).map(actor => {
-            const member = members.find(m => m.id === actor.id);
-            return <div key={actor.id} className="office-actor"
-              data-walking={actor.walking || undefined}
-              style={{ transform: `translate(${actor.x}px, ${actor.y}px)` }}>
-              {actor.speech && <div className="actor-speech-bubble">{actor.speech}</div>}
-              <ChibiWalkerSprite agentId={actor.id} isLeader={member?.leader}
-                engineId={actor.engineId} walking={actor.walking}
-                facingLeft={actor.facingLeft} prop={actor.prop} />
-            </div>;
-          })}
-        </div>}
       </div>
     </div>
-    <div className="workstation-zoom" role="group" aria-label="工位画布缩放">
+    <div className="workstation-zoom" role="group" aria-label="工位画布控制">
+      <div className="workstation-style-toggle" role="group" aria-label="工作区风格">
+        <button type="button" className="ui-button ui-button--ghost" aria-pressed={officeStyle === "minimal"}
+          onClick={() => setOfficeStylePreference("minimal")}>简约</button>
+        <button type="button" className="ui-button ui-button--ghost" aria-pressed={officeStyle === "chibi"}
+          onClick={() => setOfficeStylePreference("chibi")}>Q版</button>
+      </div>
+      <span className="workstation-zoom-sep" aria-hidden="true"/>
       {topic?.status === "active" && members.length > 0 && <>
         <button type="button" className="ui-button ui-button--ghost workstation-zoom-add"
           onClick={() => navigation.addAgent(topic.id)}>＋ 添加 Agent</button>
@@ -254,36 +256,37 @@ export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:D
 }
 
 const desksPerBank = 3;
-const CUBICLE_W = 332;
-const CUBICLE_H = 238;
-const STEP_X = 256;
-const STEP_Y = 128;
-const ROW_SHIFT_X = 332;
-const ROW_SHIFT_Y = 166;
+const BANK_METRICS: Record<OfficeStyle, { w: number; h: number; sx: number; sy: number; rx: number; ry: number }> = {
+  chibi: { w: 332, h: 238, sx: 256, sy: 128, rx: 332, ry: 166 },
+  minimal: { w: 264, h: 156, sx: 196, sy: 98, rx: 244, ry: 122 },
+};
 
-function OfficeBanks({ members, visitor = false, awayIds }: {
+function OfficeBanks({ members, visitor = false, awayIds, styleMode = "chibi" }: {
   members: DeskMember[];
   visitor?: boolean;
   awayIds?: ReadonlySet<string>;
+  styleMode?: OfficeStyle;
 }) {
+  const m = BANK_METRICS[styleMode];
   const banks = Array.from({ length: Math.ceil(members.length / desksPerBank) }, (_, index) =>
     members.slice(index * desksPerBank, (index + 1) * desksPerBank)
   );
   const bankCount = banks.length;
-  const clusterWidth = (bankCount - 1) * ROW_SHIFT_X + (banks[0].length - 1) * STEP_X + CUBICLE_W;
-  const clusterHeight = Math.max(...banks.map((group, index) => index * ROW_SHIFT_Y + (group.length - 1) * STEP_Y + CUBICLE_H));
+  const clusterWidth = (bankCount - 1) * m.rx + (banks[0].length - 1) * m.sx + m.w;
+  const clusterHeight = Math.max(...banks.map((group, index) => index * m.ry + (group.length - 1) * m.sy + m.h));
 
   return <div className="office-banks" data-visitor={visitor || undefined}
     style={{ width: `${clusterWidth}px`, height: `${clusterHeight}px` }}>
     {banks.map((group, index) => {
-      const bankW = (group.length - 1) * STEP_X + CUBICLE_W;
-      const bankH = (group.length - 1) * STEP_Y + CUBICLE_H;
-      const bankLeft = (bankCount - 1 - index) * ROW_SHIFT_X;
-      const bankTop = index * ROW_SHIFT_Y;
+      const bankW = (group.length - 1) * m.sx + m.w;
+      const bankH = (group.length - 1) * m.sy + m.h;
+      const bankLeft = (bankCount - 1 - index) * m.rx;
+      const bankTop = index * m.ry;
       return <div className="office-bank" key={index}
         style={{ left: `${bankLeft}px`, top: `${bankTop}px`, width: `${bankW}px`, height: `${bankH}px`, zIndex: index + 1 }}>
         {group.map((member, slot) =>
-          <WorkstationCard key={member.id} member={member} x={slot * STEP_X} y={slot * STEP_Y} away={awayIds?.has(member.id)} />)}
+          <WorkstationCard key={member.id} member={member} x={slot * m.sx} y={slot * m.sy}
+            away={awayIds?.has(member.id)} styleMode={styleMode} />)}
       </div>;
     })}
   </div>;

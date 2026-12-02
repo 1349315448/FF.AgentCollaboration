@@ -1,6 +1,6 @@
 import type { Activity } from "../store/workbenchStore";
 
-export const activityLabels: Record<Activity,string> = { offline:"离线", idle:"待命", working:"进行中", waiting:"需要处理", finished:"已结束" };
+export const activityLabels: Record<Activity,string> = { offline:"离线", idle:"待命", starting:"开机中", reading:"正在查看信息", working:"进行中", waiting:"需要处理", finished:"已结束" };
 export function projectKey(path: string) {
   return path.startsWith("/") ? path.replace(/\/+$/, "") || "/" :
     path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
@@ -33,6 +33,7 @@ export interface NavigationActions {
   openInspector():void;
   setInspectorWide(value:boolean):void;
   setWorkspaceMode(mode:"workstation"|"tiles"):void;
+  expandAllTiles():void;
   showWorkspaceSurface(surface:"chat"|"terminal"):void;
   toggleTilesChat():void;
   focusWorkstation(id:string):void;

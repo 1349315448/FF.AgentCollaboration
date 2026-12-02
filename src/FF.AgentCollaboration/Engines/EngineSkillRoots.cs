@@ -13,7 +13,7 @@ internal static class EngineSkillRoots
         ["codex"]=("CODEX_HOME",".codex"), ["copilot"]=("COPILOT_HOME",".copilot"), ["claude"]=("CLAUDE_CONFIG_DIR",".claude"),
         ["codebuddy"]=("CODEBUDDY_CONFIG_DIR",".codebuddy"), ["traecli"]=("TRAE_HOME",".trae"),
         ["qwen"]=("QWEN_HOME",".qwen"), ["qoder"]=("QODER_CONFIG_DIR",".qoder"), ["zcode"]=("",".zcode"), ["cursor"]=("",".cursor"),
-        ["opencode"]=("XDG_CONFIG_HOME",".opencode"), ["antigravity"]=("",".gemini/config")
+        ["opencode"]=("XDG_CONFIG_HOME",".opencode"), ["antigravity"]=("",".gemini/config"), ["dsh"]=("DSH_HOME",".dsh")
     };
     private static string Home=>Environment.GetEnvironmentVariable("USERPROFILE")??Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private static string Key(string path)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -82,10 +82,11 @@ internal static class EngineSkillRoots
             if(project!=null) Scan(Project(engine,project),engine);
         }
         foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor"}) Scan(Path.Combine(Home,".agents","skills"),engine,isolatedUser:engine=="zcode");
+        Scan(Path.Combine(Environment.GetEnvironmentVariable("DSH_AGENTS_HOME") ?? Path.Combine(Home,".agents"),"skills"),"dsh");
         if(project!=null)
         {
             Scan(Project("claude",project),"copilot");
-            foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor"}) Scan(Path.Combine(project,".agents","skills"),engine);
+            foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor","dsh"}) Scan(Path.Combine(project,".agents","skills"),engine);
             var ancestors=new List<string>();
             for(var d=new DirectoryInfo(project);d!=null;d=d.Parent)
             {

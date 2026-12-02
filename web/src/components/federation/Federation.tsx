@@ -102,7 +102,7 @@ export function PeerBadge({id}:{id:string}) {
   const enabled=fed.sharedWindows.includes(id);
   const pending=fed.grants.filter(g=>g.windowId===id && g.status==="pending").length;
   const windowView=snapshot?.windows.find(w=>w.agent.id===id);
-  if(windowView && !windowView.agent.isLeader) return <button type="button" className="text-button" onClick={()=>openGroupCollaboration(undefined,"external",id)}>邀请此 Agent 参与合作</button>;
+  if(windowView && !windowView.agent.isLeader) return <button type="button" className="text-button" onClick={()=>openGroupCollaboration(undefined,"external",id)}>设置当前 Agent 为外部协作</button>;
   return <div className="fed-controls" role="group" aria-label="外部协作">
     <button type="button" className="text-button fed-badge" data-enabled={enabled} title="管理外部协作权限与申请" onClick={()=>open({windowId:id})}>
       <WorkspaceIcon name="network"/><span>外部协作{enabled?"已开启":"未开启"}</span>{pending>0 && <small>{pending} 待审</small>}</button>

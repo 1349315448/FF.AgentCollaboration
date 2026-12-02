@@ -2,42 +2,55 @@ import { useState } from "react";
 import { useEngineQuota } from "../../services/engineQuota";
 import { navigation } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
+import type { OfficeStyle } from "../../services/officeStyle";
 import type { AgentSupervision } from "./agentSupervision";
 import { PaneActions } from "./PaneActions";
 import { WorkstationCubicle } from "./WorkstationCubicle";
+import { useWorkDuration } from "./workDuration";
 
 export interface DeskMember extends AgentSupervision {
   id:string;
   name:string;
   engine:string;
   engineId?:string;
+  project?:string;
   model?:string|null;
   quota?:string;
   detail?:string;
   online:boolean;
   leader?:boolean;
   external?:boolean;
+  workingMs?:number|null;
+  workingSince?:string|null;
   open:()=>void;
 }
 
 const statusBadges: Partial<Record<DeskMember["supervision"], string>> = {
-  attention: "待介入", review: "待验收", danger: "待核对"
+  attention: "待介入", review: "待验收", danger: "待核对", reading: "查看信息"
 };
 
-export function WorkstationCard({ member, x, y, away }: { member: DeskMember; x: number; y: number; away?: boolean }) {
-  const quota = useEngineQuota(member.engineId ?? "");
+export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
+  member: DeskMember;
+  x: number;
+  y: number;
+  away?: boolean;
+  styleMode?: OfficeStyle;
+}) {
+  const quota = useEngineQuota(member.engineId ?? "",member.project);
+  const duration = useWorkDuration(member.workingMs, member.workingSince);
   const [powerBusy, setPowerBusy] = useState(false);
   const value = member.quota ?? (!quota?.loading && quota?.value !== "—" ? quota?.value : undefined);
   const powerLabel = member.online ? "关闭终端" : "打开终端";
   const badge = statusBadges[member.supervision];
-  const label = (member.external ? "联系 @" : "聚焦 @") + member.name + " · " + member.status + (member.leader ? " · 组长" : "");
-  const description = ["@" + member.name, member.status, [member.engine, member.model].filter(Boolean).join(" "), value,
+  const durationTip = duration ? (duration.paused ? "已工作（等待审批暂停）" : "已工作") + " " + duration.text : undefined;
+  const label = (member.external ? "联系 @" : "聚焦 @") + member.name + " · " + member.status + (duration ? " " + duration.text : "") + (member.leader ? " · 组长" : "");
+  const description = ["@" + member.name, member.status, durationTip, [member.engine, member.model].filter(Boolean).join(" "), value,
     member.detail ?? member.statusDetail].filter(Boolean).join(" · ");
   return <article className="workstation-cubicle" data-workstation={member.id}
     data-supervision={member.supervision} data-leader={member.leader || undefined} data-external={member.external || undefined}
     style={{ left: x, top: y }}>
     <button type="button" className="workstation-open" onClick={member.open} aria-label={label} tabIndex={-1}>
-      <WorkstationCubicle agentId={member.id} state={member.supervision} engineId={member.engineId} leader={member.leader} away={away} />
+      <WorkstationCubicle agentId={member.id} state={member.supervision} engineId={member.engineId} leader={member.leader} away={away} styleMode={styleMode} />
     </button>
     <div className="desk-bubble">
       <div className="desk-bubble-head">
@@ -45,6 +58,7 @@ export function WorkstationCard({ member, x, y, away }: { member: DeskMember; x:
           <span className="nav-dot agent-light" aria-hidden="true"/>
           <strong className="desk-name">@{member.name}</strong>
           {badge && <span className="desk-badge">{badge}</span>}
+          {!badge && duration && <span className="desk-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined} title={durationTip}>{duration.text}</span>}
         </button>
         <div className="desk-bubble-actions">
           {!member.external && <PaneActions id={member.id} card />}
@@ -60,6 +74,7 @@ export function WorkstationCard({ member, x, y, away }: { member: DeskMember; x:
       </div>
       <div className="desk-detail">
         <span className="desk-meta">
+          {badge && duration && <span className="desk-duration desk-duration--meta" data-long={duration.long || undefined} data-paused={duration.paused || undefined} title={durationTip}>{duration.text}</span>}
           <span>{member.engine}</span>
           {member.model && <span className="desk-model">{member.model}</span>}
           {value && <span className="desk-quota" title={quota?.title}>{value}</span>}

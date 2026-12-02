@@ -22,6 +22,15 @@ export const deliveryLabels:Record<string,string> = {
   no_group:"对端小组不可用",quota_exceeded:"对端额度已用完",upload_disabled:"对端附件不可用",attachment_failed:"附件投递失败"
 };
 export const workLabels:Record<string,string> = {working:"处理中",replying:"回复中",need_info:"待补充",completed:"已完成",replied:"已回复"};
+// 排队中的回执要能区分「对方还没开机」和「对方确实在忙」，避免误以为卡住。
+export function deliveryLabel(receipt:Receipt, activity?:Activity) {
+  if (receipt.delivery==="pending" && !receipt.acknowledged) {
+    if (activity==="starting") return "等待开机";
+    if (activity==="offline") return "等待上线";
+    if (activity==="reading") return "正在查看信息";
+  }
+  return deliveryLabels[receipt.delivery] ?? "投递失败";
+}
 export const position = (item:ChatPost) => item.createdAt + "/" + item.id;
 export const sortPosts = (posts:ChatPost[]) => posts.sort((a,b)=>position(a).localeCompare(position(b)));
 export function mergePosts(older:ChatPost[], latest:ChatPost[]) {

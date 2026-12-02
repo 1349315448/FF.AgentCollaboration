@@ -417,6 +417,22 @@ internal sealed partial class WorkbenchStore
           AND native_offered_at<=unixepoch()-30
         """);
 
+    internal void UpdateDshClaim(string grant,string id,bool failed) => Atomic(() =>
+    {
+        var caller=Caller(grant);
+        if (caller.Engine!="dsh") throw new WorkbenchError("此窗口不使用 dsh 投递",WorkbenchFailure.Forbidden);
+        if (failed)
+            Exec("""
+                UPDATE inbox SET state='delivery_uncertain' WHERE id=$p0 AND target=$p1
+                  AND native_offer='claimed' AND state='writing'
+                """,id,caller.Id);
+        else
+            Exec("""
+                UPDATE inbox SET native_offered_at=unixepoch() WHERE id=$p0 AND target=$p1
+                  AND native_offer='claimed' AND state='writing'
+                """,id,caller.Id);
+    });
+
     internal void FinishNativeMessage(string id, bool written) => Exec("""
         UPDATE inbox SET state=$p1 WHERE id=$p0 AND native_offer='claimed' AND state IN ('writing','delivery_uncertain')
         """,id,written ? "delivered" : "delivery_uncertain");

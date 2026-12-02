@@ -59,7 +59,7 @@ internal sealed class SessionCatalog(WorkbenchStartup startup) : IDisposable
                 using var engine = Engine.Create(name, project);
                 models = engine.KnownModels;
             }
-            var value = source?.quotas.GetValueOrDefault(name);
+            var value = source?.quotas.GetValueOrDefault(QuotaKey(name,project));
             TeamEngineQuota? quota = value == null ? null : new(value.Status, value.Primary?.RemainingPercent,
                 value.Secondary?.RemainingPercent, value.Unlimited || value.Credits?.Unlimited == true, value.CheckedAt);
             available.Add(new(name, true, account, quota, models.FirstOrDefault(model => model.IsDefault)?.Id, models));
@@ -67,23 +67,33 @@ internal sealed class SessionCatalog(WorkbenchStartup startup) : IDisposable
         return available.ToArray();
     }
 
-    internal async Task<EngineQuota> Quota(string name, bool refresh, CancellationToken request)
+    private static string QuotaKey(string engine,string folder) =>
+        engine=="dsh" ? engine+"|"+TeamCatalogKey(engine,folder,"quota").Project : engine;
+
+    internal async Task<EngineQuota> Quota(string name, string? project,bool refresh, CancellationToken request)
     {
         string engineName = EngineNames.Require(name);
+        string folder=Directory.GetCurrentDirectory();
+        if (engineName=="dsh")
+        {
+            using var state=new WorkbenchStore(startup.Root);
+            folder=ProjectFolders.Resolve(project??state.ProjectList().Current??folder);
+        }
+        var key=QuotaKey(engineName,folder);
         await quotaQuery.WaitAsync(request);
         try
         {
-            if (!refresh && quotas.TryGetValue(engineName, out var cached) &&
+            if (!refresh && quotas.TryGetValue(key, out var cached) &&
                 cached.CheckedAt is { } checkedAt && DateTimeOffset.UtcNow - checkedAt < QuotaLifetime)
                 return cached;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(request);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            using var engine = Engine.Create(engineName, Directory.GetCurrentDirectory());
-            try { return quotas[engineName] = await engine.ReadQuota(deadline.Token); }
+            using var engine = Engine.Create(engineName, folder);
+            try { return quotas[key] = await engine.ReadQuota(deadline.Token); }
             catch (Exception) when (!request.IsCancellationRequested)
             {
                 string label = engineName;
-                return quotas[engineName] = new(false, $"暂时无法读取 {label} 额度，请稍后刷新。", CheckedAt: DateTimeOffset.UtcNow);
+                return quotas[key] = new(false, $"暂时无法读取 {label} 额度，请稍后刷新。", CheckedAt: DateTimeOffset.UtcNow);
             }
         }
         finally { quotaQuery.Release(); }

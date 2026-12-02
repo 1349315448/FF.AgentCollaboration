@@ -43,6 +43,16 @@ internal sealed partial class TerminalSession : IDisposable
     private readonly Dictionary<int, (long Revision, string Screen, string? Draft, bool Idle, string? ApprovalDraft, bool BusyInput, string? QueuedId)> screens = new();
     private long lastKeyboardInput;
     private long? awaitingScreenSince;
+    // 同一代终端只经历一次「开机中」。启动横幅、空屏、连接提示和未知帧都不算有效信号，
+    // 刷新、重连和重绘也不复位这里；新代终端由新的实例重新开始。
+    private bool startupConfirmed;
+    // 记录本轮工作时长：进入 working 开始计时，进入 waiting 暂停并保留累计毫秒，回到 idle/starting/offline 清零。
+    private long? workingSegmentStart;
+    private long workingAccumulatedMs;
+    // 消息刚投递但终端尚未切入 working 时的过渡标记；进入 working/waiting/offline 或超时后自动清除。
+    private long? readingSince;
+    private Timer? readingTimer;
+    private static readonly TimeSpan ReadingGrace = TimeSpan.FromSeconds(15);
     private bool bracketedPasteEnabled;
     private bool draftMayContainText;
     private long lastActivity = Stopwatch.GetTimestamp();
@@ -318,7 +328,12 @@ internal sealed partial class TerminalSession : IDisposable
     {
         lock (outputLock)
         {
-            if (!Online) return (false, false, "offline");
+            if (!Online)
+            {
+                readingSince = null;
+                SyncWorkClock("offline");
+                return (false, false, "offline");
+            }
             bool inputReady = CanDeliver(true);
             // 原生 CLI 待命时也会重绘。灯读已观察的画面，自动投递仍须通过原有静默检查。
             // 浏览器解码新帧期间短暂保留上一帧的灯态，人工输入立即使旧画面失效。
@@ -327,16 +342,104 @@ internal sealed partial class TerminalSession : IDisposable
                     (p.Value.Revision == revision || rendering))
                 .Select(p => p.Value).OrderByDescending(s => s.Revision).ThenByDescending(s => s.Screen == "blocked")
                 .ThenByDescending(s => s.Screen is "running" or "active").ThenByDescending(s => s.Idle || s.Screen is "draft" or "idle").FirstOrDefault();
-            string activity = visible.Screen switch
+            // 首个可输入提示、真实草稿、审批或运行画面、以及人工键盘输入都证明原生交互已就绪。
+            // 只有这些信号能把同一代终端从「开机中」推进到待命、进行中或需要处理。
+            // 没有浏览器观察者时无法取得原生画面，沿用各引擎原有回退，避免无人观察时改变投递排期。
+            bool observed = viewers.Count != 0;
+            if (!startupConfirmed && observed && (inputReady || keyboardVersion != 0 || visibleDrafts.Count != 0 ||
+                screens.Any(p => viewers.ContainsKey(p.Key) && IsReadyScreen(p.Value.Screen))))
+                startupConfirmed = true;
+            string baseActivity = visible.Screen switch
             {
                 "blocked" => "waiting",
+                _ when observed && !startupConfirmed => "starting",
                 "running" or "active" => "working",
                 "draft" or "idle" => "idle",
                 _ => visible.Idle || inputReady || !workingWithoutPrompt ? "idle" : "working"
             };
+            string activity = baseActivity;
+            if (baseActivity == "idle")
+            {
+                if (readingSince is long rs && Stopwatch.GetElapsedTime(rs) < ReadingGrace)
+                    activity = "reading";
+                else
+                    readingSince = null;
+            }
+            else
+            {
+                readingSince = null;
+            }
+            SyncWorkClock(activity);
             return (true, inputReady, activity);
         }
     }
+
+    internal void NoteReading()
+    {
+        lock (outputLock)
+        {
+            if (disposed != 0 || ended) return;
+            readingSince = Stopwatch.GetTimestamp();
+            readingTimer ??= new Timer(_ => ReadingElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            readingTimer.Change(ReadingGrace + TimeSpan.FromMilliseconds(50), Timeout.InfiniteTimeSpan);
+            NotifyView();
+        }
+    }
+
+    private void ReadingElapsed()
+    {
+        lock (outputLock)
+        {
+            if (disposed != 0 || ended) return;
+            if (readingSince is long rs && Stopwatch.GetElapsedTime(rs) >= ReadingGrace)
+            {
+                readingSince = null;
+                NotifyView();
+            }
+        }
+    }
+
+    internal (long? WorkingMs, string? WorkingSince) WorkClock()
+    {
+        lock (outputLock)
+        {
+            var (_, _, activity) = ViewState();
+            if (activity == "working" && workingSegmentStart is long start)
+            {
+                long elapsed = Math.Max(0, workingAccumulatedMs + (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                string since = DateTimeOffset.UtcNow.AddMilliseconds(-elapsed).ToString("O");
+                return (elapsed, since);
+            }
+            if (activity == "waiting" && workingAccumulatedMs > 0)
+                return (workingAccumulatedMs, null);
+            return (null, null);
+        }
+    }
+
+    private void SyncWorkClock(string activity)
+    {
+        if (activity == "working")
+        {
+            workingSegmentStart ??= Stopwatch.GetTimestamp();
+        }
+        else if (activity == "waiting")
+        {
+            if (workingSegmentStart is long start)
+            {
+                workingAccumulatedMs += Math.Max(0, (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+                workingSegmentStart = null;
+            }
+        }
+        else
+        {
+            workingSegmentStart = null;
+            workingAccumulatedMs = 0;
+        }
+    }
+
+    // 原生解析器确认过的画面才算就绪信号；"unknown" 与缺省值都不是。
+    private static bool IsReadyScreen(string? screen) =>
+        screen is "blocked" or "running" or "active" or "draft" or "idle" or "clear";
 
     internal void SetMentionPicker(int viewer, bool open, int request)
     {
@@ -937,6 +1040,7 @@ internal sealed partial class TerminalSession : IDisposable
                 exitCode = process.ExitCode;
                 Volatile.Write(ref disposed, 1);
                 quietTimer?.Dispose();
+                readingTimer?.Dispose();
                 ResetTypedLine();
             }
             try

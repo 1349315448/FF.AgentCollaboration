@@ -15,6 +15,7 @@ import { openPaneSessions } from "./session-history.js";
 import { loadShortcuts } from "./shortcuts.js";
 import { layout, mentionShortcut, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
 import { fitPane, replayReports, sendBytes, syncTerminal } from "./terminal.js";
+import { ensureDshCredentials } from "./engine-login.js";
 import { refresh, refreshing } from "./workbench.js";
 
 import { engineNames } from "../services/engines";
@@ -171,7 +172,7 @@ function makePane(agent) {
     const control = event.target.closest("button, a, [popover]");
     if (!control || control === title) togglePaneFocus(pane);
   };
-  element.querySelector(".pane-quota").addEventListener("click", () => loadQuota(agent.engine, true));
+  element.querySelector(".pane-quota").addEventListener("click", () => loadQuota(agent.engine, true, agent.project));
   const approval = element.querySelector(".pane-approval");
   approval.onclick = () => chooseApproval(pane).catch(error => feedback(element.querySelector(".pane-error"), error.message));
   element.querySelector(".preview-inbox").addEventListener("click", () => showPreview(pane.message));
@@ -213,9 +214,11 @@ function makePane(agent) {
       });
     } finally {
       if (!panes.has(agent.id)) return;
-      const origin = start && pane.view.agent.online ? launcher.getBoundingClientRect() : null;
+      const started = start && pane.view.agent.online;
+      const origin = started ? launcher.getBoundingClientRect() : null;
       presentPane(pane, {...pane.presentation, powerAction:undefined});
       if (origin?.width && power.getClientRects().length) animatePowerOn(power, origin);
+      if (started && pane.view.agent.engine === "dsh") void ensureDshCredentials(pane.view.agent.project);
       if (pane.view && !pane.view.agent.online && !element.hidden && !surface.hidden && document.activeElement === document.body) {
         launcher.focus({preventScroll:true});
       }
@@ -288,6 +291,8 @@ function updatePane(pane, view) {
     ...supervisionStatus(view,snapshot),
     exitText: !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
     continuation: view.continuation,
+    workingMs: view.workingMs ?? null,
+    workingSince: view.workingSince ?? null,
     caption: message ? prefix + "来自 @" + message.from + " 的" + label + receipt + (inbox.length > 1 ? " · " + inbox.length + " 条" : "") : "",
     inboxState: message?.state, inboxCount: inbox.length, ignoreCount: inbox.filter(canIgnore).length, canIgnore: !!message && canIgnore(message)
   });

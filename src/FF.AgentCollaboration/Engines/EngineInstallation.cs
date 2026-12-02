@@ -24,15 +24,26 @@ internal static class EngineInstallation
         try
         {
             if (EngineExecutable.TryFindExecutable(name) != null) return;
-            if (name is "traecli" or "zcode" or "cursor" or "opencode" or "antigravity")
-                throw new WorkbenchError("请按此引擎的官方安装指南安装当前系统的交互式 CLI，再重新检测");
-            if (!OperatingSystem.IsWindows() || name is "codebuddy" or "qwen" or "qoder")
+            if (name == "zcode")
+                throw new WorkbenchError("ZCode CLI 暂未提供官方一键安装包，请按官方指南构建或安装后再重新检测");
+            if (name is "cursor" or "antigravity" or "traecli")
+            {
+                int scriptCode = await RunOfficialScript(name);
+                if (EngineExecutable.TryFindExecutable(name) != null) return;
+                throw new WorkbenchError($"官方安装脚本已结束但未检测到 {name}（退出码 {scriptCode}），请检查网络或代理后重试。", WorkbenchFailure.Unavailable);
+            }
+            if (!OperatingSystem.IsWindows() || name is "codebuddy" or "qwen" or "qoder" or "opencode" or "dsh")
             {
                 string installer = HostCommand.Npm ?? throw new WorkbenchError("请先安装 Node.js 和 npm");
                 await RequireNpmRuntime(name, cancellation);
-                string module = EngineReleases.NpmPackage(name)!;
-                int result = await Run(installer, ["install", "-g", module]);
+                string module = EngineReleases.NpmPackage(name) ?? throw new WorkbenchError($"不支持通过 npm 安装 {name}");
+                int result = await Run(installer, ["install", "-g", module + "@latest"]);
                 if (result == 0 && EngineExecutable.TryFindExecutable(name) != null) return;
+                if (name == "opencode")
+                {
+                    result = await Run(installer, ["install", "-g", "opencode-ai@latest"]);
+                    if (result == 0 && EngineExecutable.TryFindExecutable(name) != null) return;
+                }
                 throw new WorkbenchError($"npm 安装后未检测到 {name}（退出码 {result}）", WorkbenchFailure.Unavailable);
             }
             string package = PackageId(name);
@@ -46,24 +57,67 @@ internal static class EngineInstallation
                 code = await Run(winget, args);
                 if (EngineExecutable.TryFindExecutable(name) != null) return;
             }
-            if (name == "claude" && HostCommand.Npm is { } npm)
+            if (EngineReleases.NpmPackage(name) is { } npmModule && HostCommand.Npm is { } npm)
             {
-                code = await Run(npm, ["install", "-g", "@anthropic-ai/claude-code"]);
+                code = await Run(npm, ["install", "-g", npmModule + "@latest"]);
                 if (EngineExecutable.TryFindExecutable(name) != null) return;
             }
-            throw new WorkbenchError(code == null ? "请先安装 WinGet（应用安装程序）或 Claude 所需的 npm" :
+            throw new WorkbenchError(code == null ? "请先安装 WinGet（应用安装程序）或 Node.js / npm" :
                 $"安装 {package} 后未检测到程序（退出码 {code}），请检查安装输出或网络后重试。", WorkbenchFailure.Unavailable);
         }
         finally { InstallationLock.Release(); }
     }
 
+    private static Task<int> RunOfficialScript(string name)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            string script = name switch
+            {
+                "cursor" => "irm 'https://cursor.com/install?win32=true' | iex",
+                "antigravity" => "irm 'https://antigravity.google/cli/install.ps1' | iex",
+                "traecli" => "irm 'https://trae.cn/trae-cli/install_v2.ps1' | iex",
+                _ => throw new WorkbenchError("不支持的引擎")
+            };
+            string shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            if (!File.Exists(shell)) shell = "powershell.exe";
+            return Run(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script]);
+        }
+        string unixCommand = name switch
+        {
+            "cursor" => "curl https://cursor.com/install -fsS | bash",
+            "antigravity" => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "traecli" => "sh -c \"$(curl -fsSL https://trae.cn/trae-cli/install_v2.sh)\"",
+            _ => throw new WorkbenchError("不支持的引擎")
+        };
+        return Run("/bin/bash", ["-lc", unixCommand]);
+    }
+
     private static async Task RequireNpmRuntime(string engine, CancellationToken ct)
     {
-        if (engine is not ("qwen" or "qoder")) return;
-        int minimum = engine == "qoder" ? 20 : 22;
+        if (engine is not ("qwen" or "qoder" or "dsh")) return;
+        Version minimum = engine switch
+        {
+            "qoder" => new Version(20, 0, 0),
+            "qwen" => new Version(22, 0, 0),
+            "dsh" => new Version(24, 9, 0),
+            _ => new Version(0, 0, 0)
+        };
         string? node = await HostCommand.Version(HostCommand.Node, ct);
-        if (!Version.TryParse(node?.Trim().TrimStart('v'), out var version) || version.Major < minimum)
-            throw new WorkbenchError($"npm 版 {(engine == "qoder" ? "Qoder CLI" : "Qwen Code")} 需要 Node.js {minimum} 或更高版本。");
+        string current = node?.Trim().TrimStart('v') ?? "";
+        if (!Version.TryParse(current, out var version) || version < minimum)
+        {
+            string label = engine switch
+            {
+                "qoder" => "Qoder CLI",
+                "qwen" => "Qwen Code",
+                "dsh" => "DeepSeek Harness (dsh)",
+                _ => engine
+            };
+            string minText = minimum.Minor > 0 ? $"{minimum.Major}.{minimum.Minor}.{minimum.Build}" : minimum.Major.ToString();
+            string curText = string.IsNullOrEmpty(current) ? "未检测到" : "v" + current;
+            throw new WorkbenchError($"npm 版 {label} 需要 Node.js {minText} 或更高版本（当前为 {curText}）。");
+        }
     }
 
     // 依据实际可执行文件的位置更新同一份安装，避免全局 npm 另装一份而原窗格仍用旧版。

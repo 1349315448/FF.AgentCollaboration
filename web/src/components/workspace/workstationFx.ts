@@ -1,11 +1,5 @@
 import type { ChatFlight } from "../chat/chatModel";
 import { layout, selectedTopicId, snapshot, switchingTopic, type Snapshot } from "../../store/workbenchStore";
-import {
-  clearOfficeActors,
-  enqueueAgentPeerVisit,
-  enqueueSecretaryDispatch,
-  enqueueSecretaryReport,
-} from "./officeActors";
 
 type Effect = "leader" | "dispatch" | "result";
 type Point = {x:number;y:number};
@@ -18,10 +12,6 @@ type Layer = {
 
 const media=matchMedia("(prefers-reduced-motion: reduce)");
 const svgNamespace="http://www.w3.org/2000/svg";
-const icons={
-  dispatch:"M2.5 3.5 17 10 2.5 16.5 5.5 10z M5.5 10H17",
-  result:"M5 2.5h7l3 3V17H5z M8 9h4m-4 3h4"
-};
 let currentLayer:Layer|undefined;
 
 export function inWorkstationOverview() {
@@ -70,7 +60,6 @@ function makeLayer():Layer {
 function synchronizeMotion() {
   document.documentElement.toggleAttribute("data-workstation-fx-paused",document.visibilityState!=="visible");
   if (currentLayer && !canPlay()) stopLayer(currentLayer);
-  if (document.visibilityState!=="visible" || media.matches) clearOfficeActors();
 }
 document.addEventListener("visibilitychange",synchronizeMotion);
 media.addEventListener("change",synchronizeMotion);
@@ -125,7 +114,7 @@ function ring(target:Element|null|undefined,effect:"leader"|"dispatch") {
 }
 
 function flight(effect:Effect,from:Point|undefined,to:Point|undefined,
-  {arrive,flag,intoDesk}:{arrive?:()=>void;flag?:Element;intoDesk?:boolean}={}) {
+  {arrive,flag}:{arrive?:()=>void;flag?:Element}={}) {
   if (!from || !to || !canPlay()) return;
   const element=document.createElement("span");
   element.className="workstation-fx-flight";
@@ -137,27 +126,38 @@ function flight(effect:Effect,from:Point|undefined,to:Point|undefined,
     artwork.removeAttribute("data-leader-badge");
     svg.append(artwork);
   } else if (effect!=="leader") {
-    svg.setAttribute("viewBox","0 0 20 20");
-    const path=document.createElementNS(svgNamespace,"path");
-    path.setAttribute("d",icons[effect]);
-    svg.append(path);
+    svg.setAttribute("viewBox","0 0 24 18");
+    const rect=document.createElementNS(svgNamespace,"rect");
+    rect.setAttribute("x","1");
+    rect.setAttribute("y","1");
+    rect.setAttribute("width","22");
+    rect.setAttribute("height","16");
+    rect.setAttribute("rx","3");
+    const flap=document.createElementNS(svgNamespace,"path");
+    flap.setAttribute("d","m2 3 10 7L22 3");
+    svg.append(rect,flap);
   }
   element.append(svg);
 
-  const lift=effect==="leader"?34:effect==="dispatch"?26:24;
   const deltaX=to.x-from.x,deltaY=to.y-from.y;
-  // A delivery from behind the row bends toward the open, front-left side.
-  const depth=(-deltaX+deltaY*.5)/Math.hypot(1,.5);
-  const bend=intoDesk && depth>0 ? Math.min(90,Math.max(24,depth*.32)) : 0;
-  const frames=Array.from({length:17},(_,index)=>{
-    const t=index/16;
-    const arc=5*bend*t*t*(1-t), tangent=5*bend*t*(2-3*t);
-    const x=from.x+deltaX*t-arc;
-    const y=from.y+deltaY*t-4*lift*t*(1-t)+arc*.5;
-    const angle=effect==="dispatch" ? Math.atan2(deltaY-4*lift*(1-2*t)+tangent*.5,deltaX-tangent)*180/Math.PI : 0;
-    return {transform:`translate(${x}px,${y}px) translate(-50%, -50%) rotate(${angle}deg)`,opacity:index===16?.22:1};
+  const dist=Math.hypot(deltaX,deltaY);
+  const lift=effect==="leader" ? 42 : Math.max(58, Math.min(148, dist * 0.3));
+  const duration=effect==="leader" ? 680 : Math.max(1050, Math.min(1850, Math.round(720 + dist * 0.85)));
+  const turns=Math.max(1, Math.min(5, Math.round(dist / 300)));
+  const degrees=(deltaX >= 0 ? 1 : -1) * turns * 360;
+  const steps=24;
+  const frames=Array.from({length:steps+1},(_,index)=>{
+    const t=index/steps;
+    const x=from.x+deltaX*t;
+    const y=from.y+deltaY*t-4*lift*t*(1-t);
+    const angle=effect==="leader" ? 0 : Math.min(1, t / 0.92) * degrees;
+    const opacity=t < 0.06 ? t / 0.06 : Math.min(1, (1 - t) / 0.08);
+    return {
+      transform:`translate(${x}px,${y}px) translate(-50%, -50%) rotate(${angle.toFixed(1)}deg)`,
+      opacity,
+    };
   });
-  play(element,frames,effect==="leader"?480:440,"cubic-bezier(.22,1,.36,1)",arrive);
+  play(element,frames,duration,"ease-in-out",arrive);
 }
 
 function leaderHandoff(from:string,to:string) {
@@ -169,18 +169,45 @@ function leaderHandoff(from:string,to:string) {
   flight("leader",center(oldBox),center(newBox),{flag,arrive:()=>ring(anchor,"leader")});
 }
 
-function agentMeta(id: string) {
-  const view = snapshot?.windows.find(w => w.agent.id === id);
-  return { engineId: view?.agent.engine, label: view?.agent.name ?? id };
+function chatOrigin(): Point | undefined {
+  const chat = document.getElementById("group-chat");
+  const rect = chat && visibleRect(chat);
+  return rect ? { x: rect.right - 12, y: rect.top + Math.min(rect.height * 0.52, 260) } : undefined;
 }
 
-function deliverResult(source:string,leader?:string|null,text?:string) {
-  if (leader && leader!==source && card(leader)) {
-    const meta = agentMeta(source);
-    enqueueAgentPeerVisit(source, [leader], { ...meta, text: text ?? "汇报进展" });
-  } else {
-    enqueueSecretaryReport(source, text);
+function secretaryPoint(): { point: Point; target?: Element } | undefined {
+  const reception = document.querySelector("#workstation-overview [data-reception-desk]");
+  const rect = reception && cardRect(reception);
+  if (rect) {
+    return {
+      point: { x: rect.left + rect.width * 0.54, y: rect.top + rect.height * 0.46 },
+      target: reception,
+    };
   }
+  const fallback = chatOrigin();
+  return fallback ? { point: fallback } : undefined;
+}
+
+function computerPoint(id: string): { point: Point; target: Element } | undefined {
+  const el = card(id);
+  if (!el) return undefined;
+  const monitor = el.querySelector(".cubicle-screen-layer, .desk-screen") ?? el.querySelector(".cubicle-scene") ?? el;
+  const rect = cardRect(monitor) ?? cardRect(el);
+  return rect ? { point: center(rect), target: monitor } : undefined;
+}
+
+function deliverResult(source:string,leader?:string|null) {
+  const from = computerPoint(source);
+  if (!from) return;
+  if (leader && leader !== source) {
+    const to = computerPoint(leader);
+    if (to) {
+      flight("result", from.point, to.point, { arrive: () => ring(to.target, "dispatch") });
+      return;
+    }
+  }
+  const to = secretaryPoint();
+  if (to) flight("result", from.point, to.point, { arrive: to.target ? () => ring(to.target, "dispatch") : undefined });
 }
 
 export function animateWorkstationSnapshot(next:Snapshot,previous:Snapshot|undefined,topicId:string|undefined) {
@@ -192,43 +219,46 @@ export function animateWorkstationSnapshot(next:Snapshot,previous:Snapshot|undef
   const known=new Set(previous.windows.filter(view=>view.agent.topicId===topicId).flatMap(view=>view.inbox.map(item=>item.id)));
   const local=next.windows.filter(view=>view.agent.topicId===topicId);
   const members=new Set(local.map(view=>view.agent.id));
-  const authors=new Map<string,string|undefined>();
+  const authors=new Set<string>();
   for (const {inbox} of local) {
     for (const item of inbox) {
       if (item.source && members.has(item.source) && !known.has(item.id) && !item.acknowledged &&
           item.replyTo && item.finalReply!==false && ["pending","writing"].includes(item.state)) {
-        authors.set(item.source, item.text);
+        authors.add(item.source);
       }
     }
   }
-  for (const [source, body] of authors) deliverResult(source, leader, body);
+  for (const source of authors) deliverResult(source, leader);
 }
 
 const sentStates=new Set(["pending","writing","sending","sent","accepted","delivered","delivery_uncertain"]);
 export function animateWorkstationMessage(entry:ChatFlight) {
   if (!canPlay() || entry.topic!==selectedTopicId || entry.replyTopic) return;
-  if (entry.finalResult) {
-    const leader=snapshot?.topics.find(topic=>topic.id===entry.topic)?.leaderWindowId;
-    deliverResult(entry.source,leader,entry.text);
-    return;
-  }
-  if (entry.replyTo) {
-    // Direct reply to user from an agent -> secretary picks up and hands to chat
-    if (entry.source !== "workbench-user" && card(entry.source)) {
-      enqueueSecretaryReport(entry.source, entry.text);
-    }
-    return;
-  }
-  const targets = [...new Set((entry.receipts??[])
+  const receipts = entry.receipts ?? [];
+  const toUser = receipts.some(r => r.target === "workbench-user");
+  const targets = [...new Set(receipts
     .filter(receipt=>!receipt.acknowledged && sentStates.has(receipt.delivery))
     .map(receipt=>receipt.target)
     .filter(target=>target!==entry.source && !!card(target)))];
+
+  if (entry.source !== "workbench-user" && (toUser || (entry.replyTo && !targets.length))) {
+    const from = computerPoint(entry.source);
+    const to = secretaryPoint();
+    if (from && to) flight("result", from.point, to.point, { arrive: to.target ? () => ring(to.target, "dispatch") : undefined });
+    if (!targets.length) return;
+  }
+  if (entry.finalResult) {
+    const leader=snapshot?.topics.find(topic=>topic.id===entry.topic)?.leaderWindowId;
+    deliverResult(entry.source,leader);
+    return;
+  }
   if (!targets.length) return;
 
-  if (entry.source === "workbench-user") {
-    enqueueSecretaryDispatch(targets, entry.text);
-  } else if (card(entry.source)) {
-    const meta = agentMeta(entry.source);
-    enqueueAgentPeerVisit(entry.source, targets, { ...meta, text: entry.text });
+  const from = entry.source === "workbench-user" ? secretaryPoint()?.point : computerPoint(entry.source)?.point;
+  if (!from) return;
+  const effect: Effect = entry.replyTo && entry.source !== "workbench-user" ? "result" : "dispatch";
+  for (const target of targets) {
+    const to = computerPoint(target);
+    if (to) flight(effect, from, to.point, { arrive: () => ring(to.target, "dispatch") });
   }
 }

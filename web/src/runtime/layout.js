@@ -54,6 +54,9 @@ async function focusAgent(id) {
       layout.openedIds.shift();
     }
     layout.openedIds.push(id);
+  } else if (!tiles && !layout.openedIds.includes(id) && layout.openedIds.length < terminalTileLimit) {
+    // 在工位模式新建或打开的 Agent 同步记入平铺列表，切到多窗口时不至于“凭空消失”。
+    layout.openedIds.push(id);
   }
   layout.workspaceSurface = "terminal";
   if (!tiles) layout.workstationFocusedId = id;
@@ -561,7 +564,21 @@ function attachLayoutControls() {
       if (mode==="tiles" && !layout.openedIds.length && ids.length) layout.openedIds=ids.slice(0,terminalTileLimit);
       change({workspaceMode:mode,focusedWindowId:null,workstationFocusedId:null,workspaceSurface:"terminal"});
     },
-    focusWorkstation:id=>{if (layout?.workspaceMode==="workstation") void focusAgent(id);},
+    expandAllTiles:()=>{
+      if (!layout || layout.workspaceMode!=="tiles" || !snapshot) return;
+      const groupWindows=snapshot.windows.filter(({agent})=>agent.topicId===selectedTopicId);
+      const onlineFirst=[...groupWindows.filter(({agent})=>agent.online), ...groupWindows.filter(({agent})=>!agent.online)];
+      const next=[...layout.openedIds];
+      for (const {agent} of onlineFirst) {
+        if (next.length >= terminalTileLimit) break;
+        if (!next.includes(agent.id)) next.push(agent.id);
+      }
+      change({openedIds:next,focusedWindowId:null,workspaceSurface:"terminal"});
+    },
+    focusWorkstation:id=>{
+      if (!layout) return;
+      if (layout.workspaceMode==="workstation" || layout.workspaceMode==="tiles") void focusAgent(id);
+    },
     returnToWorkstations,
     toggleTilesChat:()=>{if (layout?.workspaceMode==="tiles") change({tilesChatHidden:!layout.tilesChatHidden});},
     showWorkspaceSurface:workspaceSurface=>change(workspaceSurface==="chat" && !narrow.matches
