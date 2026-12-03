@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Engines;
 
 namespace FF.AgentCollaboration.Infrastructure.Storage;
 
@@ -37,10 +38,11 @@ internal sealed partial class WorkbenchStore
     internal void AddWindow(AgentWindow agent)
     {
         if (Exec("""
-            INSERT INTO windows(id,name,engine,project,model,session,effort,mode,topic_id,auto_receive,role,approval,new_session_pending,launch_model_pending,terminal_mode)
-            SELECT $p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,id,$p9,$p10,$p11,$p12,$p13,$p14 FROM topics WHERE id=$p8 AND status='active'
+            INSERT INTO windows(id,name,engine,project,model,session,effort,mode,topic_id,auto_receive,role,approval,new_session_pending,launch_model_pending,terminal_mode,receive_mode)
+            SELECT $p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,id,$p9,$p10,$p11,$p12,$p13,$p14,$p15 FROM topics WHERE id=$p8 AND status='active'
             """, agent.Id, agent.Name, agent.Engine, agent.Project, agent.Model, agent.Session, agent.Effort, agent.Mode, agent.TopicId, agent.AutoReceive, agent.Role,
-            agent.Approval, agent.NewSessionPending, agent.LaunchModelPending, agent.TerminalMode) == 0)
+            agent.Approval, agent.NewSessionPending, agent.LaunchModelPending, agent.TerminalMode,
+            (agent.TerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine)) == "platform" ? "immediate" : "queued") == 0)
             throw new WorkbenchError("请先重新打开这个话题", WorkbenchFailure.Conflict);
     }
     internal void RenameWindow(string id, string name)
@@ -125,8 +127,12 @@ internal sealed partial class WorkbenchStore
     {
         if (string.IsNullOrWhiteSpace(model) || model.Length > 160 || model.Any(char.IsControl) ||
             model == window.SessionModel || window.Session == null) return false;
-        return Exec("UPDATE windows SET session_model=$p3 WHERE id=$p0 AND engine=$p1 AND session=$p2 AND online=1 AND closed=0 AND session_model IS NOT $p3",
-            window.Id,window.Engine,window.Session,model) == 1;
+        return Exec("""
+            UPDATE windows SET session_model=$p3,
+                model=CASE WHEN launch_model_pending=0 AND model IS $p4 THEN $p3 ELSE model END
+            WHERE id=$p0 AND engine=$p1 AND session=$p2 AND online=1 AND closed=0
+                AND coalesce(active_terminal_mode,'native')='native' AND session_model IS NOT $p3
+            """, window.Id,window.Engine,window.Session,model,window.Model) == 1;
     }
     internal void StopWindow(string id) => Atomic(() => { ClearWake(id); Offline(id); });
     internal void Close(string id) => Atomic(() =>

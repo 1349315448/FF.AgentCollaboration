@@ -24,6 +24,8 @@ export const deliveryLabels:Record<string,string> = {
 export const workLabels:Record<string,string> = {working:"处理中",replying:"回复中",need_info:"待补充",completed:"已完成",replied:"已回复"};
 // 排队中的回执要能区分「对方还没开机」和「对方确实在忙」，避免误以为卡住。
 export function deliveryLabel(receipt:Receipt, activity?:Activity) {
+  if (receipt.delivery==="cancelled") return deliveryLabels.cancelled;
+  if (receipt.acknowledged) return deliveryLabels.ignored;
   if (receipt.delivery==="pending" && !receipt.acknowledged) {
     if (activity==="starting") return "等待开机";
     if (activity==="offline") return "等待上线";

@@ -88,7 +88,7 @@ internal static class WorkbenchMcp
     internal static object? Message(InboxItem? item) => item == null ? null : new
     {
         id=item.Id, message=item.AsText(), text=item.Text, from=item.From,
-        document=item.Document!=null, attachments=item.Files.Length
+        document=item.Document!=null, attachments=item.Files.Length, manual=item.NativeOffer is "manual" or "deferred" or "priority"
     };
 
     private static string FinishTopic(int? port,string grant,JsonNode input)

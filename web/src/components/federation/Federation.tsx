@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import {navigation, peerPresence, remoteOnline} from "../../services/navigation";
 import {request} from "../../services/api";
-import {confirmAction} from "../../services/feedback";
+import {confirmAction, toast} from "../../services/feedback";
 import {copyText} from "../../services/clipboard";
 import {engineNames} from "../../services/engines";
 import {useWorkbench} from "../../store/workbenchStore";
@@ -190,10 +190,11 @@ function GrantPolicy({grant,canWrite,run}:{grant:Grant;canWrite:boolean;run:Run}
   </article>;
 }
 
-function Provider({id,run}:{id:string;run:Run}) {
+function Provider({id,run,close}:{id:string;run:Run;close:()=>void}) {
   const {snapshot}=useWorkbench();
   const [share,setShare]=useState<Share>();
   const [enabled,setEnabled]=useState(false),[mode,setMode]=useState("read_only"),[notice,setNotice]=useState("");
+  const [saving,setSaving]=useState("");
   const [connection,setConnection]=useState<""|"direct"|"rtc">("");
   const [invite,setInvite]=useState("");
   const [history,setHistory]=useState(false),[selectedGrant,selectGrant]=useState<string>();
@@ -214,15 +215,17 @@ function Provider({id,run}:{id:string;run:Run}) {
   const restart=changesTerminal && !!terminal;
   const dirty=share.enabled!==enabled || changesTerminal || (enabled && permission!==share.permissionMode);
   async function save() {
-    if (!enabled && share?.enabled && !await confirmDisable(restart)) return;
-    if (enabled && permission==="read_write" && !await confirmAction("允许为此 Agent 的协作者单独授予修改权限？", {confirmLabel:"允许"})) return;
-    setNotice(restart?"正在重启此 Agent…":"");
+    setSaving(restart?"正在保存并重启…":"正在保存…");
+    setNotice("");
     try {
+      if (!enabled && share?.enabled && !await confirmDisable(restart)) return;
+      if (enabled && permission==="read_write" && !await confirmAction("允许为此 Agent 的协作者单独授予修改权限？", {confirmLabel:"允许"})) return;
       const saved=await put<Share>(path,{enabled,permissionMode:permission,confirmWrite:permission==="read_write",
         dedicatedReadOnly:restricted,restartTerminal:restart?terminal:null});
       apply(saved);
       setInvite("");setConnection("");
-      setNotice(saved.restarted?"已保存，终端已重启。":"已保存。");
+      toast(saved.restarted?"已保存并重启 Agent":"已保存外部协作设置","success");
+      close();
     } catch(error) {
       setNotice("");
       // 若原生进程启动失败，配置可能已提交。按服务端实际状态显示，并保留错误原因。
@@ -231,7 +234,7 @@ function Provider({id,run}:{id:string;run:Run}) {
         if (saved?.dedicatedReadOnly===restricted) apply(saved);
       }
       throw error;
-    }
+    } finally { setSaving(""); }
   }
   return <><label className="fed-row"><input type="checkbox" checked={enabled} onChange={e=>{setEnabled(e.target.checked);setNotice("");}}/>开启外部协作</label>
     <label>协作权限<select disabled={!enabled} value={mode} onChange={e=>{setMode(e.target.value);setNotice("");}}>
@@ -239,7 +242,7 @@ function Provider({id,run}:{id:string;run:Run}) {
       <option value="restricted">外部只读 · 本机终端也受限</option>
       <option value="read_write">可按协作者授权修改</option></select></label>
     {changesTerminal && <small>{!enabled && "保存后恢复本机终端原有权限。"}{restart?"将重启此 Agent 并恢复当前会话。正在执行的任务会中断，未提交的终端输入会丢失。":"此 Agent 已离线，新模式在下次打开终端时生效。"}</small>}
-    <div className="fed-row"><button className="button primary" disabled={!dirty} onClick={()=>run(save)}>{restart?"保存并重启 Agent":"保存"}</button>
+    <div className="fed-row"><button className="button primary save-progress" disabled={!dirty || !!saving} aria-busy={saving ? true : undefined} onClick={()=>run(save)}>{saving || (restart?"保存并重启 Agent":"保存")}</button>
       <small role="status">{notice}</small></div>
     {share.enabled&&enabled&&<section className="fed-invitation" aria-label="分享链接">
       <label>连接方式<select disabled={dirty} value={connection} onChange={event=>{setConnection(event.target.value as ""|"direct"|"rtc");setInvite("");}}>
@@ -282,11 +285,12 @@ function Provider({id,run}:{id:string;run:Run}) {
 export function FederationDialog() {
   const ref=useRef<HTMLDialogElement>(null);
   const [selection,select]=useState<Selection>(),[note,notify]=useState(""),[busy,setBusy]=useState(false);
+  const running=useRef(false);
   const [resumeLink,setResumeLink]=useState("");
   const {snapshot}=useWorkbench();
   const shown=useRef(new Set<string>());
   useEffect(()=>{
-    const show=(e:Event)=>{select((e as CustomEvent<Selection>).detail);notify("");setResumeLink("");ref.current?.showModal();};
+    const show=(e:Event)=>{if(running.current)return;select((e as CustomEvent<Selection>).detail);notify("");setResumeLink("");ref.current?.showModal();};
     window.addEventListener("ff-peer-dialog",show);return ()=>window.removeEventListener("ff-peer-dialog",show);
   },[]);
   useEffect(()=>{
@@ -308,7 +312,12 @@ export function FederationDialog() {
     document.addEventListener("close",showPending,true);
     return ()=>document.removeEventListener("close",showPending,true);
   },[snapshot?.federation?.requestedReviews,snapshot?.federation?.attachmentApprovals]);
-  const run:Run=async op=>{setBusy(true);notify("");try{await op();}catch(e){notify(errorText(e));}finally{setBusy(false);}};
+  const run:Run=async op=>{
+    if (running.current) return;
+    running.current=true;setBusy(true);notify("");
+    try{await op();}catch(e){notify(errorText(e));}
+    finally{running.current=false;setBusy(false);}
+  };
   const remote=selection && "remoteId" in selection && snapshot?.federation?.remotes.find(r=>r.id===selection.remoteId && r.topicId===selection.topicId);
   const grantId=selection && "grantId" in selection ? selection.grantId : undefined;
   const grant=snapshot?.federation?.grants.find(g=>g.id===grantId && g.status==="pending");
@@ -319,8 +328,9 @@ export function FederationDialog() {
   useEffect(()=>{if(grantId && !grant) ref.current?.close();},[grantId,grant]);
   const title=attachment?"发送附件授权":grantId ? "外部协作申请" : selection && "windowId" in selection ? "@"+(snapshot?.windows.find(w=>w.agent.id===selection.windowId)?.agent.name||"Agent")+" · 外部协作" :
     contact?"@"+contact.name+" · 协作好友":remote?"@"+remote.agentName:"外部协作";
-  return <dialog ref={ref} id="federation-dialog" data-provider={!!selection && "windowId" in selection} closedby="any" aria-labelledby="fed-title" onClose={()=>select(undefined)}>
-    <header className="dialog-header"><h2 id="fed-title">{title}</h2><button type="button" className="icon-button" aria-label="关闭" onClick={()=>ref.current?.close()}>×</button></header>
+  return <dialog ref={ref} id="federation-dialog" data-provider={!!selection && "windowId" in selection} closedby={busy?"none":"any"} aria-labelledby="fed-title"
+    onCancel={event=>{if(running.current)event.preventDefault();}} onClose={()=>select(undefined)}>
+    <header className="dialog-header"><h2 id="fed-title">{title}</h2><button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={()=>ref.current?.close()}>×</button></header>
     <fieldset disabled={busy} className="dialog-body fed-fields">
     {grant && <MailApproval key={grant.id} grant={grant} run={run}/>}
     {attachment && <><p>@{attachment.agentName} → @{attachment.recipient}</p>
@@ -331,7 +341,7 @@ export function FederationDialog() {
           await request("/peers/attachment-approvals/"+attachment.id,{method:"POST",body:{action}});
           ref.current?.close();
         })}>{label}</button>)}</div></>}
-    {selection && "windowId" in selection && <Provider key={selection.windowId} id={selection.windowId} run={run}/>}
+    {selection && "windowId" in selection && <Provider key={selection.windowId} id={selection.windowId} run={run} close={()=>ref.current?.close()}/>}
     {contact && <><b>{contact.nodeName} · {peerPresence(contact.online,contact.connected)}</b>
       <p>移除后，@{contact.name} 将收到通知，并失去向 @{owner} 请求协作的权限。</p>
       {contact.canRemove ? <RevokeCooperation name={"@"+contact.name+" · "+contact.nodeName}

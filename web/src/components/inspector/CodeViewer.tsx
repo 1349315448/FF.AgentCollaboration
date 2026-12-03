@@ -37,7 +37,7 @@ function normalizeEdit(text:string, previous:string) {
   const ending=previous.slice(raw).match(/\r\n|\r|\n/)?.[0]??previous.match(/\r\n|\r|\n/)?.[0]??"\n";
   return prefix+text.slice(start,nextEnd).replaceAll("\n",ending)+previous.slice(raw);
 }
-export default function CodeViewer({project,reveal}:{project:string;reveal?:{path:string;sequence:number}}) {
+export default function CodeViewer({project,reveal}:{project:string;reveal?:{path:string;sequence:number;line?:number}}) {
   const git=useGitWorkspace();
   const {tabs,active,session}=useEditor(project);
   const tab=tabs.find(t=>t.path===active), file=tab?.file;
@@ -109,8 +109,8 @@ export default function CodeViewer({project,reveal}:{project:string;reveal?:{pat
       {!file?(!tab.error && <p className="inspector-empty">正在读取…</p>):file.kind==="text"?
         tab.draft!==undefined?<textarea aria-label="编辑文件内容" className="source-editor" spellCheck={false} value={tab.draft} disabled={tab.saving||tab.loading}
           onChange={e=>session.update(active,{draft:normalizeEdit(e.target.value,tab.draft??"")})}/>:
-        <Suspense fallback={<p className="inspector-empty">正在打开…</p>}>{located===active && /\.md$/i.test(active)
-          ?<article className="markdown-preview"><MarkdownBody content={file.content??""}/></article>:<CodeText path={active} content={file.content??""}/>}</Suspense>
+        <Suspense fallback={<p className="inspector-empty">正在打开…</p>}>{located===active && /\.md$/i.test(active) && !reveal?.line
+          ?<article className="markdown-preview"><MarkdownBody content={file.content??""}/></article>:<CodeText path={active} content={file.content??""} reveal={reveal?.path===active?reveal:undefined}/>}</Suspense>
         :<Suspense fallback={<p className="inspector-empty">正在加载预览…</p>}><RichPreview key={active+file.mtimeUtc} file={file} url={"/api"+fileUrl(project,active)+"&raw=true&v="+encodeURIComponent(file.mtimeUtc)}/></Suspense>}
       {file && <div className="file-actions">
         <button title="复制相对路径" onClick={async()=>{try {await copyText(active);setNotice("已复制相对路径");} catch {setNotice("浏览器未允许复制路径");}}}><WorkspaceIcon name="copy"/>复制路径</button>

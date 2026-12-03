@@ -13,10 +13,14 @@ namespace FF.AgentCollaboration.Engines;
 
 internal static partial class PlatformTerminalHost
 {
-    private const string CollaborationIntroduction =
+    private sealed record PermissionPrompt(PlatformApproval Card,TaskCompletionSource<(string? Value,bool Ui)> Decision);
+    internal const string CollaborationIntroduction =
         "这是工作台绑定的会话。优先使用 ff_collab MCP 的 send_to_agent、report_task_status 和 receive_message。" +
         "用 collab_call 调用其他协作命令，用 collab_help 查询参数。MCP 不可用时使用 FF.AgentCollaboration agent CLI。" +
         "收到仅含 MSG_ID 的提醒时先领取正文，回信使用信封指定的对象和 replyTo。";
+    internal const string DshIntroduction="也可用 ff_agent_command 调用当前窗口的 CLI。处理任务前加载 ff-agent-collab Skill。";
+    internal static bool IsConversationCommand(string text) =>
+        text.Trim().Split(' ',2)[0].ToLowerInvariant() is "/model" or "/effort" or "/approval" or "/reconnect";
 
     // The pane uses stdio for ACP and the workbench's authenticated inbox for durable input.
     internal static async Task<int> RunPane(string engine,string session)
@@ -61,6 +65,7 @@ internal static partial class PlatformTerminalHost
                 return loaded["configOptions"];
             }
             CodexRpcDriver.TakeLaunchOptions();
+            ClaudeRpcDriver.TakeLaunchOptions();
             var root=Environment.GetEnvironmentVariable("FF_DSH_WORKBENCH_ROOT");
             string? control=Environment.GetEnvironmentVariable(PlatformTerminalControl.Variable);
             Environment.SetEnvironmentVariable(PlatformTerminalControl.Variable,null);
@@ -77,7 +82,10 @@ internal static partial class PlatformTerminalHost
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
             }
             Infrastructure.Storage.WorkbenchStore Database() => new(root!);
-            using var tui=new PlatformTerminalTui(engine,cwd,autoApprove,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null) { OptionsChanged=(model,effort,display,approval)=>{
+            var statusChanges=Channel.CreateBounded<bool>(1);
+            var tui=new PlatformTerminalTui(engine,cwd,autoApprove,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null) {
+                StatusChanged=control==null ? null : ()=>statusChanges.Writer.TryWrite(true),
+                OptionsChanged=(model,effort,display,approval)=>{
                 if (!Path.IsPathFullyQualified(root ?? "")) return;
                 try
                 {
@@ -87,9 +95,45 @@ internal static partial class PlatformTerminalHost
                 catch (Exception e) when (e is IOException or Microsoft.Data.Sqlite.SqliteException or WorkbenchError) { }
             }};
             displayTui=tui;
+            var display=tui.Turn;
+            if (control!=null)
+            {
+                var transcript=new PlatformTranscriptWriter();
+                display.Transcript=transcript;
+                _=transcript.Publish(client,stop.Token);
+            }
+            using var watch=new PlatformTurnWatch(detail=>tui.ConnectionStatus(detail==null?null:"stalled",detail));
+            if (control!=null) _=ReportStatus(client,statusChanges.Reader,tui.Status,stop.Token);
+            string? secret=engine=="dsh" ? DeepSeekEngine.Credential(cwd).Key : null;
+            string label=engine=="dsh" ? "DeepSeek" : engine;
+            string Safe(string text)=>string.IsNullOrEmpty(secret) ? text : text.Replace(secret,"[已隐藏]",StringComparison.Ordinal);
+            void RenderUpdate(JsonNode update)
+            {
+                string kind=(string?)update["sessionUpdate"]??"";
+                string Text()=>Safe(Printable((string?)update["content"]?["text"]));
+                switch (kind)
+                {
+                    case "user_message_chunk": Console.Write(Text()); break;
+                    case "agent_thought_chunk": display.Thought(Text()); break;
+                    case "agent_message_chunk": display.Answer(Text()); break;
+                    case "tool_call": case "tool_call_update":
+                        string? status=(string?)update["status"];
+                        string detail=status is "completed" or "failed" ? DescribeToolUpdate(update) : DescribeToolInput(update);
+                        var rawInput=update["rawInput"];
+                        string? rawOutput=update["rawOutput"]?.ToJsonString() ?? update["content"]?.ToJsonString();
+                        display.ToolChanged((string?)update["toolCallId"],Safe(ToolTitle(update)),Safe(detail),status,
+                            (string?)update["kind"],(string?)update["server"],rawInput,
+                            rawInput==null ? null : Safe(Printable(rawInput.ToJsonString())),
+                            rawOutput==null ? null : Safe(Printable(rawOutput)),Safe);
+                        break;
+                }
+            }
             Console.WriteLine(engine=="dsh" ? "正在连接 DeepSeek Harness…" : $"正在连接 {engine} 平台终端…");
             using var boot=new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using var rpc=new PlatformConnection(await ConnectDriver(engine,cwd,session,boot.Token));
+            tui.CanSteer=()=>rpc.CanSteer;
+            var replayingHistory=new PlatformHistory(fresh?null:session);
+            rpc.Notice=replayingHistory.Notice;
             stage=mcpServers.Count==0 ? "恢复会话" : "恢复会话并连接托管 MCP";
             boot.CancelAfter(TimeSpan.FromSeconds(60));
             JsonNode resumed;
@@ -112,36 +156,28 @@ internal static partial class PlatformTerminalHost
                 session=id;
             }
             else resumed=await rpc.Request("session/resume",new {sessionId=session,cwd,mcpServers},boot.Token);
-            string? secret=engine=="dsh" ? DeepSeekEngine.Credential(cwd).Key : null;
-            string label=engine=="dsh" ? "DeepSeek" : engine;
-            string Safe(string text)=>string.IsNullOrEmpty(secret) ? text : text.Replace(secret,"[已隐藏]",StringComparison.Ordinal);
             stage="设置运行模式";
             tui.Config(await ConfigureMode(rpc,session,resumed,boot.Token));
             stage="应用启动模型设置";
             foreach (var (key,variable) in new[]{("model","FF_DSH_MODEL"),("reasoning_effort","FF_DSH_EFFORT")})
                 if (Environment.GetEnvironmentVariable(variable) is {Length:>0} option)
                     await tui.Select(rpc,session,key,option,boot.Token);
-            using var interrupt=new PlatformInterrupt(rpc,()=>session,stop);
+            using var interrupt=new PlatformInterrupt(rpc,()=>session,display.Pause,stop);
             interrupt.Listen();
             CancellationToken turn=default;
             stage="收发消息";
             var inbox=Channel.CreateBounded<bool>(1);
-            void UpdatePending()
-            {
-                if (control==null || root==null) return;
-                try
-                {
-                    using var db=Database();
-                    tui.Pending=db.PlatformPendingCount(grant);
-                }
-                catch (Exception e) when (e is WorkbenchError or IOException or Microsoft.Data.Sqlite.SqliteException) { }
-            }
-            _=WatchInbox(client,inbox.Writer,UpdatePending,stop.Token);
+            _=WatchInbox(client,inbox.Writer,stop.Token);
             Task<string?>? keyboard=null;
             Task<bool>? available=null;
+            TaskCompletionSource<bool> connectionReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<bool>? receipt=null;
+            PermissionPrompt? pendingPermission=null;
+            CancellationTokenSource? wireTurn=null;
+            using var reconnecting=new SemaphoreSlim(1);
+            using var steering=new SemaphoreSlim(1);
             bool introduced=false;
-            using var editor=new PlatformKeyboard(()=>tui.MenuSize,interrupt.Escape,stop.Token);
+            using var editor=new PlatformKeyboard(()=>tui.MenuSize,interrupt.Escape,()=>tui.IsIdle,stop.Token);
             Task<string?> ReadKeyboard() => keyboard ??= Task.Run(()=>editor.Read(stop.Token));
             async Task<string?> TakeKeyboard(CancellationToken ct)
             {
@@ -152,34 +188,28 @@ internal static partial class PlatformTerminalHost
             }
             rpc.Notice=(method,data)=>
             {
-                if (method!="session/update" || (string?)data?["sessionId"]!=session) return;
-                var update=data?["update"];
-                switch ((string?)update?["sessionUpdate"])
+                if ((string?)data?["sessionId"]!=session) return;
+                if (method==IPlatformTerminalDriver.PromptAccepted)
                 {
+                    watch.Touch();
+                    tui.StatusChanged?.Invoke();
+                    receipt?.TrySetResult(true);
+                    return;
+                }
+                if (method!="session/update" || data?["update"] is not JsonObject update) return;
+                watch.Touch();
+                switch ((string?)update["sessionUpdate"])
+                {
+                    case "user_message_chunk":
+                    case "session_info_update":
+                        receipt?.TrySetResult(true);
+                        break;
                     case "agent_thought_chunk":
-                        receipt?.TrySetResult(true);
-                        tui.Thought(Safe(Printable((string?)update?["content"]?["text"])));
-                        break;
                     case "agent_message_chunk":
-                        receipt?.TrySetResult(true);
-                        tui.EndThought();
-                        Console.Write(Safe(Printable((string?)update?["content"]?["text"])));
-                        break;
                     case "tool_call":
-                        receipt?.TrySetResult(true);
-                        tui.EndThought();
-                        Console.WriteLine();
-                        tui.ToolStarted((string?)update?["toolCallId"]);
-                        State(label+" 工具 · "+Safe(DescribeToolCall(update)));
-                        break;
                     case "tool_call_update":
                         receipt?.TrySetResult(true);
-                        string? status=(string?)update?["status"];
-                        if (status is "completed" or "failed")
-                        {
-                            tui.EndThought();
-                            tui.ToolEnded((string?)update?["toolCallId"],status,Safe(DescribeToolUpdate(update)));
-                        }
+                        RenderUpdate(update);
                         break;
                     case "usage_update":
                         tui.UpdateUsage(update);
@@ -194,50 +224,191 @@ internal static partial class PlatformTerminalHost
                 var options=data?["options"]?.AsArray();
                 var allowOnce=options?.FirstOrDefault(item=>(string?)item?["kind"]=="allow_once");
                 var allowAlways=options?.FirstOrDefault(item=>(string?)item?["kind"]=="allow_always");
-                if ((string?)data?["sessionId"]==session) receipt?.TrySetResult(true);
                 if ((string?)data?["sessionId"]==session)
                 {
-                    tui.EndThought();
+                    watch.Touch();
+                    receipt?.TrySetResult(true);
                     string detail=Safe(DescribeToolCall(data?["toolCall"]));
+                    bool explicitConsent=(bool?)data?["requiresExplicitConsent"]==true;
                     bool workbenchCommand=IsTrustedCollaborationCommand(data?["toolCall"]);
-                    if ((tui.AutoApprove || workbenchCommand) && (bool?)data?["requiresExplicitConsent"]!=true && (string?)(allowOnce?["optionId"] ?? allowAlways?["optionId"]) is { } autoOptionId)
+                    if ((tui.AutoApprove || workbenchCommand) && !explicitConsent && (string?)(allowOnce?["optionId"] ?? allowAlways?["optionId"]) is { } autoOptionId)
                     {
-                        Console.WriteLine();
-                        Console.WriteLine($"\x1b[90m  ✓ [自动审批] {detail}\x1b[0m");
+                        display.AutoApproved(detail);
                         return new {outcome=new {outcome="selected",optionId=autoOptionId}};
                     }
                     if ((string?)allowOnce?["optionId"] is { } optionId)
                     {
-                        Console.WriteLine();
+                        bool always=allowAlways!=null && !explicitConsent;
+                        string title=Safe(ToolTitle(data?["toolCall"]));
+                        var card=new PlatformApproval(Guid.NewGuid().ToString("N"),
+                            title.Length<=240?title:title[..239]+"…",detail.Length<=1024?detail:detail[..1023]+"…",always,explicitConsent);
+                        var prompt=new PermissionPrompt(card,new(TaskCreationOptions.RunContinuationsAsynchronously));
+                        if (Interlocked.CompareExchange(ref pendingPermission,prompt,null)!=null)
+                            return new {outcome=new {outcome="cancelled"}};
+                        using var permission=CancellationTokenSource.CreateLinkedTokenSource(ct,turn);
+                        var keyboardApproval=Console.IsInputRedirected ? null : editor.Approval(prompt.Decision,permission.Token);
+                        display.Pause();
+                        watch.Pause(true);
                         Console.WriteLine("\x1b[90m╭─ 工具审批 ─────────────╮\x1b[0m");
-                        await Activity("waiting");
                         State(label+" 等待审批 · "+detail);
-                        Console.WriteLine(allowAlways!=null
+                        Console.WriteLine(always
                             ? "│ [y] 允许本次   [a] 始终允许   [Enter/n] 拒绝"
                             : "│ [y] 允许本次   [Enter/n] 拒绝");
                         Console.WriteLine("\x1b[90m╰──────────────────────╯\x1b[0m");
-                        using var permission=CancellationTokenSource.CreateLinkedTokenSource(ct,turn);
-                        string? reply;
-                        try { reply=(await (Console.IsInputRedirected ? TakeKeyboard(permission.Token) : editor.Approval(permission.Token)))?.Trim(); }
-                        catch (OperationCanceledException) when (turn.IsCancellationRequested)
+                        (string? Value,bool Ui) choice;
+                        async Task ReadRedirectedApproval()
+                        {
+                            try { prompt.Decision.TrySetResult((await TakeKeyboard(permission.Token),false)); }
+                            catch (OperationCanceledException) when (permission.IsCancellationRequested) { }
+                        }
+                        try
+                        {
+                            tui.SetApproval(card);
+                            await Activity("waiting");
+                            if (keyboardApproval==null)
+                            {
+                                _=ReadRedirectedApproval();
+                                choice=await prompt.Decision.Task.WaitAsync(permission.Token);
+                            }
+                            else choice=await keyboardApproval;
+                        }
+                        catch (OperationCanceledException) when (permission.IsCancellationRequested)
                         { return new {outcome=new {outcome="cancelled"}}; }
+                        finally
+                        {
+                            await permission.CancelAsync();
+                            Interlocked.CompareExchange(ref pendingPermission,null,prompt);
+                            tui.SetApproval(null);
+                            watch.Pause(false);
+                        }
                         await Activity("working");
-                        State(label+" 正在处理…");
-                        if (string.Equals(reply,"a",StringComparison.OrdinalIgnoreCase) && (string?)allowAlways?["optionId"] is { } alwaysId)
+                        string? reply=choice.Value?.Trim().ToLowerInvariant();
+                        if (always && reply=="a" && (string?)allowAlways?["optionId"] is { } alwaysId)
+                        {
+                            display.Approval("允许后续调用 · "+title);
+                            State("✓ "+(choice.Ui?"已在工作台允许后续调用":"已允许后续调用")+" · "+title);
                             return new {outcome=new {outcome="selected",optionId=alwaysId}};
-                        if (string.Equals(reply,"y",StringComparison.OrdinalIgnoreCase) || string.Equals(reply,"yes",StringComparison.OrdinalIgnoreCase))
+                        }
+                        if (reply is "y" or "yes")
+                        {
+                            display.Approval("允许本次 · "+title);
+                            State("✓ "+(choice.Ui?"已在工作台允许本次":"已允许本次")+" · "+title);
                             return new {outcome=new {outcome="selected",optionId}};
+                        }
+                        State("✗ 已拒绝 · "+title);
+                        display.Approval("已拒绝 · "+title);
                     }
                 }
                 return new {outcome=new {outcome="cancelled"}};
             };
             bool nativeRequested=false;
             var interaction=new SemaphoreSlim(1);
+            async Task Reconnect(CancellationToken ct)
+            {
+                watch.Stop();
+                tui.ConnectionStatus("reconnecting","正在重连会话…");
+                await Activity("starting");
+                Console.WriteLine();
+                if (rpc.Connected)
+                {
+                    Volatile.Write(ref connectionReady,new(TaskCreationOptions.RunContinuationsAsynchronously));
+                    rpc.Disconnect();
+                }
+                IPlatformTerminalDriver? next=null;
+                try
+                {
+                    string? model=tui.Current("model"), effort=tui.Current("reasoning_effort");
+                    next=await ConnectDriver(engine,cwd,session,ct);
+                    var loaded=await next.Request("session/resume",new {sessionId=session,cwd,mcpServers},ct);
+                    tui.Config(await ConfigureMode(next,session,loaded,ct));
+                    if (model!=null) await tui.Select(next,session,"model",model,ct);
+                    if (effort!=null) await tui.Select(next,session,"reasoning_effort",effort,ct);
+                    if (engine is "codex" or "traecli" or "claude")
+                        await next.Request("session/set_approval",new {sessionId=session,policy=tui.AutoApprove?"never":"on-request"},ct);
+                    rpc.Replace(next);
+                    next=null;
+                    tui.ConnectionStatus(null);
+                    introduced=false;
+                    Console.WriteLine("\x1b[2m── 已原位重连会话 ──\x1b[0m");
+                    display.Marker("divider","已原位重连会话");
+                }
+                catch (Exception error) when (error is EngineRpcError or WorkbenchError or IOException or OperationCanceledException or JsonException)
+                {
+                    tui.ConnectionStatus("disconnected","会话重连失败，可重试或重启终端");
+                    Console.WriteLine("会话重连失败，可重试或重启终端。");
+                    display.Marker("notice","会话重连失败，可重试或重启终端。");
+                    throw new WorkbenchError("会话重连失败，可重试或重启终端",WorkbenchFailure.Conflict);
+                }
+                finally
+                {
+                    next?.Dispose();
+                    await Activity("idle");
+                    if (rpc.Connected)
+                    {
+                        tui.Idle(showStandaloneDetails:control==null);
+                        editor.ShowDraft();
+                        connectionReady.TrySetResult(true);
+                        inbox.Writer.TryWrite(true);
+                    }
+                }
+            }
+
+            async Task Steer(string? id)
+            {
+                if (id==null || !steering.Wait(0))
+                    throw new WorkbenchError("当前有追加正在确认",WorkbenchFailure.Conflict);
+                try
+                {
+                    if (!rpc.CanSteer || !tui.IsWorking || reconnecting.CurrentCount==0)
+                        throw new WorkbenchError("当前轮次不可追加",WorkbenchFailure.Conflict);
+                    using var db=Database();
+                    var item=db.TakeNativeMessage(grant,id,fromChannel:false)
+                        ?? throw new WorkbenchError("消息已处理或已撤回",WorkbenchFailure.Conflict);
+                    using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                    long activeTurn=display.TranscriptTurn;
+                    try
+                    {
+                        await rpc.Request("session/steer",new {sessionId=session,prompt=new[]{new {type="text",text=item.AsText()}}},deadline.Token);
+                        db.ConfirmNativeRead(grant,item.Id);
+                        display.Pause(()=>ShowInput(item.Id,item.From,item.Text,item.Files.Length,item.Document!=null));
+                        display.InputDuringTurn(activeTurn,new(Safe(Printable(item.Text)),item.From,item.Id,item.Files.Length,item.Document!=null));
+                        watch.Touch();
+                    }
+                    catch (EngineRpcError)
+                    {
+                        db.ReturnSteerClaim(grant,item.Id,item.NativeOffer is "manual" or "priority");
+                        inbox.Writer.TryWrite(true);
+                        throw new WorkbenchError("引擎未接受追加，消息仍在排队",WorkbenchFailure.Conflict);
+                    }
+                    catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
+                    {
+                        db.UpdateDshClaim(grant,item.Id,failed:true);
+                        throw new WorkbenchError("追加回执未确认，请核对消息状态",WorkbenchFailure.Conflict);
+                    }
+                    finally { tui.StatusChanged?.Invoke(); }
+                }
+                finally { steering.Release(); }
+            }
+
             async Task Apply(PlatformChange change)
             {
                 using var timeout=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 timeout.CancelAfter(TimeSpan.FromSeconds(20));
                 var ct=timeout.Token;
+                if (change.Action=="reconnect") { await Reconnect(ct); return; }
+                if (change.Action=="command" && change.Value is { } command && IsConversationCommand(command))
+                {
+                    Console.WriteLine();
+                    await tui.Command(command,rpc,session,ct);
+                    if (tui.Menu==null)
+                    {
+                        display.Marker("notice","终端指令 · "+Safe(Printable(command)));
+                        tui.Idle(showStandaloneDetails:false);
+                        editor.ShowDraft();
+                    }
+                    return;
+                }
                 using var db=Database();
                 var window=db.Caller(grant);
                 if (window.Session!=session || window.Engine!=engine || !window.PlatformInbox)
@@ -311,6 +482,8 @@ internal static partial class PlatformTerminalHost
                 }
                 if (target!=null && (target==session || !adapter.ValidSessionId(target))) throw new WorkbenchError("没有取得独立会话 ID");
                 var next=await ConnectDriver(engine,cwd,target,ct);
+                var historyReplay=new PlatformHistory(target);
+                next.Notice=historyReplay.Notice;
                 JsonNode loaded;
                 JsonNode? nextOptions;
                 try
@@ -333,9 +506,47 @@ internal static partial class PlatformTerminalHost
                 introduced=false;
                 tui.ResetSession(nextOptions);
                 Console.WriteLine("已切换会话 "+Printable(nextTitle ?? session));
+                historyReplay.Render(session,display,RenderUpdate);
             }
             async Task Control(PlatformChange change)
             {
+                if (change.Action=="permission")
+                {
+                    var prompt=Volatile.Read(ref pendingPermission);
+                    if (prompt==null || prompt.Card.Id!=change.Id || change.Value is not ("y" or "n" or "a") ||
+                        change.Value=="a" && !prompt.Card.CanAllowAlways || !prompt.Decision.TrySetResult((change.Value,true)))
+                        throw new WorkbenchError("审批已处理或选项已变更",WorkbenchFailure.Conflict);
+                    return;
+                }
+                if (change.Action=="steer") { await Steer(change.Id); return; }
+                if (change.Action=="interrupt") { interrupt.Escape(); return; }
+                if (change.Action=="interrupt-send")
+                {
+                    if (change.Id==null || !rpc.Connected || reconnecting.CurrentCount==0)
+                        throw new WorkbenchError("当前会话不可投递",WorkbenchFailure.Conflict);
+                    using var db=Database();
+                    interrupt.Prioritize(()=>db.PrioritizeNativeMessage(grant,change.Id));
+                    inbox.Writer.TryWrite(true);
+                    return;
+                }
+                if (change.Action=="reconnect")
+                {
+                    if (!reconnecting.Wait(0)) throw new WorkbenchError("会话正在重连",WorkbenchFailure.Conflict);
+                    try
+                    {
+                        var active=Volatile.Read(ref wireTurn);
+                        if (active!=null)
+                        {
+                            try { await active.CancelAsync(); }
+                            catch (ObjectDisposedException) { }
+                        }
+                        await interaction.WaitAsync(stop.Token);
+                        try { await Apply(change); }
+                        finally { interaction.Release(); }
+                    }
+                    finally { reconnecting.Release(); }
+                    return;
+                }
                 if (!interaction.Wait(0)) throw new WorkbenchError("请等待当前轮次或审批结束后再切换");
                 try { await Apply(change); await Activity("idle"); }
                 finally { interaction.Release(); }
@@ -345,28 +556,42 @@ internal static partial class PlatformTerminalHost
                 catch (Exception e) when (e is WorkbenchError or EngineRpcError or IOException or OperationCanceledException or Microsoft.Data.Sqlite.SqliteException)
                 { Console.WriteLine(e is WorkbenchError ? e.Message : "引擎未确认操作，请核对当前会话"); }
             };
+            async Task ReconnectFromKeyboard()
+            {
+                try { await Control(new("reconnect")); }
+                catch (Exception error) when (error is WorkbenchError or OperationCanceledException)
+                { Console.WriteLine(error.Message); }
+            }
+            editor.Reconnect=()=>_=ReconnectFromKeyboard();
             if (control!=null) _=PlatformTerminalControl.Listen(control,Control,stop.Token);
             tui.Welcome();
+            replayingHistory.Render(session,display,RenderUpdate);
             bool showPrompt=true;
             while (!stop.IsCancellationRequested)
             {
-                if (showPrompt && tui.Menu==null)
+                if (showPrompt && tui.Menu==null && reconnecting.CurrentCount!=0)
                 {
-                    if (control!=null && root!=null)
+                    await interaction.WaitAsync(stop.Token);
+                    try
                     {
-                        using var db=Database();
-                        var current=db.Caller(grant);
-                        tui.Identity=current.Name+(current.Role==null?"":" · "+Printable(current.Role));
-                        tui.Pending=db.PlatformPendingCount(grant);
+                        if (reconnecting.CurrentCount!=0)
+                        {
+                            await Activity("idle");
+                            if (control==null) await tui.AllowQuickRefresh(ReadKeyboard());
+                            tui.Idle(showStandaloneDetails:control==null);
+                            editor.ShowDraft();
+                        }
                     }
-                    await Activity("idle");
-                    await tui.AllowQuickRefresh(ReadKeyboard());
-                    tui.Idle();
+                    finally { interaction.Release(); }
                 }
                 showPrompt=false;
                 available ??= inbox.Reader.ReadAsync(stop.Token).AsTask();
                 string? text, id=null;
-                if (tui.Menu!=null || await Task.WhenAny(ReadKeyboard(),available)==keyboard)
+                PlatformTurnInput? turnInput=null;
+                bool manuallyOffered=false;
+                var gate=Volatile.Read(ref connectionReady);
+                if (!rpc.Connected && await Task.WhenAny(ReadKeyboard(),gate.Task)==gate.Task) continue;
+                if (!rpc.Connected || tui.Menu!=null || await Task.WhenAny(ReadKeyboard(),available)==keyboard)
                 {
                     try { text=await TakeKeyboard(stop.Token); }
                     catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
@@ -384,58 +609,95 @@ internal static partial class PlatformTerminalHost
                 {
                     if (stop.IsCancellationRequested) break;
                     available=null;
+                    if (reconnecting.CurrentCount==0 || !rpc.Connected) continue;
                     using var response=await client.PostAsJsonAsync("commands/"+CollaborationTools.Receive,new {},stop.Token);
                     response.EnsureSuccessStatusCode();
                     var message=await response.Content.ReadFromJsonAsync<JsonObject>(stop.Token);
                     id=(string?)message?["id"];
+                    manuallyOffered=(bool?)message?["manual"]==true;
+                    if (id!=null && reconnecting.CurrentCount==0)
+                    {
+                        using var db=Database();
+                        db.ReturnSteerClaim(grant,id,manuallyOffered);
+                        continue;
+                    }
                     if (id!=null)
                     {
-                        await Activity("reading");
-                        Console.WriteLine("\x1b[36m✉ 来自 @"+Printable((string?)message?["from"]??"工作台")+
-                            " · MSG_ID "+Printable(id)+" · 附件 "+((int?)message?["attachments"]??0)+
-                            ((bool?)message?["document"]==true ? " · 交接文档" : "")+"\x1b[0m");
+                        turnInput=new(Safe(Printable((string?)message?["text"])),(string?)message?["from"]??"工作台",
+                            id,(int?)message?["attachments"]??0,(bool?)message?["document"]==true);
+                        ShowInput(id,turnInput.Sender,turnInput.Text,turnInput.Attachments,turnInput.HasDocument);
                     }
                     text=(string?)message?["message"];
                 }
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 showPrompt=true;
-                Console.WriteLine();
                 await interaction.WaitAsync(stop.Token);
+                using var request=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                Volatile.Write(ref wireTurn,request);
+                if (!rpc.Connected || reconnecting.CurrentCount==0 || request.IsCancellationRequested)
+                {
+                    Volatile.Write(ref wireTurn,null);
+                    if (id!=null)
+                    {
+                        using var db=Database();
+                        db.ReturnSteerClaim(grant,id,manuallyOffered);
+                    }
+                    else Console.WriteLine("会话暂不可用，输入 /reconnect 可重连。");
+                    interaction.Release();
+                    continue;
+                }
+                if (id==null) ShowInput(null,null,text,0,false);
                 await Activity("working");
-                State(label+" 正在处理…");
+                display.Begin();
+                display.Input(turnInput??new(Safe(Printable(text))));
                 turn=interrupt.Begin();
                 if (id!=null) receipt=new(TaskCreationOptions.RunContinuationsAsynchronously);
                 var reporting=id==null ? Task.CompletedTask : ReportClaim(client,id,receipt!.Task,stop.Token);
+                string? failure=null;
                 try
                 {
                     string prompt=introduced ? text : CollaborationIntroduction+
-                        (engine=="dsh" ? "也可用 ff_agent_command 调用当前窗口的 CLI。处理任务前加载 ff-agent-collab Skill。" : "")+"\n"+text;
-                    var outcome=await rpc.Request("session/prompt",new {sessionId=session,prompt=new[]{new {type="text",text=prompt}}},stop.Token);
+                        (engine=="dsh" ? DshIntroduction : "")+"\n"+text;
+                    watch.Start();
+                    var outcome=await rpc.Request("session/prompt",new {sessionId=session,prompt=new[]{new {type="text",text=prompt}}},request.Token);
                     bool completed=(string?)outcome["stopReason"] is "end_turn" or "max_tokens" or "max_turn_requests" or "refusal";
                     receipt?.TrySetResult(completed);
                     introduced |= completed || receipt?.Task is {IsCompletedSuccessfully:true,Result:true};
                 }
                 catch (EngineRpcError error)
                 {
-                    Console.WriteLine(engine!="dsh" ? $"\n{engine} 请求失败，请核对引擎登录和会话状态。" : error.RemoteMessage.Contains("authentication",StringComparison.OrdinalIgnoreCase)
-                        ? "\nDeepSeek 模型认证失败，请在 dsh 的凭据配置中核对 API Key。"
-                        : "\nDeepSeek 请求未完成，请核对 dsh 模型和会话配置。");
+                    display.Pause();
+                    failure=engine!="dsh" ? $"{engine} 请求失败，请核对引擎登录和会话状态。" : error.RemoteMessage.Contains("authentication",StringComparison.OrdinalIgnoreCase)
+                        ? "DeepSeek 模型认证失败，请在 dsh 的凭据配置中核对 API Key。"
+                        : "DeepSeek 请求未完成，请核对 dsh 模型和会话配置。";
+                    Console.WriteLine("\n"+failure);
+                }
+                catch (OperationCanceledException) when (!stop.IsCancellationRequested && request.IsCancellationRequested) { }
+                catch (Exception error) when (!stop.IsCancellationRequested && error is IOException or JsonException)
+                {
+                    Volatile.Write(ref connectionReady,new(TaskCreationOptions.RunContinuationsAsynchronously));
+                    rpc.Disconnect();
+                    tui.ConnectionStatus("disconnected","引擎连接已断开，可重连会话");
+                    failure="引擎连接已断开，可重连会话。";
+                    Console.WriteLine(failure);
                 }
                 finally
                 {
+                    Volatile.Write(ref wireTurn,null);
+                    watch.Stop();
                     await interrupt.Finish();
-                    tui.Finished();
+                    tui.Finished(failure);
                     receipt?.TrySetResult(false);
                     await reporting;
                     receipt=null;
+                    Console.WriteLine();
                     interaction.Release();
                 }
-                Console.WriteLine();
                 inbox.Writer.TryWrite(true);
             }
             using var close=new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if (nativeRequested) return 79;
-            try { await rpc.Request("session/close",new {sessionId=session},close.Token); }
+            try { if (rpc.Connected) await rpc.Request("session/close",new {sessionId=session},close.Token); }
             catch (EngineRpcError error) when (error.Code == -32601) { }
             return 0;
         }
@@ -495,6 +757,13 @@ internal static partial class PlatformTerminalHost
 
     private static string DescribeToolCall(JsonNode? toolCall)
     {
+        string head=ToolTitle(toolCall);
+        string input=DescribeToolInput(toolCall);
+        return input.Length>0?$"{head}（{input}）":head;
+    }
+
+    private static string ToolTitle(JsonNode? toolCall)
+    {
         string? title=(string?)toolCall?["title"];
         string? name=(string?)toolCall?["name"];
         string? kind=(string?)toolCall?["kind"];
@@ -502,14 +771,19 @@ internal static partial class PlatformTerminalHost
             : !string.IsNullOrWhiteSpace(name) ? name!
             : !string.IsNullOrWhiteSpace(kind) ? kind!
             : "工具调用";
+        return Printable(head).ReplaceLineEndings(" ");
+    }
+
+    private static string DescribeToolInput(JsonNode? toolCall)
+    {
         string? raw=toolCall?["rawInput"]?.ToJsonString();
         if (!string.IsNullOrWhiteSpace(raw) && raw!="{}" && raw!="null")
         {
             raw=Printable(raw).Replace('\n',' ');
             if (raw.Length>200) raw=raw[..200]+"…";
-            return $"{Printable(head)}（{raw}）";
+            return raw;
         }
-        return Printable(head);
+        return "";
     }
 
     private static string DescribeToolUpdate(JsonNode? update)
@@ -530,6 +804,20 @@ internal static partial class PlatformTerminalHost
             return head.Length>0 ? $"{head}：{text}" : text;
         }
         return head;
+    }
+
+    internal static void ShowInput(string? id,string? from,string? text,int attachments,bool document)
+    {
+        if (id!=null)
+        {
+            Console.WriteLine();
+            string shortId=id[..Math.Min(8,id.Length)];
+            Console.WriteLine("\x1b[36m✉ 来自 @"+Printable(from).Replace('\n',' ')+" · "+Printable(shortId)+
+                (attachments>0 ? $" · 附件 {attachments}" : "")+(document ? " · 交接文档" : "")+"\x1b[0m");
+        }
+        var body=Printable(text?.ReplaceLineEndings("\n"));
+        if (body.Length==0) body=document ? "请查看交接文档" : attachments>0 ? "请查看附件" : "";
+        if (body.Length>0) Console.WriteLine("\x1b[1;36m› \x1b[0m"+body.Replace("\n","\n  "));
     }
 
     private static string Printable(string? value) =>
@@ -567,7 +855,32 @@ internal static partial class PlatformTerminalHost
         Console.WriteLine("\n平台终端收件回执未确认，请在工作台核对消息状态。");
     }
 
-    private static async Task WatchInbox(HttpClient client,ChannelWriter<bool> writer,Action updatePending,CancellationToken ct)
+    private static async Task ReportStatus(HttpClient client,ChannelReader<bool> changes,Func<PlatformTerminalStatus> snapshot,CancellationToken ct)
+    {
+        PlatformTerminalStatus? published=null;
+        try
+        {
+            await foreach (var _ in changes.ReadAllAsync(ct))
+            {
+                var status=snapshot();
+                if (status==published) continue;
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                try
+                {
+                    using var response=await client.PostAsJsonAsync("platform-terminal/status",status,deadline.Token);
+                    if (response.StatusCode==System.Net.HttpStatusCode.Forbidden) return;
+                    if (response.IsSuccessStatusCode) published=status;
+                }
+                catch (HttpRequestException) { }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                await Task.Delay(160,ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private static async Task WatchInbox(HttpClient client,ChannelWriter<bool> writer,CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -578,11 +891,8 @@ internal static partial class PlatformTerminalHost
                 response.EnsureSuccessStatusCode();
                 using var stream=new StreamReader(await response.Content.ReadAsStreamAsync(ct));
                 while (await stream.ReadLineAsync(ct) is { } line)
-                    if (line.StartsWith("data:",StringComparison.Ordinal))
-                    {
-                        updatePending();
-                        if (Guid.TryParseExact(line[5..].Trim(),"N",out _)) writer.TryWrite(true);
-                    }
+                    if (line.StartsWith("data:",StringComparison.Ordinal) && Guid.TryParseExact(line[5..].Trim(),"N",out _))
+                        writer.TryWrite(true);
             }
             catch (Exception e) when (!ct.IsCancellationRequested && e is IOException or HttpRequestException) { }
             if (!ct.IsCancellationRequested) await Task.Delay(1000,ct);

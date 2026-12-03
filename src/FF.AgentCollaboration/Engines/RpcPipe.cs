@@ -1,5 +1,6 @@
 using FF.AgentCollaboration.Infrastructure.Processes;
 using System.Diagnostics;
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,6 +14,7 @@ internal sealed class RpcPipe : IDisposable
     private readonly bool contentLength;
     private readonly bool bareEnvelope;
     private int nextId;
+    private readonly ConcurrentDictionary<int,TaskCompletionSource<JsonNode>> outstanding=new();
     internal Action<string, JsonNode?> Notice { get; set; } = (_, _) => { };
     internal Func<string,JsonNode?,CancellationToken,Task<object?>>? ServerRequest {get;set;}
     internal Func<JsonNode?,CancellationToken,Task<object>>? Permission { get; set; }
@@ -66,6 +68,27 @@ internal sealed class RpcPipe : IDisposable
         Write(new {jsonrpc="2.0",method,@params=parameters},ct);
     internal Task SendRequest(string method,object parameters,CancellationToken ct) =>
         Write(new {jsonrpc="2.0",id=Interlocked.Increment(ref nextId),method,@params=parameters},ct);
+
+    // An in-flight turn owns the read loop, including responses to concurrent commands.
+    internal async Task<JsonNode> RequestDuringRead(string method,object parameters,CancellationToken ct)
+    {
+        int id=Interlocked.Increment(ref nextId);
+        var response=new TaskCompletionSource<JsonNode>(TaskCreationOptions.RunContinuationsAsynchronously);
+        outstanding[id]=response;
+        try
+        {
+            await Write(new {jsonrpc="2.0",id,method,@params=parameters},ct);
+            return Result(method,await response.Task.WaitAsync(ct));
+        }
+        finally { outstanding.TryRemove(id,out _); }
+    }
+
+    private static JsonNode Result(string method,JsonNode response)
+    {
+        if (response["error"] is { } err)
+            throw new EngineRpcError(method,(int?)err["code"],(string?)err["message"] ?? "未知协议错误");
+        return response["result"] ?? new JsonObject();
+    }
     internal async Task<JsonNode> Request(string method, object parameters, CancellationToken ct)
     {
         int id = Interlocked.Increment(ref nextId);
@@ -75,9 +98,7 @@ internal sealed class RpcPipe : IDisposable
             var response = await Read(ct);
             if (response["method"] == null && (int?)response["id"] == id)
             {
-                if (response["error"] is { } err)
-                    throw new EngineRpcError(method, (int?)err["code"], (string?)err["message"] ?? "未知协议错误");
-                return response["result"] ?? new JsonObject();
+                return Result(method,response);
             }
         }
     }
@@ -91,7 +112,12 @@ internal sealed class RpcPipe : IDisposable
             if (line == null) throw new EndOfStreamException("引擎协议管道已关闭");
             packet = JsonNode.Parse(line)!;
         }
-        if (packet["method"] is not { } methodNode) return packet;
+        if (packet["method"] is not { } methodNode)
+        {
+            if (packet["id"] is JsonValue key && key.TryGetValue<int>(out int responseId) &&
+                outstanding.TryRemove(responseId,out var waiting)) waiting.TrySetResult(packet);
+            return packet;
+        }
         var method = (string)methodNode!;
         if (packet["id"] is { } id)
         {

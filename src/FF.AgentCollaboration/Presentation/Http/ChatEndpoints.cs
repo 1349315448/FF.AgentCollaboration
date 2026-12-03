@@ -39,6 +39,27 @@ internal static class ChatEndpoints
             catch (InvalidDataException) { return Results.BadRequest(new { error = "附件表单无效，每个文件最多 20 MiB" }); }
             finally { foreach (var upload in uploads) upload.Content.Dispose(); }
         });
+        app.MapDelete("/api/windows/{id}/messages/{message}", (string id,string message,bool? edit,WorkbenchEvents events,HttpContext context) =>
+        {
+            if (!context.Request.Headers.ContainsKey("X-FF-View"))
+                return Results.Json(new {error="请从工作台页面撤回待发消息"},statusCode:403);
+            using var db=new WorkbenchStore(startup.Root);
+            var cancelled=db.WithdrawPaneMessage(WorkbenchInput.Id(id),WorkbenchInput.Id(message),edit==true);
+            events.Changed();
+            return edit==true ? Results.Ok(new {text=cancelled.Text}) : Results.NoContent();
+        });
+        app.MapGet("/api/windows/{id}/messages/{message}/files/{index:int}", (string id,string message,int index) =>
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            var item=db.Pending(WorkbenchInput.Id(id),WorkbenchInput.Id(message));
+            if (!item.IsPaneInput || index<0 || index>=item.Files.Length)
+                throw new WorkbenchError("找不到待发附件",WorkbenchFailure.NotFound);
+            string path=item.Files[index];
+            string name=Path.GetFileName(path);
+            TopicArchive.CheckPath(path);
+            return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",
+                name.StartsWith($"{index:00}-",StringComparison.Ordinal) ? name[3..] : name);
+        });
         chat.MapGet("", (string id,string? before,string? refresh) =>
         {
             using var db = new WorkbenchStore(startup.Root);

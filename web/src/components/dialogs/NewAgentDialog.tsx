@@ -155,8 +155,9 @@ export function NewAgentDialog() {
           <label className="field"><span>审批权限</span><select id="approval-choice"><option value="ask">需要审批</option><option value="auto">自动审批</option><option value="skip-permissions" hidden>完全放行（原生终端）</option></select></label>
           <p className="field-hint" id="approval-detail"></p>
           <p className="field-hint" id="approval-restart-note"></p>
+          <p id="approval-save-error" className="form-error" role="alert" hidden/>
         </div>
-        <footer className="dialog-footer"><button className="button" value="cancel">取消</button><button className="button" value="native" id="native-approval" hidden>当前终端规则</button><button className="button" value="save" id="save-approval" hidden>仅保存启动设置</button><button className="button primary" value="apply" id="apply-approval">重启并应用</button></footer>
+        <footer className="dialog-footer"><button className="button" value="cancel">取消</button><button className="button" value="native" id="native-approval" hidden>当前终端规则</button><button className="button save-progress" value="save" id="save-approval" hidden>仅保存启动设置</button><button className="button primary save-progress" value="apply" id="apply-approval">重启并应用</button></footer>
       </form>
     </dialog></>
   );

@@ -15,6 +15,7 @@ export interface DeskMember extends AgentSupervision {
   engineId?:string;
   project?:string;
   model?:string|null;
+  modelTitle?:string;
   quota?:string;
   detail?:string;
   online:boolean;
@@ -76,7 +77,7 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
         <span className="desk-meta">
           {badge && duration && <span className="desk-duration desk-duration--meta" data-long={duration.long || undefined} data-paused={duration.paused || undefined} title={durationTip}>{duration.text}</span>}
           <span>{member.engine}</span>
-          {member.model && <span className="desk-model">{member.model}</span>}
+          {member.model && <span className="desk-model" title={member.modelTitle}>{member.model}</span>}
           {value && (member.external ? <span className="desk-quota">{value}</span> :
             <button type="button" className="text-button desk-quota" title={quota?.title} disabled={quota?.loading}
               aria-label={value + "，点击刷新额度"} onClick={async () => {

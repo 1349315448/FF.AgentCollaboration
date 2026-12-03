@@ -1,7 +1,9 @@
 import { request } from "../services/api";
 import { engineCapabilities } from "./create.js";
-import { byId } from "./dom.js";
+import { beginDialogSave, byId, feedback } from "./dom.js";
 import { paneAction, windowRoute } from "./pane.js";
+import { refresh } from "./workbench.js";
+import { toast } from "../services/feedback";
 
 export function labelApproval(pane) {
   const agent = pane.agent, profile = pane.approvalProfile;
@@ -38,16 +40,31 @@ export async function chooseApproval(pane) {
     "重启后继续原会话。当前执行会中断，未发送的输入会清空。" : "将按所选权限打开这个 Agent 的终端。";
   byId("apply-approval").textContent = platform ? "立即应用" : agent.online ? "重启并应用" : "启动并应用";
   dialog.returnValue = "";
-  dialog.addEventListener("close", () => {
-    if (nativeSession && dialog.returnValue === "native") {
+  feedback("approval-save-error");
+  dialog.querySelector("form").onsubmit = async event => {
+    event.preventDefault();
+    if (dialog.dataset.busy === "true") return;
+    const button = event.submitter ?? byId("apply-approval");
+    const action = button.value;
+    if (nativeSession && action === "native") {
+      dialog.close();
       paneAction(pane, () => request(windowRoute(pane) + "/approval", {method:"POST", body:{terminal:generation}}));
       return;
     }
-    if (!["apply","save"].includes(dialog.returnValue)) return;
-    paneAction(pane, () => request(windowRoute(pane) + "/approval", {
-      method:"PUT", body:{terminal:generation, approval:choice.value, restart:nativeSession && dialog.returnValue==="apply"}
-    }));
-  }, {once:true});
+    if (action === "cancel") { dialog.close(); return; }
+    if (!["apply","save"].includes(action)) return;
+    const body = {terminal:generation, approval:choice.value, restart:nativeSession && action==="apply"};
+    const label = action === "save" ? "正在保存…" : platform ? "正在应用…" : agent.online ? "正在重启并应用…" : "正在启动并应用…";
+    const end = beginDialogSave(dialog, button, label);
+    feedback("approval-save-error");
+    try {
+      await request(windowRoute(pane) + "/approval", {method:"PUT", body});
+      dialog.close();
+      toast(action === "save" ? "已保存审批设置" : "已应用审批设置", "success");
+      void refresh();
+    } catch (error) { feedback("approval-save-error", error.message); }
+    finally { end(); }
+  };
   dialog.showModal();
   choice.focus();
 }

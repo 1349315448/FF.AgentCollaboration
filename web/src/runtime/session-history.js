@@ -1,7 +1,8 @@
 import { request } from "../services/api";
 import { engineCapabilities, terminalModes } from "./create.js";
 import { checkAccount, accountReady, openEngineLogin } from "./engine-login.js";
-import { byId, feedback, node, setBusy } from "./dom.js";
+import { beginDialogSave, byId, feedback, node, setBusy } from "./dom.js";
+import { toast } from "../services/feedback";
 import { focusAgent } from "./layout.js";
 import { engineNames, windowRoute } from "./pane.js";
 import { panes } from "../services/terminalRegistry";
@@ -10,6 +11,7 @@ import { refresh } from "./workbench.js";
 let paneSessionRequest, configRequest, catalogRequest;
 let configModels = [];
 let sessionPane;
+let initialModel, initialEffort;
 
 let showArchivedSessions = false;
 let deleteCandidate;
@@ -70,7 +72,7 @@ function configPayload() {
   if (updatePermission.checked !== updatePermission.defaultChecked) fields.allowPlatformUpdate = updatePermission.checked;
   if (!byId("config-model").disabled && !byId("config-model-fields").hidden) {
     const model = byId("config-model").value || null, effort = byId("config-effort").value || null;
-    if (engine !== sessionPane.agent.engine || model !== (sessionPane.agent.model ?? null) || effort !== (sessionPane.agent.effort ?? null))
+    if (engine !== sessionPane.agent.engine || model !== initialModel || effort !== initialEffort)
       Object.assign(fields, {model, effort, updateModel:true});
   }
   if (engine !== sessionPane.agent.engine)
@@ -111,6 +113,7 @@ async function updateConfigEngine() {
     const terminalField=byId("config-terminal-mode");
     terminalModes(terminalField,caps,engine,changed ? null : agent.terminalMode);
     const effects=()=>{
+      if (byId("pane-session-dialog").dataset.busy === "true") return;
       const restart=agent.online && (changed || terminalField.value!==(agent.terminalMode ?? caps?.defaultTerminalMode ?? (engine==="dsh"?"platform":"native")));
       byId("config-save").textContent=restart ? "保存并重启终端" : "保存";
       byId("config-effect").textContent=restart ? "保存将使用原会话重新打开终端" :
@@ -127,16 +130,19 @@ async function updateConfigEngine() {
     if(controller.signal.aborted) return;
     configModels=models;
     for(const m of models) modelField.add(new Option(m.name,m.id));
-    if (!changed && agent.model && !models.some(model=>model.id===agent.model))
-      modelField.add(new Option(agent.model, agent.model));
-    modelField.value = changed ? "" : agent.model ?? "";
+    const current = sessionPane.agent;
+    if (!changed && current.model && !models.some(model=>model.id===current.model))
+      modelField.add(new Option(current.model, current.model));
+    modelField.value = changed ? "" : current.model ?? "";
     configEfforts();
-    if (!changed && agent.effort) {
+    if (!changed && current.effort) {
       const effort = byId("config-effort");
-      if (![...effort.options].some(option=>option.value===agent.effort))
-        effort.add(new Option(agent.effort, agent.effort));
-      effort.value = agent.effort;
+      if (![...effort.options].some(option=>option.value===current.effort))
+        effort.add(new Option(current.effort, current.effort));
+      effort.value = current.effort;
     }
+    initialModel = modelField.value || null;
+    initialEffort = byId("config-effort").value || null;
     modelField.disabled = false;
     status.textContent="";
   } catch(error){if(!controller.signal.aborted) status.textContent=error.message;}
@@ -250,23 +256,34 @@ for (const tab of byId("pane-session-dialog").querySelectorAll("[data-config-tab
   tab.onclick = () => showConfigTab(tab.dataset.configTab);
 byId("config-model").onchange = configEfforts;
 byId("config-retry-platform").onclick=async()=>{
+  const dialog=byId("pane-session-dialog");
+  if (dialog.dataset.busy==="true") return;
   const pane=sessionPane;
+  const body={...configPayload(),terminalMode:"platform",retryPlatform:true};
+  const end=beginDialogSave(dialog,byId("config-retry-platform"),"正在重试…");
+  feedback("rename-error");
   try {
-    await request(windowRoute(pane)+"/config",{method:"PUT",body:{...configPayload(),terminalMode:"platform",retryPlatform:true}});
-    byId("pane-session-dialog").close(); await refresh();
+    await request(windowRoute(pane)+"/config",{method:"PUT",body});
+    dialog.close(); await refresh();
   } catch(error) { feedback("rename-error",error.message); }
+  finally { end(); }
 };
 byId("config-engine").onchange = updateConfigEngine;
 byId("agent-config-basic").onsubmit = async e => {
   e.preventDefault();
   const dialog=byId("pane-session-dialog");
   if (dialog.dataset.busy === "true") return;
-  setBusy(dialog,true); byId("agent-config-basic").inert=true;
+  const body = configPayload(), button = byId("config-save");
+  const restarting = button.textContent === "保存并重启终端";
+  const end = beginDialogSave(dialog, button, restarting ? "正在保存并重启…" : "正在保存…");
+  feedback("rename-error");
   try {
-    await request(windowRoute(sessionPane)+"/config",{method:"PUT",body:configPayload()});
-    dialog.close(); await refresh();
+    await request(windowRoute(sessionPane)+"/config",{method:"PUT",body});
+    dialog.close();
+    toast(restarting ? "已保存并重启终端" : "已保存 Agent 设置", "success");
+    void refresh();
   } catch(error){feedback("rename-error",error.message);}
-  finally {byId("agent-config-basic").inert=false;setBusy(dialog,false);}
+  finally {end();}
 };
 byId("pane-session-dialog").addEventListener("close", () => { configRequest?.abort();catalogRequest?.abort();paneSessionRequest?.abort(); cancelSessionDelete(); });
 byId("pane-session-reload").onclick = loadDrawerHistory;

@@ -1,7 +1,7 @@
 namespace FF.AgentCollaboration.Engines;
 
 // One prompt owns both its ACP cancellation and any pending local permission question.
-internal sealed class PlatformInterrupt(IPlatformTerminalDriver rpc,Func<string> session,CancellationTokenSource stop) : IDisposable
+internal sealed class PlatformInterrupt(IPlatformTerminalDriver rpc,Func<string> session,Action pauseDisplay,CancellationTokenSource stop) : IDisposable
 {
     private readonly object gate=new();
     private CancellationTokenSource? turn;
@@ -31,12 +31,29 @@ internal sealed class PlatformInterrupt(IPlatformTerminalDriver rpc,Func<string>
     {
         lock (gate) { if (turn!=null) CancelTurn(); }
     }
+    internal void Prioritize(Action prepare)
+    {
+        lock (gate)
+        {
+            prepare();
+            if (turn!=null) CancelTurn();
+        }
+    }
     private void CancelTurn()
     {
         if (turn==null || turn.IsCancellationRequested) return;
-        Console.WriteLine("\n\x1b[33m已请求中断当前生成…\x1b[0m");
-        cancelWrite=rpc.Notify("session/cancel",new {sessionId=session()},stop.Token);
+        pauseDisplay();
+        Console.WriteLine("\x1b[33m已请求中断当前生成…\x1b[0m");
+        cancelWrite=SendCancel();
         turn.Cancel();
+    }
+    private async Task SendCancel()
+    {
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        try { await rpc.Notify("session/cancel",new {sessionId=session()},deadline.Token); }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or EngineRpcError)
+        { Console.WriteLine("引擎未确认中断，可使用 /reconnect 重连。"); }
     }
     private void OnKey(object? sender,ConsoleCancelEventArgs args)
     {

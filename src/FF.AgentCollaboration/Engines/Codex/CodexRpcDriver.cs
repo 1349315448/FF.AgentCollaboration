@@ -4,10 +4,13 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTerminalDriver
+internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer) : IPlatformTerminalDriver
 {
     private string? session,turn,model,effort,finished;
     private bool cancelling;
+    private volatile bool steerAvailable;
+    private volatile bool steerUnsupported;
+    public bool CanSteer => supportsSteer && steerAvailable && !steerUnsupported;
     private List<(string Method,JsonNode? Data)>? beforeTurnAck;
     private string? approvalPolicy;
     private JsonArray models=[];
@@ -25,7 +28,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
         List<string> args=["app-server","--listen","stdio://"];
         args.AddRange(overrides);
         var pipe=new RpcPipe(EngineExecutable.FindExecutable(engine),args,cwd,null);
-        var driver=new CodexRpcDriver(pipe,cwd);
+        var driver=new CodexRpcDriver(pipe,cwd,engine is "codex" or "traecli");
         try
         {
             await pipe.Request("initialize",new {clientInfo=new {name="ff-workbench",version="1"},capabilities=new {experimentalApi=true}},ct);
@@ -66,7 +69,10 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
             case "item/started": case "item/completed":
                 if ((string?)item?["type"] is "commandExecution" or "mcpToolCall" or "fileChange")
                     Update(method=="item/started"?"tool_call":"tool_call_update",new {toolCallId=(string?)item["id"],
-                        title=(string?)(item["command"]??item["tool"]??item["type"]),status=(string?)item["status"]??"completed"});
+                        title=(string?)(item["command"]??item["tool"]??item["type"]),
+                        kind=(string?)item["type"],server=(string?)item["server"],
+                        status=(string?)item["status"]??(method=="item/started"?"in_progress":"completed"),
+                        rawInput=item["arguments"]??item["command"]??item["changes"], rawOutput=item["error"]??item["aggregatedOutput"]??item["result"]});
                 break;
             case "thread/tokenUsage/updated":
                 Update("usage_update",new {used=(long?)data?["tokenUsage"]?["last"]?["totalTokens"],size=(long?)data?["tokenUsage"]?["modelContextWindow"]}); break;
@@ -95,7 +101,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
             new {id="reasoning_effort",currentValue=effort,options=strengths.Select(s=>new {value=(string?)s?["reasoningEffort"],name=(string?)s?["reasoningEffort"]})}
         })!.AsArray();
     }
-    private async Task<JsonNode> Bind(string? target,string? selectedModel,string? selectedEffort,CancellationToken ct)
+    private async Task<JsonNode> Bind(string? target,string? selectedModel,string? selectedEffort,CancellationToken ct,bool replay=false)
     {
         var args=new JsonObject {["cwd"]=cwd};
         if (target!=null) args["threadId"]=target;
@@ -106,7 +112,39 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
         string? actual=(string?)result["thread"]?["id"];
         if (actual==null || (target!=null && target!=actual)) throw new WorkbenchError("原厂 RPC 返回了其他会话");
         session=actual; model=(string?)result["model"]; effort=(string?)result["reasoningEffort"];
+        if (replay && result["thread"]?["turns"] is JsonArray history) Replay(history);
         return new JsonObject {["sessionId"]=session,["configOptions"]=Options()};
+    }
+
+    private void Replay(JsonArray history)
+    {
+        foreach (var turn in history)
+        foreach (var item in turn?["items"] as JsonArray ?? [])
+        {
+            switch ((string?)item?["type"])
+            {
+                case "userMessage":
+                    string text=string.Join("\n",(item!["content"] as JsonArray ?? [])
+                        .Where(part=>(string?)part?["type"]=="text").Select(part=>(string?)part?["text"]));
+                    if (text.Length>0) Update("user_message_chunk",new {content=new {text}});
+                    break;
+                case "agentMessage":
+                    Update("agent_message_chunk",new {content=new {text=(string?)item!["text"]}});
+                    break;
+                case "reasoning":
+                    string summary=string.Join("\n",(item!["summary"] as JsonArray ?? []).Select(part=>(string?)part));
+                    if (summary.Length>0) Update("agent_thought_chunk",new {content=new {text=summary}});
+                    break;
+                case "commandExecution": case "mcpToolCall": case "fileChange":
+                    var id=(string?)item!["id"];
+                    var title=(string?)(item["tool"]??item["type"]);
+                    Update("tool_call",new {toolCallId=id,title,kind=(string?)item["type"],server=(string?)item["server"],
+                        rawInput=item["command"]??item["arguments"]??item["changes"]});
+                    Update("tool_call_update",new {toolCallId=id,title,kind=(string?)item["type"],status=(string?)item["status"],
+                        rawOutput=item["error"]??item["aggregatedOutput"]??item["result"]});
+                    break;
+            }
+        }
     }
 
     public async Task<JsonNode> Request(string method,object parameters,CancellationToken ct)
@@ -116,7 +154,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
         {
             case "session/new": case "session/resume":
                 models=(await pipe.Request("model/list",new {limit=100},ct))["data"] as JsonArray ?? [];
-                var binding=await Bind((string?)p["sessionId"],null,null,ct);
+                var binding=await Bind((string?)p["sessionId"],null,null,ct,replay:method=="session/resume");
                 if (method=="session/new")
                 {
                     // Persist the thread before a user can switch terminal modes without sending a first turn.
@@ -137,6 +175,14 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
             case "session/set_info":
                 return await pipe.Request("thread/name/set",new {threadId=session,name=(string?)p["title"]},ct);
             case "session/close": return new JsonObject();
+            case "session/steer":
+                if (!CanSteer || turn is not { } expected)
+                    throw new EngineRpcError("turn/steer",null,"当前轮次已无法追加");
+                JsonNode accepted;
+                try { accepted=await pipe.RequestDuringRead("turn/steer",new {threadId=session,expectedTurnId=expected,input=p["prompt"]},ct); }
+                catch (EngineRpcError error) when (error.Code==-32601) { steerUnsupported=true; throw; }
+                if ((string?)accepted["turnId"]!=expected) throw new IOException("追加回执轮次不匹配");
+                return accepted;
             case "session/prompt":
                 finished=null;turn=null;cancelling=false;
                 var pending=new List<(string Method,JsonNode? Data)>();
@@ -144,13 +190,20 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
                 try
                 {
                     var reply=await pipe.Request("turn/start",new {threadId=session,input=p["prompt"]},ct);
-                    turn=(string?)reply["turn"]?["id"] ?? throw new IOException("引擎未确认轮次 ID");
+                    turn=(string?)reply["turn"]?["id"];
+                    if (string.IsNullOrWhiteSpace(turn)) throw new IOException("引擎未确认轮次 ID");
+                    steerAvailable=true;
+                    Notice(IPlatformTerminalDriver.PromptAccepted,new JsonObject {["sessionId"]=session});
                 }
                 finally { beforeTurnAck=null; }
-                foreach (var notice in pending) OnNotice(notice.Method,notice.Data);
-                if (cancelling) await Notify("session/cancel",new {},ct);
-                while (finished==null) await pipe.Read(ct);
-                return new JsonObject {["stopReason"]=finished=="completed"?"end_turn":finished};
+                try
+                {
+                    foreach (var notice in pending) OnNotice(notice.Method,notice.Data);
+                    if (cancelling) await Notify("session/cancel",new {},ct);
+                    while (finished==null) await pipe.Read(ct);
+                    return new JsonObject {["stopReason"]=finished=="completed"?"end_turn":finished};
+                }
+                finally { steerAvailable=false; }
             default: throw new EngineRpcError(method,-32601,"未提供该操作");
         }
     }

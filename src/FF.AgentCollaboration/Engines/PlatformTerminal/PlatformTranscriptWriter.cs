@@ -1,0 +1,183 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using FF.AgentCollaboration.Domain;
+
+namespace FF.AgentCollaboration.Engines;
+
+internal sealed class PlatformTranscriptWriter
+{
+    private readonly PlatformTranscriptLog log=new();
+    private readonly Channel<bool> changes=Channel.CreateBounded<bool>(new BoundedChannelOptions(1) {
+        FullMode=BoundedChannelFullMode.DropOldest,SingleReader=true
+    });
+    private PlatformTranscriptEntry? current;
+    private readonly Dictionary<string,long> toolStarts=[];
+    private readonly Dictionary<string,PlatformToolStep> tools=[];
+    private long nextId,thoughtStarted,thoughtMs;
+    private long urgentRevision;
+    internal long TurnId => current?.Id??0;
+
+    internal void Begin(bool replay)
+    {
+        tools.Clear();
+        toolStarts.Clear();
+        thoughtStarted=thoughtMs=0;
+        current=new(++nextId,"turn",InProgress:!replay);
+        Save(urgent:!replay);
+    }
+
+    internal void Reset() { current=null; log.Reset(); Signal(true); }
+
+    internal void Marker(string kind,string text)
+    {
+        log.Update(new(++nextId,kind,Limit(text,400)));
+        Signal(true);
+    }
+
+    internal void Input(PlatformTurnInput input) => Change(turn=>turn with {Input=BoundInput(input)},true);
+
+    internal void Steer(long id,PlatformTurnInput input)
+    {
+        var turn=current?.Id==id ? current : log.Read().Entries.FirstOrDefault(entry=>entry.Id==id);
+        if (turn==null) return;
+        var next=turn with {SteeredInputs=[..(turn.SteeredInputs??[]).TakeLast(11),BoundInput(input)]};
+        if (current?.Id==id) current=next;
+        log.Update(next);
+        Signal(true);
+    }
+
+    internal void Thought(string text)
+    {
+        if (thoughtStarted==0) thoughtStarted=Stopwatch.GetTimestamp();
+        Change(turn=>{
+            string tail=turn.ThoughtTail+text;
+            return turn with {Thought=Append(turn.Thought,text,16000),ThoughtMs=ThinkingTime(),ThoughtTail=tail.Length>300?tail[^300..]:tail};
+        });
+    }
+
+    internal void Answer(string text)
+    {
+        EndThought();
+        Change(turn=>turn with {Answer=Append(turn.Answer,text,48000),ThoughtMs=thoughtMs});
+    }
+
+    internal void Approval(string text) =>
+        Change(turn=>turn with {Approvals=[..(turn.Approvals??[]).TakeLast(15),Limit(text,600)]},true);
+
+    internal void Finish(string? error=null)
+    {
+        EndThought();
+        Change(turn=>turn with {InProgress=false,ThoughtMs=thoughtMs,Error=error},true);
+    }
+
+    internal void Tool(string? id,string name,string? status,string? kind,string? server,JsonNode? rawInput,string? input,string? output,Func<string,string> safe)
+    {
+        EndThought();
+        id=Limit(id??"tool-"+tools.Count,128);
+        var prior=tools.GetValueOrDefault(id);
+        if (prior==null && tools.Count>=48)
+        {
+            var oldest=tools.Values.FirstOrDefault(tool=>tool.Status!="running") ?? tools.Values.First();
+            tools.Remove(oldest.Id);
+            toolStarts.Remove(oldest.Id);
+        }
+        if (prior==null) toolStarts[id]=Stopwatch.GetTimestamp();
+        string state=status is "completed" or "failed" ? status : "running";
+        var (category,target)=Classify(name,kind,server,rawInput);
+        var next=new PlatformToolStep(id,Limit(prior!=null && name=="工具调用"?prior.Name:name,160),
+            category=="other" && prior!=null ? prior.Category : category,
+            Limit(target.Length>0 ? safe(target) : prior?.Target??"",180),
+            Limit(input??prior?.Input??"",2000),Limit(output??prior?.Output??"",3000),state,
+            state=="running" ? null : (long)Stopwatch.GetElapsedTime(toolStarts[id]).TotalMilliseconds);
+        tools[id]=next;
+        Change(turn=>turn with {Tools=tools.Values.ToArray(),ThoughtMs=thoughtMs},prior?.Status!=state);
+    }
+
+    private static (string Category,string Target) Classify(string name,string? kind,string? server,JsonNode? input)
+    {
+        string key=string.Concat((server+kind+name).Where(char.IsAsciiLetterOrDigit)).ToLowerInvariant();
+        var source=input is JsonArray list ? list.FirstOrDefault() : input;
+        string? Field(params string[] fields) => source is JsonObject obj ? fields.Select(field=>obj[field])
+            .OfType<JsonValue>().Select(value=>value.TryGetValue<string>(out var text)?text:null).FirstOrDefault(text=>!string.IsNullOrWhiteSpace(text)) : null;
+        string? path=Field("path","file_path","filePath","file","filename","directory");
+        string target=path?.Replace('\\','/').TrimEnd('/').Split('/').LastOrDefault()??"";
+        if (key.Contains("ffcollab") || key.Contains("sendtoagent") || name.StartsWith("kb_",StringComparison.OrdinalIgnoreCase))
+            return ("collab",Field("target","command")??target);
+        if (key.Contains("command") || key.Contains("exec") || key.Contains("bash") || key.Contains("shell") || key.Contains("terminal"))
+            return ("command",(Field("command","cmd")??(input is JsonValue scalar && scalar.TryGetValue<string>(out var command)?command:null))?.Split('\n')[0]??"");
+        if (new[]{"edit","write","create","patch","filechange","delete","replace"}.Any(key.Contains))
+            return ("write",target);
+        if (new[]{"read","view","search","grep","glob","list"}.Any(key.Contains) || key=="rg")
+            return ("read",target.Length>0?target:Field("query","pattern")??"");
+        return ("other",target);
+    }
+
+    private void Change(Func<PlatformTranscriptEntry,PlatformTranscriptEntry> change,bool urgent=false)
+    {
+        if (current==null) return;
+        current=change(current);
+        Save(urgent);
+    }
+
+    private void Save(bool urgent)
+    {
+        log.Update(current!);
+        Signal(urgent);
+    }
+
+    private void Signal(bool urgent)
+    {
+        if (urgent) Volatile.Write(ref urgentRevision,log.Revision);
+        changes.Writer.TryWrite(urgent);
+    }
+
+    internal async Task Publish(HttpClient client,CancellationToken ct)
+    {
+        long sent=-1;
+        try
+        {
+            while (await changes.Reader.WaitToReadAsync(ct))
+            {
+                changes.Reader.TryRead(out bool urgent);
+                if (!urgent && Volatile.Read(ref urgentRevision)<=sent)
+                {
+                    using var delay=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    delay.CancelAfter(120);
+                    try
+                    {
+                        while (await changes.Reader.WaitToReadAsync(delay.Token))
+                            if (changes.Reader.TryRead(out urgent) && urgent) break;
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                }
+                var batch=log.Read(sent);
+                if (batch.Revision==sent) continue;
+                try
+                {
+                    using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(3));
+                    using var response=await client.PostAsJsonAsync("platform-terminal/transcript",batch,deadline.Token);
+                    if (response.StatusCode==HttpStatusCode.Forbidden) return;
+                    if (response.IsSuccessStatusCode) { sent=batch.Revision; continue; }
+                }
+                catch (Exception error) when (!ct.IsCancellationRequested && error is HttpRequestException or OperationCanceledException) { }
+                await Task.Delay(300,ct);
+                changes.Writer.TryWrite(true);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private long ThinkingTime() => thoughtMs+(thoughtStarted==0?0:(long)Stopwatch.GetElapsedTime(thoughtStarted).TotalMilliseconds);
+    private void EndThought() { thoughtMs=ThinkingTime(); thoughtStarted=0; }
+    private static PlatformTurnInput BoundInput(PlatformTurnInput input) => input with {
+        Text=Limit(input.Text,12000),Sender=input.Sender==null?null:Limit(input.Sender,120),
+        ShortId=input.ShortId is { Length:>=8 } id ? id[..8] : null
+    };
+    private static string Append(string? prior,string text,int max) =>
+        prior?.Length>=max ? prior : Limit(prior+text,max);
+    private static string Limit(string text,int max) => text.Length<=max?text:text[..(max-1)]+"…";
+}

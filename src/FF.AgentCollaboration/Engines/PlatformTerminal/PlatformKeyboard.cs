@@ -9,19 +9,22 @@ internal sealed class PlatformKeyboard : IDisposable
     private readonly Channel<string> lines=Channel.CreateUnbounded<string>(new(){SingleReader=true,SingleWriter=true});
     private readonly Func<int> choices;
     private readonly Action escape;
+    private readonly Func<bool> canTrace;
+    private readonly object draftGate=new();
     private readonly WindowsPlatformInput? windowsInput;
-    private TaskCompletionSource<string?>? approval;
+    private Action? repaintDraft;
+    private TaskCompletionSource<(string? Value,bool Ui)>? approval;
+    internal Action? Reconnect { get; set; }
 
-    internal async Task<string?> Approval(CancellationToken ct)
+    internal async Task<(string? Value,bool Ui)> Approval(TaskCompletionSource<(string? Value,bool Ui)> answer,CancellationToken ct)
     {
-        var answer=new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (Interlocked.CompareExchange(ref approval,answer,null)!=null) throw new IOException("已有待处理的审批");
         try { return await answer.Task.WaitAsync(ct); }
         finally { Interlocked.CompareExchange(ref approval,null,answer); }
     }
-    internal PlatformKeyboard(Func<int> choices,Action escape,CancellationToken stop)
+    internal PlatformKeyboard(Func<int> choices,Action escape,Func<bool> canTrace,CancellationToken stop)
     {
-        this.choices=choices; this.escape=escape;
+        this.choices=choices; this.escape=escape; this.canTrace=canTrace;
         if (!Console.IsInputRedirected)
         {
             if (OperatingSystem.IsWindows()) windowsInput=new WindowsPlatformInput();
@@ -40,13 +43,17 @@ internal sealed class PlatformKeyboard : IDisposable
         if (Console.IsInputRedirected) return await Console.In.ReadLineAsync(ct);
         return await lines.Reader.WaitToReadAsync(ct) && lines.Reader.TryRead(out var line) ? line : null;
     }
+    internal void ShowDraft()
+    {
+        lock (draftGate) repaintDraft?.Invoke();
+    }
     private void ReadKeys(CancellationToken ct)
     {
         var draft=new StringBuilder();
         var history=new List<string>();
         int index=0, selection=0, cursor=0;
         string saved="";
-        TaskCompletionSource<string?>? lastApproval=null;
+        TaskCompletionSource<(string? Value,bool Ui)>? lastApproval=null;
         var answer=new StringBuilder();
         const string PasteEnd="\x1b[201~";
         var pasted=new StringBuilder();
@@ -54,6 +61,7 @@ internal sealed class PlatformKeyboard : IDisposable
         ConsoleKeyInfo? pending=null;
         void Paint()
         {
+            if (!canTrace()) return;
             string text=draft.ToString();
             var glyphs=text.Replace('\n','↵').EnumerateRunes().ToArray();
             var widths=glyphs.Select(PlatformTerminalTui.Cells).ToArray();
@@ -112,128 +120,144 @@ internal sealed class PlatformKeyboard : IDisposable
         }
         int Previous(int i) => i > 1 && char.IsLowSurrogate(draft[i-1]) ? i-2 : Math.Max(i-1,0);
         int Next(int i) => i+1 < draft.Length && char.IsSurrogatePair(draft[i],draft[i+1]) ? i+2 : Math.Min(i+1,draft.Length);
+        lock (draftGate) repaintDraft=()=>{ if (draft.Length>0) Paint(); };
         try
         {
             while (!ct.IsCancellationRequested)
             {
                 var key=pending ?? ReadKey();
-                pending=null;
-                var prompt=Volatile.Read(ref approval);
-                if (pasting)
+                lock (draftGate)
                 {
-                    if (key.KeyChar=='\0') continue;
-                    if (key.KeyChar=='[' && key.Modifiers.HasFlag(ConsoleModifiers.Alt)) pasted.Append('\x1b');
-                    pasted.Append(key.KeyChar);
-                    if (pasted.Length>=PasteEnd.Length && pasted.ToString(pasted.Length-PasteEnd.Length,PasteEnd.Length)==PasteEnd)
+                    pending=null;
+                    var prompt=Volatile.Read(ref approval);
+                    if (pasting)
                     {
-                        pasting=false;
-                        if (prompt==null)
+                        if (key.KeyChar=='\0') continue;
+                        if (key.KeyChar=='[' && key.Modifiers.HasFlag(ConsoleModifiers.Alt)) pasted.Append('\x1b');
+                        pasted.Append(key.KeyChar);
+                        if (pasted.Length>=PasteEnd.Length && pasted.ToString(pasted.Length-PasteEnd.Length,PasteEnd.Length)==PasteEnd)
                         {
-                            string text=string.Concat(pasted.ToString(0,pasted.Length-PasteEnd.Length).ReplaceLineEndings("\n")
-                                .Where(c=>!char.IsControl(c) || c is '\n' or '\t')).Replace("\t","    ");
-                            draft.Insert(cursor,text);
-                            cursor+=text.Length;
-                            Paint();
+                            pasting=false;
+                            if (prompt==null)
+                            {
+                                string text=string.Concat(pasted.ToString(0,pasted.Length-PasteEnd.Length).ReplaceLineEndings("\n")
+                                    .Where(c=>!char.IsControl(c) || c is '\n' or '\t')).Replace("\t","    ");
+                                draft.Insert(cursor,text);
+                                cursor+=text.Length;
+                                Paint();
+                            }
                         }
+                        continue;
                     }
-                    continue;
-                }
-                bool escaped=key.Key==ConsoleKey.Escape || key.KeyChar=='\x1b';
-                bool altBracket=key.KeyChar=='[' && key.Modifiers.HasFlag(ConsoleModifiers.Alt);
-                if (escaped || altBracket)
-                {
-                    string sequence=ReadSequence(altBracket);
-                    if (sequence=="200~") { pasted.Clear(); pasting=true; continue; }
-                    if (sequence=="line-break")
-                    { if (prompt==null) { draft.Insert(cursor++,'\n'); Paint(); } continue; }
-                    var mapped=sequence switch
+                    bool escaped=key.Key==ConsoleKey.Escape || key.KeyChar=='\x1b';
+                    bool altBracket=key.KeyChar=='[' && key.Modifiers.HasFlag(ConsoleModifiers.Alt);
+                    if (escaped || altBracket)
                     {
-                        "A" => ConsoleKey.UpArrow, "B" => ConsoleKey.DownArrow,
-                        "C" => ConsoleKey.RightArrow, "D" => ConsoleKey.LeftArrow,
-                        "H" or "1~" or "7~" => ConsoleKey.Home, "F" or "4~" or "8~" => ConsoleKey.End,
-                        "3~" => ConsoleKey.Delete, _ => (ConsoleKey)0
-                    };
-                    if (mapped==0) { if (sequence.Length==0 && escaped) escape(); continue; }
-                    key=new ConsoleKeyInfo('\0',mapped,false,false,false);
-                }
-                if (prompt!=null)
-                {
-                    if (prompt!=lastApproval) { answer.Clear(); lastApproval=prompt; }
+                        string sequence=ReadSequence(altBracket);
+                        if (sequence=="200~") { pasted.Clear(); pasting=true; continue; }
+                        if (sequence=="line-break")
+                        { if (prompt==null) { draft.Insert(cursor++,'\n'); Paint(); } continue; }
+                        var mapped=sequence switch
+                        {
+                            "A" => ConsoleKey.UpArrow, "B" => ConsoleKey.DownArrow,
+                            "C" => ConsoleKey.RightArrow, "D" => ConsoleKey.LeftArrow,
+                            "H" or "1~" or "7~" => ConsoleKey.Home, "F" or "4~" or "8~" => ConsoleKey.End,
+                            "3~" => ConsoleKey.Delete, _ => (ConsoleKey)0
+                        };
+                        if (mapped==0) { if (sequence.Length==0 && escaped) escape(); continue; }
+                        key=new ConsoleKeyInfo('\0',mapped,false,false,false);
+                    }
+                    if (prompt!=null)
+                    {
+                        if (prompt!=lastApproval) { answer.Clear(); lastApproval=prompt; }
+                        if (key.Key==ConsoleKey.Enter)
+                        {
+                            Console.WriteLine();
+                            Interlocked.CompareExchange(ref approval,null,prompt);
+                            prompt.TrySetResult((answer.ToString(),false));
+                            if (draft.Length>0) Paint();
+                        }
+                        else if (key.Key==ConsoleKey.Backspace && answer.Length>0)
+                        {
+                            answer.Length--;
+                            Console.Write("\b \b");
+                        }
+                        else if (!char.IsControl(key.KeyChar) && answer.Length<120) { answer.Append(key.KeyChar); Console.Write(key.KeyChar); }
+                        continue;
+                    }
+                    if (key.KeyChar=='\x0f')
+                    {
+                        if (draft.Length==0 && choices()==0 && canTrace())
+                        {
+                            Console.Write("\r\x1b[2K");
+                            lines.Writer.TryWrite("/trace");
+                        }
+                        continue;
+                    }
                     if (key.Key==ConsoleKey.Enter)
                     {
-                        Console.WriteLine();
-                        Interlocked.CompareExchange(ref approval,null,prompt);
-                        prompt.TrySetResult(answer.ToString());
-                        if (draft.Length>0) Paint();
+                        if ((key.Modifiers & (ConsoleModifiers.Alt|ConsoleModifiers.Shift))!=0) { draft.Insert(cursor++,'\n'); Paint(); continue; }
+                        var text=draft.ToString();
+                        if (text.Length>0 && (history.Count==0 || history[^1]!=text))
+                        {
+                            history.Add(text);
+                            if (history.Count>100) history.RemoveAt(0);
+                        }
+                        if (canTrace()) Console.Write("\r\x1b[2K");
+                        if (!canTrace() && text.Trim().Equals("/reconnect",StringComparison.OrdinalIgnoreCase) && Reconnect!=null)
+                            Reconnect();
+                        else lines.Writer.TryWrite(text);
+                        draft.Clear(); cursor=0; index=history.Count; selection=0; saved="";
                     }
-                    else if (key.Key==ConsoleKey.Backspace && answer.Length>0)
+                    else if (key.Key is ConsoleKey.UpArrow or ConsoleKey.DownArrow)
                     {
-                        answer.Length--;
-                        Console.Write("\b \b");
-                    }
-                    else if (!char.IsControl(key.KeyChar) && answer.Length<120) { answer.Append(key.KeyChar); Console.Write(key.KeyChar); }
-                    continue;
-                }
-                if (key.Key==ConsoleKey.Enter)
-                {
-                    if ((key.Modifiers & (ConsoleModifiers.Alt|ConsoleModifiers.Shift))!=0) { draft.Insert(cursor++,'\n'); Paint(); continue; }
-                    var text=draft.ToString();
-                    if (text.Length>0 && (history.Count==0 || history[^1]!=text))
-                    {
-                        history.Add(text);
-                        if (history.Count>100) history.RemoveAt(0);
-                    }
-                    Console.WriteLine(); lines.Writer.TryWrite(text);
-                    draft.Clear(); cursor=0; index=history.Count; selection=0; saved="";
-                }
-                else if (key.Key is ConsoleKey.UpArrow or ConsoleKey.DownArrow)
-                {
-                    int step=key.Key==ConsoleKey.UpArrow?-1:1, count=choices();
-                    if (count>0)
-                    {
-                        selection=Math.Clamp(selection+step,1,count);
-                        draft.Clear().Append(selection); cursor=draft.Length; Paint();
+                        int step=key.Key==ConsoleKey.UpArrow?-1:1, count=choices();
+                        if (count>0)
+                        {
+                            selection=Math.Clamp(selection+step,1,count);
+                            draft.Clear().Append(selection); cursor=draft.Length; Paint();
+                        }
+                        else
+                        {
+                            if (index==history.Count) saved=draft.ToString();
+                            index=Math.Clamp(index+step,0,history.Count);
+                            draft.Clear().Append(index==history.Count?saved:history[index]); cursor=draft.Length; Paint();
+                        }
                     }
                     else
                     {
-                        if (index==history.Count) saved=draft.ToString();
-                        index=Math.Clamp(index+step,0,history.Count);
-                        draft.Clear().Append(index==history.Count?saved:history[index]); cursor=draft.Length; Paint();
+                        switch (key.KeyChar)
+                        {
+                            case '\x01': cursor=0; break;
+                            case '\x05': cursor=draft.Length; break;
+                            case '\x15': draft.Remove(0,cursor); cursor=0; break;
+                            case '\x17':
+                                int start=cursor;
+                                while (start>0 && char.IsWhiteSpace(draft[start-1])) start--;
+                                while (start>0 && !char.IsWhiteSpace(draft[start-1])) start=Previous(start);
+                                draft.Remove(start,cursor-start); cursor=start;
+                                break;
+                            default:
+                                switch (key.Key)
+                                {
+                                    case ConsoleKey.LeftArrow: cursor=Previous(cursor); break;
+                                    case ConsoleKey.RightArrow: cursor=Next(cursor); break;
+                                    case ConsoleKey.Home: cursor=0; break;
+                                    case ConsoleKey.End: cursor=draft.Length; break;
+                                    case ConsoleKey.Backspace:
+                                        int left=Previous(cursor);
+                                        draft.Remove(left,cursor-left); cursor=left;
+                                        break;
+                                    case ConsoleKey.Delete: draft.Remove(cursor,Next(cursor)-cursor); break;
+                                    default:
+                                        if (char.IsControl(key.KeyChar)) continue;
+                                        draft.Insert(cursor++,key.KeyChar);
+                                        break;
+                                }
+                                break;
+                        }
+                        Paint();
                     }
-                }
-                else
-                {
-                    switch (key.KeyChar)
-                    {
-                        case '\x01': cursor=0; break;
-                        case '\x05': cursor=draft.Length; break;
-                        case '\x15': draft.Remove(0,cursor); cursor=0; break;
-                        case '\x17':
-                            int start=cursor;
-                            while (start>0 && char.IsWhiteSpace(draft[start-1])) start--;
-                            while (start>0 && !char.IsWhiteSpace(draft[start-1])) start=Previous(start);
-                            draft.Remove(start,cursor-start); cursor=start;
-                            break;
-                        default:
-                            switch (key.Key)
-                            {
-                                case ConsoleKey.LeftArrow: cursor=Previous(cursor); break;
-                                case ConsoleKey.RightArrow: cursor=Next(cursor); break;
-                                case ConsoleKey.Home: cursor=0; break;
-                                case ConsoleKey.End: cursor=draft.Length; break;
-                                case ConsoleKey.Backspace:
-                                    int left=Previous(cursor);
-                                    draft.Remove(left,cursor-left); cursor=left;
-                                    break;
-                                case ConsoleKey.Delete: draft.Remove(cursor,Next(cursor)-cursor); break;
-                                default:
-                                    if (char.IsControl(key.KeyChar)) continue;
-                                    draft.Insert(cursor++,key.KeyChar);
-                                    break;
-                            }
-                            break;
-                    }
-                    Paint();
                 }
             }
         }

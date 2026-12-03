@@ -8,18 +8,27 @@ import tempfile
 import time
 import threading
 import sys
+import sqlite3
+from contextlib import closing
+from unittest.mock import patch
 from uuid import uuid4
 from check_dsh_tui import NoInbox, interrupt
+from check_claude_platform import FIXTURE as CLAUDE_FIXTURE, verify as verify_claude
+from check_workbench import host, http
 
 FIXTURE = r"""#!/usr/bin/env node
 import readline from "node:readline";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import {crc32} from "node:zlib";
 const engine=process.env.TEST_DRIVER, sid=process.env.TEST_SESSION;
+const receipts=process.env.TEST_RPC_RECEIPTS;
+const steering=process.env.TEST_PLATFORM_STEER;
 const send=message=>console.log(JSON.stringify(message));
 const reply=(id,result)=>send({id,result});
 const notice=(method,params)=>send({method,params});
-let seq=0,turns=0;
+let seq=0,turns=0,initialCommand,steerCommand;
 const autopilot="https://agentclientprotocol.com/protocol/session-modes#autopilot";
 let mode="agent",allowAll="off",approvalPolicy=null;
 let collaborationPrompt;
@@ -54,15 +63,43 @@ function frame(payload){
      dataBase64:(index?bytes.subarray(mid):bytes.subarray(0,mid)).toString("base64")}});
  }else notice("v4/conversation/frame",{frame:{...wire,kind:"complete",deliveryKind:"online",frame:logical}});
 }
+async function holdFirstFrame(accept, kind="ack") {
+ fs.writeFileSync(path.join(receipts,kind+".time"),String(Date.now()));
+ accept();
+ while(!fs.existsSync(path.join(receipts,kind+".release"))) {
+   await new Promise(resolve=>setTimeout(resolve,10));
+ }
+}
 for await(const line of readline.createInterface({input:process.stdin})){
  const {id,method,params:p,result}=JSON.parse(line);
  if(engine==="codex" || engine==="traecli"){
    assert.equal(process.argv[2],"app-server");
    if(method==="initialize")reply(id,{userAgent:"fixture"});
    if(method==="model/list")reply(id,{data:[{id:"model-one",displayName:"Model one",supportedReasoningEfforts:[]}]});
-   if(method==="thread/resume"){assert.equal(p.threadId,sid);approvalPolicy=p.approvalPolicy??approvalPolicy;reply(id,{thread:{id:sid},model:"model-one"});}
+   if(method==="thread/resume"){
+     assert.equal(p.threadId,sid);approvalPolicy=p.approvalPolicy??approvalPolicy;
+     reply(id,{thread:{id:sid,turns:[{items:[
+       {type:"userMessage",content:[{type:"text",text:"FIXTURE_PREVIOUS_QUESTION"}]},
+       {type:"agentMessage",text:"FIXTURE_PREVIOUS_ANSWER"}
+     ]}]},model:"model-one"});
+   }
    if(method==="turn/start"){
      assert.equal(p.threadId,sid);
+     if(steering){
+       assert.equal(++turns,1,"a follow-up must use turn/steer");
+       reply(id,{turn:{id:"steering-turn"}});
+       continue;
+     }
+     if(receipts){
+       if(p.input[0].text.includes("reject-before-ack")){
+         send({id,error:{code:-32000,message:"fixture rejected"}});
+       }else{
+         await holdFirstFrame(()=>reply(id,{turn:{id:"receipt-turn"}}));
+         notice("item/agentMessage/delta",{threadId:sid,turnId:"receipt-turn",delta:"FIRST_MODEL_FRAME"});
+         notice("turn/completed",{threadId:sid,turn:{id:"receipt-turn",status:"completed"}});
+       }
+       continue;
+     }
      if(++turns===2){
        reply(id,{turn:{id:"cancel-turn"}});
        notice("item/agentMessage/delta",{threadId:sid,turnId:"cancel-turn",delta:"CANCEL_TARGET_READY"});
@@ -80,6 +117,13 @@ for await(const line of readline.createInterface({input:process.stdin})){
      send({id:9001,method:"item/commandExecution/requestApproval",params:{threadId:sid,turnId:"other",command:"wrong turn"}});
      send({id:9002,method:"item/commandExecution/requestApproval",params:{threadId:sid,turnId:"turn",command:"fixture command"}});
    }
+   if(method==="turn/steer"){
+     assert(steering);assert.equal(p.threadId,sid);assert.equal(p.expectedTurnId,"steering-turn");
+     assert.match(p.input[0].text,/steer-follow-up/);
+     fs.writeFileSync(steering,"accepted");
+     reply(id,{turnId:"steering-turn"});
+     continue;
+   }
    if(method==="turn/interrupt"){
      assert.equal(p.threadId,sid);assert.equal(p.turnId,"cancel-turn");reply(id,{});
      notice("turn/completed",{threadId:sid,turn:{id:"cancel-turn",status:"interrupted"}});
@@ -95,11 +139,56 @@ for await(const line of readline.createInterface({input:process.stdin})){
    if(method==="runtime/capabilities")reply(id,{});
    if(method==="v4/conversation/subscribe"){
      assert.equal(p.topic,"conversation/"+sid);reply(id,{subscriptionId:"subscription"});
-     frame({kind:"snapshot",snapshot:{sessionId:sid,seq:1,revision:1,logEpoch:"test",rows:{window:[]}}});
+     frame({kind:"snapshot",snapshot:{sessionId:sid,seq:1,revision:1,logEpoch:"test",rows:{window:[
+       {rowId:1,turnId:"previous",kind:"userText",text:"FIXTURE_PREVIOUS_QUESTION"},
+       {rowId:2,turnId:"previous",kind:"assistantText",text:"FIXTURE_PREVIOUS_ANSWER"}
+     ]}}});
    }
    if(method==="v4/command"){
-     assert.equal(p.type,"sendText");assert.equal(p.sessionId,sid);assert.equal(++turns,1);
-     reply(id,{status:"accepted",result:{type:"inputAccepted"}});
+     if(steering && p.type==="resolveInteraction"){
+       assert.equal(p.sessionId,sid);
+       assert.equal(p.payload.interactionId,"steer-permission");
+       assert.equal(p.payload.answer.optionId,"allow-steer-once");
+       fs.writeFileSync(steering+".permission-ack","allow-steer-once");
+       reply(id,{status:"accepted"});
+       frame({kind:"deltas",deltas:[
+         {op:"state.updated",patch:{pendingInteractions:[]}},
+         {op:"row.upserted",row:{rowId:3,turnId:"active",kind:"turnHeader",state:"completedSuccess",sourceCommandId:initialCommand}},
+         {op:"row.upserted",row:{rowId:4,turnId:"steer-turn",kind:"turnHeader",state:"completedSuccess",sourceCommandId:steerCommand}}
+       ]});
+       continue;
+     }
+     assert.equal(p.type,"sendText");assert.equal(p.sessionId,sid);
+     if(steering){
+       if(!initialCommand){
+         initialCommand=p.commandId;
+         reply(id,{status:"accepted"});
+         frame({kind:"deltas",deltas:[{op:"row.appended",row:{rowId:3,turnId:"active",kind:"turnHeader",state:"running",sourceCommandId:initialCommand}}]});
+       }else{
+         assert.notEqual(p.commandId,initialCommand);
+         assert.match(p.payload.text,/steer-follow-up/);
+         steerCommand=p.commandId;
+         fs.writeFileSync(steering,"accepted");
+         reply(id,{status:"accepted"});
+         while(!fs.existsSync(steering+".request-permission")) await new Promise(resolve=>setTimeout(resolve,10));
+         const tool={toolName:"ZCode steer approval",options:[
+           {kind:"allowOnce",optionId:"allow-steer-once"},{kind:"deny",optionId:"deny-steer"}
+         ]};
+         frame({kind:"deltas",deltas:[
+           {op:"row.appended",row:{rowId:4,turnId:"steer-turn",kind:"turnHeader",state:"running",sourceCommandId:steerCommand}},
+           {op:"state.updated",patch:{pendingInteractions:[
+             {kind:"permission",turnId:"unrelated-turn",interactionId:"unrelated-permission",payload:tool},
+             {kind:"permission",turnId:"steer-turn",interactionId:"steer-permission",payload:tool}
+           ]}}
+         ]});
+       }
+       continue;
+     }
+     if(receipts && p.payload.text.includes("reject-before-ack")) { reply(id,{status:"rejected"});continue; }
+     assert.equal(++turns,1);
+     const accept=()=>reply(id,{status:"accepted",result:{type:"inputAccepted"}});
+     if(receipts) await holdFirstFrame(accept);
+     else accept();
      const row={rowId:1,turnId:"turn",kind:"turnHeader",sourceCommandId:p.commandId};
      frame({kind:"deltas",deltas:[
        {op:"row.appended",row:{...row,state:"running"}},
@@ -136,7 +225,19 @@ for await(const line of readline.createInterface({input:process.stdin})){
      reply(id,copilotOptions());
    }
    if(method==="session/prompt"){
-     assert.equal(p.sessionId,sid);assert.equal(++turns,1);
+     assert.equal(p.sessionId,sid);
+     if(receipts){
+       const text=p.prompt[0].text;
+       if(text.includes("reject-before-ack")) send({id,error:{code:-32000,message:"fixture rejected"}});
+       else{
+         const kind=text.includes("fixture-info-receipt")?"session_info_update":"user_message_chunk";
+         await holdFirstFrame(()=>notice("session/update",{sessionId:sid,update:{sessionUpdate:kind,content:{text:"request accepted"}}}),kind);
+         notice("session/update",{sessionId:sid,update:{sessionUpdate:"agent_message_chunk",content:{text:"FIRST_MODEL_FRAME"}}});
+         reply(id,{stopReason:"end_turn"});
+       }
+       continue;
+     }
+     assert.equal(++turns,1);
      if(engine==="copilot"){assert.equal(mode,autopilot);assert.equal(allowAll,"off");}
      if(process.env.FF_TEST_MODE)assert.equal(mode,process.env.FF_TEST_MODE);
      if(process.env.TEST_CLI_PERMISSIONS){
@@ -196,7 +297,7 @@ def verify(dll, case, port, engine):
                 stdout=output,stderr=output,**launch) as pane:
             try:
                 automatic = engine == "codex"
-                pane.stdin.write(b"/approval auto\nhello\nfollow-up\n" if automatic else b"hello\nn\nfollow-up\n")
+                pane.stdin.write(b"/approval auto\nhello\n/trace\nfollow-up\n" if automatic else b"hello\nn\nfollow-up\n")
                 pane.stdin.flush()
                 deadline=time.monotonic()+18
                 while b"CANCEL_TARGET_READY" not in log.read_bytes():
@@ -209,12 +310,17 @@ def verify(dll, case, port, engine):
                 assert (b"[\xe8\x87\xaa\xe5\x8a\xa8\xe5\xae\xa1\xe6\x89\xb9]" in record)==automatic, record[-900:]
                 for marker in (b"CONFIRMED_FIXTURE_OUTPUT",b"CANCEL_TARGET_READY",b"CONTINUED_AFTER_CANCEL"):
                     assert record.count(marker)==1,record[-700:]
+                for marker in ("FIXTURE_PREVIOUS_QUESTION","FIXTURE_PREVIOUS_ANSWER","以上为历史对话"):
+                    assert record.count(marker.encode())==1,record[-1000:]
             finally:
                 if pane.poll() is None: pane.kill()
     else:
         result=subprocess.run(entry,cwd=folder,env=env,input="hello\n/exit\n",
                               text=True,encoding="utf-8",capture_output=True,timeout=25)
         assert result.returncode==0 and result.stdout.count("CONFIRMED_FIXTURE_OUTPUT")==1,(engine,result.stderr[-400:],result.stdout[-400:])
+        if engine=="zcode":
+            for marker in ("FIXTURE_PREVIOUS_QUESTION","FIXTURE_PREVIOUS_ANSWER","以上为历史对话"):
+                assert result.stdout.count(marker)==1, result.stdout[-1000:]
         if engine=="copilot":
             old=subprocess.run(entry,cwd=folder,env={**env,"TEST_OLD_COPILOT":"1"},input="hello\n",
                                text=True,encoding="utf-8",capture_output=True,timeout=25)
@@ -233,19 +339,94 @@ def verify(dll, case, port, engine):
                     shadow.touch()
                     shadow.chmod(0o700)
                     extra["PATH"]=str(folder)+os.pathsep+trusted["PATH"]
-                result=subprocess.run(entry,cwd=folder,env={**trusted,**extra},input="hello\n"+"n\n"*denied_count+"/exit\n",
+                result=subprocess.run(entry,cwd=folder,env={**trusted,**extra},input="hello\n"+"n\n"*denied_count+"/trace\n/exit\n",
                                       text=True,encoding="utf-8",capture_output=True,timeout=25)
                 assert result.returncode==0 and "CLI_PERMISSION_FIXTURE_OK" in result.stdout, result.stdout[-1000:]
                 assert result.stdout.count("[自动审批]")==8-denied_count, result.stdout[-1000:]
     return engine
 
+
+def verify_steer(executable,case,engine):
+    case.mkdir()
+    script=case/"fixture.mjs"
+    script.write_text(CLAUDE_FIXTURE if engine=="claude" else FIXTURE,encoding="utf-8")
+    launcher=script
+    if os.name=="nt":
+        launcher=case/"fixture.cmd"
+        launcher.write_text('@echo off\nnode "%~dp0fixture.mjs" %*\n')
+    else:
+        launcher.chmod(0o700)
+    session,wid=str(uuid4()),uuid4().hex
+    proof=case/"steer-ack"
+    state=case/"state"
+    overrides={f"FF_{engine.upper()}_EXE":str(launcher),"TEST_DRIVER":engine,"TEST_SESSION":session,
+               "TEST_PLATFORM_STEER":str(proof),"CLAUDE_CONFIG_DIR":str(case/"claude-home")}
+    with patch.dict(os.environ,overrides), host(executable,state,case) as base, closing(sqlite3.connect(state/"workbench.sqlite")) as db:
+        def api(route,body=None,method=None):
+            status,data=http(base,"/api/"+route,body,method=method)
+            assert status<300,(route,status,data)
+            return data
+        def until(check, failure="no protocol steer status or receipt"):
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                if (found:=check()): return found
+                time.sleep(.05)
+            raise AssertionError(failure)
+        def view():
+            return next(row for row in api("state")["windows"] if row["agent"]["id"]==wid)
+        topic=api("topics",{"name":engine+" steer","project":str(case)})["id"]
+        if engine=="claude":
+            import json
+            import re
+            case_project=case/"claude-home"/"projects"/re.sub(r"[^a-zA-Z0-9]","-",str(case))
+            case_project.mkdir(parents=True)
+            (case_project/(session+".jsonl")).write_text(json.dumps({"type":"user","sessionId":session,"cwd":str(case),"message":{"content":"old prompt"}})+"\n")
+        db.execute("""INSERT INTO windows(id,name,engine,project,session,session_title,topic_id,receive_mode,auto_receive)
+                      VALUES(?,?,?,?,?,'Steer',?,'immediate',1)""",(wid,engine+" steer",engine,str(case),session,topic))
+        db.commit()
+        route="windows/"+wid
+        api(route+"/start",{})
+        until(lambda:view()["activity"]=="idle")
+        assert view()["effectiveTerminalMode"]=="platform" and view()["agent"]["terminalMode"] is None
+        api("topics/"+topic+"/chat",{"text":"start fixture turn","targets":[wid]})
+        until(lambda:(view().get("platformStatus") or {}).get("canSteer"))
+        api("topics/"+topic+"/chat",{"text":"steer-follow-up","targets":[wid]})
+        until(lambda:db.execute("SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up' AND state='delivered'",(wid,)).fetchone())
+        until(lambda:proof.is_file() and proof.read_text()=="accepted","fixture did not record the accepted follow-up")
+        assert view()["activity"]=="working",view()
+        def appended():
+            entries=api(route+"/platform-transcript")["entries"]
+            return any(addition["text"]=="steer-follow-up" for entry in entries for addition in (entry.get("steeredInputs") or []))
+        until(appended,"appended input was not published on the pane transcript")
+        if engine=="zcode":
+            proof.with_suffix(".request-permission").touch()
+            prompt=until(lambda:(view().get("platformStatus") or {}).get("pendingApproval"),
+                         "ZCode never surfaced the appended turn's approval")
+            assert prompt["tool"]=="ZCode steer approval",prompt
+            status,page=http(base,"/api/page",method="POST",**{"X-FF-Page":"open"})
+            assert status==200,(status,page)
+            decision={"terminal":view()["terminal"],"action":"permission","id":prompt["id"],"value":"y"}
+            status,outcome=http(base,"/api/"+route+"/platform-control",decision,**{"X-FF-View":page})
+            assert status==204,(status,outcome)
+            acknowledged=proof.with_suffix(".permission-ack")
+            until(acknowledged.is_file,"ZCode did not receive the appended turn's approval answer")
+            assert acknowledged.read_text()=="allow-steer-once"
+            until(lambda:view()["activity"]=="idle","ZCode did not complete both turns after approval")
+            print("PASS ZCode: appended turn approval resolved; unrelated turn ignored")
+        api(route+"/stop",{})
+    print(f"PASS default platform {engine}: busy protocol ACK and delivered before model output")
+
+
 if __name__=="__main__":
     dll=Path(sys.argv[1]).resolve()
     engines=["copilot","antigravity","opencode","qwen","codebuddy","qoder","codex","traecli","zcode"]
-    with tempfile.TemporaryDirectory(prefix="ff-driver-contracts-") as tmp,ThreadingHTTPServer(("127.0.0.1",0),NoInbox) as http:
-        threading.Thread(target=http.serve_forever,daemon=True).start()
+    with tempfile.TemporaryDirectory(prefix="ff-driver-contracts-") as tmp,ThreadingHTTPServer(("127.0.0.1",0),NoInbox) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
             with ThreadPoolExecutor(max_workers=3) as pool:
-                print("PASS",", ".join(pool.map(lambda engine:verify(dll,Path(tmp),http.server_port,engine),engines)))
+                print("PASS",", ".join(pool.map(lambda engine:verify(dll,Path(tmp),server.server_port,engine),engines)))
+            verify_claude(dll,Path(tmp)/"claude")
+            for engine in ("codex","traecli","zcode","claude"):
+                verify_steer(dll,Path(tmp)/("steer-"+engine),engine)
         finally:
-            http.shutdown()
+            server.shutdown()

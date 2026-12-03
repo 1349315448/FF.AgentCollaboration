@@ -13,7 +13,7 @@ import { loadQuota } from "./quota.js";
 import { presentPane, mountTerminal, panes } from "../services/terminalRegistry";
 import { openPaneSessions } from "./session-history.js";
 import { loadShortcuts } from "./shortcuts.js";
-import { layout, mentionShortcut, modelLabel, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
+import { layout, mentionShortcut, modelLabel, modelTitle, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
 import { fitPane, replayReports, sendBytes, syncTerminal } from "./terminal.js";
 import { ensureDshCredentials } from "./engine-login.js";
 import { refresh, refreshing } from "./workbench.js";
@@ -55,6 +55,7 @@ function makePane(agent) {
   const toolbarItems = Array.from(actions.children).filter(item => item !== more && item.matches("button, .pane-preferences"));
   const pane = { root, slot, agent, element, term, fit, surface, actions, more, moreMenu, toolbarItems, preferences,
     generation:undefined, revision:0 };
+  element.addEventListener("ff:terminal-view",()=>{ fitPane(pane); if (pane.view?.effectiveTerminalMode === "platform") term.scrollToBottom(); term.focus(); });
   const reading = surface.querySelector(".reading-toggle");
   const scrollableEngine = ["qwen","codebuddy","qoder"].includes(agent.engine);
   function setReading(active) {
@@ -180,7 +181,7 @@ function makePane(agent) {
   element.querySelector(".pane-delivery-status").onclick=async()=>{
     try {
       const {channel,status,autoReceive,latest}=await request(windowRoute(pane)+"/delivery");
-      const receipt=latest?.ignored ? "已忽略" : latest?.channel==="pty-pointer" ? "等待领取正文" :
+      const receipt=latest?.state==="cancelled" ? "已撤回" : latest?.ignored ? "已忽略" : latest?.channel==="pty-pointer" ? "等待领取正文" :
         latest?.channel==="cli-queued" && latest?.state==="delivery_uncertain" ? "CLI 已入队" :
         ({pending:"排队中",writing:"投递中",delivered:"已接收",delivery_uncertain:"待核对"})[latest?.state];
       toast([channel,status,autoReceive?"自动接收已开启":"自动接收已关闭",
@@ -303,7 +304,10 @@ function updatePane(pane, view) {
   const receipt = message?.state !== "pending" || !agent.online ? "" : message.nativeOffer ? " · 等待会话领取" :
     !agent.autoReceive ? " · 自动接收已关闭" : !view.nativeInbox && !view.inputReady ? " · 等待终端可接收" : "";
   presentPane(pane, {
-    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: modelLabel(agent), online: agent.online, isLeader: agent.isLeader,
+    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: modelLabel(agent), modelTitle: modelTitle(agent), online: agent.online, isLeader: agent.isLeader,
+    platform: agent.online && view.effectiveTerminalMode==="platform" ? {
+      activity:view.activity, status:view.platformStatus, effort:agent.effort, approval:agent.approval, terminal:view.terminal
+    } : undefined,
     powerAction: pane.presentation?.powerAction,
     ...supervisionStatus(view,snapshot),
     exitText: !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",

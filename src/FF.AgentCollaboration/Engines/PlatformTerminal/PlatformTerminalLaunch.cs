@@ -8,18 +8,19 @@ namespace FF.AgentCollaboration.Engines;
 
 internal static partial class PlatformTerminalHost
 {
-    internal static string DefaultMode(string engine) => engine == "dsh" ? "platform" : "native";
+    internal static string DefaultMode(string engine) => engine == "cursor" ? "native" : "platform";
     internal static EngineCapabilities Capabilities(string engine,EngineCapabilities profile) => profile with {
-        SupportsPlatformTerminal = engine is not ("claude" or "cursor"), SupportsNativeTerminal = engine != "dsh",
+        SupportsPlatformTerminal = engine != "cursor", SupportsNativeTerminal = engine != "dsh",
         DefaultTerminalMode = DefaultMode(engine), PlatformTerminalNote = engine switch {
             "dsh" => "DeepSeek Harness 通过平台终端运行。",
-            "claude" or "cursor" => "此引擎仅提供原生终端。",
+            "cursor" => "此引擎仅提供原生终端。",
+            "claude" => "通过 Claude stream-json 运行，可切回原生终端。",
             _ => "使用已安装引擎的结构化协议。版本不兼容时可使用原生终端。"
         }
     };
     internal static string? Preference(string engine,string? mode) => mode switch {
         null => null,
-        "platform" when engine is not ("claude" or "cursor") => mode,
+        "platform" when engine!="cursor" => mode,
         "native" when engine!="dsh" => mode,
         _ => throw new WorkbenchError("当前引擎不支持所选终端类型")
     };
@@ -31,7 +32,8 @@ internal static partial class PlatformTerminalHost
     {
         bool codexPolicy=window.Engine is "codex" or "traecli" && window.Mode is "never" or "on-request";
         bool copilotAutopilot = window.Engine == "copilot" && window.Mode == "autopilot";
-        if (!codexPolicy && !copilotAutopilot && !PlatformAcpMode.CanNegotiate(window.Engine, window.Mode) &&
+        bool claudeMode=window.Engine=="claude" && window.Mode is "acceptEdits" or "plan";
+        if (!codexPolicy && !copilotAutopilot && !claudeMode && !PlatformAcpMode.CanNegotiate(window.Engine, window.Mode) &&
             window.Mode is not (null or "default" or "agent" or "ask"))
             return $"{window.Engine} 的 {window.Mode} 运行模式需要原生终端。";
         using var boot=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -45,7 +47,8 @@ internal static partial class PlatformTerminalHost
             if (ProtocolProbes.TryGetValue(window.Engine,out var probe) && probe.Path==executable.FullName &&
                 probe.Updated==updated && probe.Length==length && probe.Expires>DateTime.UtcNow)
                 return null;
-            using var driver=await ConnectDriver(window.Engine,window.Project,null,boot.Token);
+            if (window.Engine=="claude") await ClaudeRpcDriver.Probe(window.Project,boot.Token);
+            else using (await ConnectDriver(window.Engine,window.Project,null,boot.Token)) { }
             ProtocolProbes[window.Engine]=(executable.FullName,updated,length,DateTime.UtcNow.AddMinutes(5));
             return null;
         }
@@ -61,6 +64,7 @@ internal static partial class PlatformTerminalHost
         engine switch {
             "codex" or "traecli"=>CodexRpcDriver.Open(engine,cwd,ct),
             "zcode"=>ZCodeRpcDriver.Open(cwd,ct),
+            "claude"=>Task.FromResult<IPlatformTerminalDriver>(new ClaudeRpcDriver(cwd)),
             _=>StandardAcpDriver.Open(engine,cwd,session,ct)
         };
 
@@ -70,13 +74,15 @@ internal static partial class PlatformTerminalHost
         if (window.Engine=="copilot") env[CopilotAcpMode.LaunchVariable]=window.Mode ?? "";
         env[PlatformAcpMode.LaunchVariable] = window.Approval == null && PlatformAcpMode.CanNegotiate(window.Engine, window.Mode)
             ? window.Mode! : "";
-        if (window.Engine is not ("codex" or "traecli" or "zcode"))
+        if (window.Engine is not ("codex" or "traecli" or "zcode" or "claude"))
         {
             var servers=JsonSerializer.Serialize(McpConfig.AcpServers(mcp,window.Project));
             if (OperatingSystem.IsWindows() && servers.Length>=32_767)
                 throw new WorkbenchError("平台终端 MCP 配置超过 Windows 环境变量长度限制");
             env[DeepSeekEngine.McpLaunchEnvironment]=servers;
         }
+        if (window.Engine=="claude")
+            env[ClaudeRpcDriver.OptionsVariable]=JsonSerializer.Serialize(ClaudeEngine.SessionOptions(window,mcp));
         if (window.Engine is "codex" or "traecli")
         {
             List<string> overrides=[];

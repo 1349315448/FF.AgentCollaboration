@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
@@ -110,6 +111,26 @@ internal static class ClaudeHistory
             }
         }
         return false;
+    }
+
+    internal static IEnumerable<JsonObject> Transcript(string project,string session,CancellationToken ct)
+    {
+        if (!Guid.TryParseExact(session,"D",out _)) yield break;
+        foreach (string file in Files(project,session+".jsonl"))
+        {
+            if (Read(file,project,ct)==null) continue;
+            using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            using var reader=new StreamReader(stream);
+            while (reader.ReadLine() is { } line)
+            {
+                ct.ThrowIfCancellationRequested();
+                JsonObject? item;
+                try { item=JsonNode.Parse(line) as JsonObject; }
+                catch (JsonException) { continue; }
+                if (item?["sessionId"]?.GetValue<string>()==session) yield return item;
+            }
+            yield break;
+        }
     }
 
     internal static HashSet<string> ActiveSessions(string? home = null)

@@ -293,6 +293,17 @@ internal static class WorkbenchEndpoints
             await workbench.Stop(WorkbenchInput.Id(id), cancellation);
             return Results.NoContent();
         });
+        app.MapPost("/api/windows/{id}/platform-control", async (string id,PlatformActionInput input,Workbench workbench,HttpContext context,CancellationToken ct) =>
+        {
+            if (!context.Request.Headers.ContainsKey("X-FF-View"))
+                return Results.Json(new {error="请从工作台页面操作终端"},statusCode:403);
+            await workbench.PlatformAction(WorkbenchInput.Id(id),input.Terminal,input.Action,input.Id,input.Value,ct);
+            return Results.NoContent();
+        });
+        app.MapGet("/api/windows/{id}/platform-transcript",(string id,Workbench workbench)=>
+            Results.Json(workbench.Transcript(WorkbenchInput.Id(id)).Read()));
+        app.MapGet("/api/windows/{id}/platform-transcript/stream",(string id,Workbench workbench,CancellationToken ct)=>
+            TypedResults.ServerSentEvents(workbench.Transcript(WorkbenchInput.Id(id)).Watch(ct)));
         app.MapDelete("/api/windows/{id}", async (string id, Workbench workbench, CancellationToken cancellation) =>
         {
             await workbench.Stop(WorkbenchInput.Id(id), cancellation, removeWindow: true);
@@ -300,3 +311,5 @@ internal static class WorkbenchEndpoints
         });
     }
 }
+
+internal sealed record PlatformActionInput(string Terminal,string Action,string? Id=null,string? Value=null);

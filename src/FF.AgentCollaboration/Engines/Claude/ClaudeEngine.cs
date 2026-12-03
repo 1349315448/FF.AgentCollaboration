@@ -23,6 +23,7 @@ internal sealed class ClaudeEngine(string cwd,string? workbenchRoot = null) : En
             .Select(id => new ModelChoice(id, id, id == "sonnet", ["low", "medium", "high", "max"])).ToArray();
 
     internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => Task.FromResult(ClaudeQuota.Read(workbenchRoot,cwd));
+    internal override bool HasNativeWriter(string id) => ClaudeHistory.ActiveSessions().Contains(id);
 
     internal override Task<IReadOnlyList<HistorySession>> ListSessions(CancellationToken ct, bool archived)
     {
@@ -45,6 +46,13 @@ internal sealed class ClaudeEngine(string cwd,string? workbenchRoot = null) : En
         if (forkSource != null) args.AddRange(["--resume", forkSource, "--fork-session"]);
         if (newTitle != null) args.AddRange(["--session-id", window.Session!, "--name", newTitle]);
         else args.AddRange(["--resume", window.Session!]);
+        args.AddRange(SessionOptions(window,mcp));
+        return args;
+    }
+
+    internal static List<string> SessionOptions(AgentWindow window,EngineMcp mcp)
+    {
+        var args=new List<string>();
         if (window.Model != null) args.AddRange(["--model", window.Model]);
         if (window.Effort != null) args.AddRange(["--effort", window.Effort]);
         if (window.Mode != null) args.AddRange(["--permission-mode", window.Mode]);

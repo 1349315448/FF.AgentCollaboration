@@ -196,19 +196,31 @@ internal sealed partial class WorkbenchStore
 
     internal string Cancel(string grant, string? id, string? target)
     {
-        string? remote=CancelPeer(grant,id,target);
-        if(remote!=null) return remote;
         string? cancelled = null;
         Atomic(() =>
         {
             var source = Caller(grant);
+            if (id is { Length: 8 } && id.All(char.IsAsciiHexDigit))
+            {
+                var matches = Read($"""
+                    SELECT id FROM inbox WHERE source=$p0 AND id GLOB $p1 AND {Revocable}
+                    UNION ALL
+                    SELECT id FROM fed_outbox WHERE window_id=$p0 AND id GLOB $p1 AND state='pending' AND started=0
+                    LIMIT 2
+                    """,row=>row.GetString(0),source.Id,id.ToLowerInvariant()+"*");
+                if (matches.Count>1) throw new WorkbenchError("短编号重复，请使用完整消息编号",WorkbenchFailure.Conflict);
+                id=matches.SingleOrDefault();
+            }
+            else if (id!=null) id=WorkbenchInput.Id(id);
+            cancelled=CancelPeer(grant,id,target);
+            if (cancelled!=null) return;
             if (target != null)
             {
                 var recipient = Recipient(source, target);
                 id = Read($"SELECT id FROM inbox WHERE source=$p0 AND target=$p1 AND {Revocable} ORDER BY rowid DESC LIMIT 1",
                     row => row.GetString(0), source.Id, recipient.Id).SingleOrDefault();
             }
-            if (id == null || Exec($"UPDATE inbox SET acknowledged=1 WHERE source=$p0 AND id=$p1 AND {Revocable}", source.Id, id) != 1)
+            if (id == null || Exec($"UPDATE inbox SET state='cancelled',acknowledged=1,wake_requested=0 WHERE source=$p0 AND id=$p1 AND {Revocable}", source.Id, id) != 1)
                 throw new WorkbenchError("没有可撤回的本人待收或待核对消息", WorkbenchFailure.Conflict);
             cancelled = id;
         });
@@ -254,7 +266,7 @@ internal sealed partial class WorkbenchStore
 
     internal object? LatestDelivery(string target) => Read("""
         SELECT id,state,native_offer,acknowledged FROM inbox WHERE target=$p0 ORDER BY rowid DESC LIMIT 1
-        """,row=>(object)new {id=row.GetString(0),state=row.GetString(1),channel=Optional(row,2),ignored=row.GetBoolean(3)},target).SingleOrDefault();
+    """,row=>(object)new {id=row.GetString(0),state=row.GetString(1),channel=Optional(row,2),ignored=row.GetBoolean(3)&&row.GetString(1)!="cancelled"},target).SingleOrDefault();
 
     internal List<InboxItem> Inbox(string target) => Read($"""
         SELECT {InboxColumns} FROM inbox
@@ -336,7 +348,7 @@ internal sealed partial class WorkbenchStore
     // 授权领取与送达分开。发给 CLI 的通知只包含编号，已撤回、停用或跨窗的消息始终不可领取。
     internal bool OfferNativeMessage(InboxItem item, string mode) => Exec("""
         UPDATE inbox SET native_offer=$p2,native_offered_at=unixepoch() WHERE id=$p0 AND target=$p1 AND state='pending' AND acknowledged=0
-        AND native_offer IS NOT $p2 AND (native_offer IS NOT 'manual' OR $p2='manual')
+        AND native_offer IS NOT $p2 AND native_offer IS NOT 'priority' AND (native_offer IS NOT 'manual' OR $p2='manual')
         AND EXISTS(SELECT 1 FROM windows w JOIN topics t ON t.id=w.topic_id WHERE w.id=inbox.target
             AND w.online=1 AND w.closed=0 AND ($p2='manual' OR (w.auto_receive=1 AND t.status='active' AND w.receive_mode=$p2)))
         """,item.Id,item.Target,mode)>0;
@@ -348,15 +360,11 @@ internal sealed partial class WorkbenchStore
         SELECT i.id FROM inbox i JOIN windows w ON w.id=i.target JOIN topics t ON w.topic_id=t.id
         WHERE i.target=$p0 AND ($p1 IS NULL OR i.id=$p1) AND i.acknowledged=0 AND w.online=1 AND w.closed=0
         AND (($p2=1 AND i.native_offer='pty-pointer' AND i.state IN ('writing','delivery_uncertain') AND ($p3 IS NULL OR i.id=$p3))
-            OR ($p3 IS NULL AND i.state='pending' AND (i.native_offer='manual' OR
-                (i.native_offer=w.receive_mode AND w.auto_receive=1 AND t.status='active'))))
-        ORDER BY i.rowid LIMIT 1
+            OR ($p3 IS NULL AND i.state='pending' AND (i.native_offer IN ('manual','deferred','priority') OR
+                ((i.native_offer=w.receive_mode OR i.native_offer='deferred-automatic') AND w.auto_receive=1 AND t.status='active'))))
+        ORDER BY (i.native_offer IS 'priority') DESC,i.rowid LIMIT 1
         """,row=>row.GetString(0),window,messageId,includePtyPointer,active).SingleOrDefault();
     }
-
-    internal int PlatformPendingCount(string grant) =>
-        Read("SELECT count(*) FROM inbox i JOIN windows w ON w.id=i.target WHERE w.grant_hash=$p0 AND w.online=1 AND w.closed=0 AND i.state='pending'",
-            row=>row.GetInt32(0),Hash(grant)).Single();
 
     internal string? NextNativeOffer(string grant) => NativeOffer(Caller(grant).Id,null);
 
@@ -447,6 +455,41 @@ internal sealed partial class WorkbenchStore
         UPDATE inbox SET state='delivery_uncertain' WHERE native_offer='claimed' AND state='writing'
           AND native_offered_at<=unixepoch()-30
         """);
+
+    internal InboxItem WithdrawPaneMessage(string window,string id,bool edit)
+    {
+        InboxItem? item=null;
+        Atomic(() =>
+        {
+            if (Exec("""
+                UPDATE inbox SET state='cancelled',acknowledged=1,wake_requested=0 WHERE id=$p0 AND target=$p1
+                AND state='pending' AND acknowledged=0 AND ($p2=0 OR source=$p3)
+                """,id,window,edit,InboxItem.PaneUser)!=1)
+                throw new WorkbenchError("消息已领取、已撤回或不属于当前窗格",WorkbenchFailure.Conflict);
+            item=Preview(id);
+        });
+        return item!;
+    }
+
+    internal void PrioritizeNativeMessage(string grant,string id) => Atomic(() =>
+    {
+        var window=Caller(grant);
+        if (!window.PlatformInbox || Exec("""
+            UPDATE inbox SET native_offer='priority',native_offered_at=unixepoch()
+            WHERE id=$p0 AND target=$p1 AND state='pending' AND acknowledged=0
+            """,id,window.Id)!=1)
+            throw new WorkbenchError("消息已领取、已撤回或不属于当前窗格",WorkbenchFailure.Conflict);
+        Exec("UPDATE inbox SET native_offer='manual' WHERE target=$p0 AND id<>$p1 AND native_offer='priority'",window.Id,id);
+    });
+
+    internal void ReturnSteerClaim(string grant,string id,bool manuallyOffered)
+    {
+        var window=Caller(grant);
+        Exec("""
+            UPDATE inbox SET state='pending',native_offer=$p2,native_offered_at=unixepoch()
+            WHERE id=$p0 AND target=$p1 AND state='writing' AND native_offer='claimed'
+            """,id,window.Id,manuallyOffered?"deferred":"deferred-automatic");
+    }
 
     internal void UpdateDshClaim(string grant,string id,bool failed) => Atomic(() =>
     {

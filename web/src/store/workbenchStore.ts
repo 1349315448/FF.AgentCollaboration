@@ -7,12 +7,23 @@ import type { TeamProposal } from "../services/teamProposals";
 export type Activity = "offline" | "idle" | "starting" | "reading" | "working" | "waiting" | "finished";
 export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null }
 export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; sessionModel?:string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
-export function modelLabel(agent?: Pick<Agent,"sessionModel"|"model"|"online">) {
+type AgentModel = Pick<Agent,"sessionModel"|"model"|"online">;
+export function modelLabel(agent?: AgentModel) {
   if (agent?.online && agent.sessionModel) return agent.sessionModel;
-  return agent?.model ? "启动设置 " + agent.model : undefined;
+  return agent?.model || undefined;
+}
+export function modelTitle(agent?: AgentModel) {
+  const model = modelLabel(agent);
+  return model ? (agent?.online && agent.sessionModel ? "当前会话模型 · " : "已保存模型 · ") + model : undefined;
 }
 export interface Message { id: string; state: string; from: string; source?:string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null; replyTo?: string|null; finalReply?: boolean|null }
-export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null }
+export interface PlatformApproval { id:string; tool:string; detail:string; canAllowAlways:boolean; requiresExplicitConsent:boolean }
+export interface PlatformTerminalStatus {
+  phase?: "requesting" | "thinking" | "tool" | "working" | "stalled" | "reconnecting" | "disconnected" | null;
+  detail?: string | null; toolCount: number; used: number; size: number;
+  pendingApproval?: PlatformApproval | null; canSteer?: boolean;
+}
+export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null; platformStatus?: PlatformTerminalStatus | null }
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }
 export interface HandoffRoute { id: string; source: string; target: string; state: string; acknowledged: boolean; sourceTopic?:string|null; targetTopic?:string|null; post?:string|null }
 export interface GroupPair { first:string; second:string; firstMembers?:string[]; secondMembers?:string[]; firstMode?:string; secondMode?:string }

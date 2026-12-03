@@ -82,6 +82,10 @@ for await(const line of readline.createInterface({input:process.stdin})){
 }
 """, encoding="utf-8")
     fixture.chmod(0o755)
+    launcher=fixture
+    if os.name=="nt":
+        launcher=folder/"dsh-fixture.cmd"
+        launcher.write_text('@echo off\nnode "%~dp0fixture.mjs" %*\n')
     session, grant = str(uuid4()), uuid4().hex
     root = folder / "workbench-state"
     with host(str(exe), root, folder) as url:
@@ -92,7 +96,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
         db.commit()
     server = ThreadingHTTPServer(("127.0.0.1", 0), NoInbox)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    env = dict(os.environ, FF_DSH_EXE=str(fixture), DSH_HOME=str(folder), FF_P0_WINDOW_GRANT=grant, FF_DSH_WORKBENCH_ROOT=str(root),
+    env = dict(os.environ, FF_DSH_EXE=str(launcher), DSH_HOME=str(folder), FF_P0_WINDOW_GRANT=grant, FF_DSH_WORKBENCH_ROOT=str(root),
                FF_AGENT_PORT=str(server.server_port), FF_DSH_APPROVAL="ask", FF_DSH_MODEL="pro",
                FF_DSH_EFFORT="high", DEEPSEEK_BASE_URL="http://127.0.0.1:1", DEEPSEEK_API_KEY="private-fixture-key",
                TEMP=str(folder), TMP=str(folder))
@@ -130,18 +134,20 @@ for await(const line of readline.createInterface({input:process.stdin})){
                 enter("/model flash"); expect("✓ FLASH"); expect(idle)
                 with closing(sqlite3.connect(root/"workbench.sqlite")) as db:
                     assert db.execute("SELECT session_model,model FROM windows WHERE session=?",(session,)).fetchone() == ("FLASH","flash")
+                enter("/thought on"); expect("思考显示 on"); expect(idle)
                 enter("test permission")
-                expect("│ first"); expect("│ second"); expect("DeepSeek 工具 · fixture tool")
+                expect("思考过程"); expect("first"); expect("second")
                 expect("DeepSeek 等待审批 · fixture tool"); enter("y")
-                expect("✓ 完成"); expect("decision=once"); expect("84"); expect(idle)
+                expect("调用 1 次工具"); expect("decision=once"); expect("84"); expect(idle)
                 enter("/thought compact"); expect("思考显示 compact"); expect(idle)
-                enter("test cancel"); expect("… 思考中"); expect("DeepSeek 等待审批")
+                enter("test cancel"); expect("DeepSeek 等待审批")
                 interrupt(pane); expect("CANCEL_RECEIVED"); expect(idle)
                 enter("run until cancel"); expect("WAITING_FOR_CANCEL")
                 interrupt(pane); expect("CANCEL_RECEIVED"); expect(idle)
                 enter("/approval auto"); expect("审批 自动"); expect(idle)
                 enter("/thought off"); expect("思考显示 off"); expect(idle)
-                enter("test automatic"); expect("[自动审批]"); expect("decision="); expect(idle)
+                enter("test automatic"); expect("decision="); expect(idle)
+                enter("/trace"); expect("执行详情"); expect("[自动审批]"); expect(idle)
                 enter("/usage"); expect("本次 4 轮 · 工具调用 3 次"); expect(idle)
                 interrupt(pane); expect("再按一次 Ctrl+C"); assert pane.poll() is None
                 enter("/exit"); assert pane.wait(timeout=10)==0

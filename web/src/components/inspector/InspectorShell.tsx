@@ -20,7 +20,7 @@ type SectionId=(typeof sections)[number][0];
 export function InspectorShell() {
   const [current,select]=useState<SectionId>("files");
   const [visited,setVisited]=useState<SectionId[]>(["files"]);
-  const [location,locate]=useState<{project:string;path:string;sequence:number}>();
+  const [location,locate]=useState<{project:string;path:string;line?:number;sequence:number}>();
   const [attachments,setAttachments]=useState<ChatFileSelection>();
   const [documentLink,setDocumentLink]=useState({topic:"",id:"",sequence:0});
   const {snapshot,topic,inspectorWide}=useWorkbench();
@@ -47,7 +47,7 @@ export function InspectorShell() {
     locate(undefined);
     setAttachments(undefined);
     const reveal=(event:Event)=>{
-      const file=(event as CustomEvent<{project:string;path:string}>).detail;
+      const file=(event as CustomEvent<{project:string;path:string;line?:number}>).detail;
       navigation.openInspector();show("files");setAttachments(undefined);
       locate(previous=>({...file,sequence:(previous?.sequence??0)+1}));
     };

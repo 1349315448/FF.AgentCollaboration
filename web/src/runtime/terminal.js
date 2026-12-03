@@ -23,12 +23,18 @@ function sendBytes(pane, data) {
 }
 function sendControl(pane, control) { if (pane.socket?.readyState === WebSocket.OPEN) pane.socket.send(JSON.stringify(control)); }
 
+function atTerminalBottom(term) {
+  const buffer = term.buffer.active;
+  return buffer.type !== "normal" || buffer.viewportY >= buffer.baseY - 1;
+}
 function fitPane(pane) {
   if (document.visibilityState !== "visible" || pane.replaying || pane.surface.hidden || pane.element.hidden || pane.agent.topicId !== selectedTopicId) return;
   if (isLayoutAnimating()) { pane.pendingFit = true; return; }
   const width = Math.min(pane.element.clientWidth, document.documentElement.clientWidth);
   if (width < 240) return;
+  const keepBottom = pane.view?.effectiveTerminalMode === "platform" && atTerminalBottom(pane.term);
   pane.fit.fit();
+  if (keepBottom) pane.term.scrollToBottom();
   if (!pane.view?.agent.online || pane.socket?.readyState !== WebSocket.OPEN) return;
   const { cols, rows } = pane.term;
   const size = cols + "x" + rows;
@@ -78,15 +84,18 @@ function connect(pane) {
       return;
     }
     const revision = Number(new DataView(event.data).getBigInt64(0, true));
+    const keepBottom = pane.view?.effectiveTerminalMode === "platform" && (pane.replaying || atTerminalBottom(pane.term));
     pane.term.write(new Uint8Array(event.data, 8), () => {
       if (pane.socket !== socket) return;
       pane.revision = revision;
       if (pane.replaying && revision >= pane.replayThrough) {
         pane.replaying = false;
         fitPane(pane);
+        if (keepBottom) pane.term.scrollToBottom();
         reportPrompt(pane);
         return;
       }
+      if (keepBottom) pane.term.scrollToBottom();
       if (pane.replaying) return;
       schedulePromptReport(pane);
     });

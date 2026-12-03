@@ -1,11 +1,12 @@
 import { TerminalPowerButton } from "./TerminalPowerButton";
-import { usePane } from "./panePresentation";
+import { usePane, usePaneView } from "./panePresentation";
 import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
 import { useWorkDuration } from "./workDuration";
 
 export function PaneHeader() {
   const pane = usePane();
+  const view = usePaneView();
   const duration = useWorkDuration(pane?.workingMs, pane?.workingSince);
   const engine = pane?.engine === "GitHub Copilot" ? "Copilot" : pane?.engine;
   const engineModel = [engine, pane?.model].filter(Boolean).join(" / ");
@@ -23,11 +24,15 @@ export function PaneHeader() {
           <button type="button" className="tile-name agent-name terminal-title" title={pane?.name}>{pane && "@" + pane.name}</button>
           {pane?.isLeader && <LeaderFlag />}
         </span>
+        {view && <div className="platform-view-switch" role="group" aria-label="平台终端视图">
+          <button className="text-button" type="button" aria-pressed={view.conversation} onClick={view.showConversation}>对话</button>
+          <button className="text-button" type="button" aria-pressed={!view.conversation} onClick={view.showTerminal}>终端</button>
+        </div>}
       </div>
-      <span className="tile-engine" title={engineModel}>{engineModel}</span>
+      <span className="tile-engine" title={pane?.modelTitle ?? engineModel}>{engineModel}</span>
       <span className="terminal-status status-label" title={statusTitle}>
         {pane?.status}
-        {duration && <span className="work-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}> · {duration.text}</span>}
+        {duration && !pane?.platform && <span className="work-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}> · {duration.text}</span>}
       </span>
       <button className="text-button pane-quota" type="button" aria-label="查看并刷新剩余额度"><span className="quota-value">额度</span></button>
       <button className="text-button terminal-fallback" hidden type="button">已用原生终端 · 设置</button>

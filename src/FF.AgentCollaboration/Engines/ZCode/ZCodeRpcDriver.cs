@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FF.AgentCollaboration.Domain;
@@ -7,7 +8,7 @@ namespace FF.AgentCollaboration.Engines;
 internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTerminalDriver
 {
     private readonly string client=Guid.NewGuid().ToString("N");
-    private string? session,commandId,turn,epoch,finished;
+    private string? session,commandId,epoch,finished;
     private long seq=-1,revision;
     private bool resync;
     private string? subscription;
@@ -15,6 +16,10 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
     private JsonArray interactions=[];
     private readonly HashSet<string> answered=[];
     private readonly Dictionary<long,(string Kind,string Text)> rows=[];
+    private readonly ConcurrentDictionary<string,byte> addedCommands=new();
+    private readonly HashSet<string> activeTurns=[];
+    private volatile bool sendingText;
+    public bool CanSteer => sendingText;
     public Action<string,JsonNode?> Notice {private get;set;}=(_,_)=>{};
     public Func<JsonNode?,CancellationToken,Task<object>>? Permission {private get;set;}
 
@@ -36,8 +41,14 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
     private async Task<JsonNode> Command(string type,object payload,CancellationToken ct,string? id=null)
     {
         var reply=await pipe.Request("v4/command",Envelope(type,payload,id),ct);
-        if ((string?)reply["status"] is not ("accepted" or "noop" or "duplicate"))
+        string? status=(string?)reply["status"];
+        if (status is not ("accepted" or "noop" or "duplicate"))
             throw new EngineRpcError(type,null,"原厂运行时未接受此操作");
+        if (type=="sendText" && status=="accepted")
+        {
+            sendingText=finished==null;
+            Notice(IPlatformTerminalDriver.PromptAccepted,new JsonObject {["sessionId"]=session});
+        }
         return reply["result"] ?? new JsonObject();
     }
     private async Task Subscribe(CancellationToken ct)
@@ -56,11 +67,16 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
     private void Row(JsonNode? row)
     {
         if (row==null || commandId==null) return;
-        if ((string?)row["sourceCommandId"]==commandId) turn=(string?)row["turnId"];
-        if (turn==null || (string?)row["turnId"]!=turn) return;
+        if ((string?)row["turnId"] is not { } rowTurn) return;
+        if ((string?)row["sourceCommandId"] is { } source && (source==commandId || addedCommands.ContainsKey(source)))
+            activeTurns.Add(rowTurn);
+        if (!activeTurns.Contains(rowTurn)) return;
         string? kind=(string?)row["kind"];
         if (kind=="turnHeader" && (string?)row["state"] is "completedSuccess" or "completedInterrupted" or "failed")
-            finished=(string?)row["state"]=="completedSuccess"?"end_turn":"cancelled";
+        {
+            activeTurns.Remove(rowTurn);
+            if (activeTurns.Count==0) finished=(string?)row["state"]=="completedSuccess"?"end_turn":"cancelled";
+        }
         if (row["rowId"]==null) return;
         long id=(long)row["rowId"]!;
         if (kind is "assistantText" or "reasoning")
@@ -70,8 +86,35 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
                 new {content=new {text=current.StartsWith(previous,StringComparison.Ordinal)?current[previous.Length..]:current}});
             rows[id]=(kind,current);
         }
-        else if (kind=="toolCall") Update((string?)row["status"] is "success" or "error"?"tool_call_update":"tool_call",new {
-            toolCallId=id.ToString(),title=(string?)row["toolName"],status=(string?)row["status"]=="error"?"failed":"completed"});
+        else if (kind=="toolCall")
+        {
+            string status=(string?)row["status"] switch {"error"=>"failed","success"=>"completed",_=>"in_progress"};
+            Update(status=="in_progress"?"tool_call":"tool_call_update",new {
+                toolCallId=id.ToString(),title=(string?)row["toolName"],status,rawInput=row["input"],rawOutput=row["error"]??row["output"]});
+        }
+    }
+    private void Replay(JsonArray savedRows)
+    {
+        foreach (var row in savedRows)
+        {
+            string? kind=(string?)row?["kind"];
+            string? update=kind switch {
+                "userText" or "userMessage" => "user_message_chunk",
+                "assistantText" => "agent_message_chunk",
+                "reasoning" => "agent_thought_chunk",
+                _ => null
+            };
+            if (update!=null && (string?)row?["text"] is {Length:>0} text)
+                Update(update,new {content=new {text}});
+            if (kind=="toolCall")
+            {
+                string? id=row!["rowId"]?.ToJsonString();
+                string? title=(string?)row["toolName"];
+                Update("tool_call",new {toolCallId=id,title,rawInput=row["input"]});
+                Update("tool_call_update",new {toolCallId=id,title,status=(string?)row["status"]=="error"?"failed":"completed",
+                    rawOutput=row["error"]??row["output"]});
+            }
+        }
     }
     private void Frame(string method,JsonNode? data)
     {
@@ -90,7 +133,9 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
             epoch=(string?)snapshot["logEpoch"];seq=(long?)snapshot["seq"]??-1;
             revision=(long?)snapshot["revision"]??0;
             interactions=snapshot["pendingInteractions"] as JsonArray??[];
-            foreach (var row in snapshot["rows"]?["window"] as JsonArray??[]) Row(row);
+            var snapshotRows=snapshot["rows"]?["window"] as JsonArray??[];
+            if (commandId==null) Replay(snapshotRows);
+            else foreach (var row in snapshotRows) Row(row);
             return;
         }
         if (seq<0) return;
@@ -122,7 +167,7 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
     {
         foreach (var item in interactions.ToArray())
         {
-            if (turn==null || (string?)item?["turnId"] is {} owner && owner!=turn) continue;
+            if (activeTurns.Count==0 || (string?)item?["turnId"] is {} owner && !activeTurns.Contains(owner)) continue;
             if ((string?)item?["kind"]!="permission" || (string?)item["interactionId"] is not { } id || !answered.Add(id)) continue;
             var payload=item["payload"];
             var choices=payload?["options"] as JsonArray??[];
@@ -154,15 +199,33 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
                 await Subscribe(ct); return new JsonObject{["sessionId"]=session};
             case "session/set_info": return await Command("renameSession",new {title=(string?)p["title"]},ct);
             case "session/prompt":
-                finished=turn=null; commandId=Guid.NewGuid().ToString("D");rows.Clear();
-                await Command("sendText",new {text=(string?)p["prompt"]?[0]?["text"]},ct,commandId);
-                while (finished==null)
+                finished=null; commandId=Guid.NewGuid().ToString("D"); rows.Clear(); activeTurns.Clear();
+                try
                 {
-                    if (resync) await Subscribe(ct);
-                    await HandlePermissions(ct);
-                    if (finished==null) await pipe.Read(ct);
+                    await Command("sendText",new {text=(string?)p["prompt"]?[0]?["text"]},ct,commandId);
+                    while (finished==null)
+                    {
+                        if (resync) await Subscribe(ct);
+                        await HandlePermissions(ct);
+                        if (finished==null) await pipe.Read(ct);
+                    }
+                    return new JsonObject{["stopReason"]=finished};
                 }
-                commandId=null;return new JsonObject{["stopReason"]=finished};
+                finally { sendingText=false; commandId=null; addedCommands.Clear(); }
+            case "session/steer":
+                if (!CanSteer || (string?)p["sessionId"]!=session)
+                    throw new EngineRpcError(method,null,"当前轮次不可追加");
+                string added=Guid.NewGuid().ToString("D");
+                addedCommands.TryAdd(added,0);
+                try
+                {
+                    var accepted=await pipe.RequestDuringRead("v4/command",
+                        Envelope("sendText",new {text=(string?)p["prompt"]?[0]?["text"]},added),ct);
+                    if ((string?)accepted["status"]!="accepted")
+                        throw new EngineRpcError(method,null,"ZCode 未接受追加");
+                    return accepted;
+                }
+                catch (EngineRpcError) { addedCommands.TryRemove(added,out _); throw; }
             case "session/close": return new JsonObject();
             default: throw new EngineRpcError(method,-32601,"当前 ZCode 引擎未提供此会话选项");
         }

@@ -23,6 +23,24 @@
 .ui-button:hover:enabled { filter: brightness(1.07); }
 .ui-button--ghost:hover:enabled { background:var(--wash); color:var(--text); }
 .ui-button:focus-visible { outline:1.5px solid var(--accent-text); }
+button[aria-busy=true].save-progress { opacity: 1; }
+.save-progress[aria-busy=true]::before {
+  content: "";
+  display: inline-block;
+  inline-size: .85em;
+  block-size: .85em;
+  box-sizing: border-box;
+  margin-inline-end: .5em;
+  vertical-align: -.09em;
+  border: 1.5px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: save-spin .75s linear infinite;
+}
+@keyframes save-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .save-progress[aria-busy=true]::before { animation: none; }
+}
 
 dialog.ui-dialog {
   width: min(var(--ui-dialog-width, var(--dialog-medium)), calc(100vw - 2 * var(--space-4)));

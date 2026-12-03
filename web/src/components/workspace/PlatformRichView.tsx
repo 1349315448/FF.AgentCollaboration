@@ -1,0 +1,174 @@
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MarkdownBody } from "../inspector/MarkdownBody";
+
+interface TurnInput {text:string; sender?:string; shortId?:string; attachments:number; hasDocument:boolean}
+interface ToolStep {
+  id:string; name:string; category:"read"|"write"|"command"|"collab"|"other"; target:string;
+  input:string; output:string; status:"running"|"completed"|"failed"; elapsedMs?:number;
+}
+interface Entry {
+  id:number; kind:"turn"|"divider"|"notice"; text?:string; input?:TurnInput; steeredInputs?:TurnInput[];
+  thought?:string; thoughtTail?:string; thoughtMs:number; tools?:ToolStep[]; approvals?:string[]; answer?:string; inProgress:boolean; error?:string;
+}
+interface TranscriptBatch {revision:number; firstId:number; reset:boolean; entries:Entry[]}
+
+function seconds(ms:number) {
+  return ms<1000 ? `${ms} ms` : `${(ms/1000).toFixed(1).replace(/\.0$/,"")} 秒`;
+}
+const actionNames={read:"读取",write:"修改",command:"命令",collab:"协作",other:"工具"};
+const toolStates={running:"进行中",completed:"完成",failed:"失败"};
+
+function Input({input,added=false}:{input:TurnInput;added?:boolean}) {
+  const fromUser=!input.sender || input.sender==="工作台用户";
+  return <div className="platform-turn-input" data-added={added||undefined} data-own={fromUser||undefined}>
+    <small>{added && "追加 · "}{fromUser?"你":"@"+input.sender}{input.shortId && " · "+input.shortId}
+      {input.attachments>0 && ` · 附件 ${input.attachments}`}{input.hasDocument && " · 交接文档"}
+    </small>
+    {input.text && <div>{input.text}</div>}
+  </div>;
+}
+
+function ToolRow({tool,details}:{tool:ToolStep;details:boolean}) {
+  return <li className="platform-step" data-status={tool.status}>
+    <div className="platform-step-line">
+      <span className="platform-step-kind">{actionNames[tool.category]}</span>
+      <span className="platform-step-target" title={tool.target||tool.name}>{tool.target||tool.name}</span>
+      <span className="platform-step-status">{tool.status==="failed"?"✗ ":tool.status==="completed"?"✓ ":""}{toolStates[tool.status]}
+        {tool.elapsedMs!=null && " · "+seconds(tool.elapsedMs)}
+      </span>
+    </div>
+    {details && <div className="platform-step-detail">
+      {tool.target && <small>{tool.name}</small>}
+      {tool.input && <><small>参数</small><pre>{tool.input}</pre></>}
+      {tool.output && <><small>输出</small><pre>{tool.output}</pre></>}
+    </div>}
+  </li>;
+}
+
+function Steps({entry}:{entry:Entry}) {
+  const [choice,setChoice]=useState<boolean>();
+  const [all,setAll]=useState(false);
+  const tools=entry.tools??[], approvals=entry.approvals??[];
+  const reads=tools.filter(tool=>tool.category==="read").length, failures=tools.filter(tool=>tool.status==="failed").length;
+  const writes=tools.filter(tool=>tool.category==="write").length, commands=tools.filter(tool=>tool.category==="command").length;
+  const live=entry.inProgress && (!entry.answer || tools.some(tool=>tool.status==="running"));
+  const open=choice??live, details=all||choice===true||!live;
+  if (!entry.thought && !tools.length && !approvals.length && !live) return null;
+  const key=tools.filter(tool=>tool.category!=="read" || tool.status==="failed");
+  const summary=[entry.thought && (entry.thoughtMs?`思考 ${seconds(entry.thoughtMs)}`:"思考"),
+    reads>0 && `探索 ${reads} 次`,writes>0 && `修改 ${writes} 处`,commands>0 && `命令 ${commands} 次`,
+    tools.length>0 && !reads && !writes && !commands && `工具 ${tools.length} 次`,
+    approvals.length>0 && `审批 ${approvals.length} 次`].filter(Boolean);
+  const latest=(entry.thoughtTail??entry.thought)?.trim().split(/[。！？\n]+/).filter(Boolean).at(-1)?.slice(-200);
+  return <section className="platform-steps" data-live={live||undefined}>
+    <button type="button" className="platform-steps-toggle" aria-expanded={open} onClick={()=>setChoice(!open)}>
+      <span aria-hidden="true">{open?"▾":"▸"}</span>
+      {live && <span className="platform-status-spin" aria-hidden="true"/>}
+      <span>{live?"执行进度":summary.join(" · ")||"执行步骤"}</span>
+      {failures>0 && <strong className="platform-step-failure">✗ {failures} 项失败</strong>}
+    </button>
+    {open && <div className="platform-steps-body">
+      {latest && <div className="platform-thought" data-summary={!details||undefined}>{details ? entry.thought : latest}</div>}
+      {live && !latest && !tools.length && <small>等待模型响应…</small>}
+      {!details && reads>0 && <span className="platform-read-count">已读取/搜索 {reads} 次</span>}
+      {!!tools.length && <ul>{(details?tools:key.slice(-5)).map(tool=><ToolRow key={tool.id} tool={tool} details={details}/>)}</ul>}
+      {details && !!approvals.length && <ul className="platform-step-approvals">{approvals.map((value,index)=><li key={index}>{value}</li>)}</ul>}
+      {!details && tools.length>0 && <button type="button" className="text-button platform-steps-more"
+        onClick={()=>{setAll(true);setChoice(true);}}>查看全部 {tools.length} 步</button>}
+    </div>}
+  </section>;
+}
+
+const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:Entry;project:string}) {
+  if (entry.kind!=="turn") return <div className={`platform-transcript-${entry.kind}`}>{entry.text}</div>;
+  return <article className="platform-turn">
+    {entry.input && <Input input={entry.input}/>}
+    {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
+    <Steps entry={entry}/>
+    {entry.answer && <div className="platform-answer markdown-preview"><MarkdownBody content={entry.answer} project={project}/></div>}
+    {entry.error && <div className="platform-turn-error" role="status">{entry.error}</div>}
+  </article>;
+});
+
+export function PlatformRichView({id,project,active}:{id:string;project:string;active:boolean}) {
+  const region=useRef<HTMLDivElement>(null);
+  const scroller=useRef<HTMLDivElement>(null);
+  const contents=useRef<HTMLDivElement>(null);
+  const [visible,setVisible]=useState(false);
+  const [connected,setConnected]=useState(false);
+  const [entries,setEntries]=useState<Entry[]>([]);
+  const revision=useRef(-1);
+  const following=useRef(true);
+  const lastScrollTop=useRef(0);
+  const [away,setAway]=useState(false);
+
+  useEffect(()=>{
+    const node=region.current;
+    if (!node) return;
+    let intersects=false;
+    const update=()=>setVisible(intersects && document.visibilityState==="visible");
+    const observer=new IntersectionObserver(([entry])=>{intersects=entry.isIntersecting;update();});
+    observer.observe(node);
+    document.addEventListener("visibilitychange",update);
+    return ()=>{observer.disconnect();document.removeEventListener("visibilitychange",update);};
+  },[]);
+  useEffect(()=>{
+    if (!active || !visible) return;
+    const source=new EventSource(`/api/windows/${id}/platform-transcript/stream`);
+    source.onmessage=event=>{
+      const batch:TranscriptBatch=JSON.parse(event.data);
+      if (batch.revision<revision.current || batch.revision===revision.current && !batch.reset) return;
+      revision.current=batch.revision;
+      setConnected(true);
+      setEntries(previous=>{
+        const next=new Map(batch.reset ? [] : previous.filter(entry=>entry.id>=batch.firstId).map(entry=>[entry.id,entry]));
+        for (const entry of batch.entries) next.set(entry.id,entry);
+        return [...next.values()].sort((a,b)=>a.id-b.id);
+      });
+    };
+    source.onerror=()=>setConnected(false);
+    return ()=>source.close();
+  },[id,visible,active]);
+
+  const followEnd=()=>{
+    const node=scroller.current;
+    if (!node || !node.clientHeight || !following.current) return;
+    node.scrollTop=node.scrollHeight;
+    lastScrollTop.current=node.scrollTop;
+  };
+  useLayoutEffect(followEnd,[entries,active,visible]);
+  useEffect(()=>{
+    if (!contents.current || !scroller.current) return;
+    const observer=new ResizeObserver(followEnd);
+    observer.observe(contents.current);
+    observer.observe(scroller.current);
+    return ()=>observer.disconnect();
+  },[]);
+
+  return <section className="platform-rich-view" hidden={!active} ref={region} aria-label="平台终端对话">
+    <div className="platform-transcript" ref={scroller} tabIndex={0} onScroll={()=>{
+      const node=scroller.current;
+      if (!node || !node.clientHeight) return;
+      const gap=node.scrollHeight-node.clientHeight-node.scrollTop;
+      if (gap<=30) {
+        following.current=true;
+        setAway(false);
+      } else if (node.scrollTop<lastScrollTop.current-1) {
+        following.current=false;
+        setAway(true);
+      } else if (following.current) {
+        node.scrollTop=node.scrollHeight;
+      }
+      lastScrollTop.current=node.scrollTop;
+    }}>
+      <div className="platform-transcript-content" ref={contents}>
+        {!entries.length && <p className="platform-transcript-empty">{connected?"输入消息开始对话":"正在连接对话…"}</p>}
+        {!!entries.length && !connected && <p className="platform-transcript-notice" role="status">正在重新连接对话…</p>}
+        {entries.map(entry=><ConversationEntry key={entry.id} entry={entry} project={project}/>)}
+      </div>
+    </div>
+    {away && <button type="button" className="button compact platform-bottom" onClick={()=>{
+      following.current=true; setAway(false); followEnd();
+    }}>↓ 回到底部</button>}
+  </section>;
+}

@@ -73,7 +73,7 @@ def verify_channel(exe, case):
                     Path(__file__).with_name("TopicTerminalFixture.cs"), Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
     with patch.dict(os.environ, FF_CODEBUDDY_EXE=str(fixture), CODEBUDDY_CONFIG_DIR=str(case / "profile")), host(exe,root,project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
         topic = http(url,"/api/topics",{"name":"频道", "project":str(project)})[1]["id"]
-        status, agent = http(url,"/api/windows",{"name":"Buddy","engine":"codebuddy","topic":topic,"newSession":True})
+        status, agent = http(url,"/api/windows",{"name":"Buddy","engine":"codebuddy","topic":topic,"newSession":True,"terminalMode":"native"})
         assert status == 200, agent
         route = "/api/windows/" + agent["id"]
         assert http(url,route+"/input",{"text":"我正在写的草稿"})[0] == 204
@@ -130,7 +130,7 @@ def verify_session_queue(exe, case):
     fixture = case / "channel-cli.exe"
     with patch.dict(os.environ, FF_CODEX_EXE=str(fixture)), host(exe, root, project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
         topic = http(url, "/api/topics", {"name":"queue", "project":str(project)})[1]["id"]
-        status, receiver = http(url, "/api/windows", {"name":"receiver", "engine":"codex", "topic":topic, "newSession":True})
+        status, receiver = http(url, "/api/windows", {"name":"receiver", "engine":"codex", "topic":topic, "newSession":True,"terminalMode":"native"})
         assert status == 200, receiver
         route = "/api/windows/" + receiver["id"]
         sender = new_id()

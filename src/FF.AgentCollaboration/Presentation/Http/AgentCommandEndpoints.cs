@@ -44,6 +44,18 @@ internal static class AgentCommandEndpoints
             host.PlatformActivity(caller.Id,context.Request.Headers["X-FF-Platform-Terminal"].ToString(),value);
             return Results.NoContent();
         });
+        group.MapPost("/platform-terminal/status",(PlatformTerminalStatus status,HttpContext context,Workbench host)=>{
+            using var state=new WorkbenchStore(startup.Root);
+            var caller=AgentOperations.Caller(state,context.Request.Headers["X-FF-Window-Grant"].ToString());
+            host.UpdatePlatformStatus(caller.Id,context.Request.Headers["X-FF-Platform-Terminal"].ToString(),status);
+            return Results.NoContent();
+        });
+        group.MapPost("/platform-terminal/transcript",(PlatformTranscriptBatch batch,HttpContext context,Workbench host)=>{
+            using var state=new WorkbenchStore(startup.Root);
+            var caller=AgentOperations.Caller(state,context.Request.Headers["X-FF-Window-Grant"].ToString());
+            host.UpdateTranscript(caller.Id,context.Request.Headers["X-FF-Platform-Terminal"].ToString(),batch);
+            return Results.NoContent();
+        });
         group.MapPost("/receipts/{id}",(string id,HttpContext context,WorkbenchEvents events)=>
         {
             using var state=new WorkbenchStore(startup.Root);

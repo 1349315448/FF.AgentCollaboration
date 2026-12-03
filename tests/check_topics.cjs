@@ -81,7 +81,7 @@ async function run() {
       const project=path.join(root,"one");
       fs.writeFileSync(path.join(project,"native-prompt.fixture"),"empty-codex");
       const topic=await api("/topics",{name:"协作网关验收",project});
-      const create=(name,folder)=>api("/windows",{topic:topic.id,name,project:path.join(root,folder),engine:"codex",newSession:true});
+      const create=(name,folder)=>api("/windows",{topic:topic.id,name,project:path.join(root,folder),engine:"codex",newSession:true,terminalMode:"native"});
       const receiver=await create("接收终端","one");
       const sender=await create("发件终端","two");
       const receiverGrant=crypto.randomUUID();

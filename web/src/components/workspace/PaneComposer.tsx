@@ -4,13 +4,20 @@ import { useWorkbench } from "../../store/workbenchStore";
 import { chatTargets, groupLinks, type ChatTarget } from "../chat/chatModel";
 import { EmojiPicker, MemberPicker } from "../chat/ComposerPicker";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
-import { usePane } from "./panePresentation";
+import { usePane, usePaneView } from "./panePresentation";
+import { PlatformStatusBar } from "./PlatformStatusBar";
+import { PlatformApprovalCard } from "./PlatformApprovalCard";
+import { toast } from "../../services/feedback";
+import { refresh } from "../../runtime/workbench.js";
+import type { Message } from "../../store/workbenchStore";
 
 interface Attachment { file:File; preview?:string }
 const fileLimit = 20 * 1024 * 1024;
+const attachmentImageTypes:Record<string,string>={png:"png",jpg:"jpeg",jpeg:"jpeg",gif:"gif",webp:"webp",avif:"avif",bmp:"bmp",svg:"svg+xml"};
 
 export function PaneComposer() {
   const pane = usePane();
+  const platformView=usePaneView();
   const {snapshot} = useWorkbench();
   const [text,setText] = useState("");
   const [caret,setCaret] = useState(0);
@@ -20,6 +27,8 @@ export function PaneComposer() {
   const [attachments,setAttachments] = useState<Attachment[]>([]);
   const [preview,setPreview] = useState<Attachment>();
   const [error,setError] = useState("");
+  const queuePending=useRef(false);
+  const [queueAction,setQueueAction]=useState("");
   const [sending,setSending] = useState(false);
   const pending = useRef(false);
   const requestId = useRef("");
@@ -58,18 +67,19 @@ export function PaneComposer() {
     requestId.current="";
     setError(""); setChoice(0); setDismissed(false); setEmojiOpen(false);
   }
+  function makeAttachment(file:File):Attachment {
+    if (!file.type.startsWith("image/")) return {file};
+    const preview=URL.createObjectURL(file);
+    urls.current.add(preview);
+    return {file,preview};
+  }
   function add(files:File[]) {
-    if (pending.current || files.length===0) return;
+    if (pending.current || queuePending.current || files.length===0) return;
     const oversized=files.find(file=>file.size>fileLimit);
     if (oversized) { setError(oversized.name+" 超过 20 MiB，请选择较小的文件"); return; }
     if (attachments.length+files.length>20) { setError("每条消息最多添加 20 个附件"); return; }
     changed();
-    setAttachments([...attachments,...files.map(file=>{
-      if (!file.type.startsWith("image/")) return {file};
-      const preview=URL.createObjectURL(file);
-      urls.current.add(preview);
-      return {file,preview};
-    })]);
+    setAttachments(items=>[...items,...files.map(makeAttachment)]);
   }
   function release(item:Attachment) {
     if (item.preview) { URL.revokeObjectURL(item.preview); urls.current.delete(item.preview); }
@@ -85,9 +95,17 @@ export function PaneComposer() {
     if (token) insert("#"+member.name.slice(1)+" ",caret-token[1].length-1,caret);
   }
   async function send() {
-    if (!pane?.online || pending.current || (!text.trim() && !attachments.length)) return;
+    if (!pane?.online || pending.current || queuePending.current || (!text.trim() && !attachments.length)) return;
     pending.current=true; setSending(true); setError(""); setDismissed(true); setEmojiOpen(false);
     try {
+      const command=text.trim();
+      if (platformView?.conversation && !attachments.length && /^\/(?:model|effort|approval|reconnect)(?: |$)/i.test(command)) {
+        await request(`/windows/${pane.id}/platform-control`,{method:"POST",
+          body:{terminal:pane.platform?.terminal,action:"command",value:command}});
+        if (/^\/(?:model|effort)$/i.test(command)) platformView.showTerminal();
+        setText(""); setCaret(0); requestId.current="";
+        return;
+      }
       if (!requestId.current) requestId.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
       const form=new FormData();
       form.append("id",requestId.current); form.append("text",text);
@@ -98,14 +116,71 @@ export function PaneComposer() {
     finally { pending.current=false; setSending(false); }
   }
   if (!pane || agent?.dedicatedReadOnly) return null;
-  return <>{!!view?.inbox.length && <ul className="pane-send-queue" aria-label="当前终端的待发消息">
-    {view.inbox.map(message=>{
+  const queued = view?.inbox.filter(message=>!(pane.platform && message.state==="writing" && message.nativeOffer==="claimed")) ?? [];
+  if (pane.platform) queued.sort((a,b)=>Number(b.state==="pending")-Number(a.state==="pending"));
+  const approval=pane.platform?.status?.pendingApproval;
+  async function adjustQueue(message:Message,action:"edit"|"withdraw"|"interrupt-send") {
+    if (queuePending.current || pending.current || !pane) return;
+    queuePending.current=true;
+    setQueueAction(message.id+action);
+    const route=`/windows/${pane.id}/messages/${message.id}`;
+    try {
+      if (action==="interrupt-send") {
+        await request(`/windows/${pane.id}/platform-control`,{method:"POST",body:{action,terminal:pane.platform?.terminal,id:message.id}});
+      } else if (action==="edit") {
+        if (attachments.length+message.files.length>20) throw new Error("请先移除部分草稿附件，再撤回编辑");
+        const files=await Promise.all(message.files.map(async (path,index)=>{
+          const response=await fetch(`/api${route}/files/${index}`);
+          if (!response.ok) throw new Error("待发附件读取失败，消息未撤回");
+          const name=(path.split(/[\\/]/).pop()??"附件").replace(/^\d{2}-/,"");
+          const kind=attachmentImageTypes[name.split(".").at(-1)?.toLowerCase()??""];
+          return new File([await response.blob()],name,{type:kind?`image/${kind}`:"application/octet-stream"});
+        }));
+        const draft=await request<{text:string}>(route+"?edit=true",{method:"DELETE"});
+        changed();
+        const restored=files.length && draft.text==="请查看附件" ? "" : draft.text;
+        setText(current=>[current,restored].filter(Boolean).join("\n"));
+        setAttachments(items=>[...items,...files.map(makeAttachment)]);
+        requestAnimationFrame(()=>{
+          const field=editor.current;
+          if (!field) return;
+          field.focus();
+          field.setSelectionRange(field.value.length,field.value.length);
+          setCaret(field.value.length);
+        });
+      } else {
+        await request(route,{method:"DELETE"});
+        toast("已撤回");
+      }
+    } catch (err) { toast(err instanceof Error?err.message:"消息操作失败","error"); }
+    finally {
+      queuePending.current=false;
+      setQueueAction("");
+      void refresh();
+    }
+  }
+  let order=0;
+  return <>{queued.length > 0 && <ul className="pane-send-queue" aria-label="当前终端的待发消息">
+    {queued.map(message=>{
       const body = message.text.trim() || (message.files[0] ?? message.document)?.split(/[\\/]/).pop() || "附件";
       const label = message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? "CLI 已入队，待接收" : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
-        : message.state==="writing" ? "发送中" : message.nativeOffer ? "待领取" : "待发送";
-      return <li key={message.id} title={body}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small></li>;
+        : message.state==="writing" ? "发送中" : pane.platform && message.state==="pending" ? `排队 #${++order}` : message.nativeOffer ? "待领取" : "待发送";
+      const own=message.source==="workbench-pane-user", canWithdraw=message.state==="pending" && (own || pane.platform);
+      const busy=view?.activity==="working" || view?.activity==="waiting";
+      return <li key={message.id} title={body}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small>
+        {!own && <small title={message.from}>@{message.from}</small>}
+        {canWithdraw && <div className="platform-controls">
+          {pane.platform && busy && message.nativeOffer!=="priority" && <button type="button" className="text-button" disabled={!!queueAction || sending}
+            onClick={()=>void adjustQueue(message,"interrupt-send")}>{queueAction===message.id+"interrupt-send"?"正在中断…":"打断并立即发"}</button>}
+          {own && <button type="button" className="text-button" disabled={!!queueAction || sending}
+            onClick={()=>void adjustQueue(message,"edit")}>{queueAction===message.id+"edit"?"正在撤回…":"撤回编辑"}</button>}
+          <button type="button" className="text-button" disabled={!!queueAction || sending}
+            onClick={()=>void adjustQueue(message,"withdraw")}>{queueAction===message.id+"withdraw"?"撤回中…":"撤回"}</button>
+        </div>}
+      </li>;
     })}
-  </ul>}<form className="chat-composer pane-composer" aria-label={pane.name+" 的 CLI 输入框"}
+  </ul>}{approval && <PlatformApprovalCard key={approval.id} windowId={pane.id} terminal={pane.platform?.terminal} approval={approval}/>}
+  <PlatformStatusBar /><form className="chat-composer pane-composer" aria-label={pane.name+" 的 CLI 输入框"}
     onSubmit={e=>{e.preventDefault(); void send();}}
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault();}}
     onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault(); add(Array.from(e.dataTransfer.files));}}}>
@@ -143,7 +218,7 @@ export function PaneComposer() {
             insert(start>0 && !/\s/.test(text[start-1])?" #":"#",start,editor.current?.selectionEnd??caret);
           }}>#</button>
         <input type="file" ref={picker} hidden multiple onChange={e=>{add(Array.from(e.target.files??[])); e.target.value="";}}/>
-        <button type="submit" className="button compact chat-send" disabled={!pane.online||sending||(!text.trim()&&!attachments.length)}
+        <button type="submit" className="button compact chat-send" disabled={!pane.online||sending||!!queueAction||(!text.trim()&&!attachments.length)}
           aria-label="发送给此终端" title="回车发送 · Shift+回车换行">{sending?"发送中…":"发送"}</button>
       </div>
     </div>

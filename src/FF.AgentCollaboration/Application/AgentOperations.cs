@@ -38,7 +38,7 @@ internal static class AgentOperations
                     finalReply = new { type = "boolean", description = "With replyTo, set false for an interim acknowledgment and true for final results." },
                     resend = new { type = "string", description = "Original message ID. Omit message and document." },
                     supersedePrevious = new { type = "boolean", @default = true, description = "Replace your earlier pending or uncertain messages to this recipient. Set false for independent tasks." },
-                    cancel = new { type = new[] { "string", "boolean" }, description = "Only retract your own unclaimed or uncertain message: its full message ID alone, or true with target to retract the latest eligible message. Does not stop work already started." },
+                    cancel = new { type = new[] { "string", "boolean" }, description = "Retract your own pending or uncertain message by its 8-hex MSG_ID or 32-hex message ID, or pass true with target to retract the latest eligible message." },
                     files = new { type = "array", items = new { type = "string" }, description = "Existing project files, up to 20 per message. Deliver user-facing artifacts to @工作台用户. Include replyTo for a group chat request; omit it for an original CLI request." },
                     autoReturnHint = new { type = new[] { "string", "boolean" }, description = "Optional instruction to return results. True asks the recipient to reply using send-to-agent." }
                 },
@@ -344,7 +344,7 @@ internal static class AgentOperations
                     if (input["cancel"] is JsonValue option && option.TryGetValue<bool>(out var byTarget) && byTarget)
                         cancelled = state.Cancel(grant, null, WorkbenchInput.Text((string?)input["target"], "收件 Agent", 160));
                     else if (input["cancel"] is JsonValue token && token.TryGetValue<string>(out var id) && input["target"] == null)
-                        cancelled = state.Cancel(grant, WorkbenchInput.Id(id), null);
+                        cancelled = state.Cancel(grant, id, null);
                     else throw new WorkbenchError("请用 cancel=消息 ID 或 cancel=true 加 target 撤回");
                     return JsonSerializer.Serialize(new { id = cancelled, status = "cancelled" });
                 }

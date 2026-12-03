@@ -41,7 +41,7 @@ export function AgentConfigDialog() {
           </select></label>
           <div id="config-launch-fields" hidden>
             <label className="field">终端类型<select id="config-terminal-mode"/><small id="config-terminal-status"/></label>
-            <button type="button" className="text-button" id="config-retry-platform" hidden>重试平台终端</button>
+            <button type="button" className="text-button save-progress" id="config-retry-platform" hidden>重试平台终端</button>
             <div className="field-pair" id="config-model-fields">
               <label className="field">启动模型<select id="config-model"/></label>
               <label className="field">推理档位<select id="config-effort"/></label>
@@ -54,7 +54,7 @@ export function AgentConfigDialog() {
           </div>
           <p id="rename-error" className="form-error" role="alert" hidden/>
         </div>
-        <footer className="dialog-footer"><button className="button" data-close="" type="button">取消</button><small id="config-effect"/><button className="button primary" type="submit" id="config-save">保存</button></footer>
+        <footer className="dialog-footer"><button className="button" data-close="" type="button">取消</button><small id="config-effect"/><button className="button primary save-progress" type="submit" id="config-save">保存</button></footer>
       </form>
       <div id="agent-config-history" role="tabpanel">
       <div className="session-tools">

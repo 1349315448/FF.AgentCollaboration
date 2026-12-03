@@ -1,10 +1,10 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Nodes;
+using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoApprove,CancellationToken stopping,IPlatformTerminalExtension? extension) : IDisposable
+internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoApprove,CancellationToken stopping,IPlatformTerminalExtension? extension)
 {
     internal bool AutoApprove {get; private set;}=autoApprove;
     private string[] menuItems=[];
@@ -22,7 +22,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         var commands=new List<string>();
         if (Choices(Option("model")).Any()) commands.Add("/model");
         if (Choices(Option("reasoning_effort")).Any()) commands.Add("/effort");
-        commands.AddRange(["/session","/new","/fork","/approval","/thought","/status","/inbox","/clear"]);
+        commands.AddRange(["/session","/new","/fork","/approval","/thought","/trace","/status","/inbox","/clear"]);
         if (engine!="dsh") commands.Add("/native");
         commands.AddRange(["/usage","/help"]);
         menuItems=commands.ToArray();
@@ -33,72 +33,42 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     internal string? Menu {get; private set;}
     internal Action<string?,string?,string?,string?>? OptionsChanged { get; init; }
     internal Func<string,string,Task>? SessionCommand { get; set; }
-    internal string? Identity { get; set; }
-    internal int Pending { get; set; }
-    private string activity="starting";
-    private long started;
+    private volatile string activity="starting";
     private readonly object bar=new();
-    private Timer? ticker;
-    private int footerHeight;
-    internal void Activity(string next)
+    private PlatformTurnDisplay? display;
+    internal PlatformTurnDisplay Turn => display??=new(bar,StatusChanged);
+    internal bool IsIdle => activity=="idle";
+    internal bool IsWorking => activity=="working";
+    internal void Activity(string next) => activity=next;
+    internal Action? StatusChanged { get; init; }
+    internal Func<bool>? CanSteer { get; set; }
+    private PlatformApproval? permission;
+    private (string? Phase,string? Detail) connection;
+    internal void SetApproval(PlatformApproval? value)
     {
-        lock (bar)
-        {
-            if (next=="working" && activity!="waiting" && activity!="working") started=Stopwatch.GetTimestamp();
-            activity=next;
-            if (!Console.IsOutputRedirected && Identity!=null)
-            {
-                ticker??=new Timer(_=>PaintFooter(),null,TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(1));
-                PaintFooter();
-            }
-        }
+        lock (bar) permission=value;
+        StatusChanged?.Invoke();
     }
-    private void PaintFooter()
+    internal void ConnectionStatus(string? phase,string? detail=null)
     {
-        lock (bar)
-        {
-            if (ticker==null || stopping.IsCancellationRequested) return;
-            try
-            {
-                int height=Console.WindowHeight, width=Width();
-                if (height<6) return;
-                var state=activity switch {"reading"=>"查看中","working"=>"工作中","waiting"=>"等待审批","idle"=>"待命",_=>"开机中"};
-                var timer=activity=="working" && started!=0 ? $" {Stopwatch.GetElapsedTime(started):mm\\:ss}" : "";
-                string effort=Selected("reasoning_effort","");
-                var fields=new[]{Identity,engine,Selected("model","默认"),effort,Approval(),size>0?Usage():null,state+timer,"待收 "+Pending};
-                var line=new StringBuilder();
-                foreach (var rune in Clean(string.Join(" · ",fields.Where(x=>!string.IsNullOrEmpty(x)))).EnumerateRunes())
-                {
-                    if ((width-=Cells(rune))<0) break;
-                    line.Append(rune);
-                }
-                string region=height==footerHeight ? "" : $"\x1b[1;{height-1}r";
-                footerHeight=height;
-                Console.Write($"\u001b7{region}\x1b[{height};1H\x1b[2K{Muted}{line}{Reset}\u001b8");
-            }
-            catch (IOException) { }
-        }
+        lock (bar) connection=(phase,detail);
+        StatusChanged?.Invoke();
     }
-    public void Dispose()
+    internal PlatformTerminalStatus Status()
     {
         lock (bar)
-        {
-            ticker?.Dispose();ticker=null;
-            if (footerHeight>0) Console.Write($"\u001b7\x1b[r\x1b[{footerHeight};1H\x1b[2K\u001b8");
-        }
+            return new(connection.Phase??Turn.Phase,connection.Phase==null?Turn.Detail:connection.Detail,
+                Turn.ToolCount,used,size,permission,IsWorking && CanSteer?.Invoke()==true);
     }
     internal string? Current(string key) => (string?)Option(key)?["currentValue"];
     private JsonArray config=[];
-    private readonly Dictionary<string,long> tools=new();
     private ITerminalBalance? lastBalance;
-    private int turns,toolCount,thoughtChars;
-    private bool thoughtOpen,atLineStart;
-    private string thoughtMode="on";
+    private int turns,toolCount;
     private long used,size;
     private readonly Task<ITerminalBalance?> openingBalance=extension?.FetchBalance(cwd,stopping) ?? Task.FromResult<ITerminalBalance?>(null);
     private Task<ITerminalBalance?>? latestBalance;
     private const string Muted="\x1b[90m",Reset="\x1b[0m";
-    private const string Help="/model [编号或 ID]   /effort 或 /reasoning [档位]   /approval ask|auto\n/balance 或 /usage   /thought on|compact|off   /clear   /help   /exit 或 /quit\nCtrl+C 中断当前生成；选择菜单直接回车返回。";
+    private const string Help="/model [编号或 ID]   /effort 或 /reasoning [档位]   /approval ask|auto\n/balance 或 /usage   /thought compact|on|off   /trace [轮次]\n/session   /new   /fork   /inbox   /clear   /help   /exit\nCtrl+O 展开执行详情，Ctrl+C 中断；选择菜单直接回车返回。";
 
     internal void Config(JsonNode? options)
     {
@@ -134,7 +104,9 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     internal void ResetSession(JsonNode? options)
     {
         config=[]; Menu=null; used=size=0; turns=toolCount=0;
+        Turn.ResetSession();
         Config(options);
+        StatusChanged?.Invoke();
     }
     internal async Task Select(IPlatformTerminalDriver rpc,string session,string key,string value,CancellationToken ct)
     {
@@ -156,7 +128,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         {
             var result=await rpc.Request("session/set_config_option",new {sessionId=session,configId=(string?)option?["id"] ?? key,value=match.Value},ct);
             Config(result["configOptions"]);
-            Console.WriteLine("✓ "+Selected(key,match.Name));
+            Console.WriteLine(Matches(key,match.Value)?"✓ "+Selected(key,match.Name):"引擎未确认该选项。");
         }
         catch (EngineRpcError) { Console.WriteLine("Harness 未接受该选项，请重新打开菜单。"); }
     }
@@ -194,7 +166,10 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             case "/exit": case "/quit": return false;
             case "/": CommandMenu(); break;
             case "/help": Console.WriteLine(Help+"\n/session [编号或 ID]   /new   /fork   /rename 标题   /status   /inbox   /native"); break;
-            case "/status": Idle(); break;
+            case "/status": ShowStatus(); break;
+            case "/reconnect":
+                if (SessionCommand!=null) await SessionCommand("reconnect","");
+                break;
             case "/session": case "/resume": case "/new": case "/fork": case "/rename": case "/native": case "/inbox":
                 if (SessionCommand!=null) await SessionCommand(words[0][1..].ToLowerInvariant(),arg);
                 break;
@@ -209,7 +184,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             case "/approval":
                 if (arg is "ask" or "auto")
                 {
-                    if (engine is "codex" or "traecli")
+                    if (engine is "codex" or "traecli" or "claude")
                     {
                         try { await rpc.Request("session/set_approval",new {sessionId=session,policy=arg=="auto"?"never":"on-request"},ct); }
                         catch (EngineRpcError) { Console.WriteLine("引擎未接受新的审批策略。"); return true; }
@@ -220,9 +195,10 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                 Console.WriteLine($"审批 {Approval()}   /approval ask|auto");
                 break;
             case "/thought":
-                if (arg is "on" or "compact" or "off") thoughtMode=arg;
-                Console.WriteLine($"思考显示 {thoughtMode}   /thought on|compact|off");
+                if (arg is "on" or "compact" or "off") Turn.Mode=arg;
+                Console.WriteLine($"思考显示 {Turn.Mode}   /thought on|compact|off");
                 break;
+            case "/trace": Turn.ShowTrace(arg); break;
             case "/model": case "/reasoning": case "/effort":
                 var key=words[0].Equals("/model",StringComparison.OrdinalIgnoreCase) ? "model" : "reasoning_effort";
                 if (arg.Length>0) { await Select(rpc,session,key,arg,ct); break; }
@@ -247,7 +223,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     private string EffortLabel() => Choices(Option("reasoning_effort")).Any() ? " · 思考 "+Selected("reasoning_effort","默认") : "";
     private string Approval()=>AutoApprove ? "自动" : "询问";
     private static string Clean(string? text)=>new((text??"").Where(c=>!char.IsControl(c)).ToArray());
-    private static int Width()
+    internal static int Width()
     {
         try { int w=Console.WindowWidth; return w>0 ? Math.Clamp(w-1,12,100) : 80; }
         catch (IOException) { return 80; }
@@ -302,57 +278,32 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         if (!pending.IsCompleted)
             await Task.WhenAny(pending,keyboard,Task.Delay(150,stopping));
     }
-    internal void Idle()
+    internal void Idle(bool showStandaloneDetails)
     {
-        var balance=Balance();
-        if (Identity!=null) Console.WriteLine(Muted+Identity+" · 待命 · 待收 "+Pending+Reset);
-        string money=balance==null ? "--" : balance.Money(balance.Total)+" "+balance.Currency;
-        var usageColor=size>0 && (double)used/size>.95 ? "\x1b[31m" : size>0 && (double)used/size>.8 ? "\x1b[33m" : "";
-        var moneyColor=balance!=null && (!balance.Available || balance.Currency=="CNY" && balance.Total<5) ? "\x1b[31m" : "\x1b[33m";
-        Console.WriteLine(Muted+new string('─',Width())+Reset);
-        Console.WriteLine($"\x1b[32m●{Reset} \x1b[36m{Selected("model","默认")}{Reset}{EffortLabel()} · 审批 {Approval()}"+(size>0 ? $" · 上下文 {usageColor}{Usage()}{Reset}" : ""));
-        if (extension!=null) Console.WriteLine($"本次 {Spent(balance)} · 余额 {moneyColor}{money}{Reset}");
+        if (showStandaloneDetails) ShowStatus();
         Console.Write($"\x1b[1m{engine} >\x1b[0m ");
     }
 
-    internal void Finished()
+    private void ShowStatus()
     {
-        EndThought(); tools.Clear(); turns++;
+        var balance=Balance();
+        string money=balance==null ? "--" : balance.Money(balance.Total)+" "+balance.Currency;
+        Console.WriteLine(Muted+new string('─',Width())+Reset);
+        Console.WriteLine($"\x1b[32m●{Reset} \x1b[36m{Selected("model","默认")}{Reset}{EffortLabel()} · 审批 {Approval()}"+(size>0 ? $" · 上下文 {Usage()}" : ""));
+        if (extension!=null) Console.WriteLine($"本次 {Spent(balance)} · 余额 {money}");
+    }
+
+    internal void Finished(string? error=null)
+    {
+        Turn.Finish(error); toolCount+=Turn.ToolCount; turns++;
         RefreshBalance();
     }
     internal void UpdateUsage(JsonNode? update)
     {
-        if ((long?)update?["used"] is long u && u>=0 && (long?)update?["size"] is long s && s>0) (used,size)=(u,s);
-    }
-    internal void Thought(string text)
-    {
-        if (text.Length==0 || thoughtMode=="off") return;
-        if (!thoughtOpen)
+        if ((long?)update?["used"] is long u && u>=0 && (long?)update?["size"] is long s && s>0)
         {
-            thoughtOpen=true; thoughtChars=0; atLineStart=true;
-            if (thoughtMode=="on") Console.WriteLine("\n"+Muted+"┌ 思考过程"+Reset);
+            lock (bar) (used,size)=(u,s);
+            StatusChanged?.Invoke();
         }
-        thoughtChars+=text.Length;
-        if (thoughtMode=="compact") { Console.Write($"\r{Muted}… 思考中（已生成 {thoughtChars} 字）{Reset}"); return; }
-        var output=new StringBuilder(Muted);
-        foreach (var ch in text) { if (atLineStart) output.Append("│ "); output.Append(ch); atLineStart=ch=='\n'; }
-        Console.Write(output.Append(Reset));
-    }
-    internal void EndThought()
-    {
-        if (!thoughtOpen) return;
-        if (thoughtMode=="on") Console.WriteLine((atLineStart?"":"\n")+Muted+"└────────"+Reset);
-        else Console.WriteLine();
-        thoughtOpen=false;
-    }
-    internal void ToolStarted(string? id)
-    {
-        if (id==null || tools.TryAdd(id,Stopwatch.GetTimestamp())) toolCount++;
-    }
-    internal void ToolEnded(string? id,string status,string detail)
-    {
-        string time=id!=null && tools.Remove(id,out var start) ? $" ({Stopwatch.GetElapsedTime(start).TotalSeconds:F1}s)" : "";
-        bool failed=status=="failed";
-        Console.WriteLine((failed?"\x1b[31m  ✗ 失败":"\x1b[32m  ✓ 完成")+(detail.Length>0?" · "+detail:"")+time+Reset);
     }
 }

@@ -1,5 +1,5 @@
-import { useLayoutEffect } from "react";
-import { PaneContext, type PanePresentation } from "./panePresentation";
+import { useLayoutEffect, useState } from "react";
+import { PaneContext, PaneViewContext, type PanePresentation } from "./panePresentation";
 import { PaneHeader } from "./PaneHeader";
 import { InboxBanner } from "./InboxBanner";
 import { TerminalMount } from "./TerminalMount";
@@ -8,11 +8,19 @@ import { PaneToolbar } from "./PaneToolbar";
 
 interface Props { element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation }
 export function AgentPane({element, slot, presentation}: Props) {
+  const [preferTerminal,setPreferTerminal]=useState(false);
+  const platform=!!presentation?.platform;
+  const conversation=platform && !preferTerminal;
+  const showTerminal=()=>{
+    setPreferTerminal(true);
+    requestAnimationFrame(()=>element.dispatchEvent(new Event("ff:terminal-view")));
+  };
   useLayoutEffect(() => {
     if (element.parentElement !== slot) slot.append(element);
   }, [element,slot]);
   return (
     <PaneContext.Provider value={presentation}>
+      <PaneViewContext.Provider value={platform?{conversation,showTerminal,showConversation:()=>setPreferTerminal(false)}:undefined}>
       <PaneHeader />
       <InboxBanner />
       <TerminalMount />
@@ -26,6 +34,7 @@ export function AgentPane({element, slot, presentation}: Props) {
         <button type="button" className="text-button">清除副本</button>
       </details>
       <p className="pane-error form-error" role="alert" hidden></p>
+      </PaneViewContext.Provider>
     </PaneContext.Provider>
   );
 }

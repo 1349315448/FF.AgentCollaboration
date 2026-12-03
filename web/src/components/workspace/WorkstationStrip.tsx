@@ -16,15 +16,14 @@ function WorkstationStripChip({
   selectedRef?: RefObject<HTMLDivElement | null>;
 }) {
   const duration = useWorkDuration(member.workingMs, member.workingSince);
-  const idleSlotText = member.supervision === "offline" ? "离线"
-    : member.supervision === "starting" ? "开机中"
-    : member.supervision === "reading" ? "查看中"
-    : "空闲";
   const tileHint = tileOpen === false ? "已收起，点击展开窗口" : undefined;
   const title = [member.statusDetail ?? member.status, duration ? (duration.paused ? "已工作（暂停）" : "已工作") + " " + duration.text : undefined, tileHint].filter(Boolean).join(" · ");
   return <div className="workstation-chip-group" data-current={isCurrent||undefined}
     data-tile-open={tileOpen===undefined?undefined:String(tileOpen)}
     data-supervision={member.supervision} data-external={member.external || undefined}
+    data-working={!member.external && duration ? "true" : undefined}
+    data-long={!member.external && duration?.long ? "true" : undefined}
+    data-paused={!member.external && duration?.paused ? "true" : undefined}
     ref={isCurrent?selectedRef:undefined}>
     <button type="button" className="workstation-chip"
       data-supervision={member.supervision} data-external={member.external || undefined}
@@ -33,10 +32,6 @@ function WorkstationStripChip({
       aria-label={(member.external?"联系 @":"@")+member.name+" · "+member.status+(duration?" "+duration.text:"")+(tileHint?" · "+tileHint:"")} onClick={member.open}>
       <span className="nav-dot agent-light" aria-hidden="true"/>
       <span className="workstation-chip-name">@{member.name}</span>
-      {!member.external && <span className="work-duration work-duration--chip"
-        data-empty={!duration || undefined}
-        data-long={duration?.long || undefined}
-        data-paused={duration?.paused || undefined}>{duration ? duration.text : idleSlotText}</span>}
     </button>
     {!member.external && <PaneActions id={member.id} card />}
   </div>;

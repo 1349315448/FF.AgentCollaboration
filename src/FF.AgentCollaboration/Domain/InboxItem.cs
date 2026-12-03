@@ -17,6 +17,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     public bool Acknowledged { get; init; }
     public string? NativeOffer { get; init; }
     internal string? QueueHint { get; init; }
+    internal bool IsPaneInput => Source == PaneUser;
 
     internal bool NeedsPtyPointer => Text.Length > 80 || Text.Any(c => char.IsControl(c) || c is '"' or '\'' or '`' or '@') ||
         Document != null || Files.Length > 0;

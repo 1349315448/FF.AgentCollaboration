@@ -4,7 +4,7 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed record PlatformChange(string Action,string? Value=null,string? Model=null,string? Effort=null);
+internal sealed record PlatformChange(string Action,string? Value=null,string? Model=null,string? Effort=null,string? Id=null);
 internal sealed record PlatformReply(bool Ok,string? Error=null);
 
 internal static class PlatformTerminalControl
@@ -33,14 +33,28 @@ internal static class PlatformTerminalControl
     {
         while (!stopping.IsCancellationRequested)
         {
-            using var pipe=new NamedPipeServerStream(name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
+            var pipe=new NamedPipeServerStream(name,PipeDirection.InOut,NamedPipeServerStream.MaxAllowedServerInstances,
+                PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
             try
             {
                 await pipe.WaitForConnectionAsync(stopping);
+                _=Handle(pipe,apply,stopping);
+            }
+            catch (IOException) { pipe.Dispose(); }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { pipe.Dispose(); return; }
+        }
+    }
+
+    private static async Task Handle(NamedPipeServerStream pipe,Func<PlatformChange,Task> apply,CancellationToken stopping)
+    {
+        using (pipe)
+        {
+            try
+            {
                 using var reader=new StreamReader(pipe,leaveOpen:true);
                 using var writer=new StreamWriter(pipe,leaveOpen:true){AutoFlush=true};
                 var line=await reader.ReadLineAsync(stopping);
-                if (line==null) continue;
+                if (line==null) return;
                 PlatformReply reply;
                 try
                 {

@@ -118,7 +118,9 @@ internal sealed partial class TerminalSession : IDisposable
         }
     }
     internal string? ControlName { get; init; }
+    internal PlatformTranscriptLog Transcript { get; } = new();
     internal volatile string ProtocolActivity="starting";
+    internal volatile PlatformTerminalStatus? PlatformStatus;
     internal string? FallbackReason { get; init; }
     internal bool NativeInbox { get; init; }
     internal Func<string, CancellationToken, Task>? Enqueue { get; init; }
@@ -1073,6 +1075,7 @@ internal sealed partial class TerminalSession : IDisposable
 
     public void Dispose()
     {
+        Transcript.Close();
         lock (consoleLock)
         {
             if (disposed != 0) return;

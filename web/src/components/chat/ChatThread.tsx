@@ -29,7 +29,7 @@ function Receipts({post,presence}:{post:ChatPost;presence:Map<string,ChatPresenc
   });
   const counts=new Map<string,number>();
   for (const receipt of post.receipts) {
-    const label=receipt.acknowledged?"已忽略":deliveryLabel(receipt,activityOf(receipt));
+    const label=deliveryLabel(receipt,activityOf(receipt));
     counts.set(label,(counts.get(label)??0)+1);
   }
   const summary=Array.from(counts,([label,count])=>post.receipts.length===1?label:label+" "+count+"/"+post.receipts.length).join(" · ");
@@ -41,7 +41,7 @@ function Receipts({post,presence}:{post:ChatPost;presence:Map<string,ChatPresenc
     </button>
     {open && <ul className="ui-artifact">{post.receipts.map(receipt=><li key={receipt.id}><strong>{receipt.name}</strong>
       <span data-delivered={receipt.delivery==="delivered"&&!receipt.acknowledged}>
-        {receipt.acknowledged?"已忽略":deliveryLabel(receipt,activityOf(receipt))}
+        {deliveryLabel(receipt,activityOf(receipt))}
         {receipt.work && workLabels[receipt.work]?" · "+workLabels[receipt.work]:""}
       </span></li>)}</ul>}
   </div>;
