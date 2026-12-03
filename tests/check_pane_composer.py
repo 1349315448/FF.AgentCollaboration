@@ -43,7 +43,8 @@ def verify(exe, case):
                            (remote,uuid4().hex,"a"*64,uuid4().hex,uuid4().hex,name))
                 db.execute("INSERT INTO fed_remote_topic VALUES(?,?)",(remote,owner["id"]))
             db.commit()
-        subprocess.run(["node", tests / "check_pane_composer.cjs", base, project, topic["id"]], timeout=115, check=True)
+        flags = ["--cursor-chat-receipt"] if "--cursor-chat-receipt" in sys.argv else []
+        subprocess.run(["node", tests / "check_pane_composer.cjs", base, project, topic["id"], *flags], timeout=115, check=True)
 
 
 if __name__ == "__main__":

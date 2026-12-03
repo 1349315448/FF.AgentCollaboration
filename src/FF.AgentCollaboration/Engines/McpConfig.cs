@@ -14,7 +14,7 @@ internal static class McpConfig
 
     internal static Dictionary<string,object> Servers(this EngineMcp mcp,string engine,object bridge)
     {
-        var servers=new Dictionary<string,object>{{"lx_collab",bridge}};
+        var servers=new Dictionary<string,object>{{"ff_collab",bridge}};
         foreach (var m in mcp.Managed)
         {
             var config=new Dictionary<string,object?>();
@@ -38,9 +38,15 @@ internal static class McpConfig
         return servers;
     }
 
-    internal static void AppendCodex(List<string> args,EngineMcp mcp)
+    internal static void AppendCodex(List<string> args,EngineMcp mcp,bool includeBridge=false)
     {
         static string Map(Dictionary<string,string?> values) => "{"+string.Join(", ",values.Select(p=>Quote(p.Key)+" = "+Quote(p.Value!)))+"}";
+        if (includeBridge)
+        {
+            string launch="command = "+Quote(mcp.Command)+", args = ["+string.Join(", ",mcp.Arguments.Select(Quote))+
+                "], env_vars = [\"FF_P0_WINDOW_GRANT\"]";
+            args.AddRange(["-c","mcp_servers.ff_collab={"+launch+"}"]);
+        }
         foreach(var m in mcp.Managed)
         {
             string settings=m.Transport=="stdio"
@@ -50,14 +56,14 @@ internal static class McpConfig
         }
     }
 
-    internal static object[] AcpServers(IEnumerable<ManagedMcp> managed,string project)
+    internal static object[] AcpServers(EngineMcp mcp,string project)
     {
         static object[] Fields(Dictionary<string,string?> values) =>
             values.Select(field=>(object)new {name=field.Key,value=field.Value!}).ToArray();
-        return managed.Select<ManagedMcp,object>(m =>
+        var managed = mcp.Managed.Select<ManagedMcp,object>(m =>
         {
-            if (m.Transport=="http")
-                return new {type="http",name=m.Name,url=m.Url,headers=Fields(m.Headers)};
+            if (m.Transport is "http" or "sse")
+                return new {type=m.Transport,name=m.Name,url=m.Url,headers=Fields(m.Headers)};
             string command=m.Command!;
             if (!Path.IsPathFullyQualified(command))
             {
@@ -65,15 +71,17 @@ internal static class McpConfig
                 else command=(OperatingSystem.IsWindows()
                     ? Infrastructure.Windows.WindowsCommand.Dependency(command,command+".exe",command+".cmd")
                     : Infrastructure.Processes.HostCommand.OnUnixPath(command))
-                    ?? throw new WorkbenchError($"找不到 dsh 托管 MCP「{m.Name}」的命令，请检查 PATH 或使用绝对路径");
+                    ?? throw new WorkbenchError($"找不到托管 MCP「{m.Name}」的命令，请检查 PATH 或使用绝对路径");
             }
             return new {name=m.Name,command,args=m.Args,env=Fields(StdioEnvironment(m))};
-        }).ToArray();
+        });
+        var bridge = new {name="ff_collab",command=mcp.Command,args=mcp.Arguments,env=Array.Empty<object>()};
+        return [bridge,..managed];
     }
 
     private static Dictionary<string,string?> StdioEnvironment(ManagedMcp m) => new(m.Env,StringComparer.OrdinalIgnoreCase)
     {
-        ["FF_P0_WINDOW_GRANT"] = "", ["LX_P0_WINDOW_GRANT"] = ""
+        ["FF_P0_WINDOW_GRANT"] = ""
     };
 
     private static string Quote(string value)

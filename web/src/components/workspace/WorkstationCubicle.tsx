@@ -146,7 +146,7 @@ export function WorkstationCubicle({ agentId, state, engineId, leader, away, sty
     return <MinimalSvgCubicle state={state} leader={leader} away={away} />;
   }
 
-  const pose = state === "offline" || away ? "empty" : state === "working" ? "typing" : "phone";
+  const pose = state === "offline" || away ? "empty" : state === "working" || state === "danger" ? "typing" : "phone";
   const signal = state === "attention" || state === "review" || state === "danger" ? state : undefined;
 
   const sceneVars = {
@@ -184,7 +184,7 @@ export function WorkstationCubicle({ agentId, state, engineId, leader, away, sty
       {/* Inner monitor screen dynamic FX matching (505,116)-(621,159)-(621,245)-(505,199) */}
       {state !== "offline" && <g className="cubicle-screen-layer" clipPath={`url(#${clip})`}>
         <polygon className="cubicle-screen-tint" points="505,116 621,159 621,245 505,199" />
-        {state === "working" && <>
+        {pose === "typing" && <>
           <g className="cubicle-code-lines" strokeLinecap="round">
             <path d="M518 140 L578 162" />
             <path d="M518 158 L602 189" />

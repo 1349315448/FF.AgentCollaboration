@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import type { Snapshot, Topic, WindowView } from "../../store/workbenchStore";
+import { modelLabel, type Snapshot, type Topic, type WindowView } from "../../store/workbenchStore";
 import { engineNames } from "../../services/engines";
 import { navigation, openChatRecipient, peerPresence, remoteOnline } from "../../services/navigation";
 import { openGroupCollaboration, approvedGroupRecipients } from "../../services/permanentGroups";
@@ -27,7 +27,7 @@ function engineLabel(id:string) {
 export function localDesks(members:WindowView[],snapshot?:Snapshot):DeskMember[] {
   return members.map(view=>({
     ...supervisionStatus(view,snapshot),
-    id:view.agent.id, name:view.agent.name, model:view.agent.model,
+    id:view.agent.id, name:view.agent.name, model:modelLabel(view.agent),
     engine:engineLabel(view.agent.engine), engineId:view.agent.engine, project:view.agent.project, online:view.agent.online,
     leader:view.agent.isLeader,
     workingMs:view.workingMs ?? null, workingSince:view.workingSince ?? null,
@@ -70,7 +70,7 @@ export function externalDesks(topic:Topic,snapshot:Snapshot,local:DeskMember[]):
       else if (recipient) openGroupCollaboration(recipient.link,"external",recipient.window);
     };
     const online=view?.agent.online??target.activity==="idle";
-    add({id:target.key,name:target.name.slice(1),engine:target.engine??"协作 Agent",model:view?.agent.model,
+    add({id:target.key,name:target.name.slice(1),engine:target.engine??"协作 Agent",model:modelLabel(view?.agent),
       online,status:state?.status??target.status??peerPresence(online),detail:target.detail,
       open:()=>void openChatRecipient(topic.id,[target.key],open)},state?.supervision);
   }

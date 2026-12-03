@@ -264,7 +264,7 @@ def check(exe, case):
         db.close()
         if "--browser" in sys.argv:
             subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,team,member,linked],check=True,timeout=100,
-                           env=dict(os.environ, FF_CHAT_TEST_HOST=str(exe), FF_CHAT_TEST_STATE=str(root), LX_P0_WINDOW_GRANT=lead_grant))
+                           env=dict(os.environ, FF_CHAT_TEST_HOST=str(exe), FF_CHAT_TEST_STATE=str(root), FF_P0_WINDOW_GRANT=lead_grant))
     print("PASS local cross-project mentions, user and Agent replies, attachment scope, group privacy and existing group links")
 
 

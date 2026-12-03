@@ -44,7 +44,7 @@ class CursorEngineFixture
         if (Array.IndexOf(args, "--plugin-dir") < 0 || Array.IndexOf(args, "--approve-mcps") >= 0 ||
             Array.IndexOf(args, "--yolo") >= 0)
             return Failed("unexpected arguments");
-        var grant = Environment.GetEnvironmentVariable("LX_P0_WINDOW_GRANT");
+        var grant = Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT");
         if (String.IsNullOrEmpty(grant) || grant != Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT") ||
             Environment.GetEnvironmentVariable("FF_CURSOR_MCP_0") != "fixture-remote-header" ||
             Environment.GetEnvironmentVariable("FF_CURSOR_MCP_1") != "fixture-local-env") return Failed("missing environment overrides");

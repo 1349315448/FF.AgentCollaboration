@@ -58,7 +58,7 @@ internal abstract class Engine : IDisposable
             var (code, version) = await EngineAuthentication.Command("claude",window.Project,["--version"],ct);
             channels = code == 0 && Version.TryParse(version.Split(' ')[0],out var installed) && installed >= new Version(2,1,80);
         }
-        if (channels) args.InsertRange(0,["--channels","server:lx_collab"]);
+        if (channels) args.InsertRange(0,["--channels","server:ff_collab"]);
         return new TerminalLaunch(args, TerminalEnvironment(window, mcp)) { NativeInbox = channels };
     }
     public virtual void Dispose() { }

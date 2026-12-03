@@ -1,5 +1,5 @@
 import { request } from "../services/api";
-import { engineCapabilities } from "./create.js";
+import { engineCapabilities, terminalModes } from "./create.js";
 import { checkAccount, accountReady, openEngineLogin } from "./engine-login.js";
 import { byId, feedback, node, setBusy } from "./dom.js";
 import { focusAgent } from "./layout.js";
@@ -65,6 +65,8 @@ function configPayload() {
   const engine = byId("config-engine").value;
   const fields = {name:byId("rename-name").value, role:byId("config-role").value, engine, autoStart:byId("config-auto-start").checked};
   const updatePermission = byId("config-platform-update");
+  const selectedMode=byId("config-terminal-mode").value;
+  if (selectedMode) fields.terminalMode=selectedMode;
   if (updatePermission.checked !== updatePermission.defaultChecked) fields.allowPlatformUpdate = updatePermission.checked;
   if (!byId("config-model").disabled && !byId("config-model-fields").hidden) {
     const model = byId("config-model").value || null, effort = byId("config-effort").value || null;
@@ -88,6 +90,9 @@ async function updateConfigEngine() {
   const engine = byId("config-engine").value;
   const {agent} = sessionPane;
   const changed = engine !== agent.engine;
+  byId("config-terminal-mode").replaceChildren();
+  byId("config-terminal-status").textContent=changed ? "" : sessionPane.view?.terminalFallbackReason ??
+    ({platform:"正在使用平台终端",native:"正在使用原生终端"}[sessionPane.view?.effectiveTerminalMode] ?? "");
   byId("config-launch-fields").hidden = false;
   const modelField = byId("config-model");
   modelField.disabled = true;
@@ -103,6 +108,17 @@ async function updateConfigEngine() {
   try {
     const caps=(await engineCapabilities())[engine];
     if (controller.signal.aborted) return;
+    const terminalField=byId("config-terminal-mode");
+    terminalModes(terminalField,caps,engine,changed ? null : agent.terminalMode);
+    const effects=()=>{
+      const restart=agent.online && (changed || terminalField.value!==(agent.terminalMode ?? caps?.defaultTerminalMode ?? (engine==="dsh"?"platform":"native")));
+      byId("config-save").textContent=restart ? "保存并重启终端" : "保存";
+      byId("config-effect").textContent=restart ? "保存将使用原会话重新打开终端" :
+        sessionPane.view?.effectiveTerminalMode==="platform" ? "模型、档位和会话在当前平台终端生效" : "模型和档位在下次启动时生效";
+    };
+    terminalField.onchange=effects;
+    effects();
+    byId("config-retry-platform").hidden=changed || !sessionPane.view?.terminalFallbackReason;
     byId("config-approval").closest("label").hidden=!changed || !caps?.startupApproval;
     for(const mode of caps?.modes??[]) byId("config-mode").add(new Option(mode.label,mode.id));
     byId("config-mode").closest("label").hidden=!changed || !caps?.modes?.length;
@@ -233,6 +249,13 @@ for (const tab of byId("pane-session-dialog").querySelectorAll("[data-history]")
 for (const tab of byId("pane-session-dialog").querySelectorAll("[data-config-tab]"))
   tab.onclick = () => showConfigTab(tab.dataset.configTab);
 byId("config-model").onchange = configEfforts;
+byId("config-retry-platform").onclick=async()=>{
+  const pane=sessionPane;
+  try {
+    await request(windowRoute(pane)+"/config",{method:"PUT",body:{...configPayload(),terminalMode:"platform",retryPlatform:true}});
+    byId("pane-session-dialog").close(); await refresh();
+  } catch(error) { feedback("rename-error",error.message); }
+};
 byId("config-engine").onchange = updateConfigEngine;
 byId("agent-config-basic").onsubmit = async e => {
   e.preventDefault();

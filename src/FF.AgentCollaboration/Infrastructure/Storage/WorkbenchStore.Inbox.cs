@@ -252,6 +252,10 @@ internal sealed partial class WorkbenchStore
         return File.ReadAllText(managedPath);
     }
 
+    internal object? LatestDelivery(string target) => Read("""
+        SELECT id,state,native_offer,acknowledged FROM inbox WHERE target=$p0 ORDER BY rowid DESC LIMIT 1
+        """,row=>(object)new {id=row.GetString(0),state=row.GetString(1),channel=Optional(row,2),ignored=row.GetBoolean(3)},target).SingleOrDefault();
+
     internal List<InboxItem> Inbox(string target) => Read($"""
         SELECT {InboxColumns} FROM inbox
         WHERE target=$p0 AND state IN ('pending','writing','delivery_uncertain') AND acknowledged=0 ORDER BY rowid
@@ -337,17 +341,22 @@ internal sealed partial class WorkbenchStore
             AND w.online=1 AND w.closed=0 AND ($p2='manual' OR (w.auto_receive=1 AND t.status='active' AND w.receive_mode=$p2)))
         """,item.Id,item.Target,mode)>0;
 
-    private string? NativeOffer(string window, string? messageId)
+    private string? NativeOffer(string window, string? messageId, bool includePtyPointer = false)
     {
-        if (DedicatedReader(window) && CurrentPeerRequest(window) != null) return null;
+        string? active=DedicatedReader(window) ? CurrentPeerRequest(window) : null;
         return Read("""
         SELECT i.id FROM inbox i JOIN windows w ON w.id=i.target JOIN topics t ON w.topic_id=t.id
-        WHERE i.target=$p0 AND ($p1 IS NULL OR i.id=$p1) AND i.state='pending' AND i.acknowledged=0
-        AND w.online=1 AND w.closed=0 AND (i.native_offer='manual' OR
-            (i.native_offer=w.receive_mode AND w.auto_receive=1 AND t.status='active'))
+        WHERE i.target=$p0 AND ($p1 IS NULL OR i.id=$p1) AND i.acknowledged=0 AND w.online=1 AND w.closed=0
+        AND (($p2=1 AND i.native_offer='pty-pointer' AND i.state IN ('writing','delivery_uncertain') AND ($p3 IS NULL OR i.id=$p3))
+            OR ($p3 IS NULL AND i.state='pending' AND (i.native_offer='manual' OR
+                (i.native_offer=w.receive_mode AND w.auto_receive=1 AND t.status='active'))))
         ORDER BY i.rowid LIMIT 1
-        """,row=>row.GetString(0),window,messageId).SingleOrDefault();
+        """,row=>row.GetString(0),window,messageId,includePtyPointer,active).SingleOrDefault();
     }
+
+    internal int PlatformPendingCount(string grant) =>
+        Read("SELECT count(*) FROM inbox i JOIN windows w ON w.id=i.target WHERE w.grant_hash=$p0 AND w.online=1 AND w.closed=0 AND i.state='pending'",
+            row=>row.GetInt32(0),Hash(grant)).Single();
 
     internal string? NextNativeOffer(string grant) => NativeOffer(Caller(grant).Id,null);
 
@@ -357,14 +366,33 @@ internal sealed partial class WorkbenchStore
         Atomic(() =>
         {
             var window = Caller(grant);
-            var id = NativeOffer(window.Id,messageId);
-            if (id == null) return;
-            var pending = Pending(window.Id,id);
-            if (ClaimPending(pending))
+            if (messageId != null)
             {
-                Exec("UPDATE inbox SET native_offer='claimed',native_offered_at=unixepoch() WHERE id=$p0",id);
-                if (fromChannel) Exec("UPDATE windows SET channel_confirmed=1 WHERE id=$p0",window.Id);
-                item = pending;
+                string reference = messageId.Length == 8 && messageId.All(Uri.IsHexDigit)
+                    ? messageId.ToLowerInvariant() + "*" : WorkbenchInput.Id(messageId);
+                var matches = Read("""
+                    SELECT id FROM inbox WHERE target=$p0 AND id GLOB $p1 AND acknowledged=0
+                    AND (state='pending' OR native_offer='pty-pointer' AND state IN ('writing','delivery_uncertain'))
+                    LIMIT 2
+                    """,r=>r.GetString(0),window.Id,reference);
+                if (matches.Count > 1) throw new WorkbenchError("短编号重复，请使用完整消息编号",WorkbenchFailure.Conflict);
+                messageId=matches.SingleOrDefault();
+                if (messageId==null) return;
+            }
+            while (NativeOffer(window.Id,messageId,includePtyPointer:true) is string id)
+            {
+                var offered=Preview(id);
+                bool pointer=offered.NativeOffer=="pty-pointer";
+                if (pointer && offered.Source=="peer-mailbox" && !GroupTerminalAllowed(offered))
+                {
+                    Exec("UPDATE inbox SET acknowledged=1 WHERE id=$p0",id);
+                    continue;
+                }
+                if (!pointer && !ClaimPending(offered)) return;
+                Exec("UPDATE inbox SET state='writing',native_offer='claimed',native_offered_at=unixepoch() WHERE id=$p0",id);
+                if (fromChannel && !pointer) Exec("UPDATE windows SET channel_confirmed=1 WHERE id=$p0",window.Id);
+                item=offered;
+                return;
             }
         });
         return item;
@@ -373,10 +401,10 @@ internal sealed partial class WorkbenchStore
     // 频道推送只携带编号。只在本次启动尚未确认过频道且编号仍未领取时允许兼容路径认领。
     internal bool AwaitingCompatibility(string id) => Read("""
         SELECT 1 FROM inbox i JOIN windows w ON w.id=i.target WHERE i.id=$p0 AND i.state='pending'
-        AND i.acknowledged=0 AND w.engine<>'dsh' AND w.channel_confirmed=0 AND i.native_offered_at<=unixepoch()-15
+        AND i.acknowledged=0 AND w.engine<>'dsh' AND COALESCE(w.active_terminal_mode,'native')<>'platform' AND w.channel_confirmed=0 AND i.native_offered_at<=unixepoch()-15
         """, r=>r.GetInt32(0),id).Count != 0;
 
-    internal bool ClaimMessage(string id, bool automatic, bool immediate = false)
+    internal bool ClaimMessage(string id, bool automatic, bool immediate = false, bool pointer = false)
     {
         bool claimed = false;
         Atomic(() =>
@@ -388,7 +416,10 @@ internal sealed partial class WorkbenchStore
                     AND ($p1=0 OR (w.auto_receive=1 AND t.status='active' AND ($p2=0 OR w.receive_mode='immediate'))))
                 """,ReadInboxItem(),id,automatic,immediate).SingleOrDefault();
             if (pending != null && (pending.NativeOffer == null || AwaitingCompatibility(id)))
+            {
                 claimed = ClaimPending(pending);
+                if (claimed && pointer) Exec("UPDATE inbox SET native_offer='pty-pointer' WHERE id=$p0",id);
+            }
         });
         return claimed;
     }
@@ -420,7 +451,7 @@ internal sealed partial class WorkbenchStore
     internal void UpdateDshClaim(string grant,string id,bool failed) => Atomic(() =>
     {
         var caller=Caller(grant);
-        if (caller.Engine!="dsh") throw new WorkbenchError("此窗口不使用 dsh 投递",WorkbenchFailure.Forbidden);
+        if (!caller.PlatformInbox) throw new WorkbenchError("此窗口未启用平台终端收件",WorkbenchFailure.Forbidden);
         if (failed)
             Exec("""
                 UPDATE inbox SET state='delivery_uncertain' WHERE id=$p0 AND target=$p1
@@ -447,8 +478,14 @@ internal sealed partial class WorkbenchStore
     internal void FinishMessage(string id, string state) =>
         Exec("UPDATE inbox SET state=$p1 WHERE id=$p0 AND state='writing'", id, state);
 
+    internal void MarkPointerSent(string id) =>
+        Exec("UPDATE inbox SET state='delivery_uncertain' WHERE id=$p0 AND state='writing' AND native_offer='pty-pointer'",id);
+
+    internal void MarkNativeQueued(string id) =>
+        Exec("UPDATE inbox SET state='delivery_uncertain',native_offer='cli-queued' WHERE id=$p0 AND state='writing'", id);
+
     internal bool ConfirmLateReceipt(string id) =>
-        Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0", id) == 1;
+        Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0 AND native_offer IS NOT 'pty-pointer' AND native_offer IS NOT 'claimed'", id) == 1;
 
     internal bool NeedsDeliveryReview(string id) =>
         Read("SELECT 1 FROM inbox WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0", _=>true,id).Any();

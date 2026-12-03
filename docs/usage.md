@@ -64,7 +64,7 @@
 
 支持 `queue --thread` 的 Windows 原生 Codex 会直接接收本机与外部来信。自动接收和手动「立即投递」都会保留当前草稿。关闭浏览器后，工作台把来信交给该会话的原生队列安排执行。「已送达」表示原生队列已接收，任务进度看「协作状态」。若原生队列未返回确认，信箱显示「送达待核对」，以免同一条消息被执行两次。
 
-Claude Code 与腾讯 CodeBuddy Code 支持原生频道的版本会请求启用窗口专属的 `lx_collab` 频道，具体可用性取决于 CLI 与账号策略。Agent 按通知运行 `FF.AgentCollaboration agent receive-message`，也可通过频道的兼容收件工具领取。此方式允许你继续写草稿。若频道尚未确认且首封通知超过 15 秒仍未被领取，工作台等待安全的输入机会，沿用终端兼容投递。两条路径使用同一消息编号，只能领取一次。
+Claude Code 与腾讯 CodeBuddy Code 支持原生频道的版本会请求启用窗口专属的 `ff_collab` 频道，具体可用性取决于 CLI 与账号策略。Agent 按通知使用 `ff_collab` 的 `receive_message`，或运行 `FF.AgentCollaboration agent receive-message --messageId <编号>`。此方式允许你继续写草稿。若频道尚未确认且首封通知超过 15 秒仍未被领取，工作台等待安全的输入机会，沿用终端兼容投递。如果 PTY 输入收到只有编号的短指令，请先用同一编号领取正文。工作台在工具或 CLI 返回正文后登记送达。可在终端工具栏的「更多 → 投递诊断」查看通道、等待原因和最近回执。
 
 其他引擎沿用兼容投递。已知的原生提示允许收件。如果你手打相同的提示并按 Home，自动收件会等你处理草稿。千问、CodeBuddy 和 Qoder 可用滚轮查看历史输出，点击原生输入行可以继续打字。
 
@@ -127,7 +127,13 @@ CodeBuddy 需要 Node.js 18.20.8 或更高版本。选择 TRAE 中国版 CLI 2.0
 
 OpenCode 支持 1.1.34 及之后的 1.x 和 2.4.2 及之后的 2.x，可在当前项目新建和恢复会话。Cursor CLI 需支持 `--plugin-dir`，历史会话在原生终端用 `/resume` 选择。两个引擎均可从新建 Agent 窗口打开官方安装指南，模型额度可在对应的服务商账号查看。[OpenCode CLI](https://opencode.ai/docs/cli/) · [Cursor CLI 参数](https://cursor.com/docs/cli/reference/parameters) · [Cursor 斜杠指令](https://cursor.com/docs/cli/reference/slash-commands)
 
-Google Antigravity CLI 安装后，在「新建 Agent」选择对应引擎。首次登录在原生终端完成，再返回工作台新建 Agent。历史会话用终端的 `/resume` 恢复，模型额度用 `/usage` 查看。工作台为每个窗格生成独立的 `lx_collab` 配置；可用原生 `/mcp` 检查加载状态。平台托管 MCP 和专用审阅终端暂未接入此引擎。[Antigravity 安装指南](https://antigravity.google/docs/cli-getting-started)
+Google Antigravity CLI 首次登录在原生终端完成。新建 Agent 时可以从当前项目选择原生历史会话。窗口记录原生会话 ID，下次开机恢复该对话。升级前还没有绑定的窗口可用 `/resume` 选一次。新建窗口可选择「需要审批」或「自动审批」，运行中点击「切换审批」可打开 `/permissions`。每个窗格有独立的 `ff_collab` 配置，可用 `/mcp` 查看。[Antigravity 安装指南](https://antigravity.google/docs/cli-getting-started)
+
+终端标题与工位采用同一模型显示。Codex 读取绑定会话索引，Copilot 读取该会话的模型事件，Claude 读取状态栏报告，dsh 读取 ACP 的当前选择。原生引擎尚未报告模型时，已配置的模型标为「启动设置」。设置窗口里的「启动模型」用于显式调整下次启动参数。
+
+点击窗格额度可刷新订阅配额与可查询的积分。反重力对应原生 `/usage` 和 `/credits`。工位气泡紧凑显示「5h / 周」，同一周期包含多个模型组时显示最低剩余额度。详情保留各组名称、实际周期、剩余量和重置时间。缺失的周期显示「—」，真实零值显示「0%」。
+
+Claude 在首次原生回复后可通过默认状态栏上报订阅额度，已有自定义状态栏时沿用原设置，可从 `/usage` 查看。Qoder 读取原生账户积分，Copilot 显示账户返回的请求额度。OpenCode Go 和智谱 Coding Plan 使用对应提供方的套餐凭据。Qwen 配合已登录的百炼 CLI 可读取 Coding Plan 和 Token Plan 窗口，具体以当前百炼账号为准。[Claude 状态栏](https://code.claude.com/docs/en/statusline) · [百炼 CLI 额度](https://www.alibabacloud.com/help/en/model-studio/cli/usage-quota)
 
 点导航中的额度可刷新，将鼠标移至窗格额度可看详情。能显示的额度取决于引擎和账户。千问的 `/stats` 展示本机使用统计，百炼 Coding Plan 的剩余额度在百炼控制台查看。CodeBuddy 可在官网「个人主页 → 套餐与用量」查看剩余积分。
 

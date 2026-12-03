@@ -42,9 +42,15 @@ async function checkFoldedDelivery(page,target) {
   const body="折叠投递 " + "a".repeat(1030) + "🌿".repeat(41);
   const msg=mcp("send_to_agent",{target,message:body,supersedePrevious:false}).id;
   try {
-    await until(()=>sql("SELECT state FROM inbox WHERE id=?",msg)[0][0]==="delivered","folded Codex busy paste and single retry",25000);
+    await until(()=>logLines("one","accepted.txt").some(line=>line.includes(msg.slice(0,8))),"busy pointer and single retry",25000);
     assert.equal(logLines("one","enters.txt").length-before,2);
-    assert.equal(logLines("one","accepted.txt").filter(line=>line.includes(msg.slice(0,8)) && line.includes(body)).length,1);
+    const accepted=logLines("one","accepted.txt").filter(line=>line.includes(msg.slice(0,8)));
+    assert.equal(accepted.length,1);
+    assert(accepted[0].length<=80 && !accepted[0].includes(body));
+    const grant=crypto.randomUUID();
+    sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(grant).digest("hex").toUpperCase(),target);
+    assert.equal(require("./agent_cli.cjs")(exe,base,grant,"receive_message",{messageId:msg.slice(0,8)}).text,body);
+    assert.equal(sql("SELECT state FROM inbox WHERE id=?",msg)[0][0],"delivered");
   } catch(error) {
     const capture=path.join(root,"one","folded-editor.txt");
     if (fs.existsSync(capture)) {
@@ -59,12 +65,98 @@ async function checkFoldedDelivery(page,target) {
     fs.writeFileSync(file,"submit");
     assert((await page.request.put(receiveUrl,{data:{mode:"queued"}})).ok());
   }
-  console.log("PASS Codex folded busy paste, Unicode count, swallowed Enter and exactly one submission");
+  console.log("PASS busy Codex submits a short pointer once after a swallowed Enter and reads the full Unicode body");
 }
 
 async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROME_PATH || undefined});
   try {
+    if (process.argv.includes("--gateway")) {
+      const page=await browser.newPage({viewport:{width:1440,height:900}});
+      const api=async (route,data,method="POST")=>{
+        const response=await page.request.fetch(base+"/api"+route,{method,data});
+        assert(response.ok(),await response.text());
+        return response.status()===204 ? null : response.json();
+      };
+      const project=path.join(root,"one");
+      fs.writeFileSync(path.join(project,"native-prompt.fixture"),"empty-codex");
+      const topic=await api("/topics",{name:"协作网关验收",project});
+      const create=(name,folder)=>api("/windows",{topic:topic.id,name,project:path.join(root,folder),engine:"codex",newSession:true});
+      const receiver=await create("接收终端","one");
+      const sender=await create("发件终端","two");
+      const receiverGrant=crypto.randomUUID();
+      for (const [window,grant] of [[receiver,receiverGrant],[sender,token]])
+        sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(grant).digest("hex").toUpperCase(),window.id);
+      const wire=(grant,method,params)=>{
+        const packets=[
+          {jsonrpc:"2.0",id:1,method:"initialize",params:{protocolVersion:"2024-11-05"}},
+          {jsonrpc:"2.0",id:2,method,params}
+        ];
+        const result=execFileSync(exe,["workbench-mcp",path.join(root,"state"),"--notify-port",new URL(base).port],{
+          input:packets.map(packet=>JSON.stringify(packet)).join("\n")+"\n",encoding:"utf8",
+          env:{...process.env,FF_P0_WINDOW_GRANT:grant},timeout:15000
+        }).trim().split(/\r?\n/).map(line=>JSON.parse(line)).find(packet=>packet.id===2);
+        assert(!result.error && !result.result.isError,JSON.stringify(result));
+        return result.result;
+      };
+      const call=(grant,name,args)=>{
+        const value=wire(grant,"tools/call",{name,arguments:args}).content[0].text;
+        try { return JSON.parse(value); } catch { return value; }
+      };
+      assert.deepEqual(wire(token,"tools/list",{}).tools.map(t=>t.name).sort(),
+        ["collab_call","collab_help","receive_message","report_task_status","send_to_agent"]);
+      assert.equal(call(token,"collab_help",{command:"send-to-agent"}).name,"send_to_agent");
+      assert(call(token,"collab_call",{command:"list-windows",args:{detail:true}}).some(w=>w.id===receiver.id));
+      await page.goto(base);
+      await page.getByRole("button",{name:"多窗口",exact:true}).click();
+      await api("/windows/"+receiver.id+"/auto-receive",{enabled:true,mode:"immediate"},"PUT");
+      await page.waitForFunction(id=>window.panes?.get(id)?.view.inputReady,receiver.id);
+      const body="请按下列内容处理\n```js\nconst item = \"双引号\" + '单引号';\n```\n"+ "附件路径 C:\\sample\\foo #引用 @Agent ".repeat(5).trim();
+      for (const useCli of [false,true]) {
+        const message=body+(useCli?" CLI":" MCP");
+        const args={target:receiver.id,message,supersedePrevious:false,autoReturnHint:true};
+        const {id}=useCli ? mcp("send_to_agent",args) : call(token,"send_to_agent",args);
+        const reference=id.slice(0,8);
+        await until(()=>logLines("one","accepted.txt").some(line=>line.includes(reference)),"PTY pointer accepted",18000);
+        const pointer=logLines("one","accepted.txt").find(line=>line.includes(reference));
+        assert(pointer.length<=80 && /ff_collab receive_message/.test(pointer) && !/[@/'"]/.test(pointer),pointer);
+        const receipt=()=>sql("SELECT state FROM inbox WHERE id=?",id)[0][0];
+        assert.notEqual(receipt(),"delivered");
+        assert.equal(call(token,"receive_message",{messageId:reference}),null);
+        const input={messageId:reference};
+        const received=useCli ? require("./agent_cli.cjs")(exe,base,receiverGrant,"receive_message",input)
+          : call(receiverGrant,"receive_message",input);
+        assert.equal(received.text,message);
+        assert.match(received.message,/RETURN_HINT: .*ff_collab.*send_to_agent.*MCP 不可用/);
+        assert.equal(receipt(),"delivered");
+        assert.equal(call(receiverGrant,"receive_message",input),null);
+        if (!useCli) {
+          call(receiverGrant,"report_task_status",{messageId:id,status:"working"});
+          assert.equal(sql("SELECT work_state FROM inbox WHERE id=?",id)[0][0],"working");
+        }
+      }
+      const withoutId=[body+" no-ID MCP",body+" no-ID CLI"];
+      const ids=withoutId.map(message=>mcp("send_to_agent",{target:receiver.id,message,supersedePrevious:false}).id);
+      await until(()=>ids.every(id=>logLines("one","accepted.txt").some(line=>line.includes(id.slice(0,8)))),"two released terminal messages",24000);
+      assert(ids.every(id=>sql("SELECT state FROM inbox WHERE id=?",id)[0][0]!=="delivered"));
+      assert.equal(call(token,"receive_message",{}),null);
+      const fromMcp=call(receiverGrant,"receive_message",{});
+      assert.equal(fromMcp.id,ids[0]);
+      assert.equal(fromMcp.text,withoutId[0]);
+      assert.equal(sql("SELECT state FROM inbox WHERE id=?",ids[0])[0][0],"delivered");
+      const fromCli=JSON.parse(execFileSync(exe,["agent","receive-message"],{encoding:"utf8",timeout:15000,
+        env:{...process.env,FF_P0_WINDOW_GRANT:receiverGrant,FF_AGENT_PORT:new URL(base).port}}));
+      assert.equal(fromCli.id,ids[1]);
+      assert.equal(fromCli.text,withoutId[1]);
+      assert.equal(sql("SELECT state FROM inbox WHERE id=?",ids[1])[0][0],"delivered");
+      assert.equal(call(receiverGrant,"receive_message",{}),null);
+      console.log("PASS no-ID MCP and CLI take the oldest released PTY pointer and confirm the receipt");
+      const state=await api("/windows/"+receiver.id+"/delivery",undefined,"GET");
+      assert.equal(state.latest.state,"delivered");
+      console.log("PASS MCP five-tool gateway, CLI fallback, complex raw text, native pointer and window-scoped receipt");
+      if (process.env.FF_PHASE1_SHOTS) await require("./check_phase1_ui.cjs")(page,api,topic,receiver,sender,create);
+      return;
+    }
     const context = await browser.newContext({viewport:{width:1460,height:940}});
     const page = await context.newPage();
     if (process.argv.includes("--continuation")) {
@@ -116,6 +208,7 @@ async function run() {
     }
     if (process.argv.includes("--manual-draft")) {
       const project = path.join(root,"one");
+      fs.writeFileSync(path.join(project,"native-prompt.fixture"),"empty-codex");
       const post = async (route,data) => {
         const r = await page.request.post(base+"/api"+route,{data});
         assert(r.ok(),await r.text()); return r.json();
@@ -125,7 +218,9 @@ async function run() {
       const sender = await post("/windows",{topic:topic.id,name:"发件",engine:"claude",newSession:true,project:path.join(root,"two")});
       sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(token).digest("hex").toUpperCase(),sender.id);
       await page.goto(base);
+      await page.getByRole("button",{name:"多窗口",exact:true}).click();
       const id = receiver.id, pane = page.locator('.pane[data-window="'+id+'"]');
+      assert((await page.request.put(base+"/api/windows/"+id+"/auto-receive",{data:{enabled:false}})).ok());
       await page.waitForFunction(id=>window.panes?.get?.(id)?.view.inputReady,id);
       const original = "my unfinished thought";
       await pane.locator(".xterm-helper-textarea").focus();
@@ -212,6 +307,12 @@ async function run() {
         return;
       }
       // 模拟浏览器在相同 VT 帧只上报一次完整草稿。首次 CR 被吞且没有新的帧。
+      const third = path.join(root,"third");
+      fs.writeFileSync(path.join(third,"queue.fixture"),"");
+      fs.writeFileSync(path.join(third,"native-prompt.fixture"),"empty-codex");
+      const idle = await post("/windows",{topic:topic.id,name:"空闲 Codex",engine:"codex",project:third,newSession:true});
+      assert((await page.request.put(base+"/api/windows/"+idle.id+"/auto-receive",{data:{mode:"immediate"}})).ok());
+      await page.waitForFunction(id=>panes.get(id)?.view.inputReady,idle.id);
       await page.evaluate(()=>{const original=WebSocket.prototype.send;const seen=new Set();WebSocket.prototype.send=function(data){
         if(typeof data==="string"){const c=JSON.parse(data);if(c.type==="prompt"&&c.retryDraft&&c.draftTail){
           const key=c.revision+"/"+c.retryDraft+"/"+c.draftTail;if(seen.has(key))return;seen.add(key);
@@ -222,6 +323,11 @@ async function run() {
       const accepted=logLines("one","accepted.txt").filter(l=>l.includes(msg.slice(0,8)));
       assert.equal(accepted.length,1);assert.equal(logLines("one","enters.txt").length,2);
       assert.equal(sql("SELECT state FROM inbox WHERE id=?",msg)[0][0],"writing");
+      const second = mcp("send_to_agent",{target:idle.id,message:"你检查一下所有的引擎 还是这是统一的bug"}).id;
+      await until(()=>logLines("third","queued.txt").some(line=>line.includes(second.slice(0,8))),"idle session drains independently",7000);
+      assert.equal(sql("SELECT state FROM inbox WHERE id=?",msg)[0][0],"writing");
+      assert.equal(logLines("third","enters.txt").length,0);
+      assert.equal(logLines("third","queued.txt").length,1);
       fs.appendFileSync(rollout,JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:accepted[0]}]}})+"\n");
       await until(()=>sql("SELECT state FROM inbox WHERE id=?",msg)[0][0]==="delivered","native session confirms exact body");
       console.log("PASS Codex native receipt awaiting, complete expanded draft, zero new frames, two Enters, one accepted message");
@@ -280,17 +386,24 @@ async function run() {
       if (nativeSteering) {
         fs.writeFileSync(path.join(root,"one","queue.fixture"),"");
         fs.writeFileSync(path.join(root,"one","busy-at-start.fixture"),"");
+        fs.writeFileSync(path.join(root,"one","footer-only.fixture"),"");
       }
       const target=await create("/windows",{topic:topic.id,name:"Codex",engine:"codex",newSession:true});
       const source=await create("/windows",{topic:topic.id,name:"来源",engine:"claude",newSession:true,project:path.join(root,"two")});
       sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(token).digest("hex").toUpperCase(),source.id);
       await page.goto(base);
+      await page.locator('.topic-tab[data-topic="'+topic.id+'"]').click();
+      await page.getByRole("button",{name:"多窗口",exact:true}).click();
       if (nativeSteering) {
-        await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').click();
         const home=path.join(root,"receipt-home"),rollout=path.join(home,"sessions","rollout-"+target.session+".jsonl");
         fs.mkdirSync(path.dirname(rollout),{recursive:true});
         fs.writeFileSync(rollout,JSON.stringify({type:"session_meta",payload:{id:target.session}})+"\n");
-        execFileSync("python",["-c","import sqlite3,sys;d=sqlite3.connect(sys.argv[1]);d.execute('create table threads(id text,rollout_path text)');d.execute('insert into threads values(?,?)',sys.argv[2:]);d.commit()",path.join(home,"state_fixture.sqlite"),target.session,rollout]);
+        const nativeIndex=path.join(home,"state_fixture.sqlite");
+        execFileSync("python",["-c","import sqlite3,sys;d=sqlite3.connect(sys.argv[1]);d.execute('create table threads(id text,rollout_path text,model text)');d.execute('insert into threads values(?,?,?)',sys.argv[2:]);d.commit()",nativeIndex,target.session,rollout,"gpt-first"]);
+        const modelLabel=page.locator('[data-window="'+target.id+'"] .tile-engine');
+        await modelLabel.filter({hasText:"gpt-first"}).waitFor();
+        execFileSync("python",["-c","import sqlite3,sys;d=sqlite3.connect(sys.argv[1]);d.execute('update threads set model=? where id=?',sys.argv[2:]);d.commit()",nativeIndex,"gpt-switched",target.session]);
+        await modelLabel.filter({hasText:"gpt-switched"}).waitFor();
         await page.waitForFunction(id => {
           const p = window.panes?.get?.(id);
           return p?.view.nativeInbox && p.view.activity === "working" && observePrompt(p).busyInput;
@@ -313,26 +426,89 @@ async function run() {
         },target.id);
         assert.equal(wrapped.busyEditable,true,JSON.stringify(wrapped));
         assert(wrapped.draftText.endsWith("00-image.png"));
+        const guarded = await page.evaluate(async id => {
+          const Terminal = panes.get(id).term.constructor;
+          const engines = Object.keys(await (await fetch("/api/engines/capabilities")).json());
+          const term = new Terminal({allowProposedApi:true,cols:80,rows:12});
+          try {
+            await new Promise(done=>term.write("\x1b[?2004hWaiting for permission\r\nEnter to confirm",done));
+            return engines.map(engine=>{
+              const prompt=readNativePrompt({term,agent:{engine},view:{inbox:[]}});
+              return {engine,accepts:!!(prompt.empty||prompt.busyInput)};
+            });
+          } finally {term.dispose();}
+        },target.id);
+        assert.equal(guarded.length,12);
+        assert.deepEqual(guarded.filter(item=>item.accepts),[]);
+        const editorCases = await page.evaluate(async id => {
+          const Terminal=panes.get(id).term.constructor;
+          const body="MSG_ID: d336aab4 | MSG: working on Enter to select";
+          const results=[];
+          for (const engine of ["codex","copilot","claude","antigravity","opencode"]) {
+            for (const approval of [false,true]) {
+              const term=new Terminal({allowProposedApi:true,cols:100,rows:10});
+              const status=approval ? "Approval request · Enter to select" : "";
+              const rows=engine==="codex" ? [status,"› "+body,"GPT-fixture · project"]
+                : [status,"────────────","> "+body,"────────────","? for shortcuts"];
+              const row=engine==="codex" ? 2 : 3;
+              await new Promise(done=>term.write("\x1b[?2004h"+rows.join("\r\n")+"\x1b["+row+";30H",done));
+              try {
+                const prompt=readNativePrompt({agent:{engine},term,view:{inbox:[{id:"d336aab4"+"0".repeat(24),state:"writing"}]}});
+                results.push({engine,approval,screen:prompt.screen,editable:prompt.editableText});
+              } finally {term.dispose();}
+            }
+          }
+          return results;
+        },target.id);
+        for (const result of editorCases) {
+          assert.equal(result.screen,result.approval?"blocked":"draft",JSON.stringify(result));
+          assert.equal(!!result.editable,!result.approval,JSON.stringify(result));
+        }
         const send = message => mcp("send_to_agent",{target:target.id,message,supersedePrevious:false}).id;
         const delivered = id => sql("SELECT state FROM inbox WHERE id=?",id)[0][0] === "delivered";
         const count = (file,id) => logLines("one",file).filter(line=>line.includes(id.slice(0,8))).length;
-        const first = send("追加到当前轮");
-        await until(()=>count("accepted.txt",first) + count("queued.txt",first) > 0,"Codex accepted the envelope",20000);
-        const envelope=logLines("one","accepted.txt").find(line=>line.includes(first.slice(0,8)));
-        assert(envelope,"a busy editor must receive Enter instead of using the native queue");
-        fs.appendFileSync(rollout,JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:envelope}]}})+"\n");
-        await until(()=>delivered(first),"busy Codex input confirmation",20000);
-        assert.equal(count("accepted.txt",first),1);
-        assert.equal(count("queued.txt",first),0);
+        const targetGrant=crypto.randomUUID();
+        sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(targetGrant).digest("hex").toUpperCase(),target.id);
+        const followups = [send("追加到当前轮"),send("第二条跟进")];
+        for (const id of followups) {
+          await until(()=>count("accepted.txt",id) + count("queued.txt",id) > 0,"Codex accepted the envelope",20000);
+          const envelope=logLines("one","accepted.txt").find(line=>line.includes(id.slice(0,8)));
+          assert(envelope,"busy follow-up "+(followups.indexOf(id)+1)+" must reach the editor; "+JSON.stringify(await page.evaluate(id=>{const p=panes.get(id);return {prompt:observePrompt(p),activity:p.view.activity};},target.id)));
+          fs.appendFileSync(rollout,JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:envelope}]}})+"\n");
+          assert(!delivered(id) && envelope.length<=80);
+          const received=require("./agent_cli.cjs")(exe,base,targetGrant,"receive_message",{messageId:id.slice(0,8)});
+          assert.equal(received.id,id);
+          await until(()=>delivered(id),"busy Codex message read",20000);
+          assert.equal(count("accepted.txt",id),1);
+          assert.equal(count("queued.txt",id),0);
+        }
         const draft = "keep my draft";
         assert((await page.request.post(base+"/api/windows/"+target.id+"/input",{data:{text:draft}})).ok());
         await until(()=>logLines("one","draft-observed.txt").at(-1) === draft,"user draft visible");
         const next = send("有草稿时走原生队列");
-        await until(()=>delivered(next),"native queue confirmation");
+        await until(()=>count("queued.txt",next)===1 && sql("SELECT state FROM inbox WHERE id=?",next)[0][0]==="delivery_uncertain","queue accepted, awaiting native session receipt");
+        const chatReceipt = async () => (await (await page.request.get(base+"/api/topics/"+topic.id+"/chat")).json()).flatMap(p=>p.receipts).find(r=>r.id===next)?.delivery;
+        assert.equal(await chatReceipt(),"cli_queued");
+        await pane.locator(".pane-send-queue small").filter({hasText:"CLI 已入队，待接收"}).waitFor({state:"attached"});
+        await pane.locator(".inbox-caption").filter({hasText:"CLI 已入队，待接收"}).waitFor({state:"attached"});
+        const badge=page.locator('[data-message="'+next+'"] .chat-receipt-count');
+        await badge.filter({hasText:"CLI 已入队，待接收"}).waitFor({state:"attached"});
+        await page.getByRole("button",{name:"工位模式",exact:true}).click();
+        await page.waitForFunction(id=>{
+          const scene=document.querySelector('[data-workstation="'+id+'"] .cubicle-scene');
+          return scene && scene.dataset.supervision!=="danger";
+        },target.id);
+        assert.equal(await page.locator('[data-workstation="'+target.id+'"] .desk-model').textContent(),"gpt-switched");
+        await page.getByRole("button",{name:"多窗口",exact:true}).click();
+        const queuedEnvelope=logLines("one","queued.txt").find(line=>line.includes(next.slice(0,8)));
+        fs.appendFileSync(rollout,JSON.stringify({type:"response_item",payload:{type:"message",role:"user",content:[{type:"input_text",text:queuedEnvelope}]}})+"\n");
+        await until(()=>delivered(next),"native conversation confirmation",15000);
+        assert.equal(await chatReceipt(),"delivered");
+        await badge.filter({hasText:"已接收"}).waitFor({state:"attached"});
         assert.equal(count("queued.txt",next),1);
         assert.equal(count("accepted.txt",next),0);
         assert.equal(logLines("one","draft-observed.txt").at(-1),draft);
-        assert.equal(logLines("one","enters.txt").length,1);
+        assert.equal(logLines("one","enters.txt").length,followups.length);
         for (const window of [target,source]) {
           const stop=await page.request.post(base+"/api/windows/"+window.id+"/stop");
           assert(stop.ok(),await stop.text());
@@ -352,7 +528,8 @@ async function run() {
         throw error;
       }
       assert.equal(logLines("one","clears.txt").filter(line=>line.includes(repaired.slice(0,8))).length,1);
-      assert.equal(logLines("one","enters.txt").filter(mode=>mode==="repair-paste").length,1);
+      assert.equal(logLines("one","enters.txt").filter(mode=>mode==="repair-paste").length,1,
+        JSON.stringify({accepted:logLines("one","accepted.txt"),clears:logLines("one","clears.txt")}));
       assert.equal(logLines("one","accepted.txt").filter(line=>line.includes(repairText)).length,1);
       console.log("PASS truncated Codex paste cleared once, repasted, and accepted the intact payload once");
       await checkFoldedDelivery(page,target.id);
@@ -386,12 +563,13 @@ async function run() {
       await until(()=>[failed,retry].every(id=>sql("SELECT state FROM inbox WHERE id=?",id)[0][0]==="delivered"),"resend wakes once",25000);
       assert.equal(logLines("third","terminal-pids.txt").length,2);
       console.log("PASS signed-out wake failure retains the queue; an authorized resend starts one process and delivers both messages");
-      await page.locator('.topic-choice[data-topic="'+topic.id+'"]').click();
+      await page.locator('.topic-tab[data-topic="'+topic.id+'"]').click();
       await page.evaluate(id=>{layout.primaryWindowId=id;renderLayout();},source.id);
       await page.setViewportSize({width:1280,height:900});
       if (await page.locator("#inspector-shell").isHidden()) await page.locator("#toggle-inspector").click();
       const divider=page.locator("#inspector-divider"), bounds=await divider.boundingBox();
       const stage=await page.locator("#workspace-stage").boundingBox();
+      const width=await page.locator("#inspector-shell").evaluate(node=>node.clientWidth);
       await page.mouse.move(bounds.x+3,bounds.y+32);
       await page.mouse.down();
       await page.evaluate(()=>{
@@ -406,10 +584,12 @@ async function run() {
       await page.evaluate(()=>refresh());
       assert.equal(await page.evaluate(()=>window.dragResizes),0);
       await page.mouse.up();
-      await page.waitForFunction(()=>byId("pane-divider").hidden && byId("agent-stage").clientWidth<650);
+      await page.waitForFunction(before=>byId("inspector-shell").clientWidth!==before,width);
+      const resized=await page.locator("#inspector-shell").evaluate(node=>node.clientWidth);
       await divider.press("ArrowRight");
-      await page.waitForFunction(()=>!byId("pane-divider").hidden && byId("agent-stage").clientWidth>=650);
-      console.log("PASS inspector drag defers all PTY resizes and restores the tiled split across the 650px threshold");
+      await page.waitForFunction(before=>byId("inspector-shell").clientWidth<before,resized);
+      assert.equal(await page.evaluate(()=>window.dragResizes),0);
+      console.log("PASS inspector width adjusts by pointer or keyboard without resizing the terminal behind it");
       const late=await create("/windows",{topic:topic.id,name:"迟到回执",engine:"codex",newSession:true,project:path.join(root,"third")});
       const lateUrl=base+"/api/windows/"+late.id;
       assert((await page.request.post(lateUrl+"/stop")).ok());
@@ -888,21 +1068,21 @@ async function run() {
     await choose(a);
     await balance(helper).click();
     await quotaText(left).filter({hasText:"74.5%"}).waitFor();
-    assert.match(await balance(left).locator(".quota-reset").innerText(), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2} 刷新$/);
+    assert.match(await balance(left).getAttribute("title"), /重置/);
     remaining = 0;
     credits = {balance:"12.50"};
     await balance(left).click();
-    await quotaText(helper).filter({hasText:"0% · 12 credits"}).waitFor();
-    assert.equal(await pane(left).locator(".quota-value").textContent(), "0% · 12 credits");
-    assert((await balance(helper).getAttribute("title")).split("\n").includes("剩余 credits：12"));
+    await quotaText(helper).filter({hasText:"0% · 12 点"}).waitFor();
+    assert.equal(await pane(left).locator(".quota-value").textContent(), "0% · 12 点");
+    assert((await balance(helper).getAttribute("title")).split("\n").includes("剩余点数 12.50"));
     assert.equal(await page.evaluate(()=>selectedTopicId), a);
     remaining = null;
     credits = {balance:"0.99"};
     await balance(left).click();
-    await quotaText(helper).filter({hasText:"0 credits"}).waitFor();
+    await quotaText(helper).filter({hasText:"0 点"}).waitFor();
     credits = {unlimited:true, balance:null};
     await balance(left).click();
-    await quotaText(helper).filter({hasText:"∞ credits"}).waitFor();
+    await quotaText(helper).filter({hasText:"∞ 点"}).waitFor();
     credits = null;
     await balance(left).click();
     await quotaText(helper).filter({hasText:"—"}).waitFor();

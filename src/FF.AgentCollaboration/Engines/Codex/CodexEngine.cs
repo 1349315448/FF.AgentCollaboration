@@ -34,8 +34,7 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
     {
         if (executable != "codex" || !Guid.TryParseExact(window.Session, "D", out _)) return null;
         string id = window.Session!;
-        string home = Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(
-            Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        string home = CodexHome;
         string? path = null;
         return new JsonlSubmissionReceipts(() => path ??= FindRollout(home, id), (record, envelope) =>
             JsonlSubmissionReceipts.StringIs(record, "type", "response_item") &&
@@ -46,28 +45,43 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
                 JsonlSubmissionReceipts.StringIs(meta, "id", id));
     }
 
-    private static string? FindRollout(string home, string id)
+    private static string CodexHome => Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(
+        Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+
+    internal static string? SessionModel(string id) => Guid.TryParseExact(id,"D",out _)
+        ? ThreadValues(CodexHome, id, model:true).FirstOrDefault() : null;
+
+    private static IEnumerable<string> ThreadValues(string home, string id, bool model)
     {
-        if (!Directory.Exists(home)) return null;
-        string sessions = Path.Combine(home, "sessions");
+        if (!Directory.Exists(home)) yield break;
         foreach (var index in Directory.EnumerateFiles(home, "state_*.sqlite").OrderDescending().Take(3))
         {
+            string? value;
             try
             {
                 using var db = new SqliteConnection(new SqliteConnectionStringBuilder {
                     DataSource = index, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1 }.ToString());
                 db.Open();
                 using var query = db.CreateCommand();
-                query.CommandText = "SELECT rollout_path FROM threads WHERE id=$id";
+                query.CommandText = model ? "SELECT model FROM threads WHERE id=$id" : "SELECT rollout_path FROM threads WHERE id=$id";
                 query.Parameters.AddWithValue("$id", id);
-                if (query.ExecuteScalar() is not string file) continue;
-                // Native Windows stores absolute paths with an extended-length prefix in the index.
-                if (file.StartsWith(@"\\?\", StringComparison.Ordinal)) file = file[4..];
-                if (Path.IsPathFullyQualified(file) && Path.GetFullPath(file).StartsWith(Path.GetFullPath(sessions) +
-                    Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
-                    Path.GetFileName(file).EndsWith("-" + id + ".jsonl", StringComparison.OrdinalIgnoreCase)) return file;
+                value = query.ExecuteScalar() as string;
             }
-            catch (SqliteException) { }
+            catch (SqliteException) { continue; }
+            if (!string.IsNullOrWhiteSpace(value)) yield return value;
+        }
+    }
+
+    private static string? FindRollout(string home, string id)
+    {
+        if (!Directory.Exists(home)) return null;
+        string sessions = Path.Combine(home, "sessions");
+        foreach (var path in ThreadValues(home,id,model:false))
+        {
+            string file=path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
+            if (Path.IsPathFullyQualified(file) && Path.GetFullPath(file).StartsWith(Path.GetFullPath(sessions) +
+                Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
+                Path.GetFileName(file).EndsWith("-" + id + ".jsonl", StringComparison.OrdinalIgnoreCase)) return file;
         }
         // UUIDv7 encodes creation time. Look only in its local/UTC date buckets if the CLI has no readable index yet.
         var guid = Guid.Parse(id);
@@ -113,11 +127,11 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
             {
                 mcp_servers = new
                 {
-                    lx_collab = new
+                    ff_collab = new
                     {
                         command = mcp.Command,
                         args = mcp.Arguments,
-                        env_vars = new[] { "LX_P0_WINDOW_GRANT" },
+                        env_vars = new[] { "FF_P0_WINDOW_GRANT" },
                         enabled_tools = mcp.Tools,
                         default_tools_approval_mode = "approve"
                     }
@@ -299,10 +313,10 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         if (window.Model != null) args.AddRange(["-m", window.Model]);
         if (window.Effort != null) args.AddRange(["-c", "model_reasoning_effort=" + Toml(window.Effort)]);
         if (window.Mode != null) args.AddRange(["-c", "approval_policy=" + Toml(window.Mode)]);
-        const string server = "mcp_servers.lx_collab.";
+        const string server = "mcp_servers.ff_collab.";
         args.AddRange(["-c", server + "command=" + Toml(mcp.Command),
             "-c", server + "args=[" + string.Join(',', mcp.Arguments.Select(Toml)) + "]",
-            "-c", server + "env_vars=[\"LX_P0_WINDOW_GRANT\"]",
+            "-c", server + "env_vars=[\"FF_P0_WINDOW_GRANT\"]",
             "-c", server + "default_tools_approval_mode=\"approve\""]);
         McpConfig.AppendCodex(args,mcp);
         return args;

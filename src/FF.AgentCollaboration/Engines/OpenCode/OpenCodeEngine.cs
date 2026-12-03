@@ -94,8 +94,7 @@ internal sealed class OpenCodeEngine(string cwd) : Engine
         return Models(output).Select(id => new ModelChoice(id, id, false, [])).ToArray();
     }
 
-    internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => Task.FromResult(new EngineQuota(false,
-        "OpenCode 使用所选模型提供方的额度，请到提供方查看。"));
+    internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => SubscriptionQuota.OpenCode(ct);
 
     internal override async Task<string> NewSession(string title, string? model, string? source, CancellationToken ct)
     {
@@ -157,8 +156,13 @@ internal sealed class OpenCodeEngine(string cwd) : Engine
         var config = ReadInlineConfig();
         var group = GetObject(config, "mcp");
         var servers = version.Major == 1 ? group : GetObject(group, "servers");
+        // Discard the old platform bridge in the launch overlay. Keep unrelated user servers.
+        string previousBridge = string.Concat("lx","_collab");
+        if (servers[previousBridge]?["command"] is JsonArray previous &&
+            previous.Any(arg => arg is JsonValue value && value.TryGetValue<string>(out var part) && part=="workbench-mcp"))
+            servers.Remove(previousBridge);
         var command = new[] { mcp.Command }.Concat(mcp.Arguments);
-        servers["lx_collab"] = version.Major == 1
+        servers["ff_collab"] = version.Major == 1
             ? JsonSerializer.SerializeToNode(new { type = "local", command, enabled = true })
             : JsonSerializer.SerializeToNode(new { type = "local", command, disabled = false, codemode = false, pool = false });
         // ConPTY sets the grant on this child environment. The native stdio child inherits it.

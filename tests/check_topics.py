@@ -29,7 +29,7 @@ def check_routing(base, case):
 
 
 def verify(exe, case):
-    fixture = case / "terminal.exe"
+    fixture = case / "FF.TopicTerminalFixture.exe"
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
     subprocess.run([compiler, "/nologo", "/main:TopicTerminalFixture", "/out:" + str(fixture),
                     Path(__file__).with_name("TopicTerminalFixture.cs"), Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
@@ -43,7 +43,7 @@ def verify(exe, case):
     (existing / "PLAN.md").write_bytes(b"original plan\r\n")
     vault = case / "zcode-test-credentials.json"
     vault.write_text('{"oauth:active_provider":"zai","oauth:zai:access_token":"test"}')
-    with patch.dict(os.environ, LX_CODEX_EXE=str(fixture), LX_COPILOT_EXE=str(fixture), FF_CLAUDE_EXE=str(fixture),
+    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_COPILOT_EXE=str(fixture), FF_CLAUDE_EXE=str(fixture),
                     OPENAI_API_KEY="test", CODEBUDDY_API_KEY="", CODEBUDDY_AUTH_TOKEN="", CODEBUDDY_CONFIG_DIR=str(case / "codebuddy-profile"),
                     ZCODE_CREDENTIALS_FILE=str(vault),
                     FF_QWEN_EXE=str(fixture), FF_CODEBUDDY_EXE=str(fixture), FF_ZCODE_EXE=str(fixture), FF_QODER_EXE=str(fixture),
@@ -59,7 +59,7 @@ def verify(exe, case):
         knowledge_test = "--knowledge" in sys.argv
         expanded_test = "--expanded" in sys.argv or "--queued-receipt" in sys.argv
         if expanded_test or "--native-steering" in sys.argv: os.environ["CODEX_HOME"]=str(case / "receipt-home")
-        scoped = any(flag in sys.argv for flag in ("--topic-switch","--routing","--manual-draft","--continuation")) or buddy_inbox_test or expanded_test or create_test or delivery_test or inspector_test or git_test or mcp_test or skills_test or knowledge_test
+        scoped = any(flag in sys.argv for flag in ("--topic-switch","--routing","--manual-draft","--continuation","--gateway")) or buddy_inbox_test or expanded_test or create_test or delivery_test or inspector_test or git_test or mcp_test or skills_test or knowledge_test
         with host(exe, state, case / "one" if scoped else None, knowledge=knowledge, initialize=scoped) as url:
             if "--topic-switch" in sys.argv:
                 subprocess.run(["node", Path(__file__).with_name("check_topic_switch.cjs"), url, case / "one"], check=True, timeout=75)
@@ -71,7 +71,7 @@ def verify(exe, case):
                 "check_inspector.cjs" if inspector_test else "check_create.cjs" if create_test else "check_topics.cjs")
             # Individual assertions retain their deadlines. The full suite runs eight engines sequentially,
             # including 16 native restarts and five authenticated round trips between terminals.
-            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--native-steering", "--buddy-inbox", "--manual-draft", "--continuation") if flag in sys.argv]
+            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--native-steering", "--buddy-inbox", "--manual-draft", "--continuation", "--gateway") if flag in sys.argv]
             subprocess.run(["node", script, url, exe, case, *flags], check=True, timeout=200 if scoped else 720)
 
 

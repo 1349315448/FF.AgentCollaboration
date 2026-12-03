@@ -236,7 +236,7 @@ internal static class WorkbenchHost
         events.NotifyPort = new Uri(address).Port;
         startup.MarkListening();
         if(startup.Ready.IsCompletedSuccessfully) UpdateSupervisor.Ready(UpdateSupervisor.Version(typeof(WorkbenchHost).Assembly));
-        Console.WriteLine($"LX_WORKBENCH {address}");
+        Console.WriteLine($"FF_WORKBENCH {address}");
         if (openBrowser)
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(address) { UseShellExecute = true }); }

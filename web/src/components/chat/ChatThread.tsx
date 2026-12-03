@@ -27,19 +27,16 @@ function Receipts({post,presence}:{post:ChatPost;presence:Map<string,ChatPresenc
     const count=post.receipts.filter(r=>r.work===state).length;
     return count ? [{label:workLabels[state],count}] : [];
   });
-  const waiting=post.receipts.filter(r=>["pending","writing","sending","accepted"].includes(r.delivery)&&!r.acknowledged);
-  const pending=waiting.length>0;
-  // 整条消息都停在同一种等待时，汇总行也直接说明是在等开机还是在等上线。
-  const waitingLabel=[...new Set(waiting.map(receipt=>deliveryLabel(receipt,activityOf(receipt))))];
-  const summary = post.receipts.length===1 && !received
-    ? (post.receipts[0].acknowledged?"已忽略":deliveryLabel(post.receipts[0],activityOf(post.receipts[0])))
-    : received===0 && pending ? (waitingLabel.length===1 ? waitingLabel[0] : "排队中") : "已接收 "+received+"/"+post.receipts.length;
-  const failed=post.receipts.filter(r=>r.acknowledged || !["pending","writing","sending","accepted","delivered","sent"].includes(r.delivery)).length;
+  const counts=new Map<string,number>();
+  for (const receipt of post.receipts) {
+    const label=receipt.acknowledged?"已忽略":deliveryLabel(receipt,activityOf(receipt));
+    counts.set(label,(counts.get(label)??0)+1);
+  }
+  const summary=Array.from(counts,([label,count])=>post.receipts.length===1?label:label+" "+count+"/"+post.receipts.length).join(" · ");
   return <div className="chat-receipts">
     <button className="text-button chat-receipt-toggle" type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
       <span className="chat-receipt-count" key={received} aria-live="polite" data-received={received>0}>{received>0?"✓ ":""}{summary}</span>
       {activeWork.map(({label,count})=><span key={label}> · {label}{post.receipts.length>1?" "+count+"/"+post.receipts.length:""}</span>)}
-      {failed>0 && post.receipts.length>1 && <span> · {failed} 条需核对</span>}
       <span aria-hidden="true">{open?" ▴":" ▾"}</span>
     </button>
     {open && <ul className="ui-artifact">{post.receipts.map(receipt=><li key={receipt.id}><strong>{receipt.name}</strong>

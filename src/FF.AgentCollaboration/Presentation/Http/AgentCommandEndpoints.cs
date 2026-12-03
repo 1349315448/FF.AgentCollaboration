@@ -30,15 +30,19 @@ internal static class AgentCommandEndpoints
             }
             if (name==CollaborationTools.Receive)
             {
-                string? id=(string?)input["messageId"];
-                var item=state.TakeNativeMessage(grant,id==null?null:WorkbenchInput.Id(id),
-                    id!=null && (string?)input["channelReceipt"]==WorkbenchMcp.ChannelReceipt(grant,id));
-                return item==null ? Results.Text("null","application/json") : Results.Json(new {id=item.Id,message=item.AsText()});
+                var item=WorkbenchMcp.Receive(state,grant,input);
+                return item==null ? Results.Text("null","application/json") : Results.Json(WorkbenchMcp.Message(item));
             }
             string result=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);
             return name is CollaborationTools.ReadSkill or CollaborationTools.ReadKnowledgeSkill or CollaborationTools.ReadTeamSkill
                 or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadDocument
                 ? Results.Json(new {text=result}) : Results.Text(result,"application/json");
+        });
+        group.MapPost("/platform-terminal/activity",(string value,HttpContext context,Workbench host)=>{
+            using var state=new WorkbenchStore(startup.Root);
+            var caller=AgentOperations.Caller(state,context.Request.Headers["X-FF-Window-Grant"].ToString());
+            host.PlatformActivity(caller.Id,context.Request.Headers["X-FF-Platform-Terminal"].ToString(),value);
+            return Results.NoContent();
         });
         group.MapPost("/receipts/{id}",(string id,HttpContext context,WorkbenchEvents events)=>
         {
@@ -58,7 +62,7 @@ internal static class AgentCommandEndpoints
         {
             string grant=context.Request.Headers["X-FF-Window-Grant"].ToString();
             using var db=new WorkbenchStore(startup.Root);
-            if (AgentOperations.Caller(db,grant).Engine!="dsh") return Results.StatusCode(403);
+            if (!AgentOperations.Caller(db,grant).PlatformInbox) return Results.StatusCode(403);
             return TypedResults.ServerSentEvents(Offers(grant,events,context.RequestAborted));
         });
         async IAsyncEnumerable<string> Offers(string grant,WorkbenchEvents events,[EnumeratorCancellation] CancellationToken ct)

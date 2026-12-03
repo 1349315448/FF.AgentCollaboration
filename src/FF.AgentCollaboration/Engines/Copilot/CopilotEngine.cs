@@ -30,17 +30,17 @@ internal sealed class CopilotEngine(string cwd) : RpcEngine
             {
                 mcpServers = new
                 {
-                    lx_collab = new
+                    ff_collab = new
                     {
                         type = "local",
                         command = mcp.Command,
                         args = mcp.Arguments,
                         tools = mcp.Tools,
-                        env = new { LX_P0_WINDOW_GRANT = "${LX_P0_WINDOW_GRANT}" }
+                        env = new { FF_P0_WINDOW_GRANT = "${FF_P0_WINDOW_GRANT}" }
                     }
                 }
             });
-            arguments.AddRange(["--allow-tool=lx_collab", "--additional-mcp-config", config]);
+            arguments.AddRange(["--allow-tool=ff_collab", "--additional-mcp-config", config]);
         }
         Connect(new RpcPipe(EngineExecutable.FindExecutable("copilot"), arguments, cwd, mcp?.Grant));
         await Rpc.Request("initialize", new { protocolVersion = 1, clientInfo = Client, clientCapabilities = new { } }, ct);
@@ -85,16 +85,34 @@ internal sealed class CopilotEngine(string cwd) : RpcEngine
     internal override async Task<EngineQuota> ReadQuota(CancellationToken ct)
     {
         var quota = await CopilotSdk("account.getQuota", new { }, ct);
-        var premium = quota["quotaSnapshots"]?["premium_interactions"];
+        return ParseAccountQuota(quota["quotaSnapshots"]);
+    }
+
+    internal static EngineQuota ParseAccountQuota(JsonNode? snapshots)
+    {
         var now = DateTimeOffset.UtcNow;
-        if ((bool?)premium?["isUnlimitedEntitlement"] == true)
-            return new(true, "高级交互额度不限量", CheckedAt: now, Unlimited: true);
-        if ((decimal?)premium?["remainingPercentage"] is not decimal remaining || remaining is < 0 or > 100)
-            return new(false, "Copilot 未返回高级交互剩余额度", CheckedAt: now);
-        // 部分账号用本次查询时间填充 resetDate，只有将来的重置时间才展示。
-        long? reset = DateTimeOffset.TryParse((string?)premium?["resetDate"], out var date) && date > now
-            ? date.ToUnixTimeSeconds() : null;
-        return new(true, null, new(100 - remaining, remaining, null, reset), CheckedAt: now);
+        var buckets = new List<ModelQuotaBucket>();
+        var unlimited = new List<string>();
+        foreach (var (key, label) in new[] { ("premium_interactions", "高级交互"), ("chat", "聊天"), ("completions", "代码补全") })
+        {
+            if (snapshots?[key] is not JsonObject row) continue;
+            if ((bool?)row["isUnlimitedEntitlement"] == true || (decimal?)row["entitlementRequests"] == -1)
+            {
+                unlimited.Add(label + "不限量");
+                continue;
+            }
+            var percent = SubscriptionQuota.Number(row["remainingPercentage"]);
+            if (percent > 100) percent = null;
+            var remaining = SubscriptionQuota.Number(row["entitlementRequests"]) - SubscriptionQuota.Number(row["usedRequests"]);
+            if (remaining < 0) remaining = 0;
+            if (percent == null && remaining == null) continue;
+            long? reset = SubscriptionQuota.Reset(row["resetDate"]);
+            buckets.Add(new("Copilot", label, percent, remaining, reset > now.ToUnixTimeSeconds() ? reset : null, Unit: "次"));
+        }
+        string? note = unlimited.Count > 0 ? string.Join(" · ", unlimited) : null;
+        if (buckets.Count == 0 && note != null) return new(true, note, CheckedAt: now, Unlimited: true);
+        var result = SubscriptionQuota.Result(buckets, "Copilot 未返回账户剩余额度");
+        return result.Supported ? result with { Message = note } : result;
     }
 
     internal override async Task<IReadOnlyList<HistorySession>> ListSessions(CancellationToken ct, bool archived)
@@ -175,10 +193,10 @@ internal sealed class CopilotEngine(string cwd) : RpcEngine
                     command = mcp.Command,
                     args = mcp.Arguments,
                     tools = mcp.Tools,
-                    env = new { LX_P0_WINDOW_GRANT = "${LX_P0_WINDOW_GRANT}" }
+                    env = new { FF_P0_WINDOW_GRANT = "${FF_P0_WINDOW_GRANT}" }
                 })
         });
-        args.AddRange(["--additional-mcp-config", config, "--allow-tool=lx_collab"]);
+        args.AddRange(["--additional-mcp-config", config, "--allow-tool=ff_collab"]);
         return args;
     }
 }

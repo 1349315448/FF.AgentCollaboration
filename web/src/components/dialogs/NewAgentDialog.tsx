@@ -92,6 +92,7 @@ export function NewAgentDialog() {
             </fieldset>
           </div>
           <div className="field-auto-grid">
+            <label className="field">终端类型<select id="agent-terminal-mode"/></label>
             <label className="field"><span>初始模型</span><select id="agent-model"></select></label>
             <label className="field"><span>推理档位</span><select id="agent-effort"></select></label>
             <label className="field"><span id="mode-label">初始模式</span><select id="agent-mode"></select></label>
@@ -151,11 +152,11 @@ export function NewAgentDialog() {
       <form method="dialog">
         <header className="dialog-header"><h2 id="approval-title">切换审批</h2><button className="icon-button" value="cancel" aria-label="关闭">×</button></header>
         <div className="dialog-body">
-          <label className="field"><span>审批权限</span><select id="approval-choice"><option value="ask">需要审批</option><option value="auto">自动审批</option></select></label>
+          <label className="field"><span>审批权限</span><select id="approval-choice"><option value="ask">需要审批</option><option value="auto">自动审批</option><option value="skip-permissions" hidden>完全放行（原生终端）</option></select></label>
           <p className="field-hint" id="approval-detail"></p>
           <p className="field-hint" id="approval-restart-note"></p>
         </div>
-        <footer className="dialog-footer"><button className="button" value="cancel">取消</button><button className="button primary" value="apply" id="apply-approval">重启并应用</button></footer>
+        <footer className="dialog-footer"><button className="button" value="cancel">取消</button><button className="button" value="native" id="native-approval" hidden>当前终端规则</button><button className="button" value="save" id="save-approval" hidden>仅保存启动设置</button><button className="button primary" value="apply" id="apply-approval">重启并应用</button></footer>
       </form>
     </dialog></>
   );

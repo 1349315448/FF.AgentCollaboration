@@ -6,7 +6,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 <!-- Managed by FF.AgentCollaboration -->
 # FF.Agent 工作台协作
 
-本页的平台操作均为本机 CLI 子命令。先运行 `FF.AgentCollaboration agent --help`；单个命令追加 `--help` 查看字段。
+平台协作优先使用 `ff_collab` MCP。发信、状态和收件分别调用 `send_to_agent`、`report_task_status`、`receive_message`。其他命令通过 `collab_call(command, args)` 调用，用 `collab_help(command?)` 查询。MCP 不可用时，使用本页的 `FF.AgentCollaboration agent` 命令。
 
 ## 回答用户如何操作工作台
 
@@ -35,7 +35,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 `MSG_ID` 标识本条消息，`FROM_AGENT` 是来源，`MSG` 是正文。`SUMMARY` 配合 `HANDOFF_DOC` 指向交接文档，`ATTACH_FILES` 列出附带路径，`RETURN_HINT` 说明回送要求。关联回信的 `REPLY_TO` 指向原任务，`REPLY_KIND` 区分进展和最终结果。遇到 `EXTERNAL_COLLAB_POLICY: READ_ONLY`，仅审阅并回信，禁止写文件、提交或推送。
 
-发送后返回 `queued`。收到原生信箱通知时，调用 `receive-message` 领取对应的完整消息；也可不传编号领取最早可收取的一封。返回 null 时结束本次检查。命令输出消息后，工作台登记已送达。协作状态独立记录。开始处理某条任务时上报 `working`；无须回信的任务做完后上报 `completed`，要求回信的任务用关联的最终结果结案。同一窗口收到多个任务时，逐条使用各自的 MSG_ID。普通回信无须再次回执。
+发送后返回 `queued`。收到原生信箱通知时，使用 `receive_message` 领取，或运行 `FF.AgentCollaboration agent receive-message --messageId <编号>`。只出现 MSG_ID 的短指令也按此流程领取完整消息；也可不传编号领取最早可收取的一封。返回 null 时结束本次检查。命令输出消息后，工作台登记已送达。协作状态独立记录。开始处理某条任务时上报 `working`；无须回信的任务做完后上报 `completed`，要求回信的任务用关联的最终结果结案。同一窗口收到多个任务时，逐条使用各自的 MSG_ID。普通回信无须再次回执。
 
 ### 投递与接收任务规范
 

@@ -29,7 +29,7 @@ def verify(exe, case):
     with patch.dict(os.environ, CODEX_HOME=str(home), FF_CODEX_EXE=str(fixture)), host(exe, state, project) as base:
         def cli(key, args, code=0, body=None):
             run = subprocess.run([exe, "agent", *args], text=True, encoding="utf8", capture_output=True, timeout=25,
-                                 input=body, env=dict(os.environ, LX_P0_WINDOW_GRANT=key, FF_AGENT_PORT=str(urlsplit(base).port)))
+                                 input=body, env=dict(os.environ, FF_P0_WINDOW_GRANT=key, FF_AGENT_PORT=str(urlsplit(base).port)))
             assert run.returncode == code, (args, run.returncode, run.stdout, run.stderr)
             return json.loads(run.stderr if code else run.stdout)
 
@@ -80,7 +80,7 @@ def verify(exe, case):
                 if (list.length || denied.code!==77) throw Error('Unexpected CLI authorization');
             """
             subprocess.run(["node","--input-type=module","-e",probe_extension,extension],check=True,timeout=20,
-                           env=dict(os.environ,LX_P0_WINDOW_GRANT=key,FF_AGENT_PORT=str(urlsplit(base).port)))
+                           env=dict(os.environ,FF_P0_WINDOW_GRANT=key,FF_AGENT_PORT=str(urlsplit(base).port)))
             assert http(base,route+"/chat",{"text":"archive message"})[0] == 200
             if "--browser" in sys.argv:
                 subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,topic,"finish",sid,project],check=True,timeout=60)

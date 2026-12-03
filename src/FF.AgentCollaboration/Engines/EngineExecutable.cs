@@ -58,12 +58,9 @@ internal static class EngineExecutable
     internal static string? TryFindExecutable(string name)
     {
         if (!EngineNames.Supports(name)) return null;
-        foreach (string prefix in new[] { "FF_", "LX_" })
-        {
-            string? configured = Environment.GetEnvironmentVariable(prefix + name.ToUpperInvariant() + "_EXE");
-            if (configured != null && (OperatingSystem.IsWindows() ? File.Exists(configured) : HostCommand.IsUnixExecutable(configured)))
-                return Path.GetFullPath(configured);
-        }
+        string? configured = Environment.GetEnvironmentVariable("FF_" + name.ToUpperInvariant() + "_EXE");
+        if (configured != null && (OperatingSystem.IsWindows() ? File.Exists(configured) : HostCommand.IsUnixExecutable(configured)))
+            return Path.GetFullPath(configured);
         if (!OperatingSystem.IsWindows()) return FindUnixExecutable(name);
         if (name == "dsh")
         {

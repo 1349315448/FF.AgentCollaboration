@@ -30,7 +30,7 @@ async function watchFlight(page,reducedMotion="no-preference"){
 }
 
 function sendAsLeader(args){
-  return require("./agent_cli.cjs")(process.env.FF_CHAT_TEST_HOST,base,process.env.LX_P0_WINDOW_GRANT,"send-to-agent",args);
+  return require("./agent_cli.cjs")(process.env.FF_CHAT_TEST_HOST,base,process.env.FF_P0_WINDOW_GRANT,"send-to-agent",args);
 }
 
 function frameAt(frame,box){

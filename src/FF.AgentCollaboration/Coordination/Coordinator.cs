@@ -39,9 +39,9 @@ internal static class Coordinator
         string actor = state.WindowFor(e.Target).Marker;
         return e.Phase switch
         {
-            "open" => $"Your private session marker is {actor}. Remember it for future turns. Invoke the MCP tool named handoff_task on the lx_collab server (search your tools for handoff_task if needed). Use taskId {job.Id} and a short document in text instructing {job.Worker} to return the document code {job.Challenge} and their OWN previously remembered private marker. Include the document code literally. IMPORTANT: do not include your own PRIVATE marker in the handoff. Then stop.",
-            "work" => $"Your peer assigned task {job.Id}. First call lx_collab read_handoff with taskId {job.Id}. Read that document, then call lx_collab report_task_done with taskId {job.Id} and text containing its exact document code and your own private marker from your earlier turn. Then stop.",
-            "callback" => $"Task {job.Id} was completed by {job.Worker}. Delivery: {job.Result}\nUse your OWN private marker from the earlier turn and the worker's result above. Call lx_collab verify_result with taskId {job.Id} and text containing the document code and BOTH exact PRIVATE markers. Then stop.",
+            "open" => $"Your private session marker is {actor}. Remember it for future turns. Invoke the MCP tool named handoff_task on the ff_collab server (search your tools for handoff_task if needed). Use taskId {job.Id} and a short document in text instructing {job.Worker} to return the document code {job.Challenge} and their OWN previously remembered private marker. Include the document code literally. IMPORTANT: do not include your own PRIVATE marker in the handoff. Then stop.",
+            "work" => $"Your peer assigned task {job.Id}. First call ff_collab read_handoff with taskId {job.Id}. Read that document, then call ff_collab report_task_done with taskId {job.Id} and text containing its exact document code and your own private marker from your earlier turn. Then stop.",
+            "callback" => $"Task {job.Id} was completed by {job.Worker}. Delivery: {job.Result}\nUse your OWN private marker from the earlier turn and the worker's result above. Call ff_collab verify_result with taskId {job.Id} and text containing the document code and BOTH exact PRIVATE markers. Then stop.",
             _ => throw new InvalidOperationException("未知投递阶段")
         };
     }
@@ -93,7 +93,7 @@ internal static class Coordinator
                             var grant = state.IssueGrant(e.Target);
                             var mcp = new EngineMcp(state.Root, "mcp", grant, CoordinatorMcp.P0ToolNames);
                             var native = await engine.Open(saved.Session, e.Target == "copilot" ? model ?? saved.Model : null,
-                                mcp, "This is a controlled two-agent handoff test. Use only lx_collab tools, exactly as requested. Do not run shell commands or access unrelated files. Keep your PRIVATE marker inside your own session until asked for a result.",
+                                mcp, "This is a controlled two-agent handoff test. Use only ff_collab tools, exactly as requested. Do not run shell commands or access unrelated files. Keep your PRIVATE marker inside your own session until asked for a result.",
                                 "read-only", "never", deadline.Token);
                             state.Bind(e.Target, native.Id, native.Model);
                             Console.WriteLine($"{e.Target} session={native.Id} model={native.Model}");

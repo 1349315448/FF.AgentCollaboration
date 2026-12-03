@@ -18,6 +18,11 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     public string? NativeOffer { get; init; }
     internal string? QueueHint { get; init; }
 
+    internal bool NeedsPtyPointer => Text.Length > 80 || Text.Any(c => char.IsControl(c) || c is '"' or '\'' or '`' or '@') ||
+        Document != null || Files.Length > 0;
+
+    internal string PtyPointer => $"MSG_ID: {Id[..8]} Read via ff_collab receive_message or agent receive-message";
+
     internal string AsText()
     {
         string sender = FromTopic == null ? From : FromTopic + "/" + From;
@@ -33,7 +38,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         if (ReplyTo != null) sections.Add($"REPLY_TO: {ReplyTo} | REPLY_KIND: {(FinalReply == false ? "progress" : "result")}");
         if (ReturnHint != null) sections.Add("RETURN_HINT: " + ReturnHint);
         else if (Source == ChatUser)
-            sections.Add($"GROUP_REPLY: 收到任务或交接先用 FF.AgentCollaboration agent send-to-agent 向 {ChatUserAddress} 发简短确认及下一步计划（replyTo 填本条 MSG_ID，finalReply=false）；回答讨论或完成交付时同样 replyTo 本条 MSG_ID（finalReply=true）。");
+            sections.Add($"GROUP_REPLY: 优先使用 ff_collab 的 send_to_agent 向 {ChatUserAddress} 回复，MCP 不可用时运行 FF.AgentCollaboration agent send-to-agent。replyTo 填本条 MSG_ID，确认或进展传 finalReply=false，最终答复传 finalReply=true。");
         var text = string.Join(" | ", sections).ReplaceLineEndings(" ");
         var clean = text.Select(character => char.IsControl(character) ? ' ' : character);
         return new string(clean.ToArray());

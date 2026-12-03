@@ -3,7 +3,7 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed class ClaudeEngine(string cwd) : Engine
+internal sealed class ClaudeEngine(string cwd,string? workbenchRoot = null) : Engine
 {
     internal override EngineCapabilities Capabilities => Profile;
     internal override string[] LoginArguments => ["auth", "login"];
@@ -22,8 +22,7 @@ internal sealed class ClaudeEngine(string cwd) : Engine
         new[] { "sonnet", "opus", "haiku", "claude-sonnet-4-6", "claude-opus-4-7", "claude-haiku-4-5" }
             .Select(id => new ModelChoice(id, id, id == "sonnet", ["low", "medium", "high", "max"])).ToArray();
 
-    internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => Task.FromResult(
-        new EngineQuota(false, "请在 Claude Code 终端输入 /usage 查看订阅用量与限额。", CheckedAt: DateTimeOffset.UtcNow) { Status = "unsupported" });
+    internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => Task.FromResult(ClaudeQuota.Read(workbenchRoot,cwd));
 
     internal override Task<IReadOnlyList<HistorySession>> ListSessions(CancellationToken ct, bool archived)
     {
@@ -41,6 +40,8 @@ internal sealed class ClaudeEngine(string cwd) : Engine
     internal override List<string> NativeArguments(AgentWindow window, EngineMcp mcp, string? newTitle, string? forkSource)
     {
         var args = new List<string>();
+        if (!ClaudeQuota.HasCustomStatusLine(cwd))
+            args.AddRange(["--settings",JsonSerializer.Serialize(new { statusLine = new { type="command",command="FF.AgentCollaboration claude-quota-status" } })]);
         if (forkSource != null) args.AddRange(["--resume", forkSource, "--fork-session"]);
         if (newTitle != null) args.AddRange(["--session-id", window.Session!, "--name", newTitle]);
         else args.AddRange(["--resume", window.Session!]);
@@ -53,10 +54,12 @@ internal sealed class ClaudeEngine(string cwd) : Engine
             type = "stdio",
             command = mcp.Command,
             args = mcp.Arguments,
-            env = new { LX_P0_WINDOW_GRANT = "${LX_P0_WINDOW_GRANT}" }
+            env = new { FF_P0_WINDOW_GRANT = "${FF_P0_WINDOW_GRANT}" }
         };
         args.AddRange(["--mcp-config", JsonSerializer.Serialize(new { mcpServers = mcp.Servers("claude",server) }),
-            "--allowedTools", "mcp__lx_collab__*"]);
+            "--allowedTools", "mcp__ff_collab__*"]);
         return args;
     }
+    internal override IReadOnlyDictionary<string,string> TerminalEnvironment(AgentWindow window,EngineMcp mcp) =>
+        new Dictionary<string,string> { ["FF_CLAUDE_WORKBENCH_ROOT"]=mcp.Root };
 }

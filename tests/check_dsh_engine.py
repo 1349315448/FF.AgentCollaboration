@@ -44,7 +44,7 @@ def stdio():
         if "id" not in request:
             continue
         if request["method"] == "tools/call":
-            assert not (os.environ.get("FF_P0_WINDOW_GRANT") or os.environ.get("LX_P0_WINDOW_GRANT"))
+            assert not os.environ.get("FF_P0_WINDOW_GRANT")
             assert os.environ["FF_DSH_MCP_TEST"] == "stdio-value"
         print(json.dumps(mcp_response(request, "STDIO")), flush=True)
 
@@ -95,10 +95,10 @@ def mock_model_and_mcp():
             since_message = json.dumps(tool_results, ensure_ascii=False)
             status, tool = "end_turn", None
             if "dsh-regression-first" in envelope:
-                assert "ff_agent_command" in envelope and "read-collaboration-skill" in envelope
+                assert "ff_collab" in envelope and "collab_help" in envelope
                 assert "mcp__fixture_stdio__check" in tools and "mcp__fixture_http__check" in tools, tools
                 assert "ff_agent_command" in tools, tools
-                assert not any("lx_collab" in name for name in tools), tools
+                assert "mcp__ff_collab__collab_call" in tools, tools
                 if not tool_results:
                     first.set()
                     assert proceed.wait(80)
@@ -108,7 +108,7 @@ def mock_model_and_mcp():
                     tool = ("skill", {"name": "ff-dsh-probe"})
                 elif len(tool_results) == 2:
                     assert "DSH_PROJECT_SKILL_OK" in since_message, since_message[-300:]
-                    tool = ("ff_agent_command", {"command": "list-windows", "input": {"detail": True}})
+                    tool = ("mcp__ff_collab__collab_call", {"command": "list-windows", "args": {"detail": True}})
                 elif len(tool_results) == 3:
                     result = tool_results[-1]
                     peers = json.loads(result["content"][0]["text"])
@@ -230,14 +230,17 @@ def verify(exe, case, dsh, pipes=False):
                          VALUES(?,?,?,?,?,?,1,?,1,'queued')""",
                        (id,"dsh fixture","dsh",str(project),session,hashlib.sha256(grant.encode()).hexdigest().upper(),topic))
             db.commit()
-            env = dict(os.environ, FF_AGENT_PORT=str(urlsplit(url).port), FF_P0_WINDOW_GRANT=grant, LX_P0_WINDOW_GRANT=grant,
-                       DSH_BUNDLED_SKILL_DIR=str(exe.parent / "plugins/skills"),
+            env = dict(os.environ, FF_AGENT_PORT=str(urlsplit(url).port), FF_P0_WINDOW_GRANT=grant,
+                       DSH_BUNDLED_SKILL_DIR=str(exe.parent / "plugins/skills"), FF_DSH_WORKBENCH_ROOT=str(root),
                        PATH=str(exe.parent) + os.pathsep + os.environ["PATH"],
                        FF_DSH_MCP_SERVERS=json.dumps([
+                           {"name":"ff_collab","command":shutil.which("dotnet") if exe.suffix==".dll" else str(exe),
+                            "args":([str(exe)] if exe.suffix==".dll" else [])+
+                                ["workbench-mcp",str(root),"--notify-port",str(urlsplit(url).port)],"env":[]},
                            {"name": "fixture_stdio", "command": sys.executable,
                             "args": [str(Path(__file__).resolve()), "--stdio"],
                             "env": [{"name": "FF_DSH_MCP_TEST", "value": "stdio-value"},
-                                    {"name": "FF_P0_WINDOW_GRANT", "value": ""}, {"name": "LX_P0_WINDOW_GRANT", "value": ""}]},
+                                    {"name": "FF_P0_WINDOW_GRANT", "value": ""}]},
                            {"name": "fixture_http", "type": "http", "url": model + "/mcp",
                             "headers": [{"name": "X-Test", "value": "http-value"}]}]))
             entry = ["dotnet", exe] if exe.suffix == ".dll" else [exe]
@@ -281,6 +284,8 @@ def verify(exe, case, dsh, pipes=False):
                 offset = len(output())
                 enter(command)
                 wait_output(marker, offset)
+                if command=="deepseek-v4-pro":
+                    assert "V4-Pro" in db.execute("SELECT session_model FROM windows WHERE id=?", (id,)).fetchone()[0]
             window = {"id":id, "session":session}
         else:
             window = request("windows", {"name": "dsh fixture", "engine": "dsh", "topic": topic, "newSession": True}, timeout=85)
@@ -310,7 +315,7 @@ def verify(exe, case, dsh, pipes=False):
 
         post = send("dsh-regression-first")
         if pipes:
-            assert not first.wait(.45) and state(post) == "pending", state(post)
+            assert not first.wait(.45) and state(post) == "offered", state(post)
             enter("")
         assert first.wait(40), (state(post), list(errors.queue),
                                 (case/"pane.log").read_text(encoding="utf-8") if pipes else request("state")["windows"][0])
@@ -327,7 +332,7 @@ def verify(exe, case, dsh, pipes=False):
                 break
         else:
             raise AssertionError("native tools did not complete")
-        assert state(second) == "pending", state(second)
+        assert state(second) in (("offered",) if pipes else ("pending","offered")), state(second)
         assert any(p["text"] == "FF_DSH_WORKBENCH_REPLY" and p["replyTo"] == post for p in request(chat))
         finish.set()
         until_state(second, "delivered", 25)

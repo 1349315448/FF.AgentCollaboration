@@ -32,7 +32,7 @@ internal static class AgentCli
                 return 0;
             }
             var input = Arguments(args[1..],definition["inputSchema"]!);
-            var grant = Environment.GetEnvironmentVariable("LX_P0_WINDOW_GRANT") ?? Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT");
+            var grant = Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT");
             if (string.IsNullOrEmpty(grant)) return Error(77,"缺少工作台窗口身份");
             if (!int.TryParse(Environment.GetEnvironmentVariable("FF_AGENT_PORT"),out int port) || port is < 1 or > 65535)
                 return Error(69,"缺少本窗口工作台地址");
@@ -60,7 +60,7 @@ internal static class AgentCli
         { return Error(69,ex.Message); }
     }
 
-    private static JsonObject Arguments(string[] args,JsonNode schema)
+    internal static JsonObject Arguments(string[] args,JsonNode schema)
     {
         JsonObject input;
         if (args is ["--json", _] or ["--stdin"])

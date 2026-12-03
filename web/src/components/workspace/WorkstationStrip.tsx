@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { Fragment, useEffect, useRef, type RefObject } from "react";
 import { navigation } from "../../services/navigation";
 import { PaneActions } from "./PaneActions";
 import type { DeskMember } from "./WorkstationCard";
@@ -60,22 +60,60 @@ export function WorkstationStrip({
   id?:string;
 }) {
   const selected=useRef<HTMLDivElement>(null);
-  useEffect(()=>{selected.current?.scrollIntoView({block:"nearest",inline:"nearest"});},[focused]);
+  const switches=useRef<HTMLDivElement>(null);
+  const online=members.filter(member=>member.supervision!=="offline");
+  const offline=members.filter(member=>member.supervision==="offline");
+  const selectedPosition=[...online,...offline].findIndex(member=>member.id===focused);
+  const selectedOnline=online.some(member=>member.id===focused);
   const openedSet=openedIds ? new Set(openedIds) : null;
   const collapsedCount=openedSet ? members.filter(m=>!m.external && !openedSet.has(m.id)).length : 0;
+  useEffect(()=>{selected.current?.scrollIntoView({block:"nearest",inline:"nearest"});},[focused,selectedPosition,selectedOnline]);
+  useEffect(()=>{
+    const scroller=switches.current;
+    if (!scroller) return;
+    function update() {
+      if (!scroller) return;
+      const {scrollLeft,scrollWidth,clientWidth} = scroller;
+      scroller.parentElement?.toggleAttribute("data-overflow-before",scrollLeft>1);
+      scroller.parentElement?.toggleAttribute("data-overflow-after",scrollLeft+clientWidth<scrollWidth-1);
+    }
+    function wheel(event:WheelEvent) {
+      if (!scroller || event.ctrlKey || Math.abs(event.deltaX)>=Math.abs(event.deltaY)) return;
+      const step=event.deltaY*(event.deltaMode===1 ? 20 : event.deltaMode===2 ? scroller.clientWidth : 1);
+      const before=scroller.scrollLeft;
+      scroller.scrollLeft+=step;
+      if (scroller.scrollLeft!==before) event.preventDefault();
+    }
+    const observer=new ResizeObserver(update);
+    observer.observe(scroller);
+    for (const child of scroller.children) observer.observe(child);
+    scroller.addEventListener("scroll",update);
+    scroller.addEventListener("wheel",wheel,{passive:false});
+    update();
+    return ()=>{
+      observer.disconnect();
+      scroller.removeEventListener("scroll",update);
+      scroller.removeEventListener("wheel",wheel);
+    };
+  },[members.length,online.length,collapsedCount,canAdd,topicId]);
   return <nav id={id} className="workstation-strip" aria-label="Agent 切换与管理">
     {showBack && <button type="button" className="ui-button ui-button--ghost ui-button--compact"
       aria-keyshortcuts="Escape Alt+Escape" onClick={()=>navigation.returnToWorkstations()}>← 返回工位 <kbd>Esc</kbd></button>}
-    <div className="workstation-switches">
-      {members.map(member=>(
+    <div className="workstation-switch-viewport">
+    <div className="workstation-switches" ref={switches}>
+      {[...online,...offline].map((member,index)=>(
+        <Fragment key={member.id}>
+        {index===online.length && online.length>0 && <span className="workstation-switch-separator" aria-hidden="true"/>}
         <WorkstationStripChip key={member.id} member={member} isCurrent={member.id===focused}
           tileOpen={openedSet && !member.external ? openedSet.has(member.id) : undefined}
           selectedRef={selected} />
+        </Fragment>
       ))}
       {collapsedCount > 0 && <button type="button" className="ui-button ui-button--ghost ui-button--compact workstation-add-agent"
         title={"还有 " + collapsedCount + " 个 Agent 窗口已收起，点击全部展开"} onClick={()=>navigation.expandAllTiles()}>展开全部 (+{collapsedCount})</button>}
       {canAdd && topicId && <button type="button" className="ui-button ui-button--ghost ui-button--compact workstation-add-agent"
         title="添加 Agent" aria-label="添加 Agent" onClick={()=>navigation.addAgent(topicId)}>＋ Agent</button>}
+    </div>
     </div>
   </nav>;
 }

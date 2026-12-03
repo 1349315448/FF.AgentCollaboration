@@ -339,5 +339,5 @@ if __name__ == "__main__":
         compiler=Path(os.environ["WINDIR"])/"Microsoft.NET/Framework/v4.0.30319/csc.exe"
         subprocess.run([compiler,"/nologo","/main:TopicTerminalFixture","/out:"+str(fixture),
                         Path(__file__).with_name("TopicTerminalFixture.cs"),Path(__file__).with_name("WorkbenchEngineFixture.cs")],check=True)
-        with patch.dict(os.environ,LX_CODEX_EXE=str(fixture),OPENAI_API_KEY="test",FF_TEST_WORKBENCH_EXE=sys.argv[1],FF_TEST_WORKBENCH_STATE=str(case/"provider")):
+        with patch.dict(os.environ,FF_CODEX_EXE=str(fixture),OPENAI_API_KEY="test",FF_TEST_WORKBENCH_EXE=sys.argv[1],FF_TEST_WORKBENCH_STATE=str(case/"provider")):
             verify(sys.argv[1], case)

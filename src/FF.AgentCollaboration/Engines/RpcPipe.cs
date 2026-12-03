@@ -14,6 +14,7 @@ internal sealed class RpcPipe : IDisposable
     private readonly bool bareEnvelope;
     private int nextId;
     internal Action<string, JsonNode?> Notice { get; set; } = (_, _) => { };
+    internal Func<string,JsonNode?,CancellationToken,Task<object?>>? ServerRequest {get;set;}
     internal Func<JsonNode?,CancellationToken,Task<object>>? Permission { get; set; }
     internal RpcPipe(string executable, IEnumerable<string> args, string cwd, string? grant, bool contentLength = false,
         bool bareEnvelope = false)
@@ -25,7 +26,7 @@ internal sealed class RpcPipe : IDisposable
         start.RedirectStandardInput = start.RedirectStandardOutput = start.RedirectStandardError = true;
         start.StandardInputEncoding = new UTF8Encoding(false);
         start.StandardOutputEncoding = Encoding.UTF8;
-        if (grant != null) start.Environment["FF_P0_WINDOW_GRANT"] = start.Environment["LX_P0_WINDOW_GRANT"] = grant;
+        if (grant != null) start.Environment["FF_P0_WINDOW_GRANT"] = grant;
         child = Process.Start(start) ?? throw new InvalidOperationException("无法启动引擎");
         // 引擎诊断可能含账号或握手参数，只消费 stderr，协议错误通过 RPC 返回。
         child.BeginErrorReadLine();
@@ -63,9 +64,11 @@ internal sealed class RpcPipe : IDisposable
     internal Task Notify(string method, CancellationToken ct) => Write(new { jsonrpc = "2.0", method }, ct);
     internal Task Notify(string method,object parameters,CancellationToken ct) =>
         Write(new {jsonrpc="2.0",method,@params=parameters},ct);
+    internal Task SendRequest(string method,object parameters,CancellationToken ct) =>
+        Write(new {jsonrpc="2.0",id=Interlocked.Increment(ref nextId),method,@params=parameters},ct);
     internal async Task<JsonNode> Request(string method, object parameters, CancellationToken ct)
     {
-        int id = ++nextId;
+        int id = Interlocked.Increment(ref nextId);
         await Write(new { jsonrpc = "2.0", id, method, @params = parameters }, ct);
         while (true)
         {
@@ -92,14 +95,14 @@ internal sealed class RpcPipe : IDisposable
         var method = (string)methodNode!;
         if (packet["id"] is { } id)
         {
-            object? decision = method switch
+            object? decision = (ServerRequest==null ? null : await ServerRequest(method,packet["params"],ct)) ?? (method switch
             {
                 "session/request_permission" => Permission == null ? new { outcome = new { outcome = "cancelled" } } :
                     await Permission(packet["params"],ct),
                 "item/commandExecution/requestApproval" or "item/fileChange/requestApproval" => new { decision = "decline" },
                 "item/permissions/requestApproval" => new { permissions = new { }, scope = "turn" },
                 _ => null
-            };
+            });
             if (decision == null)
                 await Write(new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Unsupported client request" } }, ct);
             else await Write(new { jsonrpc = "2.0", id, result = decision }, ct);

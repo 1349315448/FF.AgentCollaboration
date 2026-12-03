@@ -98,7 +98,7 @@ internal sealed partial class CursorEngine(string cwd) : Engine
         TopicArchive.Publish(manifest, """{"name":"ff-agent-collaboration","description":"FF Agent Collaboration for the current terminal"}""", overwrite:true);
 
         var bridge = new { type = "stdio", command = mcp.Command, args = mcp.Arguments,
-            env = new { LX_P0_WINDOW_GRANT = "${env:LX_P0_WINDOW_GRANT}" } };
+            env = new { FF_P0_WINDOW_GRANT = "${env:FF_P0_WINDOW_GRANT}" } };
         var servers = mcp.Servers("cursor", bridge);
         // Store placeholders only. Cursor fills them from this terminal's process environment.
         var environment = new Dictionary<string, string>();

@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
 using YamlDotNet.Core;
@@ -11,6 +13,48 @@ internal static class CopilotHistory
     private static string SessionState => Path.Combine(Environment.GetEnvironmentVariable("COPILOT_HOME") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".copilot"), "session-state");
     private static readonly EnumerationOptions Entries = new() { AttributesToSkip = FileAttributes.ReparsePoint };
+
+    internal static string? SessionModel(string id, ref (string? Session,long Size,long Modified) seen)
+    {
+        if (!Guid.TryParseExact(id,"D",out _)) return null;
+        string folder=Path.Combine(SessionState,id), path=Path.Combine(folder,"events.jsonl");
+        var file=new FileInfo(path);
+        if (!file.Exists) return null;
+        var stamp=(id,file.Length,file.LastWriteTimeUtc.Ticks);
+        if (stamp==seen) return null;
+        TopicArchive.CheckPath(path);
+        using var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+        WorkspaceDirectoryGuard.VerifyFile(stream.SafeFileHandle,path);
+        // The native log's directory is scoped to this session. Read bounded recent events, without retaining message bodies.
+        const int limit=256*1024;
+        bool truncated=stream.Length>limit;
+        if (truncated) stream.Seek(-limit,SeekOrigin.End);
+        var bytes=new byte[Math.Min(stream.Length,limit)];
+        int count=stream.ReadAtLeast(bytes,bytes.Length,throwOnEndOfStream:false);
+        var lines=Encoding.UTF8.GetString(bytes,0,count).Split('\n');
+        for(int i=lines.Length-1;i>=(truncated?1:0);i--)
+        {
+            var line=lines[i];
+            if (!(line.Contains("session.model_change",StringComparison.Ordinal) || line.Contains("session.start",StringComparison.Ordinal))) continue;
+            try
+            {
+                using var doc=JsonDocument.Parse(line);
+                var root=doc.RootElement;
+                if (!root.TryGetProperty("type",out var type) || !root.TryGetProperty("data",out var data) || data.ValueKind!=JsonValueKind.Object) continue;
+                string? field=type.GetString() switch {
+                    "session.model_change"=>"newModel",
+                    "session.start" when data.TryGetProperty("sessionId",out var sid) && sid.GetString()==id=>"selectedModel", _=>null };
+                if (field!=null && data.TryGetProperty(field,out var model) && model.ValueKind==JsonValueKind.String)
+                {
+                    seen=stamp;
+                    return model.GetString();
+                }
+            }
+            catch (JsonException) { /* An in-progress final line may be incomplete. */ }
+        }
+        seen=stamp;
+        return null;
+    }
 
     private static IEnumerable<int> WriterProcesses(string directory)
     {

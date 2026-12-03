@@ -9,11 +9,15 @@ FF.AgentCollaboration agent report-task-status --messageId 1258ab45 --status wor
 FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab45 --message "核对完成"
 ~~~
 
-## 旧操作对照
+## MCP 和 CLI 操作对照
+
+在工作台绑定的 Agent 内优先使用 `ff_collab`。发信、报告状态、收件分别调用 `send_to_agent`、`report_task_status`、`receive_message`。其他操作用 `collab_call`，用 `collab_help` 查询参数。两种入口都按当前窗口的权限执行。
+
+原生终端若只收到 `MSG_ID`，把这个编号作为 `messageId` 领取完整正文。返回的 `text` 保留原始换行，`message` 包含发件人、文档和附件等信封字段。工作台在工具返回正文后登记接收。
 
 命令前加 FF.AgentCollaboration agent。手册和交接文档返回 text 字段，收件返回 id 和 message，空收件返回 null。
 
-| 旧 MCP 操作 | CLI 子命令 | 用途 |
+| 操作名 | CLI 子命令 | 用途 |
 |---|---|---|
 | `list_windows` | `list-windows` | 查本组成员，获授权后可加 --allTopics true |
 | `send_to_agent` | `send-to-agent` | 发送、回信、撤回、重发、附件或交接 |

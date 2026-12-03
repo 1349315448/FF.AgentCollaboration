@@ -116,7 +116,7 @@ if sys.argv[1:3] == ["auth", "status"]:
 elif sys.argv[1:] == ["--version"]:
     print("test-claude 1.0.0")
 else:
-    pathlib.Path(os.environ["TEST_TERM"]).write_text(json.dumps({"args":sys.argv[1:],"key":os.environ["LX_P0_WINDOW_GRANT"]}))
+    pathlib.Path(os.environ["TEST_TERM"]).write_text(json.dumps({"args":sys.argv[1:],"key":os.environ["FF_P0_WINDOW_GRANT"]}))
     sys.stdin.read()
 """)
     cli.chmod(0o755)

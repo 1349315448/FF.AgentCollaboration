@@ -5,12 +5,12 @@ using YamlDotNet.RepresentationModel;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed record DeepSeekBalance(string Currency,decimal Total,decimal ToppedUp,decimal Granted,bool Available)
+internal sealed record DeepSeekBalance(string Currency,decimal Total,decimal ToppedUp,decimal Granted,bool Available) : ITerminalBalance
 {
     private static readonly HttpClient Client = new(new SocketsHttpHandler { AllowAutoRedirect=false })
         { Timeout=TimeSpan.FromSeconds(5),MaxResponseContentBufferSize=65536 };
-    internal string Money(decimal value) => (Currency=="CNY" ? "¥" : "$")+value.ToString("0.00####",CultureInfo.InvariantCulture);
-    internal string Summary => $"{Money(Total)} {Currency}（充值 {Money(ToppedUp)}，赠金 {Money(Granted)}）";
+    public string Money(decimal value) => (Currency=="CNY" ? "¥" : "$")+value.ToString("0.00####",CultureInfo.InvariantCulture);
+    public string Summary => $"{Money(Total)} {Currency}（充值 {Money(ToppedUp)}，赠金 {Money(Granted)}）";
     internal EngineQuota Quota() => new(true,(Available ? "可用余额 " : "余额不足 ")+Summary,
         Credits:new(Money(Total)+" "+Currency,false),CheckedAt:DateTimeOffset.UtcNow);
 
@@ -93,4 +93,10 @@ internal sealed record DeepSeekBalance(string Currency,decimal Total,decimal Top
         return row.TryGetProperty(name,out var value) && value.ValueKind==JsonValueKind.String &&
             decimal.TryParse(value.GetString(),NumberStyles.AllowDecimalPoint|NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out amount);
     }
+}
+
+internal sealed class DeepSeekTerminalExtension : IPlatformTerminalExtension
+{
+    public async Task<ITerminalBalance?> FetchBalance(string project,CancellationToken ct) =>
+        await DeepSeekBalance.Fetch(project,ct);
 }

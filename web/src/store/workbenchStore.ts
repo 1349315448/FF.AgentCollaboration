@@ -6,7 +6,11 @@ import type { TeamProposal } from "../services/teamProposals";
 
 export type Activity = "offline" | "idle" | "starting" | "reading" | "working" | "waiting" | "finished";
 export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null }
-export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
+export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; sessionModel?:string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
+export function modelLabel(agent?: Pick<Agent,"sessionModel"|"model"|"online">) {
+  if (agent?.online && agent.sessionModel) return agent.sessionModel;
+  return agent?.model ? "启动设置 " + agent.model : undefined;
+}
 export interface Message { id: string; state: string; from: string; source?:string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null; replyTo?: string|null; finalReply?: boolean|null }
 export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null }
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }

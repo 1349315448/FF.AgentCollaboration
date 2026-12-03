@@ -1,4 +1,6 @@
 using FF.AgentCollaboration.Domain;
+using System.Runtime.InteropServices;
+using System.Text;
 
 namespace FF.AgentCollaboration.Infrastructure.Files;
 
@@ -12,6 +14,17 @@ internal static class ProjectFolders
     private static readonly HashSet<string> Excluded = new([".git", "bin", "obj", "node_modules"], StringComparer.OrdinalIgnoreCase);
     internal static StringComparer Comparer { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     internal static bool Same(string? left, string? right) => Comparer.Equals(left, right);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetShortPathNameW", CharSet = CharSet.Unicode)]
+    private static extern uint GetShortPathName(string path, StringBuilder result, int length);
+
+    internal static string NativeSpelling(string path)
+    {
+        path = Path.TrimEndingDirectorySeparator(path);
+        if (!OperatingSystem.IsWindows() || Path.GetPathRoot(path)?.Length != 3) return path;
+        var native = new StringBuilder(32768);
+        return GetShortPathName(path, native, native.Capacity) is > 0 and < 32768 ? native.ToString() : path;
+    }
 
     internal static string Resolve(string? path)
     {

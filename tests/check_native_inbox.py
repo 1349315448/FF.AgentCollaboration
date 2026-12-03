@@ -84,7 +84,7 @@ def verify_channel(exe, case):
         db.execute("UPDATE windows SET grant_hash=? WHERE id=?", (digest(grant),agent["id"]))
         db.commit()
         with subprocess.Popen([exe,"workbench-mcp",root],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                              text=True,encoding="utf8",env=dict(os.environ,LX_P0_WINDOW_GRANT=grant)) as child:
+                              text=True,encoding="utf8",env=dict(os.environ,FF_P0_WINDOW_GRANT=grant)) as child:
             packets = queue.Queue()
             def reader():
                 for line in child.stdout:
@@ -104,7 +104,8 @@ def verify_channel(exe, case):
                     assert http(url,route+"/auto-receive",{"mode":mode,"enabled":True},"PUT")[0] == 204
                     result = mcp(exe,root,sender,"send_to_agent",target=agent["id"],message="只投递到会话 "+mode,supersedePrevious=False)
                     mid = json.loads(result["content"][0]["text"])["id"]
-                    note = packets.get(timeout=12)
+                    # Queued mode waits for the previous receipt's 15-second reading state to settle.
+                    note = packets.get(timeout=25 if mode == "queued" else 12)
                     assert note["method"] == "notifications/claude/channel" and note["params"]["meta"]["message_id"] == mid
                     token = note["params"]["content"].split("--channelReceipt ")[1]
                     if mode == "immediate":
@@ -127,7 +128,7 @@ def verify_session_queue(exe, case):
     project.mkdir()
     (project / "queue.fixture").touch()
     fixture = case / "channel-cli.exe"
-    with patch.dict(os.environ, LX_CODEX_EXE=str(fixture)), host(exe, root, project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
+    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture)), host(exe, root, project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
         topic = http(url, "/api/topics", {"name":"queue", "project":str(project)})[1]["id"]
         status, receiver = http(url, "/api/windows", {"name":"receiver", "engine":"codex", "topic":topic, "newSession":True})
         assert status == 200, receiver
@@ -148,7 +149,8 @@ def verify_session_queue(exe, case):
             mid = json.loads(result["content"][0]["text"])["id"]
             if not enabled:
                 assert http(url, route+"/input", {"messageId":mid})[0] == 204
-            expected = "delivery_uncertain" if mode == "lost" else "delivered"
+            # This fixture acknowledges queue insertion but never records a user message.
+            expected = "delivery_uncertain"
             for _ in range(100):
                 if http(url, "/api/messages/"+mid)[1]["state"] == expected:
                     break

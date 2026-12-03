@@ -14,11 +14,7 @@ internal sealed record DshCredentialStatus(bool Configured, string Source, strin
 internal sealed partial class DeepSeekEngine(string cwd) : Engine
 {
     private const string ApiKeyRef = "DEEPSEEK_API_KEY";
-    private const string McpLaunchEnvironment = "FF_DSH_MCP_SERVERS";
-    private const string CollaborationIntroduction =
-        "这是 FF.AgentCollaboration 工作台绑定的会话。处理群聊或 Agent 协作前，请加载 ff-agent-collab Skill。" +
-        "平台操作使用 ff_agent_command，它调用当前窗格的 FF.AgentCollaboration agent CLI。用 --help 查看命令，" +
-        "用 read-collaboration-skill 读取协作说明。回复带 MSG_ID 的来信时按信封指定的对象和 replyTo 发回工作台。\n\n";
+    internal const string McpLaunchEnvironment = "FF_DSH_MCP_SERVERS";
     private static readonly Regex YamlKeyLine = new(@"^(?<indent>[ \t]*)(?<key>[A-Za-z_][A-Za-z0-9_]*)[ \t]*:[ \t]*(?<val>.*)$", RegexOptions.Compiled);
     private static readonly Regex DotEnvLine = new(@"^\s*(?:export\s+)?(?<key>DEEPSEEK_API_KEY|DEEPSEEK_BASE_URL)\s*=\s*(?<val>.*)$", RegexOptions.Compiled);
 
@@ -258,7 +254,7 @@ internal sealed partial class DeepSeekEngine(string cwd) : Engine
         return $"{key[..3]}****{key[^4..]}";
     }
 
-    private static async Task<RpcPipe> Connect(string folder,CancellationToken ct,string? workbenchSession=null)
+    internal static async Task<RpcPipe> Connect(string folder,CancellationToken ct,string? workbenchSession=null)
     {
         List<string> args=["--profile","acp"];
         string? overlay=null;
@@ -361,24 +357,22 @@ internal sealed partial class DeepSeekEngine(string cwd) : Engine
     private static bool RunningUnderDotnet =>
         string.Equals(Path.GetFileNameWithoutExtension(Environment.ProcessPath),"dotnet",StringComparison.OrdinalIgnoreCase);
 
-    private const string ApprovalEnvironment="FF_DSH_APPROVAL";
+    internal const string ApprovalEnvironment="FF_DSH_APPROVAL";
 
     internal override Task<TerminalLaunch> PrepareTerminal(AgentWindow window,EngineMcp mcp,string? newTitle,
         string? forkSource,bool reopening,CancellationToken ct)
     {
         var environment=new Dictionary<string,string>();
-        if (mcp.Managed.Count>0)
-        {
-            var config=JsonSerializer.Serialize(McpConfig.AcpServers(mcp.Managed,cwd));
-            if (OperatingSystem.IsWindows() && config.Length>=32_767)
-                throw new WorkbenchError("dsh 托管 MCP 配置超过 Windows 环境变量长度限制，请缩短或停用部分配置");
-            environment[McpLaunchEnvironment]=config;
-        }
+        var config=JsonSerializer.Serialize(McpConfig.AcpServers(mcp,cwd));
+        if (OperatingSystem.IsWindows() && config.Length>=32_767)
+            throw new WorkbenchError("dsh MCP 配置超过 Windows 环境变量长度限制，请缩短或停用部分配置");
+        environment[McpLaunchEnvironment]=config;
         bool autoApprove=string.Equals(window.Approval,"auto",StringComparison.OrdinalIgnoreCase) ||
             string.Equals(window.Mode,"auto",StringComparison.OrdinalIgnoreCase);
         if (!string.IsNullOrEmpty(window.Model)) environment["FF_DSH_MODEL"]=window.Model;
         if (!string.IsNullOrEmpty(window.Effort)) environment["FF_DSH_EFFORT"]=window.Effort;
         environment[ApprovalEnvironment]=autoApprove ? "auto" : "ask";
+        environment["FF_DSH_WORKBENCH_ROOT"]=mcp.Root;
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DSH_BUNDLED_SKILL_DIR")))
             environment["DSH_BUNDLED_SKILL_DIR"]=Plugins.PluginLayout.Under(AppContext.BaseDirectory,"skills");
         return Task.FromResult(new TerminalLaunch(NativeArguments(window,mcp,newTitle,forkSource),environment) {NativeInbox=true});

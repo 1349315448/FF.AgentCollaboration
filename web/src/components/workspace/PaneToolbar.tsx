@@ -14,7 +14,7 @@ export function PaneToolbar() {
         <button className="text-button shortcuts-toggle" disabled={!online} type="button" aria-label="快捷指令" title="快捷指令">指令 ▾</button>
         <div className="shortcut-menu" popover="auto" aria-label="快捷指令"></div>
         <div className="pane-preferences" role="group" aria-label="审批与收件">
-          <button className="text-button pane-approval" type="button" aria-label="切换审批" title="选择审批权限并启动或重启当前终端">切换审批</button>
+          <button className="text-button pane-approval" type="button" aria-label="切换审批" title="配置当前 Agent 的审批权限">切换审批</button>
           <div className="receive-controls">
             <label className="auto-receive"><input type="checkbox" role="switch" />自动接收</label>
             <select className="receive-mode" aria-label="收件方式">
@@ -25,7 +25,9 @@ export function PaneToolbar() {
         </div>
         {pane?.continuation&&<small className="continuation-status" role="status">{continuationLabels[pane.continuation]}</small>}
         <button className="text-button pane-more" type="button" aria-label="更多终端操作">更多 ▾</button>
-        <div className="pane-more-menu" popover="auto" aria-label="更多终端操作"></div>
+        <div className="pane-more-menu" popover="auto" aria-label="更多终端操作">
+          <button className="text-button pane-delivery-status" type="button">投递诊断</button>
+        </div>
       </div>
     </footer>
   );

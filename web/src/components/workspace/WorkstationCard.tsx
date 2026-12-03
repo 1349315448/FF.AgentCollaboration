@@ -39,7 +39,7 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
   const quota = useEngineQuota(member.engineId ?? "",member.project);
   const duration = useWorkDuration(member.workingMs, member.workingSince);
   const [powerBusy, setPowerBusy] = useState(false);
-  const value = member.quota ?? (!quota?.loading && quota?.value !== "—" ? quota?.value : undefined);
+  const value = member.external ? member.quota : quota?.value;
   const powerLabel = member.online ? "关闭终端" : "打开终端";
   const badge = statusBadges[member.supervision];
   const durationTip = duration ? (duration.paused ? "已工作（等待审批暂停）" : "已工作") + " " + duration.text : undefined;
@@ -77,7 +77,12 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
           {badge && duration && <span className="desk-duration desk-duration--meta" data-long={duration.long || undefined} data-paused={duration.paused || undefined} title={durationTip}>{duration.text}</span>}
           <span>{member.engine}</span>
           {member.model && <span className="desk-model">{member.model}</span>}
-          {value && <span className="desk-quota" title={quota?.title}>{value}</span>}
+          {value && (member.external ? <span className="desk-quota">{value}</span> :
+            <button type="button" className="text-button desk-quota" title={quota?.title} disabled={quota?.loading}
+              aria-label={value + "，点击刷新额度"} onClick={async () => {
+                const {loadQuota} = await import("../../runtime/quota.js");
+                loadQuota(member.engineId, true, member.project);
+              }}>{value}</button>)}
         </span>
       </div>
     </div>

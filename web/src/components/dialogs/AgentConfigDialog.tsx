@@ -40,6 +40,8 @@ export function AgentConfigDialog() {
             {Object.entries(engineNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}
           </select></label>
           <div id="config-launch-fields" hidden>
+            <label className="field">终端类型<select id="config-terminal-mode"/><small id="config-terminal-status"/></label>
+            <button type="button" className="text-button" id="config-retry-platform" hidden>重试平台终端</button>
             <div className="field-pair" id="config-model-fields">
               <label className="field">启动模型<select id="config-model"/></label>
               <label className="field">推理档位<select id="config-effort"/></label>

@@ -32,7 +32,7 @@ def verify_missing_skill(exe, case):
                             cwd=case, capture_output=True, text=True, encoding="utf8", timeout=10)
     assert result.returncode == 1 and "缺少协作平台技能文件" in result.stderr, result
     assert os.path.normcase(str(install / "plugins/skills/ff-agent-collab/SKILL.md")) in os.path.normcase(result.stderr)
-    assert "LX_WORKBENCH" not in result.stdout and not data.exists()
+    assert "FF_WORKBENCH" not in result.stdout and not data.exists()
 
 
 def verify(exe, case):
@@ -206,7 +206,7 @@ def verify(exe, case):
         for grant, name in ((sender, "CTO"), (peer, "Dev"), (third, "QA"), (new_id(), None)):
             data = subprocess.run([exe, "workbench-mcp", root], input=json.dumps(init) + "\n", text=True,
                                   encoding="utf8", capture_output=True, check=True,
-                                  env=dict(os.environ, LX_P0_WINDOW_GRANT=grant))
+                                  env=dict(os.environ, FF_P0_WINDOW_GRANT=grant))
             reply = json.loads(data.stdout)
             skill = mcp(exe, root, grant, "read_collaboration_skill")
             if name is None:
@@ -248,7 +248,7 @@ def verify_receipts(exe, case):
         def instructions(grant):
             invocation=json.dumps({"jsonrpc":"2.0","method":"initialize","id":1})+"\n"
             proc=subprocess.run([exe,"workbench-mcp",root],input=invocation,text=True,encoding="utf8",capture_output=True,check=True,
-                                env=dict(os.environ,LX_P0_WINDOW_GRANT=grant))
+                                env=dict(os.environ,FF_P0_WINDOW_GRANT=grant))
             return json.loads(proc.stdout)["result"]["instructions"]
         name=peer[:5]
         assert "当前窗口身份" not in instructions(peer)
@@ -262,15 +262,16 @@ def verify_receipts(exe, case):
         assert http(url,config,{"name":name,"role":"x"*201},"PUT")[0]==400
         # Keep the same initialized stdio connection alive during a hot identity edit.
         with subprocess.Popen([exe,"workbench-mcp",root],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf8",
-                              env=dict(os.environ,LX_P0_WINDOW_GRANT=peer)) as process:
+                              env=dict(os.environ,FF_P0_WINDOW_GRANT=peer)) as process:
             def rpc(method,params):
                 process.stdin.write(json.dumps({"id":1,"jsonrpc":"2.0","method":method,"params":params})+"\n")
                 process.stdin.flush()
                 return json.loads(process.stdout.readline())["result"]
             assert "核验协议" in rpc("initialize",{})["instructions"]
             assert http(url,config,{"name":name,"role":" "},"PUT")[0]==204
-            assert rpc("tools/list",{})["tools"] == []
-            assert rpc("tools/call",{"name":"list_windows","arguments":{}})["isError"]
+            assert {tool["name"] for tool in rpc("tools/list",{})["tools"]} == {
+                "send_to_agent","report_task_status","receive_message","collab_call","collab_help"}
+            assert json.loads(rpc("tools/call",{"name":"collab_call","arguments":{"command":"list-windows"}})["content"][0]["text"])
             assert "role" not in next(w for w in call(sender,"list_windows") if w["name"]=="@"+name)
             process.stdin.close()
         assert "当前窗口身份" not in instructions(peer)

@@ -12,7 +12,7 @@ export interface AgentSupervision {
 export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupervision {
   const {agent,inbox,activity}=view;
   const federation=snapshot?.federation;
-  if (inbox.some(item=>!item.acknowledged && item.state==="delivery_uncertain"))
+  if (inbox.some(item=>!item.acknowledged && item.state==="delivery_uncertain" && !["cli-queued","pty-pointer"].includes(item.nativeOffer ?? "")))
     return {supervision:"danger",status:"待核对",statusDetail:"有消息送达待核对"};
   if (activity==="waiting")
     return {supervision:"attention",status:"待介入",statusDetail:"终端等待审批或选择"};

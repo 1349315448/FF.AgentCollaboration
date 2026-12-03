@@ -124,7 +124,7 @@ class TopicTerminalFixture
                 int split = Math.Max(0, draft.LastIndexOf(" | ", StringComparison.Ordinal));
                 content = "› " + draft.Substring(0, split) + "\r\n\r\n " + draft.Substring(split) + "\r\n ";
             }
-            if (folded || busy && (native == "" || queuedFollowup != null))
+            if (folded || busy && (native == "" || native == "empty-codex" || queuedFollowup != null))
             {
                 int chars = 0;
                 foreach (char value in draft) if (!char.IsLowSurrogate(value)) chars++;
@@ -132,6 +132,8 @@ class TopicTerminalFixture
                 string status = queuedFollowup == null
                     ? "  Waiting for background terminal (3m 04s · esc to interrupt) · 4 background terminals running · /ps to view · /stop to close"
                     : "Reading code (2s • esc to interrupt)";
+                if (queuedFollowup == null && File.Exists("footer-only.fixture"))
+                    status = "  Last tool output";
                 int statusRows = busy ? (status.Length - 1) / Math.Max(1, Console.WindowWidth) + 1 : 0;
                 if (queuedFollowup != null)
                 {

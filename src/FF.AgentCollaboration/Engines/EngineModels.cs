@@ -15,13 +15,20 @@ internal sealed record StartupApproval(string Ask, string Auto, string Descripti
         "zcode" => new("build", "yolo", "YOLO 模式自动批准工具操作，包括写文件和执行命令。"),
         "cursor" => new("default", "--force", "Cursor 自动放行命令，显式禁止的命令仍会被拒绝。"),
         "dsh" => new("ask", "auto", "自动批准 DeepSeek Harness（dsh）请求的工具与命令执行权限。"),
-        "opencode" or "antigravity" => null,
+        "antigravity" => new("strict", "auto", OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10,0,26100)
+            ? "这台 Windows 低于 11 24H2。原生 Antigravity 缺少 Auto 所需的终端沙箱，将回退到默认审批。"
+            : "原生 Auto 自动处理编辑和安全命令。终端沙箱不可用或账号不支持 Auto 时，CLI 会退回默认审批。"),
+        "opencode" => null,
         _ => throw new ArgumentOutOfRangeException(nameof(engine))
     };
 }
 internal sealed record EngineCapabilities(string ModeLabel, EngineMode[] Modes, string[] SessionActions,
     bool NativeArchive, bool Models = true, bool Efforts = true)
 {
+    public bool SupportsPlatformTerminal { get; init; }
+    public bool SupportsNativeTerminal { get; init; } = true;
+    public string DefaultTerminalMode { get; init; } = "native";
+    public string? PlatformTerminalNote { get; init; }
     public StartupApproval? StartupApproval { get; init; }
     internal bool Allows(string action) => Array.IndexOf(SessionActions, action) >= 0;
 }
@@ -35,9 +42,12 @@ internal sealed record HistorySession(string Id, string Name, string Project, st
 }
 internal sealed record QuotaWindow(decimal UsedPercent, decimal RemainingPercent, int? WindowDurationMins, long? ResetsAt);
 internal sealed record QuotaCredits(string? Balance, bool Unlimited);
+internal sealed record ModelQuotaBucket(string Group, string Name, decimal? RemainingPercent, decimal? RemainingAmount, long? ResetsAt,
+    string? Window = null, string? Unit = null);
 internal sealed record EngineQuota(bool Supported, string? Message, QuotaWindow? Primary = null,
     QuotaWindow? Secondary = null, QuotaCredits? Credits = null, DateTimeOffset? CheckedAt = null, bool Unlimited = false)
 {
+    public IReadOnlyList<ModelQuotaBucket>? Buckets { get; init; }
     public string Status { get; init; } = Supported ? (Unlimited ? "unlimited" : "available") : "unavailable";
 }
 internal sealed record EngineMcp(string Root, string Verb, string Grant, string[] Tools, int? NotifyPort = null)

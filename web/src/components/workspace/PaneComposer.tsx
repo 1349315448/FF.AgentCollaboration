@@ -101,7 +101,8 @@ export function PaneComposer() {
   return <>{!!view?.inbox.length && <ul className="pane-send-queue" aria-label="当前终端的待发消息">
     {view.inbox.map(message=>{
       const body = message.text.trim() || (message.files[0] ?? message.document)?.split(/[\\/]/).pop() || "附件";
-      const label = message.state==="delivery_uncertain" ? "待核对" : message.state==="writing" ? "发送中" : message.nativeOffer ? "待领取" : "待发送";
+      const label = message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? "CLI 已入队，待接收" : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
+        : message.state==="writing" ? "发送中" : message.nativeOffer ? "待领取" : "待发送";
       return <li key={message.id} title={body}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small></li>;
     })}
   </ul>}<form className="chat-composer pane-composer" aria-label={pane.name+" 的 CLI 输入框"}

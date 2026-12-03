@@ -401,6 +401,11 @@ async function verify() {
         view.terminal=view.agent.online?view.agent.id:null;
         view.activity=["working","idle","offline","waiting","idle","idle"][position];
         view.agent.model="gpt-5.3-codex";
+        if (process.env.FF_CHECK_TERMINAL_MODES === "1") {
+          view.agent.terminalMode="platform";
+          view.effectiveTerminalMode="native";
+          view.terminalFallbackReason="当前 CLI 未能完成平台终端协议握手";
+        }
         if (position===4) view.inbox.push({id:"fixture-reply",text:"实现结果已回传",from:"实现 Agent",files:[],state:"pending",replyTo:"client-task"});
         if (position===5) view.inbox.push({id:"fixture-uncertain",text:"有一条消息待核对",from:"协调 Agent",files:[],state:"delivery_uncertain"});
       }
@@ -413,6 +418,56 @@ async function verify() {
     await page.route("**/api/quota/codex",route=>route.fulfill({json:{supported:true,primary:{remainingPercent:82}}}));
     await page.routeWebSocket(/\/api\/windows\/[^/]+\/terminal/,socket=>socket.send(JSON.stringify({cols:80,rows:24,replayThrough:0})));
     await page.goto(base);
+    if (process.env.FF_CHECK_TERMINAL_MODES === "1") {
+      await page.locator(".workstation-open").first().click();
+      await page.locator('.workstation-add-agent[aria-label="添加 Agent"]:visible').first().click();
+      const mode=page.locator("#agent-terminal-mode");
+      const engine=id=>page.locator('#agent-engine input[value="'+id+'"]');
+      await page.waitForFunction(()=>document.querySelector("#agent-terminal-mode").options.length===2);
+      assert.equal(await mode.inputValue(),"native");
+      assert.equal(await mode.isEnabled(),true);
+      await mode.selectOption("platform");
+      await engine("dsh").check();
+      await page.waitForFunction(()=>document.querySelector("#agent-terminal-mode option[value=native]").disabled);
+      assert.equal(await mode.inputValue(),"platform");
+      await engine("cursor").check();
+      await page.waitForFunction(()=>document.querySelector("#agent-terminal-mode option[value=platform]").disabled);
+      assert.equal(await mode.inputValue(),"native");
+      await page.locator("#new-dialog").getByRole("button",{name:"关闭",exact:true}).click();
+      await page.locator(".terminal-fallback:visible").first().click();
+      await page.locator("#config-retry-platform").waitFor({state:"visible"});
+      assert.match(await page.locator("#config-terminal-status").textContent(),/握手/);
+      const config=page.locator("#config-terminal-mode");
+      await config.waitFor();
+      assert.equal(await config.inputValue(),"platform");
+      await config.selectOption("native");
+      assert.match(await page.locator("#config-save").textContent(),/重启/);
+      assert.deepEqual(errors,[]);
+      console.log("PASS terminal mode in create and settings, capability locks and live restart hint",base);
+      return;
+    }
+    if (process.env.FF_CHECK_QUOTA === "1") {
+      let reads=0;
+      await page.route("**/api/quota/codex?refresh=1",route=>{
+        reads++;
+        return route.fulfill({json:{supported:true,checkedAt:"2026-12-03T02:00:00Z",
+          primary:{remainingPercent:85,windowDurationMins:300,resetsAt:1796263200},
+          secondary:{remainingPercent:92,windowDurationMins:10080},credits:{balance:"1200"}}});
+      });
+      const pane=page.locator(".pane-quota").first();
+      const card=page.locator(".desk-quota").first();
+      await card.filter({hasText:"82%"}).waitFor({state:"visible"});
+      await card.click();
+      await page.waitForFunction(()=>document.querySelector(".pane-quota")?.textContent==="5h 85% / 周 92% · 1200 点");
+      assert.equal(await card.textContent(),await pane.textContent());
+      assert.equal(await card.getAttribute("title"),await pane.getAttribute("title"));
+      for (const detail of ["重置","查询时间","剩余点数 1200","点击刷新"]) assert.ok((await pane.getAttribute("title")).includes(detail));
+      assert.equal(await pane.evaluate(el=>getComputedStyle(el).fontVariantNumeric),"tabular-nums");
+      assert.equal(reads,1);
+      assert.deepEqual(errors,[]);
+      console.log("PASS compact quota, shared refresh and full tooltip in pane and workstation",base);
+      return;
+    }
     const tree=page.locator('[data-nav-topic="'+topic+'"]');
     await tree.locator(".topic-label").press("Enter");
     const context=page.locator(".workspace-context");

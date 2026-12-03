@@ -35,6 +35,7 @@ internal static class WorkbenchEndpoints
         });
         app.MapGet("/api/state", (string? topic, int? recent, Workbench workbench) =>
             workbench.Snapshot(topic == null ? null : WorkbenchInput.Id(topic), Math.Clamp(recent ?? 6, 1, 30)));
+        app.MapGet("/api/windows/{id}/delivery", (string id, Workbench workbench) => workbench.DeliveryStatus(WorkbenchInput.Id(id)));
         app.MapGet("/api/messages/{id}", (string id) =>
         {
             using var state = new WorkbenchStore(startup.Root);
@@ -153,7 +154,7 @@ internal static class WorkbenchEndpoints
         app.MapGet("/api/engines/capabilities", () => WorkbenchEnvironment.Engines.ToDictionary(name => name, name =>
         {
             using var adapter = Engine.Create(name, Directory.GetCurrentDirectory());
-            return adapter.Capabilities with { StartupApproval = StartupApproval.For(name) };
+            return PlatformTerminalHost.Capabilities(name,adapter.Capabilities) with { StartupApproval = StartupApproval.For(name) };
         }));
         app.MapGet("/api/engines/{engine}/account", (string engine, string project, SessionCatalog catalog, CancellationToken ct) =>
             catalog.Account(EngineNames.Require(engine), ProjectFolders.Resolve(project), ct));

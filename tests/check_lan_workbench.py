@@ -30,7 +30,7 @@ def verify(exe, case):
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
     subprocess.run([compiler, "/nologo", "/main:TopicTerminalFixture", "/out:" + str(fixture),
                     Path(__file__).with_name("TopicTerminalFixture.cs"), Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
-    with patch.dict(os.environ,LX_CODEX_EXE=str(fixture),OPENAI_API_KEY="test"), host(exe, root, case, lan_http_port=port) as local:
+    with patch.dict(os.environ,FF_CODEX_EXE=str(fixture),OPENAI_API_KEY="test"), host(exe, root, case, lan_http_port=port) as local:
         address = http(local, "/api/lan-access")[1]["address"]
         assert address.endswith(":" + str(port))
         subprocess.run(["node", Path(__file__).with_name("check_lan_workbench.cjs"), local, address, topic, agent],

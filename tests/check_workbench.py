@@ -70,10 +70,10 @@ def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=Tr
             deadline = time.monotonic() + startup_timeout
             startup = []
             while (line := lines.get(timeout=max(0,deadline-time.monotonic()))) is not None:
-                if line.startswith("LX_WORKBENCH "): break
+                if line.startswith("FF_WORKBENCH "): break
                 startup.append(line)
             assert line is not None, "\n".join(startup)
-            url = line.removeprefix("LX_WORKBENCH ")
+            url = line.removeprefix("FF_WORKBENCH ")
             if initialize:
                 _, setup = http(url, "/api/initialize")
                 if not setup["initialized"]:
@@ -115,7 +115,7 @@ def mcp(executable, root, grant, name, *, notify_port=None, **arguments):
     port = notify_port or _agent_ports.get(Path(root).resolve())
     call = subprocess.run([executable, "agent", name.replace("_","-"), "--stdin"],
                           input=json.dumps(arguments), capture_output=True, text=True, encoding="utf-8",
-                          env=dict(os.environ, LX_P0_WINDOW_GRANT=grant, FF_AGENT_PORT=str(port or "")), timeout=35)
+                          env=dict(os.environ, FF_P0_WINDOW_GRANT=grant, FF_AGENT_PORT=str(port or "")), timeout=35)
     if call.returncode:
         return {"isError": True, "content": [{"type":"text","text":json.loads(call.stderr)["error"]}]}
     value = json.loads(call.stdout)
@@ -199,10 +199,10 @@ def verify(executable, directory):
         assert files == ["interface notes.md"], files
         assert http(base, "/api/handoffs", {}, "POST")[0] == 404
         capabilities = http(base, "/api/engines/capabilities")[1]
-        assert set(capabilities) == {"codex", "copilot", "claude", "codebuddy", "traecli", "qwen", "zcode", "qoder", "cursor", "opencode", "antigravity"}
+        assert set(capabilities) == {"codex", "copilot", "claude", "codebuddy", "traecli", "qwen", "zcode", "qoder", "cursor", "opencode", "antigravity", "dsh"}
         for engine, profile in capabilities.items():
             if engine in {"cursor", "antigravity"}:
-                assert set(profile["sessionActions"]) == ({"new", "resume"} if engine == "cursor" else {"new"})
+                assert set(profile["sessionActions"]) == {"new", "resume"}
             else:
                 assert {"new","resume","archive","restore"} <= set(profile["sessionActions"])
             assert ("delete" in profile["sessionActions"]) == (engine in {"codex","copilot","claude","traecli"})
@@ -210,11 +210,11 @@ def verify(executable, directory):
             assert ("latest" in profile["sessionActions"]) == (engine == "copilot")
             assert profile["nativeArchive"] == (engine in {"codex","traecli"})
             assert profile["models"] == (engine not in {"qwen","zcode"})
-            assert profile["efforts"] == (engine in {"codex","copilot","claude","traecli"})
+            assert profile["efforts"] == (engine in {"codex","copilot","claude","traecli","dsh"})
             assert all(m["id"] and m["label"] for m in profile["modes"])
         for engine, guide in (("codebuddy", "套餐与用量"), ("qwen", "/usage"), ("zcode", "Coding Plan")):
             quota = http(base, "/api/quota/" + engine)[1]
-            assert quota["status"] == "unsupported" and guide in quota["message"], (engine, quota)
+            assert quota["supported"] or guide in quota["message"], (engine, quota)
         chord = "/api/settings/mention-shortcut"
         assert http(base, "/api/state")[1]["mentionShortcut"] == "Alt+Shift+A"
         for invalid in ("A", "Alt", "Enter", "Escape", "Tab", "Ctrl+W", "Alt+Shift+F", "Alt+A\\n"):
@@ -788,7 +788,7 @@ def verify_install(executable, directory, fixture):
     apps = local / "Microsoft" / "WindowsApps"
     apps.mkdir(parents=True)
     # Only the temporary profile and native test binaries are visible to this host.
-    with patch.dict(os.environ, LOCALAPPDATA=str(local), USERPROFILE=str(local), PATH=str(apps), LX_CODEX_EXE="", LX_COPILOT_EXE="", LX_CLAUDE_EXE="", FF_CODEX_EXE="", FF_COPILOT_EXE="", FF_CLAUDE_EXE=""):
+    with patch.dict(os.environ, LOCALAPPDATA=str(local), USERPROFILE=str(local), PATH=str(apps), FF_CODEX_EXE="", FF_COPILOT_EXE="", FF_CLAUDE_EXE=""):
         with host(executable, directory / "install-state", directory) as base:
             engines = http(base, "/api/engines")[1]
             assert all(not engines[key] for key in ("codex", "copilot", "claude"))
@@ -839,7 +839,7 @@ def verify_ff(executable, directory, fixture):
             assert details["claude"]["version"] == "fixture 2.1"
             assert len(http(base, "/api/models/claude")[1]) == 6
             quota = http(base, "/api/quota/claude")[1]
-            assert not quota["supported"] and quota["status"] == "unsupported" and "/usage" in quota["message"]
+            assert not quota["supported"] and quota["status"] == "unavailable" and "/usage" in quota["message"]
             assert len(http(base, "/api/shortcuts/claude")[1]) == 6
             assert [s["id"] for s in http(base, "/api/sessions/claude")[1]] == [history_id]
             defaults = http(base, "/api/settings")[1]["defaults"]
@@ -890,10 +890,10 @@ def verify_ff(executable, directory, fixture):
             first = args()
             assert first[:4] == ["--session-id",window["session"],"--name","接口 & UI-研究员"], first[:4]
             assert first[4:10] == ["--model","sonnet","--effort","high","--permission-mode","plan"]
-            server = json.loads(first[first.index("--mcp-config")+1])["mcpServers"]["lx_collab"]
+            server = json.loads(first[first.index("--mcp-config")+1])["mcpServers"]["ff_collab"]
             assert server["args"][-4:] == ["workbench-mcp", str(state), "--notify-port", str(urlsplit(base).port)]
-            assert server["env"]["LX_P0_WINDOW_GRANT"] == "\u0024{LX_P0_WINDOW_GRANT}"
-            assert first[-2:] == ["--allowedTools","mcp__lx_collab__*"]
+            assert server["env"]["FF_P0_WINDOW_GRANT"] == "\u0024{FF_P0_WINDOW_GRANT}"
+            assert first[-2:] == ["--allowedTools","mcp__ff_collab__*"]
             (project / "grant-ready").unlink()
             win = route + "/" + window["id"]
             assert http(base, win+"/session", {"session":history_id})[0] == 204
@@ -961,21 +961,21 @@ def verify_new_engines(executable, directory, fixture):
                     if engine == "zcode":
                         assert "--resume" in args and window["session"] == "sess_fixture1"
                         config = state / "engine-profiles" / window["id"] / ".zcode/cli/config.json"
-                        server = json.loads(config.read_text())["mcp"]["servers"]["lx_collab"]
+                        server = json.loads(config.read_text())["mcp"]["servers"]["ff_collab"]
                         assert "env" not in server and not (project / ".zcode").exists()
                     elif engine == "qoder":
                         assert args[0] == ("--session-id" if iteration < 2 else "--resume"), args
                         assert ("--name" in args) == (iteration < 2), args
                         path = Path(args[args.index("--mcp-config")+1])
                         assert path.parent == state / "engine-profiles" / window["id"]
-                        server = json.loads(path.read_text(encoding="utf8"))["mcpServers"]["lx_collab"]
-                        assert server["env"] == {"LX_P0_WINDOW_GRANT": "${LX_P0_WINDOW_GRANT}"}
+                        server = json.loads(path.read_text(encoding="utf8"))["mcpServers"]["ff_collab"]
+                        assert server["env"] == {"FF_P0_WINDOW_GRANT": "${FF_P0_WINDOW_GRANT}"}
                         assert json.loads(args[args.index("--settings")+1])["ui"]["terminalBuffer"] is False
                     else:
                         assert args[0] == ("--resume" if iteration and engine != "qwen" else "--session-id")
-                        server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lx_collab"]
+                        server = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["ff_collab"]
                         if engine == "qwen": assert "env" not in server
-                        else: assert server["env"]["LX_P0_WINDOW_GRANT"] == "${LX_P0_WINDOW_GRANT}"
+                        else: assert server["env"]["FF_P0_WINDOW_GRANT"] == "${FF_P0_WINDOW_GRANT}"
                     assert server["args"][-4:] == ["workbench-mcp", str(state), "--notify-port", str(urlsplit(base).port)]
                 assert http(base, route + "/stop", method="POST")[0] == 204
                 if iteration + 1 < launches:
@@ -1014,9 +1014,9 @@ def verify_legacy_qwen(executable, directory, fixture):
         assert status == 200, agent
         route = "/api/windows/" + agent["id"]
         config = state / "plugins/mcp" / agent["id"] / "qwen-mcp.json"
-        server = json.loads(config.read_text(encoding="utf8"))["mcpServers"]["lx_collab"]
+        server = json.loads(config.read_text(encoding="utf8"))["mcpServers"]["ff_collab"]
         assert server["args"][-4:] == ["workbench-mcp", str(state), "--notify-port", str(urlsplit(base).port)]
-        assert server["env"]["LX_P0_WINDOW_GRANT"] == "${LX_P0_WINDOW_GRANT}"
+        assert server["env"]["FF_P0_WINDOW_GRANT"] == "${FF_P0_WINDOW_GRANT}"
         captured = project / "qwen-launch.txt"
         for step, option in enumerate(("--session-id", "--session-id", "--resume")):
             for _ in range(100):
@@ -1053,7 +1053,7 @@ def verify_native(executable, directory):
     document.write_text("交接正文", encoding="utf8")
     (projects[1] / "capture-input.fixture").touch()
     try:
-        with patch.dict(os.environ, LX_CODEX_EXE=str(fixture), LX_COPILOT_EXE=str(fixture), LX_TEST_QUOTA=str(snapshots)):
+        with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_COPILOT_EXE=str(fixture), FF_TEST_QUOTA=str(snapshots)):
             with host(executable, directory / "native-state", projects[0]) as base:
                 assert http(base, "/api/topics")[1] == []
                 topic = http(base, "/api/topics", {"name": "测试", "project": str(projects[0])})[1]["id"]

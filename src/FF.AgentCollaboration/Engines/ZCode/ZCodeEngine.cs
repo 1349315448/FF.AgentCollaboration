@@ -36,8 +36,7 @@ internal sealed class ZCodeEngine(string cwd) : Engine
     internal override bool ValidSessionId(string id) => id.Length is > 0 and <= 128 && char.IsAsciiLetterOrDigit(id[0]) &&
         id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
     internal override Task<IReadOnlyList<ModelChoice>> ListModels(CancellationToken ct) => Task.FromResult<IReadOnlyList<ModelChoice>>([]);
-    internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => Task.FromResult(
-        new EngineQuota(false, "请在 ZCode 客户端查看当前连接的用量；个人 GLM Coding Plan 也可用智谱官方用量查询插件查看。", CheckedAt: DateTimeOffset.UtcNow) { Status = "unsupported" });
+    internal override Task<EngineQuota> ReadQuota(CancellationToken ct) => SubscriptionQuota.ZCode(ct);
     internal override Task ChangeHistory(string id, string action, CancellationToken ct) => throw new WorkbenchError("ZCode 未开放原生历史删除");
 
     private RpcPipe Connect() => new(EngineExecutable.FindExecutable("zcode"), ["app-server", "--stdio", "--cwd", cwd], cwd, null, bareEnvelope: true);

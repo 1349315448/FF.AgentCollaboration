@@ -132,7 +132,7 @@ internal sealed class WindowsTerminalProcess : ITerminalProcess
                 if (pair.Value != null) variables[pair.Key] = pair.Value;
             if (overrides != null)
                 foreach (var pair in overrides) variables[pair.Key] = pair.Value;
-            variables["FF_P0_WINDOW_GRANT"] = variables["LX_P0_WINDOW_GRANT"] = grant;
+            variables["FF_P0_WINDOW_GRANT"] = grant;
             variables["TERM"] = "xterm-256color";
             environment = Marshal.StringToHGlobalUni(string.Join('\0', variables.Select(pair => $"{pair.Key}={pair.Value}")) + "\0\0");
             var startup = new Native.StartupInfoEx

@@ -30,7 +30,7 @@ internal sealed record ManagedMcp
     internal ManagedMcp Validate(ManagedMcp? prior)
     {
         if (Name is null || !Regex.IsMatch(Name, @"\A[a-zA-Z0-9_-]{1,64}\z") ||
-            Name.Equals("lx_collab", StringComparison.OrdinalIgnoreCase) || Name.Equals("workbench-mcp", StringComparison.OrdinalIgnoreCase))
+            Name.Equals("ff_collab", StringComparison.OrdinalIgnoreCase) || Name.Equals("workbench-mcp", StringComparison.OrdinalIgnoreCase))
             throw new WorkbenchError("名称限 1 到 64 位字母、数字、短横线和下划线，且不能使用平台保留名");
         if (Scope is not ("global" or "project") || Scope == "project" && string.IsNullOrWhiteSpace(ProjectPath))
             throw new WorkbenchError("请选择有效的 MCP 作用范围和项目");
@@ -39,8 +39,7 @@ internal sealed record ManagedMcp
             throw new WorkbenchError("MCP 参数列表无效");
         if (Env is null || Headers is null) throw new WorkbenchError("环境变量和请求头必须是键值对象");
         if (Args.Concat([Command,Url]).Concat(Env.Keys).Concat(Env.Values).Concat(Headers.Values).Any(v =>
-            v?.Contains("FF_P0_WINDOW_GRANT",StringComparison.OrdinalIgnoreCase)==true ||
-            v?.Contains("LX_P0_WINDOW_GRANT",StringComparison.OrdinalIgnoreCase)==true))
+            v?.Contains("FF_P0_WINDOW_GRANT",StringComparison.OrdinalIgnoreCase)==true))
             throw new WorkbenchError("托管 MCP 不能引用窗口专属授权变量");
         if (Transport == "stdio")
         {

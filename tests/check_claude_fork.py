@@ -32,7 +32,7 @@ class LocalMessages(BaseHTTPRequestHandler):
         self.server.tool_names.update(names)
         # 新版 CLI 可在 MCP 连接就绪前发起第一轮请求。模拟原生提供的等待工具调用。
         wait = (self.server.checking_mcp and not self.server.requested_wait and "WaitForMcpServers" in names
-                and "mcp__lx_collab__send_to_agent" not in names)
+                and "mcp__ff_collab__send_to_agent" not in names)
         block = {"type":"tool_use","id":"toolu_wait","name":"WaitForMcpServers","input":{}} if wait else {"type":"text","text":""}
         if wait:
             self.server.requested_wait = True
@@ -97,12 +97,12 @@ def verify(exe, root):
                     db.execute("UPDATE windows SET closed=0,online=1,grant_hash=? WHERE id=?",
                                (hashlib.sha256(test_grant.encode()).hexdigest().upper(),window["id"]))
                     db.commit()
-                config = {"mcpServers":{"lx_collab":{"type":"stdio","command":str(exe),
-                          "args":["workbench-mcp",str(root/"state")],"env":{"LX_P0_WINDOW_GRANT":"${LX_P0_WINDOW_GRANT}"}}}}
+                config = {"mcpServers":{"ff_collab":{"type":"stdio","command":str(exe),
+                          "args":["workbench-mcp",str(root/"state")],"env":{"FF_P0_WINDOW_GRANT":"${FF_P0_WINDOW_GRANT}"}}}}
                 server.checking_mcp = True
-                with patch.dict(os.environ,LX_P0_WINDOW_GRANT=test_grant):
-                    run("--strict-mcp-config","--mcp-config",json.dumps(config),"--allowedTools","mcp__lx_collab__*","--","MCP local test")
-                assert "mcp__lx_collab__send_to_agent" in server.tool_names, sorted(server.tool_names)
+                with patch.dict(os.environ,FF_P0_WINDOW_GRANT=test_grant):
+                    run("--strict-mcp-config","--mcp-config",json.dumps(config),"--allowedTools","mcp__ff_collab__*","--","MCP local test")
+                assert "mcp__ff_collab__send_to_agent" in server.tool_names, sorted(server.tool_names)
                 print("PASS native Claude exposes workbench MCP send_to_agent to the local model")
             # Use the same native fork flags as the interactive launcher, plus a local-only first turn.
             second = "fork-only-"+uuid4().hex

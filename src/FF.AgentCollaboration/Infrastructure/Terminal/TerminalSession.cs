@@ -7,6 +7,8 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Infrastructure.Terminal;
 
+internal sealed class NativeQueueAcceptedException() : IOException("CLI 已入队，等待会话确认");
+
 internal sealed record TerminalFrame(long Revision, byte[] Data, int MentionRequest = 0);
 internal sealed record TerminalViewer(int Id, int Columns, int Rows, TerminalFrame[] Replay, ChannelReader<TerminalFrame> Live);
 
@@ -55,6 +57,7 @@ internal sealed partial class TerminalSession : IDisposable
     private static readonly TimeSpan ReadingGrace = TimeSpan.FromSeconds(15);
     private bool bracketedPasteEnabled;
     private bool draftMayContainText;
+    private bool manualTextPending;
     private long lastActivity = Stopwatch.GetTimestamp();
     private int replayBytes;
     private int nextViewer;
@@ -69,7 +72,6 @@ internal sealed partial class TerminalSession : IDisposable
     private readonly Action changed;
     private readonly bool workingWithoutPrompt;
     private readonly bool codexEditor;
-    private readonly bool codexSession;
     private readonly bool copilotSession;
     private readonly ISubmissionReceiptSource? submissionReceipts;
     private sealed class DeliveryReview(string tail, int expectedChars, ISubmissionReceipt? receipt)
@@ -92,9 +94,8 @@ internal sealed partial class TerminalSession : IDisposable
     {
         this.changed = changed;
         this.submissionReceipts = submissionReceipts;
-        codexSession = engine == "codex";
         copilotSession = engine == "copilot";
-        codexEditor = codexSession || engine == "traecli";
+        codexEditor = engine is "codex" or "traecli";
         unsubmittedNewSession = engine is "claude" or "qoder" && arguments.Contains("--session-id") && !arguments.Contains("--fork-session");
         workingWithoutPrompt = engine is "codex" or "copilot";
         columns = cols;
@@ -116,6 +117,9 @@ internal sealed partial class TerminalSession : IDisposable
             return Regex.IsMatch(output, @"Error: account/read failed:[^\r\n]*workspace routing discovery timed out", RegexOptions.IgnoreCase);
         }
     }
+    internal string? ControlName { get; init; }
+    internal volatile string ProtocolActivity="starting";
+    internal string? FallbackReason { get; init; }
     internal bool NativeInbox { get; init; }
     internal Func<string, CancellationToken, Task>? Enqueue { get; init; }
     private bool unsubmittedNewSession;
@@ -221,6 +225,7 @@ internal sealed partial class TerminalSession : IDisposable
         long? clearedDraft, string? retryDraft, string? screen, string? draftId, string? approvalDraft, string? draftTail,
         int? foldedChars, bool busyInput, string? queuedId, bool placeholderCandidate)
     {
+        if (ControlName!=null) return;
         lock (outputLock)
         {
             if (!viewers.ContainsKey(viewerId)) return;
@@ -315,13 +320,31 @@ internal sealed partial class TerminalSession : IDisposable
         }
     }
 
-    internal bool MayEnqueue(bool immediate)
+    internal bool CanQueueNative(bool immediate)
     {
         lock (outputLock)
         {
-            // With no screen observer we have no idle signal. Leave scheduling to the CLI's thread queue.
-            return Online && (immediate || viewers.Count == 0 || ViewState().Activity == "idle");
+            if (!Online) return false;
+            if (viewers.Count == 0) return true;
+            if (!immediate) return ViewState().Activity == "idle";
+            return KeyboardWait <= TimeSpan.Zero && composingViewers.Count == 0 && mentionPickers.Count == 0;
         }
+    }
+
+    internal async Task<bool> EnqueueWithReceipt(InboxItem item, CancellationToken ct)
+    {
+        string text = item.AsText();
+        var receipt = submissionReceipts?.Begin(item.Id, text);
+        try { await Enqueue!(text, ct); }
+        finally
+        {
+            if (receipt != null)
+            {
+                long now = Stopwatch.GetTimestamp();
+                recentReceipts[item.Id] = new("", 0, receipt) { NativeQueued = true, LastCheck = now, Since = now };
+            }
+        }
+        return receipt?.Check(force: true) == SubmissionStatus.Confirmed;
     }
 
     internal (bool Online, bool InputReady, string Activity) ViewState()
@@ -333,6 +356,12 @@ internal sealed partial class TerminalSession : IDisposable
                 readingSince = null;
                 SyncWorkClock("offline");
                 return (false, false, "offline");
+            }
+            if (ControlName != null)
+            {
+                string protocolState=ProtocolActivity;
+                SyncWorkClock(protocolState);
+                return (true,protocolState=="idle",protocolState);
             }
             bool inputReady = CanDeliver(true);
             // 原生 CLI 待命时也会重绘。灯读已观察的画面，自动投递仍须通过原有静默检查。
@@ -480,17 +509,28 @@ internal sealed partial class TerminalSession : IDisposable
         }
     }
 
+    internal string DeliveryWaitReason()
+    {
+        lock (outputLock)
+        {
+            if (mentionPickers.Count != 0) return "成员选择器已打开";
+            if (composingViewers.Count != 0) return "输入法正在组字";
+            if (draftMayContainText) return "终端有待发送草稿";
+            if (KeyboardWait > TimeSpan.Zero) return "刚有键盘输入";
+            return viewers.Count == 0 ? "PTY 等待浏览器观察输入状态" : "等待可写输入提示";
+        }
+    }
+
     // 当前编号出现在原生队列，只能证明 CLI 暂存了这条消息。
     private bool NativeQueuedSince(string messageId, long beforeSubmit) => revision > beforeSubmit &&
         screens.Values.Any(s => s.Revision == revision && s.QueuedId == messageId[..8]);
 
-    private bool ObserveQueued(string id, long beforeSubmit, DeliveryReview review)
+    private void CheckNativeQueue(string id, long beforeSubmit, DeliveryReview review)
     {
-        if (!NativeQueuedSince(id, beforeSubmit)) return false;
-        if (!codexSession) return true;
-        // Codex 中断当前执行时可能丢弃后续队列，必须等该消息进入会话记录。
+        if (!NativeQueuedSince(id, beforeSubmit)) return;
+        // CLI 队列里的消息仍可以被取消。只把该消息的原生回执或接收方的回复作为接收凭据。
         review.NativeQueued = true;
-        throw new IOException("Codex 已暂存来信，等待原生会话确认");
+        throw new NativeQueueAcceptedException();
     }
 
     private void MarkInput()
@@ -555,8 +595,9 @@ internal sealed partial class TerminalSession : IDisposable
                 TrackTypedLine(bytes, intent);
                 keyboardVersion++;
                 // A later unambiguous empty editor can release ownership after Enter or Ctrl+U.
-                if (bytes.Length == 1 && bytes[0] is 13 or 21)
+                if (bytes.Length == 1 && bytes[0] is 3 or 13 or 21)
                 {
+                    manualTextPending = false;
                     submittedEditorIntent = intent;
                     submittedEditorRevision = revision;
                 }
@@ -564,7 +605,7 @@ internal sealed partial class TerminalSession : IDisposable
                 if (bytes.AsSpan().IndexOfAny((byte)10, (byte)13) >= 0) unsubmittedNewSession = false;
                 if (bytes.Length == 1 && bytes[0] is 3 or 8 or 13 or 21 or 127) draftMayContainText = false;
                 else if (bytes.Length != 0 && (bytes[0] >= 32 || bytes.AsSpan().StartsWith("\u001b[200~"u8)))
-                    draftMayContainText = true;
+                    manualTextPending = draftMayContainText = true;
                 MarkInput();
             }
             await WriteChunkedAsync(bytes, ct);
@@ -660,7 +701,7 @@ internal sealed partial class TerminalSession : IDisposable
     private static readonly Regex TerminalReports = new(
         @"\x1b(?:\[(?:\??[0-9]+;[0-9]+R|[?>=][0-9;]*c|\??[0-9]+;[0-9]+\$y|[IO]|0n)|\](?:10|11|12);rgb:[a-fA-F0-9/]+(?:\x1b\\|\x07))");
 
-    internal async Task<bool> Deliver(InboxItem item, bool automatic, Func<bool> claim, CancellationToken ct, bool immediate = false, ManualEditorDraft? draft = null)
+    internal async Task<bool> Deliver(InboxItem item, bool automatic, Func<bool> claim, CancellationToken ct, bool immediate = false, ManualEditorDraft? draft = null, bool pointer = false)
     {
         // 提交后允许同一 WebSocket 处理键盘或终端查询回复，继续接收浏览器的草稿清空回执。
         // 下一条外部投递须等本条确认或转为待核对，不能借用另一条消息的清空信号。
@@ -670,7 +711,7 @@ internal sealed partial class TerminalSession : IDisposable
         bool claimed = false;
         try
         {
-            string text = item.AsText();
+            string text = pointer ? item.PtyPointer : item.AsText();
             var compact = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
             string fullTail = compact.Length <= 48 ? compact : compact[^48..];
             string? tail = codexEditor || immediate ? fullTail : null;
@@ -754,7 +795,7 @@ internal sealed partial class TerminalSession : IDisposable
                 automaticDeliveryInProgress = automatic;
                 MarkInput();
                 ResetTypedLine();
-                draftMayContainText = false;
+                manualTextPending = draftMayContainText = false;
             }
             async Task Paste()
             {
@@ -905,11 +946,9 @@ internal sealed partial class TerminalSession : IDisposable
                     else if (saved.Receipt == null || (expired && ViewState().Activity == "idle"))
                         recentReceipts.TryRemove(id, out _);
                 }
-                else if (saved.Checks <= 5)
+                else if (saved.Checks < 5 || saved.Receipt == null)
                 {
-                    saved.Checks++;
                     if (await ReviewSubmission(id, saved, stillUncertain, ct)) confirmed.Add(id);
-                    else if (saved.Checks > 5 && saved.Receipt == null) recentReceipts.TryRemove(id, out _);
                 }
                 else if (saved.Receipt?.Check() == SubmissionStatus.Confirmed) confirmed.Add(id);
             }
@@ -931,7 +970,6 @@ internal sealed partial class TerminalSession : IDisposable
             {
                 if (review.BeforeSubmit >= 0 && NativeQueuedSince(id, review.BeforeSubmit))
                 {
-                    if (!codexSession) return true;
                     review.NativeQueued = true;
                     return false;
                 }
@@ -940,10 +978,12 @@ internal sealed partial class TerminalSession : IDisposable
                     return false;
                 if (receipt == SubmissionStatus.Unavailable && review.BeforeSubmit >= 0 && !review.BusyAtStart &&
                     clearedDraftRevision > review.BeforePaste && clearedAtRevision > review.BeforeSubmit) return true;
-                // 第五次补交之后，再保留一次只读机会确认最后回车的结果。
-                if (review.Checks > 5 || screens.Values.Any(s => s.Revision == revision && s.Screen is "blocked" or "running" or "active") ||
+                // 只对实际补交计数。审批、重绘或观察端尚未就绪不能耗尽补交机会。
+                if (review.Checks >= 5 || composingViewers.Count != 0 || mentionPickers.Count != 0 ||
+                    screens.Values.Any(s => s.Revision == revision && s.Screen is "blocked" or "running" or "active") ||
                     !CompleteDraftStable(id, review.Tail, review.ExpectedChars, review.BeforePaste))
                     return false;
+                review.Checks++;
                 review.BeforeSubmit = revision;
             }
             await input.WriteAsync(new byte[] { 13 }, ct);
@@ -968,7 +1008,7 @@ internal sealed partial class TerminalSession : IDisposable
             if (native == SubmissionStatus.Confirmed) return;
             lock (outputLock)
             {
-                if (ObserveQueued(messageId, sent.BeforeSubmit, review)) return;
+                CheckNativeQueue(messageId, sent.BeforeSubmit, review);
                 if (!Online) throw new IOException("终端在提交后退出");
                 // [T09c] 回车后用户可以继续输入。认定送达依赖清空、原生执行提示或已被其他消息替代的草稿。
                 // 单凭输出序号增加、观察端掉线或一次无法识别的画面，无法证明当前正文已离开编辑器。
@@ -986,7 +1026,8 @@ internal sealed partial class TerminalSession : IDisposable
                     keyboardVersion == sent.KeyboardVersion ? 8 : 4;
                 if (elapsed.TotalSeconds >= confirmationSeconds)
                 {
-                    draftMayContainText = true;
+                    // A failed receipt does not imply an edited draft. Current prompt observations
+                    // and keyboard protection decide whether the input is safe.
                     throw new IOException(native == SubmissionStatus.Awaiting ? "已发送回车，原生会话尚未记录本条消息，请核对终端" :
                         "已发送回车，未观察到原生输入行清空，请核对终端");
                 }
@@ -1001,7 +1042,7 @@ internal sealed partial class TerminalSession : IDisposable
                     if (native == SubmissionStatus.Confirmed) return;
                     lock (outputLock)
                     {
-                        if (ObserveQueued(messageId, sent.BeforeSubmit, review)) return;
+                        CheckNativeQueue(messageId, sent.BeforeSubmit, review);
                         if (!StillEditing(native)) continue;
                         // 同一写锁内复核最新草稿与键盘版本，然后只补回车，不重写正文或再次认领。
                         retried = true;

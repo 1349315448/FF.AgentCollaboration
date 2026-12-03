@@ -16,7 +16,11 @@ internal sealed partial class WorkbenchStore
         UNION ALL
         SELECT i.id,coalesce(s.topic_id,i.topic_id),i.source,i.sender,s.project,i.text,
                coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',i.created_at),'1970-01-01T00:00:00.000Z'),
-               i.reply_to,i.files,'local',NULL,NULL,i.target,t.name,i.state,i.work_state,i.acknowledged,NULL,0
+               i.reply_to,i.files,'local',NULL,NULL,i.target,t.name,
+               CASE WHEN i.native_offer='cli-queued' AND i.state='delivery_uncertain' THEN 'cli_queued'
+               WHEN i.native_offer='pty-pointer' AND i.state='delivery_uncertain' THEN 'pointer_sent'
+                    WHEN i.native_offer IN ('queued','immediate','manual') AND i.state='pending' THEN 'offered' ELSE i.state END,
+               i.work_state,i.acknowledged,NULL,0
         FROM inbox i JOIN windows t ON t.id=i.target LEFT JOIN windows s ON s.id=i.source
         WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5)
           AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
@@ -94,7 +98,9 @@ internal sealed partial class WorkbenchStore
                 SELECT substr(e.body,10) FROM fed_received e
                 WHERE e.remote=d.target AND e.request_id=d.id AND e.kind='receipt' AND e.body LIKE 'delivery:%'
                 ORDER BY e.seq DESC LIMIT 1),o.state,h.state,'pending')
-                ELSE i.state END,
+                WHEN i.native_offer='cli-queued' AND i.state='delivery_uncertain' THEN 'cli_queued'
+               WHEN i.native_offer='pty-pointer' AND i.state='delivery_uncertain' THEN 'pointer_sent'
+                WHEN i.native_offer IN ('queued','immediate','manual') AND i.state='pending' THEN 'offered' ELSE i.state END,
             CASE WHEN g.id IS NOT NULL THEN g.work WHEN d.remote=1 THEN (
                 SELECT substr(e.body,6) FROM fed_received e WHERE e.remote=d.target AND e.request_id=d.id
                 AND e.kind='receipt' AND e.body LIKE 'work:%' ORDER BY e.seq DESC LIMIT 1)

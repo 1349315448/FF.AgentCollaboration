@@ -84,12 +84,12 @@ export function ManagedMcps() {
   return <ResourceCatalog kind="MCP" source={section} onSource={id=>{back();find("");chooseSection(id);}}
     busy={busy} loading={!data && !notice} search={search} onSearch={find} projects={projects} project={project}
     onProject={path=>{back();setData(undefined);setProject(path);}} refresh={()=>reload(v=>v+1)}
-    detail={bridge?"lx_collab":nativeItem?.name || (draft?(importing?"导入 MCP":draft.id?(draft.name || "编辑 MCP"):"新增 MCP"):undefined)}
+    detail={bridge?"ff_collab":nativeItem?.name || (draft?(importing?"导入 MCP":draft.id?(draft.name || "编辑 MCP"):"新增 MCP"):undefined)}
     back={back} diagnostics={diagnostics} notice={notice}
     actions={platform && <><button className="button" type="button" disabled={busy} onClick={()=>edit(blank())}>新增 MCP</button>
       <button className="button" type="button" disabled={busy} onClick={()=>edit(blank(),true)}>导入 JSON</button></>}>
     {bridge?<div className="native-config"><p>工作台通过本机 CLI 查找 Agent、发信和读取交接文档。支持原生频道的 Claude Code 和 CodeBuddy 使用此 MCP 接收来信通知，并可通过它领取消息。</p>
-      <dl><dt>名称</dt><dd>lx_collab</dd><dt>传输</dt><dd>stdio</dd><dt>来源</dt><dd>工作台窗口</dd></dl></div>:
+      <dl><dt>名称</dt><dd>ff_collab</dd><dt>传输</dt><dd>stdio</dd><dt>来源</dt><dd>工作台窗口</dd></dl></div>:
     nativeItem?<div className="native-config"><dl><dt>引擎</dt><dd>{labels[section]}</dd><dt>配置文件</dt><dd>{nativeItem.path}</dd>
       <dt>窗口配置</dt><dd>{nativeItem.activeInWindow?"原生配置优先":"此用户配置位于窗口隔离目录之外"}</dd></dl>
       {data?.managed.some(m=>matches(m,nativeItem,project))&&<em>同名冲突</em>}{nativeItem.issue&&<p>{nativeItem.issue}</p>}</div>:
@@ -117,10 +117,10 @@ export function ManagedMcps() {
         await request(base+"/"+draft.id+"?"+new URLSearchParams({revision:draft.updatedAt!}),{method:"DELETE"});setDraft(undefined);reload(v=>v+1);tell("已删除");});}}>删除</button></>}</div>
     </fieldset></form>:
     <div className="catalog-list">
-      {platform && match("lx_collab") && <CatalogItem name="lx_collab" meta="内置收件通知 · stdio" onClick={()=>{back();showBridge(true);}}/>}
+      {platform && match("ff_collab") && <CatalogItem name="ff_collab" meta="协作网关 · stdio" onClick={()=>{back();showBridge(true);}}/>}
       {platform ? managed.map(m=><CatalogItem key={m.id} name={m.name} meta={[m.enabled?"已启用":"已停用",m.transport,m.scope==="project"?m.projectPath:"全局"].join(" · ")} onClick={()=>edit(m)}/>) :
         visible.map(n=><CatalogItem key={n.path+"|"+n.name} name={n.name!} meta={n.path} onClick={()=>{back();selectNative(n);}}/>)}
-      {data && (platform?!managed.length&&!match("lx_collab"):!visible.length) && <p className="catalog-empty">{search?"没有匹配的 MCP":"未发现原生 MCP"}</p>}
+      {data && (platform?!managed.length&&!match("ff_collab"):!visible.length) && <p className="catalog-empty">{search?"没有匹配的 MCP":"未发现原生 MCP"}</p>}
     </div>}
   </ResourceCatalog>;
 }

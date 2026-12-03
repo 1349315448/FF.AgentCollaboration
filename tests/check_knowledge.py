@@ -193,7 +193,7 @@ def verify_library(exe, case):
         assert not guide.get("isError") and guide["content"][0]["text"].splitlines() == (exe.parent / "plugins/skills/ff-team-member/SKILL.md").read_text(encoding="utf8").splitlines()
         initialized = subprocess.run([exe, "workbench-mcp", runtime], text=True, encoding="utf8", capture_output=True,
             input=json.dumps({"id":1,"jsonrpc":"2.0","method":"initialize"})+"\n",
-            env=dict(os.environ,LX_P0_WINDOW_GRANT=leader),check=True,timeout=15)
+            env=dict(os.environ,FF_P0_WINDOW_GRANT=leader),check=True,timeout=15)
         instructions = json.loads(initialized.stdout)["result"]["instructions"]
         assert "专用审阅会话" in instructions and "你是本话题组长" not in instructions
         skill = mcp(exe, runtime, member, "read_knowledge_skill")["content"][0]["text"]

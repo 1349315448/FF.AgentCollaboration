@@ -28,7 +28,7 @@ internal abstract class ConfiguredTerminalEngine : Engine
         if (mcp == null) return args;
         // Qwen inherits both grants but treats interpolation in --mcp-config as literal text.
         object server = window.Engine == "qwen" ? new { command = mcp.Command, args = mcp.Arguments } :
-            new { command = mcp.Command, args = mcp.Arguments, env = new { LX_P0_WINDOW_GRANT = "${LX_P0_WINDOW_GRANT}" } };
+            new { command = mcp.Command, args = mcp.Arguments, env = new { FF_P0_WINDOW_GRANT = "${FF_P0_WINDOW_GRANT}" } };
         args.AddRange(["--mcp-config", JsonSerializer.Serialize(new { mcpServers = mcp.Servers(window.Engine,server) })]);
         return args;
     }

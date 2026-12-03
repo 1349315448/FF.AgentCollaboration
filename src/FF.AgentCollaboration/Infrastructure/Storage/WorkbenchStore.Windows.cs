@@ -10,12 +10,12 @@ internal sealed partial class WorkbenchStore
     private const string AgentColumns = """
         id,name,engine,project,model,session,effort,mode,auto_receive,online,topic_id,session_title,approval,receive_mode,role,new_session_pending,
         EXISTS(SELECT 1 FROM topics t WHERE t.id=windows.topic_id AND t.leader_window_id=windows.id),launch_model_pending,auto_start,allow_platform_update,
-        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1')
+        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1'),session_model,terminal_mode,active_terminal_mode
         """;
 
     private static AgentWindow Agent(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2),
         row.GetString(3), Optional(row, 4), Optional(row, 5), Optional(row, 6), Optional(row, 7), row.GetBoolean(8), row.GetBoolean(9), row.GetString(10))
-        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20) };
+        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20), SessionModel = Optional(row,21), TerminalMode = Optional(row,22), ActiveTerminalMode = Optional(row,23) };
 
     // Copilot 旧表沿用原 ID。Claude 用独立前缀以免两个引擎碰巧使用相同 UUID。
     internal HashSet<string> ArchivedSessions(string engine)
@@ -37,10 +37,10 @@ internal sealed partial class WorkbenchStore
     internal void AddWindow(AgentWindow agent)
     {
         if (Exec("""
-            INSERT INTO windows(id,name,engine,project,model,session,effort,mode,topic_id,auto_receive,role,approval,new_session_pending,launch_model_pending)
-            SELECT $p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,id,$p9,$p10,$p11,$p12,$p13 FROM topics WHERE id=$p8 AND status='active'
+            INSERT INTO windows(id,name,engine,project,model,session,effort,mode,topic_id,auto_receive,role,approval,new_session_pending,launch_model_pending,terminal_mode)
+            SELECT $p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,id,$p9,$p10,$p11,$p12,$p13,$p14 FROM topics WHERE id=$p8 AND status='active'
             """, agent.Id, agent.Name, agent.Engine, agent.Project, agent.Model, agent.Session, agent.Effort, agent.Mode, agent.TopicId, agent.AutoReceive, agent.Role,
-            agent.Approval, agent.NewSessionPending, agent.LaunchModelPending) == 0)
+            agent.Approval, agent.NewSessionPending, agent.LaunchModelPending, agent.TerminalMode) == 0)
             throw new WorkbenchError("请先重新打开这个话题", WorkbenchFailure.Conflict);
     }
     internal void RenameWindow(string id, string name)
@@ -66,29 +66,68 @@ internal sealed partial class WorkbenchStore
     internal void SaveConfiguration(AgentWindow w) =>
         Exec("""
             UPDATE windows SET name=$p1,role=$p2,engine=$p3,model=$p4,effort=$p5,mode=$p6,approval=$p7,
-                session=$p8,session_title=$p9,new_session_pending=$p10,launch_model_pending=$p11,auto_start=$p12,allow_platform_update=$p13 WHERE id=$p0 AND closed=0
-            """, w.Id,w.Name,w.Role,w.Engine,w.Model,w.Effort,w.Mode,w.Approval,w.Session,w.SessionTitle,w.NewSessionPending,w.LaunchModelPending,w.AutoStart,w.AllowPlatformUpdate);
+                session_model=CASE WHEN session IS $p8 AND engine=$p3 THEN session_model END,
+                session=$p8,session_title=$p9,new_session_pending=$p10,launch_model_pending=$p11,auto_start=$p12,allow_platform_update=$p13,terminal_mode=$p14 WHERE id=$p0 AND closed=0
+            """, w.Id,w.Name,w.Role,w.Engine,w.Model,w.Effort,w.Mode,w.Approval,w.Session,w.SessionTitle,w.NewSessionPending,w.LaunchModelPending,w.AutoStart,w.AllowPlatformUpdate,w.TerminalMode);
 
+    internal void RequestNative(string grant,string session)
+    {
+        if (Exec("UPDATE windows SET terminal_mode='native' WHERE grant_hash=$p0 AND session=$p1 AND active_terminal_mode='platform' AND engine<>'dsh' AND online=1 AND closed=0",Hash(grant),session)!=1)
+            throw new WorkbenchError("该终端不能切换到原生终端");
+    }
+    internal void SavePlatformMetadata(AgentWindow w) =>
+        Exec("UPDATE windows SET name=$p1,role=$p2,terminal_mode=$p3,auto_start=$p4,allow_platform_update=$p5 WHERE id=$p0 AND closed=0",
+            w.Id,w.Name,w.Role,w.TerminalMode,w.AutoStart,w.AllowPlatformUpdate);
     internal void StartConfigured(AgentWindow w, string grant) => Atomic(() => { SaveConfiguration(w); Start(w, grant); });
 
     internal void Start(AgentWindow window, string grant) =>
         Exec("""
             UPDATE inbox SET native_offer=CASE WHEN native_offer='manual' THEN 'manual' END,native_offered_at=unixepoch()
             WHERE target=$p0 AND state='pending' AND native_offer IS NOT NULL;
-            UPDATE windows SET grant_hash=$p1,online=1,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,session=$p2,session_title=$p3,approval=$p4 WHERE id=$p0 AND closed=0
+            UPDATE windows SET grant_hash=$p1,online=1,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4 WHERE id=$p0 AND closed=0
             """,
-            window.Id, Hash(grant), window.Session, window.SessionTitle, window.Approval);
+            window.Id, Hash(grant), window.Session, window.SessionTitle, window.Approval, window.ActiveTerminalMode);
     internal void RestoreSession(AgentWindow previous) =>
         Exec("UPDATE windows SET grant_hash=NULL,online=0,session=$p1,session_title=$p2,approval=$p3,new_session_pending=$p4,launch_model_pending=$p5 WHERE id=$p0 AND closed=0",
             previous.Id, previous.Session, previous.SessionTitle, previous.Approval, previous.NewSessionPending, previous.LaunchModelPending);
     internal bool TrackCopilotSession(AgentWindow window, string session, string title) =>
         Exec("""
-            UPDATE windows SET session=$p1,session_title=$p2,new_session_pending=0
+            UPDATE windows SET session=$p1,session_title=$p2,new_session_pending=0,session_model=NULL
             WHERE id=$p0 AND closed=0 AND online=1 AND engine='copilot' AND session IS $p3
               AND NOT EXISTS(SELECT 1 FROM windows other WHERE other.id<>$p0 AND other.closed=0
                 AND other.engine='copilot' AND other.session=$p1 COLLATE NOCASE)
             """, window.Id, session, title, window.Session) != 0;
+    internal void PlatformSession(string grant,string? expected,string session,string? title)
+    {
+        if (Exec("""
+            UPDATE windows SET session=$p2,session_title=$p3,new_session_pending=0,session_model=NULL
+            WHERE grant_hash=$p0 AND online=1 AND closed=0 AND session IS $p1 AND (active_terminal_mode='platform' OR engine='dsh')
+            AND NOT EXISTS(SELECT 1 FROM windows other WHERE other.id<>windows.id AND other.closed=0
+               AND other.engine=windows.engine AND other.session=$p2 COLLATE NOCASE)
+            """,Hash(grant),expected,session,title)!=1)
+            throw new WorkbenchError("会话已被其他窗口占用或当前绑定已变更",WorkbenchFailure.Conflict);
+    }
+
+    internal void PlatformOptions(string grant,string session,string? model,string? effort,string? display,string? approval) =>
+        Exec("""
+            UPDATE windows SET model=COALESCE($p2,model),session_model=COALESCE($p4,session_model),effort=COALESCE($p3,effort),
+              approval=COALESCE($p5,approval),launch_model_pending=0
+            WHERE grant_hash=$p0 AND online=1 AND closed=0 AND session=$p1 AND (active_terminal_mode='platform' OR engine='dsh')
+            """,Hash(grant),session,model,effort,display,approval);
+
     internal void Offline(string id) => Exec("UPDATE windows SET grant_hash=NULL,online=0 WHERE id=$p0", id);
+    internal bool BindAntigravitySession(string grant, string session) => Exec("""
+        UPDATE windows SET session_model=CASE WHEN session=$p1 THEN session_model END,session=$p1,new_session_pending=0 WHERE grant_hash=$p0 AND engine='antigravity' AND online=1 AND closed=0
+          AND NOT EXISTS(SELECT 1 FROM windows other WHERE other.id<>windows.id AND other.engine='antigravity'
+            AND other.closed=0 AND other.session=$p1 COLLATE NOCASE)
+        """,Hash(grant),session)==1;
+    internal bool ObserveModel(AgentWindow window, string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model) || model.Length > 160 || model.Any(char.IsControl) ||
+            model == window.SessionModel || window.Session == null) return false;
+        return Exec("UPDATE windows SET session_model=$p3 WHERE id=$p0 AND engine=$p1 AND session=$p2 AND online=1 AND closed=0 AND session_model IS NOT $p3",
+            window.Id,window.Engine,window.Session,model) == 1;
+    }
     internal void StopWindow(string id) => Atomic(() => { ClearWake(id); Offline(id); });
     internal void Close(string id) => Atomic(() =>
     {

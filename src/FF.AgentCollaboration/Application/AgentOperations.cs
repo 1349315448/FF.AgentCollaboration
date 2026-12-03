@@ -70,8 +70,8 @@ internal static class AgentOperations
         new
         {
             name = CollaborationTools.Receive,
-            description = "Receive one released message in this conversation. Pass the full messageId from a channel notification or omit it for the oldest available message. Null means nothing to process.",
-            inputSchema = new { type = "object", properties = new { messageId = new {type="string"},
+            description = "Receive one released message in this conversation. Pass its 8-hex MSG_ID or full messageId. Omit messageId to receive the oldest available notification or terminal message. Null means nothing to process.",
+            inputSchema = new { type = "object", properties = new { messageId = new {type="string",description="8-hex MSG_ID or full ID. Optional when receiving the oldest available message."},
                 channelReceipt = new {type="string",description="Copy the receipt from the native channel notification when present."} }, additionalProperties = false }
         },
         Mcp.Tool(CollaborationTools.FinishTopic, "Finish your current topic with a short completion summary.", "summary"),

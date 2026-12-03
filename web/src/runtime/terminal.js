@@ -4,6 +4,7 @@ import { foldedCodexChars } from "./codexPaste.js";
 import { isLayoutAnimating } from "./layout.js";
 import { isCopilotPlaceholder, matchesCopilotHint } from "./copilotPrompt.js";
 import { isClaudePlaceholder } from "./claudePrompt.js";
+import { readProviderPrompt } from "./providerPrompt.js";
 import { readCursorPrompt } from "./cursorPrompt.js";
 import { forgetTraeSuggestion, invalidateTraeDraft, readTraePrompt } from "./traePrompt.js";
 import { request } from "../services/api";
@@ -93,7 +94,7 @@ function connect(pane) {
 }
 
 function schedulePromptReport(pane) {
-  if (pane.promptTimer) return;
+  if (pane.promptTimer || pane.view?.effectiveTerminalMode === "platform") return;
   const urgent = pane.view?.inbox?.some(item => item.state === "writing" || item.state === "pending");
   const hiddenIdle = (pane.element.hidden || pane.surface.hidden) && !urgent;
   const delay = urgent ? 16 : hiddenIdle ? 240 : 60;
@@ -108,7 +109,9 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") panes.forEach(fitPane);
 });
 
-function reportPrompt(pane, prompt = observePrompt(pane)) {
+function reportPrompt(pane, prompt) {
+  if (pane.view?.effectiveTerminalMode === "platform") return;
+  prompt ??= observePrompt(pane);
   const revision = pane.revision;
   if (prompt.draft && !prompt.placeholderCandidate) pane.draftRevision = revision;
   const clearedDraft = prompt.clear || prompt.busyInput || prompt.placeholderCandidate ? pane.draftRevision : undefined;
@@ -190,12 +193,17 @@ function readNativePrompt(pane) {
   const turnStart = codex ? lines.findLastIndex((line, y) => y < buffer.cursorY && completedTurn.test(line)) + 1 : 0;
   const screenBelow = lines.slice(Math.max(turnStart, buffer.cursorY - (codex ? 12 : 5)));
   // Codex 的工具输出可能把运行提示顶到上方；出现新审批时优先读取下方的新提示。
-  const controls = codex ? (screenBelow.findLast(line => blocking.test(line)) || "") : screenBelow.join("\n");
-  const executing = /(?:esc|ctrl\s*\+\s*c) (?:to )?interrupt|press esc to stop/i.test(controls);
-  const blocked = blocking.test(controls) || (pane.agent.engine === "claude" &&
-    /do you want to (?:proceed|allow|make this edit)|yes,? (?:allow|accept)|enter to confirm/i.test(controls));
-  const screen = executing ? "running" : blocked ? "blocked" : "unknown";
-  unknown.screen = screen;
+  function controlScreen(rows) {
+    const controls = codex ? (rows.findLast(line => blocking.test(line)) || "") : rows.join("\n");
+    if (/(?:esc|ctrl\s*\+\s*c) (?:to )?interrupt|press esc to stop/i.test(controls)) return "running";
+    return blocking.test(controls) || (pane.agent.engine === "claude" &&
+      /do you want to (?:proceed|allow|make this edit)|yes,? (?:allow|accept)|enter to confirm/i.test(controls)) ? "blocked" : "unknown";
+  }
+  unknown.screen = controlScreen(screenBelow);
+  const providerPrompt = readProviderPrompt(pane.agent.engine, term, lines);
+  if (providerPrompt &&
+      (term.modes.bracketedPasteMode || providerPrompt.screen === "blocked" || providerPrompt.screen === "running"))
+    return providerPrompt;
   if (!term.modes.bracketedPasteMode) return unknown;
   if (codex) {
     const row = buffer.cursorY;
@@ -230,6 +238,9 @@ function readNativePrompt(pane) {
       }
     }
     const promptFooter = lines.slice(end + 1, end + 4).some(line => /(?:GPT-[\w.-]+|model:|for shortcuts|context left|f2\s*to\s*view)/i.test(line));
+    const screen = ownId && promptFooter
+      ? controlScreen([...lines.slice(Math.max(turnStart,row-12),first),...lines.slice(end+1)]) : unknown.screen;
+    const blocked = screen !== "unknown";
     const draftBlock = lines.slice(first, end + 1).join("").replace(/^\s*›\s*/, "").trim();
     const content = lines[first]?.match(/^\s*›\s*(.+)$/)?.[1]?.trim() || (promptFooter && !clear ? draftBlock : "");
     const draft = !!content && !clear;
@@ -259,15 +270,20 @@ function readNativePrompt(pane) {
     const afterWorking = turnControls.slice(working + 1);
     const queueTitle = /^\s*•\s+(?:Queued follow-up inputs|Messages to be submitted after next tool call \(press esc to interrupt and send immediately\))\s*$/i;
     const queueEntry = /^\s*↳\s+MSG_ID:\s*([\da-f]{8})\b/i;
-    const nativeTurn = pane.agent.engine === "codex" && working >= 0 && promptFooter && codexScreen === "running" &&
+    const nativeQueueFooter = lines.slice(end + 1,end + 5).some(line=>/^\s*tab to queue message\s*$/i.test(line)) &&
+      lines.slice(end+1,end+4).some(line=>/^\s*(?:GPT-[\w.-]+|model:)/i.test(line));
+    const approval = /enter to (?:select|confirm)|approval request|would you like to run|do you want to (?:allow|run)|select model/i;
+    const nativeTurn = pane.agent.engine === "codex" && promptFooter && codexScreen !== "blocked" &&
+      !lines.slice(Math.max(first-4,0),first).concat(lines.slice(end+1,end+5)).some(line=>approval.test(line)) &&
+      (nativeQueueFooter && /^\s*›(?:\s|$)/.test(lines[first]) || working >= 0 && codexScreen === "running" &&
       afterWorking.every(line => queueTitle.test(line) || /^\s+(?:↳|└\s*Tip:|\S)/.test(line)) &&
-      !afterWorking.some(line => /enter to (?:select|confirm)|approval request|would you like to run/i.test(line));
+      !afterWorking.some(line => approval.test(line)));
     const queueStart = afterWorking.findLastIndex(line => queueTitle.test(line));
     const queuedId = nativeTurn && queueStart >= 0
       ? afterWorking.slice(queueStart + 1).findLast(line => queueEntry.test(line))?.match(queueEntry)?.[1]?.toLowerCase() : undefined;
     return { clear: clear && !codexSpinner, draft, draftText, placeholderCandidate, editableText: blocked || codexSpinner ? null : draftText,
       busyInput:nativeTurn && clear, busyEditable:nativeTurn && draft && lines.slice(end + 1, end + 5).some(line => /tab to queue message/i.test(line)), queuedId,
-      empty: clear && !blocked && !codexSpinner, screen: codexScreen };
+      empty: clear && !blocked && !codexSpinner && !nativeTurn, screen: nativeTurn ? "running" : codexScreen };
   }
   const topBorder = /^(?:─+|╻▄+)$/;
   const bottomBorder = /^(?:─+|╹▀+)$/;
@@ -284,17 +300,20 @@ function readNativePrompt(pane) {
     isCopilotPlaceholder(term, lines, row, separator));
   const clear = !draft && (cursorAtStart || renderCursor || cursorBelow);
   const statusLines = [...lines.slice(Math.max(0, row - 3), row - 1), ...lines.slice(separator + 1)].join("\n");
+  const outside = [...lines.slice(Math.max(0,row-5),row), ...lines.slice(separator+1)];
+  const screen = controlScreen(outside);
+  const blocked = screen !== "unknown";
   const hasStatus = /\bSession:\s*[^\n]*\bAIC\s+used\b|\b(?:interactive|autopilot|plan)\s*·|shift\s*\+\s*tab|shortcuts|\? for help|\/\s*commands\b/i.test(statusLines);
   const claudeFooter = pane.agent.engine === "claude" && /permissions|accept edits|plan mode|bypass permissions|for shortcuts/i.test(statusLines);
-  const interactive = (hasStatus || claudeFooter || last === separator) && !blocked && !blocking.test(lines.slice(Math.max(0, row - 5)).join("\n"));
+  const interactive = (hasStatus || claudeFooter || last === separator) && !blocked;
   const claude = pane.agent.engine === "claude";
   const activeRun = claude
     ? /^\s*[✻✢✳✶✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(?:…|\.{3})/.test(lines.slice(0, row - 1).findLast(line => line.trim()) || "")
-    : /\bworking\b|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◎◉○]/i.test(lines.slice(Math.max(0, row - 3), separator + 2).join("\n"));
+    : /\bworking\b|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◎◉○]/i.test(statusLines);
   const copilotScreen = blocked ? screen : activeRun ? "running" : draft ? "draft" : clear ? "clear" : "unknown";
   const approvalDialog = /enter (to )?select|allow this (command|tool)|would you like to run|do you (want to run|trust)|approval request|select model/i;
   const copilotBusy = pane.agent.engine === "copilot" && copilotScreen === "running" &&
-    (hasStatus || last === separator) && !approvalDialog.test(lines.slice(Math.max(0, row - 5)).join("\n"));
+    (hasStatus || last === separator) && !outside.some(line=>approvalDialog.test(line));
   const placeholderCandidate = pane.agent.engine === "copilot" && copilotScreen === "draft" && interactive &&
     buffer.cursorY === row && buffer.cursorX === (lines[row].match(/^[>❯│┃]\s?/)?.[0].length ?? -1) && matchesCopilotHint(prompt);
   return { clear: clear && !activeRun, draft, draftText: draft ? prompt : null, editableText: draft && interactive && !activeRun ? prompt : null,
@@ -308,7 +327,7 @@ function syncTerminal(pane, view) {
   if (pane.generation !== view.terminal) connect(pane);
   const writing = view.inbox.some(item => item.state === "writing");
   const pending = view.inbox.some(item => item.state === "pending");
-  if (view.agent.online && !pane.replaying && pane.revision > 0 && (writing || !view.inputReady)) {
+  if (view.effectiveTerminalMode !== "platform" && view.agent.online && !pane.replaying && pane.revision > 0 && (writing || !view.inputReady)) {
     const prompt = cachedPrompt(pane);
     if (writing || prompt.empty || (pending && view.agent.autoReceive)) reportPrompt(pane, prompt);
   }

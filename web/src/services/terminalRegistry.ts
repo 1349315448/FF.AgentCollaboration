@@ -31,7 +31,7 @@ export function mountTerminal(container: HTMLElement) {
   renderPane(host);
   const term = new Terminal({
     fontFamily: '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
-    fontSize: 13, cursorBlink: true, scrollback: 4000,
+    fontSize: 13, cursorBlink: true, scrollback: 4000, minimumContrastRatio: 4.5,
     theme: terminalTheme(),
     windowsPty: { backend: "conpty" }
   });

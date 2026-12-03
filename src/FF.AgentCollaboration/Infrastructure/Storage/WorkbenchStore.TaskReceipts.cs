@@ -40,7 +40,7 @@ internal sealed partial class WorkbenchStore
     // 接收方只要用原 MSG_ID 回信或上报状态，就说明消息已确定送达，解除待核对状态。
     private void ConfirmTaskDelivered(string id)
     {
-        if (Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0", id) == 1)
+        if (Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state IN ('writing','delivery_uncertain') AND acknowledged=0", id) == 1)
             Exec("""
                 INSERT INTO fed_event(grant_id,id,kind,request_id,body)
                 SELECT grant_id,lower(hex(randomblob(16))),'receipt',request,'delivery:delivered' FROM fed_incoming WHERE local=$p0

@@ -18,7 +18,7 @@ export interface ChatPresence { activity:Activity; label?:string }
 export interface ChatTarget { key:string; name:string; groupId?:string; groupName?:string; detail?:string; project?:string; engine?:string; activity?:Activity; status?:string; linked?:boolean; referenceOnly?:boolean; kind:"agent"|"human"|"group-user" }
 export const deliveryLabels:Record<string,string> = {
   pending:"排队中", writing:"投递中", sent:"已发出", accepted:"对端已入队", delivered:"已接收",
-  delivery_uncertain:"待核对", ignored:"已忽略", blocked:"已拦截", cancelled:"已撤回", superseded:"已覆盖",
+  offered:"等待 CLI 领取", cli_queued:"CLI 已入队，待接收", pointer_sent:"等待领取正文", delivery_uncertain:"送达待核对", ignored:"已忽略", blocked:"已拦截", cancelled:"已撤回", superseded:"已覆盖",
   no_group:"对端小组不可用",quota_exceeded:"对端额度已用完",upload_disabled:"对端附件不可用",attachment_failed:"附件投递失败"
 };
 export const workLabels:Record<string,string> = {working:"处理中",replying:"回复中",need_info:"待补充",completed:"已完成",replied:"已回复"};
@@ -27,7 +27,7 @@ export function deliveryLabel(receipt:Receipt, activity?:Activity) {
   if (receipt.delivery==="pending" && !receipt.acknowledged) {
     if (activity==="starting") return "等待开机";
     if (activity==="offline") return "等待上线";
-    if (activity==="reading") return "正在查看信息";
+    if (activity==="working" || activity==="reading") return "平台排队中";
   }
   return deliveryLabels[receipt.delivery] ?? "投递失败";
 }

@@ -26,7 +26,7 @@ def verify(executable, case):
     fixture = misleading / "agent.exe"
     subprocess.run([compiler, "/nologo", "/out:" + str(fixture),
                     Path(__file__).with_name("CursorEngineFixture.cs")], check=True)
-    environment = dict(LOCALAPPDATA=str(local), FF_CURSOR_EXE="", LX_CURSOR_EXE="",
+    environment = dict(LOCALAPPDATA=str(local), FF_CURSOR_EXE="",
                        PATH=str(misleading) + os.pathsep + os.environ["PATH"], CURSOR_API_KEY="", CURSOR_AUTH_TOKEN="",
                        FF_TEST_CURSOR_HOST=str(executable), FF_TEST_CURSOR_ROOT=str(state))
     native = project / ".cursor" / "mcp.json"
@@ -100,7 +100,7 @@ def verify(executable, case):
             assert json.loads((plugin / ".cursor-plugin/plugin.json").read_text(encoding="utf-8"))["name"] == "ff-agent-collaboration"
             config = (plugin / "mcp.json").read_text(encoding="utf-8")
             servers = json.loads(config)["mcpServers"]
-            assert servers["lx_collab"]["env"] == {"LX_P0_WINDOW_GRANT": "${env:LX_P0_WINDOW_GRANT}"}
+            assert servers["ff_collab"]["env"] == {"FF_P0_WINDOW_GRANT": "${env:FF_P0_WINDOW_GRANT}"}
             assert servers["a-remote"]["headers"] == {"Authorization": "${env:FF_CURSOR_MCP_0}"}
             assert servers["z-local"]["env"]["KEY"] == "${env:FF_CURSOR_MCP_1}"
             assert not any(secret in config for secret in ("fixture-remote-header", "fixture-local-env"))

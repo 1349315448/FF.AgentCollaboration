@@ -20,7 +20,7 @@ internal static class Mcp
         };
 
     internal static string WindowGrant() =>
-        Environment.GetEnvironmentVariable("LX_P0_WINDOW_GRANT") ?? Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT") ?? throw new InvalidOperationException("缺少窗口绑定");
+        Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT") ?? throw new InvalidOperationException("缺少窗口绑定");
 
     internal static async Task Serve(object[] tools, Func<string, JsonNode, string> call, Func<string>? instructions = null,
         Func<string?>? contextUpdate = null, Func<bool>? channelEnabled = null,
@@ -54,7 +54,7 @@ internal static class Mcp
                             {
                                 ["protocolVersion"] = (string?)p?["protocolVersion"] ?? "2024-11-05",
                                 ["capabilities"] = new { tools = new { } },
-                                ["serverInfo"] = new { name = "lx_collab", version = "1.0" }
+                                ["serverInfo"] = new { name = "ff_collab", version = "1.0" }
                             };
                             if (instructions != null) handshake["instructions"] = instructions();
                             channelAdvertised = channelEnabled?.Invoke() == true;

@@ -26,7 +26,7 @@ elif args == ["auth", "login"]:
 else:
     assert os.isatty(0) and os.isatty(1) and os.isatty(2)
     assert os.environ["TERM"] == "xterm-256color"
-    conf = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["lx_collab"]
+    conf = json.loads(args[args.index("--mcp-config")+1])["mcpServers"]["ff_collab"]
     query = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/list"})+"\n"
     result = subprocess.run([conf["command"], *conf["args"]], input=query, text=True, capture_output=True, timeout=10, check=True)
     assert "send_to_agent" in result.stdout, result.stdout

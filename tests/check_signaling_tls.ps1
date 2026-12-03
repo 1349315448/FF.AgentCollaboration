@@ -52,8 +52,8 @@ function WorkbenchCheck([uri]$SignalingUri, [string]$Pin, [bool]$Connected) {
         do {
             $marker = $workbench.StandardOutput.ReadLineAsync().WaitAsync($timeout.Token).GetAwaiter().GetResult()
             if ($null -eq $marker) { throw 'Fixture workbench exited before startup' }
-        } until ($marker.StartsWith('LX_WORKBENCH '))
-        $url = $marker.Substring('LX_WORKBENCH '.Length)
+        } until ($marker.StartsWith('FF_WORKBENCH '))
+        $url = $marker.Substring('FF_WORKBENCH '.Length)
         $setup = Invoke-RestMethod ($url + '/api/initialize') -TimeoutSec 8
         if (!$setup.initialized) {
             $setup.nodeName = 'Signaling fixture'

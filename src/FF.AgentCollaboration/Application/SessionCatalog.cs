@@ -68,13 +68,13 @@ internal sealed class SessionCatalog(WorkbenchStartup startup) : IDisposable
     }
 
     private static string QuotaKey(string engine,string folder) =>
-        engine=="dsh" ? engine+"|"+TeamCatalogKey(engine,folder,"quota").Project : engine;
+        engine is "dsh" or "claude" ? engine+"|"+TeamCatalogKey(engine,folder,"quota").Project : engine;
 
     internal async Task<EngineQuota> Quota(string name, string? project,bool refresh, CancellationToken request)
     {
         string engineName = EngineNames.Require(name);
         string folder=Directory.GetCurrentDirectory();
-        if (engineName=="dsh")
+        if (engineName is "dsh" or "claude")
         {
             using var state=new WorkbenchStore(startup.Root);
             folder=ProjectFolders.Resolve(project??state.ProjectList().Current??folder);
@@ -88,7 +88,7 @@ internal sealed class SessionCatalog(WorkbenchStartup startup) : IDisposable
                 return cached;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(request);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            using var engine = Engine.Create(engineName, folder);
+            using var engine = engineName=="claude" ? new ClaudeEngine(folder,startup.Root) : Engine.Create(engineName,folder);
             try { return quotas[key] = await engine.ReadQuota(deadline.Token); }
             catch (Exception) when (!request.IsCancellationRequested)
             {

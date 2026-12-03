@@ -6,7 +6,11 @@ using FF.AgentCollaboration.Presentation.McpServer;
 using FF.AgentCollaboration.Updates;
 
 Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-if (args is ["dsh-pane", var session]) return await FF.AgentCollaboration.Engines.DeepSeekEngine.RunPane(session);
+if (args is ["agy-session-hook"]) return await FF.AgentCollaboration.Engines.AntigravityEngine.CaptureSession();
+if (args is ["claude-quota-status"]) return await FF.AgentCollaboration.Engines.ClaudeQuota.Capture();
+if (args is ["platform-terminal", var platformEngine, var platformSession])
+    return await FF.AgentCollaboration.Engines.PlatformTerminalHost.RunPane(platformEngine, platformSession);
+if (args is ["dsh-pane", var session]) return await FF.AgentCollaboration.Engines.PlatformTerminalHost.RunPane("dsh",session);
 if (args is ["agent", .. var operation]) return await FF.AgentCollaboration.Presentation.AgentCli.Run(operation);
 if(args is ["workbench-managed",..])
     return await UpdateSupervisor.Run("workbench",["workbench",..args[1..]]);

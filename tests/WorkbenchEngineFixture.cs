@@ -10,14 +10,15 @@ class WorkbenchEngineFixture
     internal static int AppServer()
     {
         Console.OutputEncoding = new UTF8Encoding(false);
-        if (!Console.ReadLine().Contains("\"initialize\"")) return 1;
+        if (!(Console.ReadLine() ?? "").Contains("\"initialize\"")) return 1;
         Console.WriteLine("{\"id\":1,\"result\":{}}");
-        if (!Console.ReadLine().Contains("\"initialized\"")) return 1;
+        if (!(Console.ReadLine() ?? "").Contains("\"initialized\"")) return 1;
         string request = Console.ReadLine();
+        if (request == null) return 0;
         if (request.Contains("\"thread/start\""))
         {
             Console.WriteLine("{\"id\":2,\"result\":{\"thread\":{\"id\":\"" + Guid.NewGuid() + "\"}}}");
-            if (!Console.ReadLine().Contains("\"thread/name/set\"")) return 1;
+            if (!(Console.ReadLine() ?? "").Contains("\"thread/name/set\"")) return 1;
             Console.WriteLine("{\"id\":3,\"result\":{}}");
             return 0;
         }
@@ -41,8 +42,10 @@ class WorkbenchEngineFixture
             }
         }
         if (!request.Contains("\"account/rateLimits/read\"")) return 1;
-        string limits = File.ReadAllText(Environment.GetEnvironmentVariable("LX_TEST_QUOTA"));
-        Console.WriteLine("{\"id\":2,\"result\":{\"rateLimits\":" + limits + "}}");
+        string path = Environment.GetEnvironmentVariable("FF_TEST_QUOTA");
+        Console.WriteLine(File.Exists(path)
+            ? "{\"id\":2,\"result\":{\"rateLimits\":" + File.ReadAllText(path) + "}}"
+            : "{\"id\":2,\"error\":{\"code\":-32601,\"message\":\"Quota fixture unavailable\"}}");
         return 0;
     }
 
@@ -149,7 +152,7 @@ class WorkbenchEngineFixture
         if (args.Length > 1 && args[0] == "--cwd")
         {
             string config = Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE"), ".zcode", "cli", "config.json");
-            if (!File.Exists(config) || !File.ReadAllText(config).Contains("lx_collab")) return 1;
+            if (!File.Exists(config) || !File.ReadAllText(config).Contains("ff_collab")) return 1;
             File.WriteAllLines("zcode-launch.txt", args);
             Thread.Sleep(120000);
             return 0;
@@ -157,7 +160,7 @@ class WorkbenchEngineFixture
         if (Array.IndexOf(args, "--mcp-config") >= 0)
         {
             File.WriteAllLines("claude-args.txt", args);
-            string grant = Environment.GetEnvironmentVariable("LX_P0_WINDOW_GRANT");
+            string grant = Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT");
             if (!String.IsNullOrEmpty(grant) && grant == Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT"))
                 File.WriteAllText("grant-ready", "ok");
             Thread.Sleep(120000);
@@ -180,14 +183,17 @@ class WorkbenchEngineFixture
         {
             string header = Console.ReadLine();
             string separator = Console.ReadLine();
-            if (!header.StartsWith("Content-Length:") || separator != "") return 1;
+            if (header == null || !header.StartsWith("Content-Length:") || separator != "") return 1;
             var request = new char[int.Parse(header.Substring(15))];
             if (Console.In.ReadBlock(request, 0, request.Length) != request.Length) return 1;
             string result;
             if (new string(request).Contains("\"auth.getStatus\""))
                 result = "{\"isAuthenticated\":" + (File.Exists("signed-out.fixture") ? "false" : "true") + "}";
             else if (new string(request).Contains("\"account.getQuota\""))
-                result = "{\"quotaSnapshots\":" + File.ReadAllText(Environment.GetEnvironmentVariable("LX_TEST_QUOTA")) + "}";
+            {
+                string path = Environment.GetEnvironmentVariable("FF_TEST_QUOTA");
+                result = "{\"quotaSnapshots\":" + (File.Exists(path) ? File.ReadAllText(path) : "[]") + "}";
+            }
             else return 1;
             string reply = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":" + result + "}";
             Console.Write("Content-Length: " + Encoding.UTF8.GetByteCount(reply) + "\r\n\r\n" + reply);

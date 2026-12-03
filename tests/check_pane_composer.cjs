@@ -38,6 +38,27 @@ const received = () => fs.existsSync(accepted) ? fs.readFileSync(accepted,"utf8"
       }),{id:agent.id,value});
     }
     await page.goto(base);
+    if (process.argv.includes("--cursor-chat-receipt")) {
+      await page.locator('.topic-tab[data-topic="'+topic.id+'"]').click();
+      await page.getByRole("button",{name:"多窗口",exact:true}).click();
+      assert((await page.request.put(base+"/api/windows/"+agent.id+"/auto-receive",{data:{enabled:true,mode:"immediate"}})).ok());
+      await wait("Cursor is ready",v=>v.inputReady);
+      for (const [control,activity] of [[2,"working"],[16,"waiting"]]) {
+        await key(control);
+        await wait("Cursor "+activity,v=>v.activity===activity);
+        const text="cursor-follow-up-"+activity;
+        await post("/topics/"+topic.id+"/chat",{text,targets:[agent.id]});
+        const postRow=page.locator(".chat-message").filter({has:page.getByText(text,{exact:true})});
+        await postRow.locator(".chat-receipt-count").filter({hasText:"排队中"}).waitFor({state:"attached"});
+        assert(!received().includes(text));
+        await key(21);
+        await delivered(text);
+        await postRow.locator(".chat-receipt-count").filter({hasText:"已接收"}).waitFor({state:"attached"});
+        assert.equal(received().split(text).length-1,1);
+      }
+      console.log("PASS Cursor chat shows pending during work or approval, then received once after release");
+      return;
+    }
     await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').click();
     async function verifyPicker(form,field) {
       await field.fill("#");

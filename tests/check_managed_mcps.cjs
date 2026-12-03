@@ -61,11 +61,11 @@ async function readLaunch(file) {
     assert((await catalog()).native.some(n=>n.name==="fallback" && n.issue));
     for(const engine of engines) assert.equal(initial.compatibility[engine].includes("sse"),!["codex","traecli"].includes(engine));
     const config={command:process.execPath,args:["--version"],env:{TOKEN:"private-fixture-secret"}};
-    for(const name of ["LX_COLLAB","Workbench-MCP"]) await api("POST",route,{name,...config},400);
+    for(const name of ["FF_COLLAB","Workbench-MCP"]) await api("POST",route,{name,...config},400);
     await api("POST",route,{name:"bad-grant",command:"test",env:{TOKEN:"$"+"{FF_P0_WINDOW_GRANT}"}},400);
     await api("POST",route,{name:"bad-project",scope:"project",projectPath:path.join(root,"two"),...config},403);
     const addr="http://127.0.0.1:"+probe.address().port+"/mcp";
-    await api("POST",route+"/import",{mcpServers:{"rollback-entry":config,lx_collab:config}},400);
+    await api("POST",route+"/import",{mcpServers:{"rollback-entry":config,ff_collab:config}},400);
     assert(!(await catalog()).managed.length);
     const [stdio,remote]=await api("POST",route+"/import",{mcpServers:{
       "fixture-stdio":config,"fixture-http":{type:"http",url:addr,headers:{Authorization:"private-fixture-secret"}},
@@ -90,7 +90,7 @@ async function readLaunch(file) {
     const manager=page.getByRole("region",{name:"MCP 管理"});
     assert((await settings.boundingBox()).width>=700);
     assert.equal(await manager.getByLabel("查看项目").count(),0);
-    await manager.getByRole("button",{name:"lx_collab",exact:true}).click();
+    await manager.getByRole("button",{name:"ff_collab",exact:true}).click();
     await manager.getByText("stdio",{exact:true}).waitFor();
     await manager.getByRole("button",{name:"返回列表"}).click();
     await manager.getByRole("button",{name:"fixture-stdio",exact:true}).click();
@@ -143,23 +143,24 @@ async function readLaunch(file) {
       const args=await readLaunch(file);
       const directory=path.join(root,"state","engine-profiles",window.id);
       let text=args.join("\n"), definitions;
-      if(engine==="qoder") definitions=JSON.parse(fs.readFileSync(path.join(directory,"qoder-mcp.json"),"utf8")).mcpServers;
+      const mcpDirectory=path.join(root,"state","plugins","mcp",window.id);
+      if(engine==="qoder") definitions=JSON.parse(fs.readFileSync(path.join(mcpDirectory,"qoder-mcp.json"),"utf8")).mcpServers;
       else if(engine==="zcode") definitions=JSON.parse(fs.readFileSync(path.join(directory,".zcode","cli","config.json"),"utf8")).mcp.servers;
       else if(!["codex","traecli"].includes(engine)) {
         const flag=engine==="copilot"?"--additional-mcp-config":"--mcp-config";
         definitions=JSON.parse(args[args.indexOf(flag)+1]).mcpServers;
       }
       if(definitions) {
-        assert(definitions.lx_collab && definitions["fixture-stdio"]);
+        assert(definitions.ff_collab && definitions["fixture-stdio"]);
         assert.equal(definitions["fixture-stdio"].env.TOKEN,"private-fixture-secret");
-        assert.equal(definitions["fixture-stdio"].env.LX_P0_WINDOW_GRANT,"");
+        assert.equal(definitions["fixture-stdio"].env.FF_P0_WINDOW_GRANT,"");
         assert.equal(definitions["fixture-http"].headers.Authorization,"private-fixture-secret");
         if(engine==="qwen") assert.equal(definitions["fixture-http"].httpUrl,addr);
         assert(definitions["fixture-sse"]);
         assert(!args.includes("--allow-tool=fixture-stdio"));
         text=JSON.stringify(definitions);
       } else {
-        assert(text.includes("mcp_servers.lx_collab"));
+        assert(text.includes("mcp_servers.ff_collab"));
         assert(text.includes("mcp_servers.fixture-http") && text.includes("http_headers") && text.includes("private-fixture-secret"));
         assert(!text.includes("mcp_servers.fixture-sse"));
       }
@@ -179,11 +180,11 @@ async function readLaunch(file) {
           assert.equal(native.transport.command,process.execPath);
           console.log("PASS installed Codex mcp get parsed the generated stdio definition offline");
         }
-        const disclosure=page.locator(".project-select").filter({has:page.getByTitle(dir,{exact:true})});
-        if(await disclosure.getAttribute("aria-expanded")==="false") await disclosure.click();
-        await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').press("Enter");
+        await api("PUT","/project",{path:dir});
+        await page.reload();
+        await page.locator('.topic-tab[data-topic="'+topic.id+'"]').click();
         await page.waitForFunction(id=>selectedTopicId===id && !document.getElementById("workspace-stage").inert,topic.id);
-        await page.locator('.tree-agent[data-agent="'+window.id+'"] .member-name').press("Enter");
+        await page.getByRole("button",{name:"多窗口",exact:true}).click();
         await page.locator('.pane[data-window="'+window.id+'"] .pane-header').waitFor();
         const state=async()=>(await api("GET","/state")).windows.find(w=>w.agent.id===window.id);
         assert(!(await state()).mcpRestartRequired);
@@ -192,8 +193,11 @@ async function readLaunch(file) {
         assert(!(await state()).mcpRestartRequired);
         await api("PUT",route+"/"+stdioUpdate.id,{...stdioUpdate,args:["--test-revision"]});
         assert((await state()).mcpRestartRequired);
-        const hint=page.locator(".mcp-restart:visible");
+        const header=page.locator('.pane[data-window="'+window.id+'"] .pane-header');
+        const hint=header.locator(".mcp-restart");
+        await header.getByRole("button",{name:"更多头部操作"}).click();
         await hint.waitFor();
+        await page.keyboard.press("Escape");
         const generation=(await state()).terminal;
         const huge=await api("POST",route,{name:"oversize",engines:["codex"],transport:"http",url:addr,
           headers:{First:"a".repeat(16384),Second:"b".repeat(16384)}});
@@ -211,8 +215,8 @@ async function readLaunch(file) {
       if(engine==="qwen") {
         write(path.join(dir,"qwen-legacy.fixture"),"");
         await api("POST","/windows/"+window.id+"/start",undefined,204);
-        const legacy=JSON.parse(fs.readFileSync(path.join(directory,"qwen-mcp.json"),"utf8")).mcpServers;
-        assert(legacy.lx_collab && legacy["fixture-http"].httpUrl===addr && legacy["fixture-sse"].url===addr);
+        const legacy=JSON.parse(fs.readFileSync(path.join(mcpDirectory,"qwen-mcp.json"),"utf8")).mcpServers;
+        assert(legacy.ff_collab && legacy["fixture-http"].httpUrl===addr && legacy["fixture-sse"].url===addr);
         await api("POST","/windows/"+window.id+"/stop",undefined,204);
       }
       console.log("PASS ConPTY fixture launch "+engine+" scope, transport and bridge isolation");

@@ -11,6 +11,17 @@ import { normalizeActivities, refresh, render } from "./workbench.js";
 import { accountReady, checkAccount, ensureDshCredentials, openEngineLogin } from "./engine-login.js";
 
 const installingEngines = new Set();
+export function terminalModes(field,profile,engine,preference) {
+  const native = new Option("原生终端", "native");
+  const platform = new Option("平台终端", "platform");
+  native.disabled = !(profile?.supportsNativeTerminal ?? (engine !== "dsh"));
+  platform.disabled = !(profile?.supportsPlatformTerminal ?? (engine === "dsh"));
+  field.replaceChildren(native, platform);
+  field.value = preference ?? profile?.defaultTerminalMode ?? (engine === "dsh" ? "platform" : "native");
+  field.disabled = native.disabled || platform.disabled;
+  field.title=profile?.platformTerminalNote ?? "";
+}
+
 const selectedEngine = () => byId("new-form").elements.engine.value;
 let catalogRequest;
 let models = [];
@@ -181,6 +192,7 @@ async function loadCatalogs() {
       button.textContent = button.disabled ? "安装中…" : installGuides[id] ? "安装指南" : "一键安装";
     }
     profile = capabilities[engine] || previousHostOptions(engine, installed);
+    terminalModes(byId("agent-terminal-mode"),profile,engine);
     const actions = profile.sessionActions;
     const latest = sources.querySelector('[value="latest"]');
     latest.hidden = latest.disabled = !actions.includes("latest");
@@ -371,6 +383,7 @@ byId("new-form").addEventListener("submit", async event => {
     newSession: byId("session-source").value === "new",
     forkSession: byId("session-source").value === "history" && byId("new-form").elements.historyAction.value === "fork",
     model: byId("agent-model").value || null, effort: byId("agent-effort").value || null,
+    terminalMode: byId("agent-terminal-mode").value || null,
     mode: byId("agent-mode").value.startsWith("approval:") ? null : byId("agent-mode").value || null,
     approval: ["copilot","cursor"].includes(selectedEngine()) ? byId("copilot-approval").value || null :
       byId("agent-mode").value.split(":")[1] || null

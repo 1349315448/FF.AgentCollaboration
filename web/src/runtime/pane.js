@@ -13,7 +13,7 @@ import { loadQuota } from "./quota.js";
 import { presentPane, mountTerminal, panes } from "../services/terminalRegistry";
 import { openPaneSessions } from "./session-history.js";
 import { loadShortcuts } from "./shortcuts.js";
-import { layout, mentionShortcut, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
+import { layout, mentionShortcut, modelLabel, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
 import { fitPane, replayReports, sendBytes, syncTerminal } from "./terminal.js";
 import { ensureDshCredentials } from "./engine-login.js";
 import { refresh, refreshing } from "./workbench.js";
@@ -174,8 +174,19 @@ function makePane(agent) {
   };
   element.querySelector(".pane-quota").addEventListener("click", () => loadQuota(agent.engine, true, agent.project));
   const approval = element.querySelector(".pane-approval");
+  element.querySelector(".terminal-fallback").onclick=()=>openPaneSessions(pane,"basic");
   approval.onclick = () => chooseApproval(pane).catch(error => feedback(element.querySelector(".pane-error"), error.message));
   element.querySelector(".preview-inbox").addEventListener("click", () => showPreview(pane.message));
+  element.querySelector(".pane-delivery-status").onclick=async()=>{
+    try {
+      const {channel,status,autoReceive,latest}=await request(windowRoute(pane)+"/delivery");
+      const receipt=latest?.ignored ? "已忽略" : latest?.channel==="pty-pointer" ? "等待领取正文" :
+        latest?.channel==="cli-queued" && latest?.state==="delivery_uncertain" ? "CLI 已入队" :
+        ({pending:"排队中",writing:"投递中",delivered:"已接收",delivery_uncertain:"待核对"})[latest?.state];
+      toast([channel,status,autoReceive?"自动接收已开启":"自动接收已关闭",
+        latest && receipt ? latest.id.slice(0,8)+" "+receipt : ""].filter(Boolean).join(" · "));
+    } catch (error) { toast(error.message,"error"); }
+  };
   const ignore = element.querySelector(".ack-inbox");
   ignore.onclick = async () => {
     const items = pane.view.inbox.filter(canIgnore);
@@ -258,6 +269,9 @@ function canIgnore(message) {
 function updatePane(pane, view) {
   syncTerminal(pane, view);
   void pane.resumeSavedDraft();
+  const fallback=pane.element.querySelector(".terminal-fallback");
+  fallback.hidden=!view.terminalFallbackReason;
+  fallback.title=view.terminalFallbackReason ?? "";
   pane.element.querySelector(".mcp-restart").hidden = !view.mcpRestartRequired;
   labelApproval(pane);
   if (pane.receiptErrorId && !view.inbox.some(item => item.id === pane.receiptErrorId)) {
@@ -282,11 +296,14 @@ function updatePane(pane, view) {
   const message = inbox.find(item => item.id === pane.selectedMessage) || inbox.find(item => item.state === "pending") || inbox[0];
   pane.message = message;
   const prefix = message?.fromTopic ? "跨话题 · " + message.fromTopic + " · " : "";
-  const label = message?.state === "delivery_uncertain" ? "送达待核对" : "消息";
+  const cliQueued = message?.state === "delivery_uncertain" && message.nativeOffer === "cli-queued";
+  const pointerSent = message?.state === "delivery_uncertain" && message.nativeOffer === "pty-pointer";
+  const label = pointerSent ? "消息 · 等待领取正文" : cliQueued ? "消息 · CLI 已入队，待接收"
+    : message?.state === "delivery_uncertain" ? "送达待核对" : "消息";
   const receipt = message?.state !== "pending" || !agent.online ? "" : message.nativeOffer ? " · 等待会话领取" :
     !agent.autoReceive ? " · 自动接收已关闭" : !view.nativeInbox && !view.inputReady ? " · 等待终端可接收" : "";
   presentPane(pane, {
-    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: agent.model, online: agent.online, isLeader: agent.isLeader,
+    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: modelLabel(agent), online: agent.online, isLeader: agent.isLeader,
     powerAction: pane.presentation?.powerAction,
     ...supervisionStatus(view,snapshot),
     exitText: !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
@@ -294,7 +311,7 @@ function updatePane(pane, view) {
     workingMs: view.workingMs ?? null,
     workingSince: view.workingSince ?? null,
     caption: message ? prefix + "来自 @" + message.from + " 的" + label + receipt + (inbox.length > 1 ? " · " + inbox.length + " 条" : "") : "",
-    inboxState: message?.state, inboxCount: inbox.length, ignoreCount: inbox.filter(canIgnore).length, canIgnore: !!message && canIgnore(message)
+    inboxState: pointerSent ? "pointer_sent" : cliQueued ? "cli_queued" : message?.state, inboxCount: inbox.length, ignoreCount: inbox.filter(canIgnore).length, canIgnore: !!message && canIgnore(message)
   });
 }
 

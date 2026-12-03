@@ -48,6 +48,10 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
                 Exec("ALTER TABLE inbox ADD COLUMN document_ref TEXT");
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("session_title"))
                 Exec("ALTER TABLE windows ADD COLUMN session_title TEXT");
+            foreach (var column in new[] {"terminal_mode", "active_terminal_mode"})
+                if (!columns.Contains(column)) Exec($"ALTER TABLE windows ADD COLUMN {column} TEXT");
+            if (!columns.Contains("session_model"))
+                Exec("ALTER TABLE windows ADD COLUMN session_model TEXT");
             if (requestedProject != null) SaveProject(requestedProject);
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("approval"))
                 Exec("ALTER TABLE windows ADD COLUMN approval TEXT");

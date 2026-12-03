@@ -22,7 +22,7 @@ def verify(exe, case):
     subprocess.run([compiler, "/nologo", "/main:TopicTerminalFixture", "/out:" + str(fixture),
                     Path(__file__).with_name("TopicTerminalFixture.cs"),
                     Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
-    with patch.dict(os.environ, LX_CODEX_EXE=str(fixture), FF_CLAUDE_EXE=str(fixture), OPENAI_API_KEY="fixture",
+    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_CLAUDE_EXE=str(fixture), OPENAI_API_KEY="fixture",
                     FF_TEST_WORKBENCH_EXE=str(exe), FF_TEST_WORKBENCH_STATE=str(state)):
         with host(exe, state, project) as url, closing(sqlite3.connect(state / "workbench.sqlite")) as db:
             run(exe, state, project, url, db)

@@ -14,6 +14,16 @@ namespace FF.AgentCollaboration.Application;
 // [01、04] 工作台持有原生终端实例。SQLite 中的消息在写入管道之前认领。
 internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events, RtcTransport rtc) : BackgroundService
 {
+    internal void PlatformActivity(string id,string control,string activity)
+    {
+        if (!terminals.TryGetValue(id,out var terminal) || terminal.ControlName != control || control.Length==0)
+            throw new WorkbenchError("终端连接已失效",WorkbenchFailure.Forbidden);
+        if (activity is not ("working" or "idle" or "reading" or "waiting" or "starting"))
+            throw new WorkbenchError("未知终端状态");
+        terminal.ProtocolActivity=activity;
+        events.Changed();
+    }
+
     private string Root => startup.Root;
     private readonly ConcurrentDictionary<string, TerminalSession> terminals = new();
     private readonly ConcurrentDictionary<string, string> wakeErrors = new();
@@ -36,7 +46,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 inputReady, activity, state.Inbox(agent.Id), wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
                 terminal?.NativeInbox == true || terminal?.Enqueue != null,
                 backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
-                workingMs, workingSince);
+                workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null, terminal?.FallbackReason);
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var topics = state.Topics().Select(topic =>
@@ -62,6 +72,25 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         ((System.Reflection.AssemblyInformationalVersionAttribute?)Attribute.GetCustomAttribute(
             typeof(Workbench).Assembly,typeof(System.Reflection.AssemblyInformationalVersionAttribute)))?
             .InformationalVersion.Split('+')[0] ?? typeof(Workbench).Assembly.GetName().Version!.ToString(3);
+
+    internal object DeliveryStatus(string id)
+    {
+        using var state=new WorkbenchStore(Root);
+        var agent=state.Window(id);
+        terminals.TryGetValue(id,out var terminal);
+        var (online,ready,activity)=terminal?.ViewState() ?? (false,false,"offline");
+        string channel=terminal?.ControlName!=null ? "平台协议" : terminal?.Enqueue!=null ? "原生队列"
+            : terminal?.NativeInbox==true ? "MCP 通知 / PTY" : "PTY";
+        string status=!online ? "终端离线" : activity switch
+        {
+            "waiting" => "等待审批或交互",
+            "starting" => "终端启动中",
+            "working" when !ready => "会话工作中",
+            _ when ready || terminal?.NativeInbox==true || terminal?.Enqueue!=null => "可接收",
+            _ => terminal!.DeliveryWaitReason()
+        };
+        return new {channel,status,autoReceive=agent.AutoReceive,latest=state.LatestDelivery(id)};
+    }
 
     internal TerminalSession Terminal(string id) => terminals.TryGetValue(id, out var terminal)
         ? terminal : throw new WorkbenchError("终端未启动", WorkbenchFailure.NotFound);
@@ -191,7 +220,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             request.ForkSession ? null : session, Option(request.Effort, "推理档位"), EmptyToNull(request.Mode),
             AutoReceive: true, Online: false, TopicId: topic.Id)
         {
-            Approval = ValidateApproval(request.Approval), Role = WorkbenchInput.AgentRole(request.Role), LaunchModelPending = true
+            TerminalMode = PlatformTerminalHost.Preference(engine, request.TerminalMode), Approval = ValidateApproval(request.Approval), Role = WorkbenchInput.AgentRole(request.Role), LaunchModelPending = true
         };
     }
 
@@ -256,7 +285,8 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             bool changingEngine = engine != current.Engine;
             if (state.Windows().Any(w => w.Id != id && w.TopicId == current.TopicId && string.Equals(w.Name,name,StringComparison.OrdinalIgnoreCase)))
                 throw new WorkbenchError("这个话题已有同名 Agent", WorkbenchFailure.Conflict);
-            var updated = current with {Name = name, Role = role, AutoStart = input.AutoStart ?? current.AutoStart,
+            var preference = PlatformTerminalHost.Preference(engine, input.TerminalMode ?? (changingEngine ? null : current.TerminalMode));
+            var updated = current with {TerminalMode = preference, Name = name, Role = role, AutoStart = input.AutoStart ?? current.AutoStart,
                 AllowPlatformUpdate = input.AllowPlatformUpdate ?? current.AllowPlatformUpdate};
             if (changingEngine)
             {
@@ -281,7 +311,16 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                     ?? throw new WorkbenchError("会话不可用或已绑定", WorkbenchFailure.Conflict);
                 updated = updated with { Session = session, SessionTitle = binding?.Name, NewSessionPending = session == null };
             }
-            if ((changingEngine || switchSession) && terminals.TryGetValue(id,out var terminal) && terminal.Online)
+            terminals.TryGetValue(id,out var terminal);
+            bool changingMode=(preference ?? PlatformTerminalHost.DefaultMode(engine)) != (current.TerminalMode ?? PlatformTerminalHost.DefaultMode(engine));
+            bool retry=input.RetryPlatform && preference=="platform" && terminal?.FallbackReason!=null;
+            if (!changingEngine && !changingMode && terminal is {Online:true,ControlName:{ } control})
+            {
+                if (switchSession) await PlatformTerminalControl.Send(control,new(input.SessionMode!,updated.Session),ct);
+                if (input.UpdateModel) await PlatformTerminalControl.Send(control,new("options",Model:updated.Model,Effort:updated.Effort),ct);
+                state.SavePlatformMetadata(updated);
+            }
+            else if ((changingEngine || switchSession || changingMode || retry) && terminal?.Online==true)
             {
                 await EngineAuthentication.Require(engine, current.Project, ct);
                 await Open(state, updated, ct, restartingForSettings:true, applyConfiguration:true);
@@ -325,13 +364,19 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 events.Changed();
                 return;
             }
+            if (active.ControlName is { } control)
+            {
+                await PlatformTerminalControl.Send(control,new(request.NewSession?"new":"resume",session),ct);
+                events.Changed();
+                return;
+            }
             await Open(state, window with { Session = session }, ct, restartingForSettings:true);
         }
         finally { lifecycle.Release(); }
     }
 
     private async Task<AgentWindow> Open(WorkbenchStore state, AgentWindow window, CancellationToken ct, string? forkSource = null,
-        bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false, SessionContinuation? continuation = null)
+        bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false, SessionContinuation? continuation = null, string? nativeFallback = null)
     {
         terminals.TryGetValue(window.Id, out var previous);
         if (reopening && previous != null) window = TrackCopilotSession(state, window, previous);
@@ -340,12 +385,26 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         RequireSessionOperation(window, engine.Capabilities, forkSource != null ? "fork" : window.Session == null ? "new" : "resume");
         // 初次建窗或用户显式保存启动模型时传一次，后续恢复让原生会话选择模型和档位。
         bool applyModel = window.LaunchModelPending;
+        bool reader = state.DedicatedReader(window.Id);
+        if (shareOnRestart != null) reader = shareOnRestart.RestrictedTerminal(reader);
+        string mode = window.TerminalMode ?? PlatformTerminalHost.DefaultMode(window.Engine);
+        if (mode == "platform" && window.Engine == "antigravity" && window.Mode == "skip-permissions" && window.Approval == null)
+            throw new WorkbenchError("完全放行需要 Antigravity 原生终端");
+        string? fallback = nativeFallback;
+        if (mode == "platform" && reader)
+            fallback = "专用审阅窗口使用原生终端的只读工具策略。";
+        if (mode=="platform" && forkSource!=null && window.Engine is "qoder" or "codebuddy")
+            fallback="本次从历史会话分叉使用原生终端，创建后可在设置切回平台终端。";
+        if (fallback == null && mode == "platform" && !reader && window.Engine != "dsh")
+            fallback = await PlatformTerminalHost.Probe(window,ct);
+        if (fallback != null) mode = "native";
+        window = window with { ActiveTerminalMode = mode };
         string? newTitle = null;
         if (window.Session == null)
         {
             newTitle = continuation?.Title ?? state.Topic(window.TopicId).Name + "-" + window.Name;
             window = window with { SessionTitle = newTitle };
-            if (engine.CreatesSessionBeforeLaunch)
+            if (forkSource!=null || (engine.CreatesSessionBeforeLaunch && (mode!="platform" || window.Engine=="dsh")))
             {
                 using var timeout = SessionCatalog.Deadline(ct);
                 // 先关闭建立会话的 RPC 进程，再由窗格的终端取得该会话的写入权。
@@ -400,8 +459,6 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 throw new WorkbenchError("未找到可恢复的原生对话内容，请核对会话记录", WorkbenchFailure.Conflict);
             newTitle = window.SessionTitle ?? state.Topic(window.TopicId).Name + "-" + window.Name;
         }
-        bool reader=state.DedicatedReader(window.Id);
-        if (shareOnRestart != null) reader=shareOnRestart.RestrictedTerminal(reader);
         if (reader && !engine.SupportsDedicatedReader) throw new WorkbenchError("当前引擎暂不支持专用审阅终端");
         long revision = state.McpRevisions().GetValueOrDefault(window.Id);
         if (!reader)
@@ -426,9 +483,11 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         }
         if(reader) forLaunch=forLaunch with {Approval=null, Mode=window.Engine switch
             { "codex" or "traecli"=>"on-request","copilot"=>null,"cursor"=>"ask",_=>"plan" }};
-        var launch = await engine.PrepareTerminal(forLaunch, mcp, newTitle, forkSource, reopening, launchTimeout.Token);
+        var launch = mode == "platform" && window.Engine != "dsh" ? PlatformTerminalHost.Launch(forLaunch,mcp,engine) : await engine.PrepareTerminal(forLaunch, mcp, newTitle, forkSource, reopening, launchTimeout.Token);
         var environment = new Dictionary<string,string>(launch.Environment ?? new Dictionary<string,string>(),
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        string? controlName = mode == "platform" ? "ff-pane-"+Guid.NewGuid().ToString("N") : null;
+        if (controlName != null) environment[PlatformTerminalControl.Variable] = controlName;
         environment["FF_AGENT_PORT"] = events.NotifyPort?.ToString() ?? "";
         environment["PATH"] = AppContext.BaseDirectory + Path.PathSeparator +
             (environment.GetValueOrDefault("PATH") ?? Environment.GetEnvironmentVariable("PATH"));
@@ -439,7 +498,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             string plugin = Path.Combine(AppContext.BaseDirectory,"plugins","copilot","ff-agent-cli");
             launch.Arguments.AddRange(["--mode=plan","--plugin-dir",plugin,"--available-tools","view","grep","glob","ff_agent_command"]);
         }
-        string executable=window.Engine=="dsh" ? Environment.ProcessPath! : EngineExecutable.FindExecutable(window.Engine);
+        string executable=mode=="platform" ? Environment.ProcessPath! : EngineExecutable.FindExecutable(window.Engine);
         if(OperatingSystem.IsWindows() && mcp.Managed.Count>0)
         {
             var command=FF.AgentCollaboration.Infrastructure.Windows.WindowsCommand.Resolve(executable,launch.Arguments);
@@ -477,7 +536,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 ProjectFolders.Resolve(window.Project) : state.WorkspacePath(window.Project);
             terminals[window.Id] = new TerminalSession(window.Engine, executable, launch.Arguments,
                 cwd, grant, 100, 30, events.Changed, launch.Environment, engine.SubmissionReceipts(window))
-                { NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue, AppliedLaunchModel = applyModel };
+                { ControlName = controlName, FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue, AppliedLaunchModel = applyModel };
             state.AppliedMcps(window.Id, revision);
             return window with { Online = true };
         }
@@ -503,7 +562,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
 
     private AgentWindow TrackCopilotSession(WorkbenchStore state, AgentWindow window, TerminalSession terminal)
     {
-        if (window.Engine != "copilot" || !window.Online || !terminal.Online) return window;
+        if (window.PlatformInbox || window.Engine != "copilot" || !window.Online || !terminal.Online) return window;
         var chosen = CopilotHistory.SwitchedSession(window.Project, window.Session, terminal.OwnsProcess);
         if (chosen == null || !state.TrackCopilotSession(window, chosen.Id, chosen.Name)) return window;
         events.RefreshPages();
@@ -515,7 +574,6 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
 
     internal async Task ChangeApprovalMode(string id, ChangeApproval request, CancellationToken ct)
     {
-        string policy = ValidateApproval(request.Approval) ?? throw new WorkbenchError("请选择审批模式");
         await lifecycle.WaitAsync(ct);
         try
         {
@@ -525,8 +583,29 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             terminals.TryGetValue(id, out var current);
             if ((current?.Online == true ? current.Generation : null) != request.Terminal)
                 throw new WorkbenchError("终端状态已变化，请重新选择", WorkbenchFailure.Conflict);
+            bool skip = window.Engine == "antigravity" && request.Approval == "skip-permissions";
+            if (skip && (current is {Online:true,ControlName:not null} || window.TerminalMode == "platform"))
+                throw new WorkbenchError("完全放行需要 Antigravity 原生终端");
+            string? policy = skip ? null : ValidateApproval(request.Approval) ?? throw new WorkbenchError("请选择审批模式");
+            string? mode = skip ? "skip-permissions" : window.Mode == "skip-permissions" ? null : window.Mode;
+            bool modeChanged = mode != window.Mode;
+            window = window with { Approval = policy, Mode = mode };
+            if (current is {Online:true,ControlName:{ } control})
+            {
+                await PlatformTerminalControl.Send(control,new("approval",policy),ct);
+                events.Changed(); return;
+            }
+            if (window.Engine == "antigravity" && current?.Online == true && !request.Restart)
+            {
+                // 原生审批能在当前终端调整；保存下次启动策略时保留正在运行的对话。
+                state.SaveConfiguration(window);
+                events.Changed();
+                return;
+            }
             if (window.Session == null) await EngineAuthentication.Require(window.Engine, window.Project, ct);
-            await Open(state, window with { Approval = policy }, ct, reopening: true, restartingForSettings: true);
+            if (request.Restart && current?.Online == true && window.Engine == "antigravity" && window.Session == null)
+                throw new WorkbenchError("当前会话尚未绑定，请在终端用 Shift+Tab 切换模式，或先保存启动设置");
+            await Open(state, window, ct, reopening: true, restartingForSettings: true, applyConfiguration: modeChanged);
         }
         finally { lifecycle.Release(); }
     }
@@ -721,7 +800,12 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             if (request.AutomaticDraft && (request.Draft == null || terminal.Enqueue != null || terminal.NativeInbox ||
                 !state.Automatic().Any(item => item.Id == message.Id)))
                 throw new WorkbenchError("此消息当前不能自动投递",WorkbenchFailure.Conflict);
-            if (terminal.Enqueue != null) await EnqueueNative(state, terminal, message, false, false, ct);
+            if (terminal.Enqueue != null)
+            {
+                bool immediate = state.Window(id).ReceiveMode == "immediate";
+                if (immediate && !terminal.CanDeliver(true) && await DeliverCompatible(state, terminal, message, false, true, ct)) return;
+                await EnqueueNative(state, terminal, message, false, immediate, ct);
+            }
             else if (terminal.NativeInbox) await OfferNative(state, terminal, message, "manual", ct);
             else if (!await DeliverCompatible(state, terminal, message, request.AutomaticDraft && message.Source != InboxItem.PaneUser,
                 state.Window(id).ReceiveMode == "immediate", ct, manualClick: !request.AutomaticDraft, draft: request.Draft))
@@ -763,9 +847,10 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             try
             {
-                await terminal.Enqueue!(message.AsText(), timeout.Token);
-                terminal.NoteReading();
-                state.FinishMessage(message.Id, "delivered");
+                bool received = await terminal.EnqueueWithReceipt(message, timeout.Token);
+                if (received) terminal.NoteReading();
+                if (received) state.FinishMessage(message.Id, "delivered");
+                else state.MarkNativeQueued(message.Id);
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
             {
@@ -792,12 +877,13 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     {
         if (draft == null && !terminal.CanDeliver(!manualClick, immediate)) return false;
         if (message.Source == "peer-mailbox") await state.BeginPeerAudit(message.Id, ct);
+        bool pointer = message.NeedsPtyPointer || immediate && !terminal.CanDeliver(!manualClick);
         bool claimed = false;
         try
         {
             bool delivered = await terminal.Deliver(message, !manualClick, () =>
             {
-                claimed = state.ClaimMessage(message.Id, automatic, immediate);
+                claimed = state.ClaimMessage(message.Id, automatic, immediate, pointer);
                 if (claimed)
                 {
                     waking.TryRemove(new KeyValuePair<string,string>(message.Target, terminal.Generation));
@@ -805,16 +891,25 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                     events.RefreshPages();
                 }
                 return claimed;
-            }, ct, immediate, draft);
-            if (delivered) state.FinishMessage(message.Id, "delivered");
+            }, ct, immediate, draft, pointer);
+            if (delivered && !pointer) state.FinishMessage(message.Id, "delivered");
             return delivered;
+        }
+        catch (NativeQueueAcceptedException) when (claimed)
+        {
+            if (!pointer) state.MarkNativeQueued(message.Id);
+            return true;
         }
         catch
         {
-            if (claimed) state.FinishMessage(message.Id, "delivery_uncertain");
+            if (claimed && !pointer) state.FinishMessage(message.Id, "delivery_uncertain");
             throw;
         }
-        finally { if (claimed) events.Changed(); }
+        finally
+        {
+            if (claimed && pointer) state.MarkPointerSent(message.Id);
+            if (claimed) events.Changed();
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -827,6 +922,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         long version = state.DataVersion;
         using var fallback = new Timer(_ => events.Wake(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         using var reviewStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var deliveries = new Dictionary<string, Task>();
         var reviewing = ReviewUncertainDeliveries(reviewStop.Token);
         var tracking = MonitorCopilotSessions(reviewStop.Token);
         events.Wake();
@@ -850,52 +946,17 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                     await Start(id, stoppingToken, fromInbox: true);
                     events.RefreshPages();
                 }
+                foreach (var (target, delivery) in deliveries.Where(pair => pair.Value.IsCompleted).ToArray())
+                {
+                    deliveries.Remove(target);
+                    await delivery;
+                }
                 foreach (var entry in state.Automatic())
                 {
                     if (!windows.TryGetValue(entry.Target, out var recipient) || !terminals.TryGetValue(entry.Target, out var terminal)) continue;
                     if (!terminal.Online) continue;
-                    try
-                    {
-                        if (state.IsContinuationHandoff(entry.Id))
-                        {
-                            if (recipient.Engine!="dsh" && !terminal.CanDeliver(true)) continue;
-                            if (terminal.Enqueue!=null) await EnqueueNative(state,terminal,entry,false,false,stoppingToken);
-                            else if (terminal.NativeInbox && entry.NativeOffer==null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
-                            else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
-                                await DeliverCompatible(state,terminal,entry,false,false,stoppingToken);
-                        }
-                        else if (terminal.Enqueue != null)
-                        {
-                            bool paneInput = entry.Source == InboxItem.PaneUser;
-                            bool immediate = paneInput || recipient.ReceiveMode == "immediate";
-                            // Codex queue schedules a follow-up. Enter in a confirmed busy editor can steer this turn.
-                            if (immediate && terminal.ViewState().Activity == "working" &&
-                                await DeliverCompatible(state, terminal, entry, !paneInput, true, stoppingToken)) continue;
-                            if (paneInput || terminal.MayEnqueue(immediate))
-                                await EnqueueNative(state, terminal, entry, !paneInput, immediate, stoppingToken);
-                        }
-                        else if (entry.Source == InboxItem.PaneUser)
-                        {
-                            // Clicking Send in this pane explicitly requests delivery even when automatic inbox polling is off.
-                            if (terminal.NativeInbox && entry.NativeOffer == null) await OfferNative(state,terminal,entry,"manual",stoppingToken);
-                            else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
-                                await DeliverCompatible(state,terminal,entry,false,true,stoppingToken);
-                        }
-                        else if (terminal.NativeInbox)
-                        {
-                            if (entry.NativeOffer != null && state.AwaitingCompatibility(entry.Id))
-                                await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", stoppingToken);
-                            // 原生收件是持久队列，开机中也可以先登记，由 CLI 就绪后自行领取。
-                            else if (recipient.Engine=="dsh" || recipient.ReceiveMode == "immediate" ||
-                                terminal.ViewState().Activity is "idle" or "starting")
-                                await OfferNative(state, terminal, entry, recipient.ReceiveMode, stoppingToken);
-                        }
-                        else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", stoppingToken);
-                    }
-                    catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException)
-                    {
-                        logger.LogWarning("Delivery outcome for {Message} could not be confirmed", entry.Id);
-                    }
+                    if (!deliveries.ContainsKey(entry.Target))
+                        deliveries[entry.Target] = DeliverNext(recipient, terminal, entry, reviewStop.Token);
                 }
             }
         }
@@ -903,15 +964,83 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         finally
         {
             reviewStop.Cancel();
-            try { await Task.WhenAll(reviewing, tracking); }
+            try { await Task.WhenAll(deliveries.Values.Append(reviewing).Append(tracking)); }
             catch (OperationCanceledException) when (reviewStop.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task DeliverNext(AgentWindow recipient, TerminalSession terminal, InboxItem entry, CancellationToken ct)
+    {
+        using var state = new WorkbenchStore(Root);
+        try
+        {
+            if (state.IsContinuationHandoff(entry.Id))
+            {
+                if (!recipient.PlatformInbox && !terminal.CanDeliver(true)) return;
+                if (terminal.Enqueue!=null) await EnqueueNative(state,terminal,entry,false,false,ct);
+                else if (terminal.NativeInbox && entry.NativeOffer==null) await OfferNative(state,terminal,entry,"manual",ct);
+                else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
+                    await DeliverCompatible(state,terminal,entry,false,false,ct);
+            }
+            else if (terminal.Enqueue != null)
+            {
+                bool paneInput = entry.Source == InboxItem.PaneUser;
+                bool immediate = paneInput || recipient.ReceiveMode == "immediate";
+                // Codex queue schedules a follow-up. Enter in a confirmed busy editor can steer this turn.
+                if (immediate && !terminal.CanDeliver(true) &&
+                    await DeliverCompatible(state, terminal, entry, !paneInput, true, ct)) return;
+                if (terminal.CanQueueNative(immediate))
+                    await EnqueueNative(state, terminal, entry, !paneInput, immediate, ct);
+            }
+            else if (entry.Source == InboxItem.PaneUser)
+            {
+                // Clicking Send in this pane explicitly requests delivery even when automatic inbox polling is off.
+                if (terminal.NativeInbox && entry.NativeOffer == null) await OfferNative(state,terminal,entry,"manual",ct);
+                else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
+                    await DeliverCompatible(state,terminal,entry,false,true,ct);
+            }
+            else if (terminal.NativeInbox)
+            {
+                if (entry.NativeOffer != null && state.AwaitingCompatibility(entry.Id))
+                    await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", ct);
+                // 原生收件是持久队列，开机中也可以先登记，由 CLI 就绪后自行领取。
+                else if (recipient.PlatformInbox || recipient.ReceiveMode == "immediate" ||
+                    terminal.ViewState().Activity is "idle" or "starting")
+                    await OfferNative(state, terminal, entry, recipient.ReceiveMode, ct);
+            }
+            else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", ct);
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            logger.LogWarning("Delivery outcome for {Message} could not be confirmed ({Reason})", entry.Id, error.Message);
         }
     }
 
     private async Task MonitorCopilotSessions(CancellationToken ct)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
-        while (await timer.WaitForNextTickAsync(ct)) await TrackCopilotSessions(ct);
+        var copilotLogs = new Dictionary<string,(string? Session,long Size,long Modified)>();
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            await TrackCopilotSessions(ct);
+            if (!terminals.Values.Any(t=>t.Online)) { copilotLogs.Clear(); continue; }
+            using var db = new WorkbenchStore(Root);
+            var active=db.Windows().Where(w=>w.Online && w.Engine is ("codex" or "copilot") && w.Session!=null).ToArray();
+            foreach (var old in copilotLogs.Keys.Except(active.Select(w=>w.Id)).ToArray()) copilotLogs.Remove(old);
+            foreach (var w in active)
+            {
+                try
+                {
+                    var stamp=copilotLogs.GetValueOrDefault(w.Id);
+                    if (w.SessionModel==null) stamp=default;
+                    var model=w.Engine=="codex" ? CodexEngine.SessionModel(w.Session!) : CopilotHistory.SessionModel(w.Session!,ref stamp);
+                    if (w.Engine=="copilot") copilotLogs[w.Id]=stamp;
+                    if (db.ObserveModel(w,model)) events.RefreshPages();
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or SqliteException or WorkbenchError or InvalidOperationException)
+                { logger.LogDebug("Native model observation deferred for {Window}",w.Id); }
+            }
+        }
     }
 
     private async Task TrackCopilotSessions(CancellationToken ct)
@@ -955,6 +1084,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         {
             if (terminals.TryGetValue(id, out var terminal) && ReferenceEquals(terminal, expected) && !terminal.Online)
             {
+                bool retryNative=terminal.ControlName!=null && terminal.ExitCode is 76 or 77 or 78 or 79;
                 bool wasWaking=waking.TryRemove(new KeyValuePair<string,string>(id, terminal.Generation));
                 var window=state.Window(id);
                 if (wasWaking && state.Inbox(id).Any(i => i.State == "pending"))
@@ -964,6 +1094,25 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 }
                 else state.Offline(id);
                 await Task.Run(() => ReleaseInBackground(id, terminal));
+                if (retryNative && window.Engine!="dsh")
+                {
+                    if (terminal.ExitCode==78) PlatformTerminalHost.InvalidateProbe(window.Engine);
+                    try
+                    {
+                        string? reason = window.TerminalMode=="native" ? null : terminal.ExitCode switch {
+                            76 => (window.Engine == "copilot" ? CopilotAcpMode.Unsupported : $"{window.Engine} 未确认运行模式 {window.Mode}")+"，已使用原生终端。",
+                            77 => "请在原生终端完成引擎登录，然后重试平台终端。",
+                            _ => "引擎未接受平台终端协议，已切换到原生终端。"
+                        };
+                        await Open(state,window,ct,reopening:true,nativeFallback:reason);
+                        if (wasWaking) waking[id]=terminals[id].Generation;
+                        wakeErrors.TryRemove(id,out _);
+                    }
+                    catch (Exception error) when (!ct.IsCancellationRequested)
+                    { logger.LogWarning("Native fallback failed for {Window}: {Type}",id,error.GetType().Name); wakeErrors[id]="原生终端也未能打开，请核对引擎与原会话。"; }
+                    events.RefreshPages();
+                    return;
+                }
                 if (window.Engine=="codex" && window.Session!=null && terminal.ExitedOnAccountRouting())
                 {
                     if (!terminal.RoutingRetried)

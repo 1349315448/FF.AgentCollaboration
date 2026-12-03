@@ -55,7 +55,27 @@ internal sealed class QwenEngine(string cwd) : ConfiguredTerminalEngine
         return new(type == "vertex-ai" ? "unknown" : "signed-out");
     }
     internal override string ApprovalKeys => "\t"; // Windows 原生空输入行用 Tab 切换审批模式。
-    protected override string QuotaGuide => "百炼 Coding Plan 剩余额度请到百炼控制台的 Coding Plan 页面查看。终端 /stats（部分版本也支持 /usage）显示本机使用统计。";
+    protected override string QuotaGuide => "按登录方式查看百炼 Coding Plan 或 QwenCloud Token Plan 控制台。Token Plan 区分套餐与加购点数。终端 /stats（部分版本也支持 /usage）显示本机使用统计。";
+    internal override async Task<EngineQuota> ReadQuota(CancellationToken ct)
+    {
+        var executable = OperatingSystem.IsWindows()
+            ? Infrastructure.Windows.WindowsCommand.Dependency("bl.exe", "bl.cmd")
+            : HostCommand.OnUnixPath("bl");
+        if (executable == null) return SubscriptionQuota.Missing(QuotaGuide, "unconfigured");
+        var help = await EngineAuthentication.RunCommand(executable, cwd, ["usage", "--help"], ct);
+        var plans = new[] { "coding-plan", "token-plan" }.Where(plan =>
+            help.Code == 0 && help.Output.Contains(plan, StringComparison.Ordinal)).ToArray();
+        var reports = await Task.WhenAll(plans.Select(async plan =>
+        {
+            var report = await EngineAuthentication.RunCommand(executable, cwd, ["usage", plan, "--output", "json"], ct);
+            if (report.Code == 0)
+                try { return SubscriptionQuota.BailianWindows(plan, JsonNode.Parse(report.Output)); }
+                catch (JsonException) { /* 非 JSON 登录提示不属于额度。 */ }
+            return [];
+        }));
+        return SubscriptionQuota.Result(reports.SelectMany(rows => rows).ToList(),
+            "当前百炼 CLI 登录未返回套餐额度。" + QuotaGuide);
+    }
     internal override EngineCapabilities Capabilities => new("审批模式",
         [new("default", "默认审批"), new("plan", "计划"), new("auto-edit", "自动编辑")],
         ["new", "resume", "archive", "restore"], NativeArchive: false, Models: false, Efforts: false);
@@ -130,7 +150,7 @@ internal sealed class QwenEngine(string cwd) : ConfiguredTerminalEngine
         TopicArchive.CheckPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var server = new { command = mcp.Command, args = mcp.Arguments,
-            env = new { LX_P0_WINDOW_GRANT = "${LX_P0_WINDOW_GRANT}" } };
+            env = new { FF_P0_WINDOW_GRANT = "${FF_P0_WINDOW_GRANT}" } };
         TopicArchive.Publish(path, JsonSerializer.Serialize(new { ui = new { useTerminalBuffer = false }, mcpServers = mcp.Servers("qwen",server) }), overwrite: true);
         return environment;
     }
