@@ -126,6 +126,7 @@
 .pane-composer .chat-editor-highlight,.pane-composer .chat-editor textarea {scrollbar-gutter:auto}
 .pane-composer .chat-editor textarea {min-height:0;max-height:min(9em,22vh);resize:none}
 .pane-composer .chat-address {background:color-mix(in srgb, var(--accent) 16%, transparent);border-radius:4px}
+.pane-composer .chat-reference {background:color-mix(in srgb, var(--collab-peer) 16%, transparent);border-radius:4px}
 .pane-composer .chat-composer-tools {flex:none; gap:1px; padding:2px 3px;}
 .pane-composer .chat-composer-tools > .text-button {width:24px;height:24px;}
 .chat-composer-tools {display:flex;align-items:center;gap:3px;padding:2px 6px 4px}

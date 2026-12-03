@@ -466,7 +466,8 @@ function fitPaneToolbar(pane) {
     if (item.parentElement === moreMenu) actions.insertBefore(item, anchor);
     anchor = item;
   }
-  const priority = toolbarItems.filter(item => item !== preferences).concat(preferences);
+  const priority = toolbarItems.filter(item => !item.hidden && item !== preferences)
+    .concat(preferences.hidden ? [] : [preferences]);
   let used = more.offsetWidth;
   for (let index = 0; index < priority.length; index++) {
     used += priority[index].offsetWidth + gap;

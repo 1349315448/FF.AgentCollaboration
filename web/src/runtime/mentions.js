@@ -28,7 +28,9 @@ function mentionChord(event) {
 
 function labelMentionButton(pane) {
   const button = pane.element.querySelector(".insert-agent");
-  button.querySelector(".mention-key").textContent = "(" + mentionShortcut + ")";
+  if (!button) return;
+  const key = button.querySelector(".mention-key");
+  if (key) key.textContent = "(" + mentionShortcut + ")";
   button.title = "指定在线 Agent（" + mentionShortcut + "）";
   button.setAttribute("aria-keyshortcuts", mentionShortcut.replace("Ctrl", "Control"));
 }
@@ -203,7 +205,7 @@ function renderPeers(reset = false) {
 }
 
 function openPeers(pane) {
-  if (picking || !pane.view?.agent.online) return;
+  if (picking || !pane.view?.agent.online || pane.surface?.dataset.conversation) return;
   if (!snapshot.mentionShortcut) {
     feedback(pane.element.querySelector(".pane-error"), "请在下次启动新版工作台后使用在线 Agent 选择器。");
     return;
@@ -223,7 +225,7 @@ function openPeers(pane) {
   picking = state;
   state.disconnect = () => { if (picking === state) cancelPeerSource(); };
   state.socket.addEventListener("close", state.disconnect);
-  pane.element.querySelector(".insert-agent").setAttribute("aria-busy","true");
+  pane.element.querySelector(".insert-agent")?.setAttribute("aria-busy","true");
   // A second browser can observe the shared ready prompt before its own socket opens.
   state.onOpen = () => {
     if (picking === state && pane.socket === state.socket) sendControl(pane, {type:"mention-picker", open:true, request:state.request});
@@ -246,7 +248,7 @@ function showPeers(pane, request) {
   if (!state || state.request !== request || state.pane !== pane || (!state.composer && state.socket !== pane.socket) || mentionPicker.open) return;
   if (isDialogOpen() || pane.element.hidden || pane.surface.hidden) { finishPicker(); return; }
   const {screen, composer, anchor} = state;
-  pane.element.querySelector(".insert-agent").removeAttribute("aria-busy");
+  pane.element.querySelector(".insert-agent")?.removeAttribute("aria-busy");
   peerSearch.value = "";
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   mentionPicker.show();
@@ -324,7 +326,7 @@ function finishPicker() {
   const state = picking;
   if (!state || mentionPicker.open) return;
   picking = null;
-  state.pane.element.querySelector(".insert-agent").removeAttribute("aria-busy");
+  state.pane.element.querySelector(".insert-agent")?.removeAttribute("aria-busy");
   state.resize?.disconnect();
   state.cursor?.dispose();
   state.scroll?.dispose();

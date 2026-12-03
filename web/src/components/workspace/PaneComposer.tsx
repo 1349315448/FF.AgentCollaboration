@@ -295,7 +295,8 @@ export function PaneComposer() {
           const chord=shortcutChord(e.nativeEvent);
           if(chord===mentionShortcut){
             e.preventDefault();
-            e.currentTarget.closest(".pane")?.dispatchEvent(new Event("ff:pane-open-peers"));
+            const start=e.currentTarget.selectionStart??caret;
+            insert(start>0 && !/\s/.test(text[start-1])?" #":"#",start,e.currentTarget.selectionEnd??caret);
             return;
           }
           if(chord==="Alt+Shift+F"){

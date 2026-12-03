@@ -156,9 +156,8 @@ function makePane(agent) {
 
   labelMentionButton(pane);
   const mentionButton = element.querySelector(".insert-agent");
-  mentionButton.addEventListener("mousedown", event => event.preventDefault());
-  mentionButton.addEventListener("click", () => openPeers(pane));
-  element.addEventListener("ff:pane-open-peers", () => openPeers(pane));
+  mentionButton?.addEventListener("mousedown", event => event.preventDefault());
+  mentionButton?.addEventListener("click", () => openPeers(pane));
   element.addEventListener("ff:pane-open-files", () => openFiles(pane));
   const fileButton = element.querySelector(".insert-file");
   fileButton.addEventListener("mousedown", event => event.preventDefault());
