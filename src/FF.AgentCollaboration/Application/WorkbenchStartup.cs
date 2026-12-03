@@ -97,6 +97,7 @@ internal sealed class WorkbenchStartup(WorkbenchLocation location, string initia
         new ManagedSkills(Root).Recover();
         using var store = new WorkbenchStore(Root);
         store.PublishManagedMcpIndex();
+        store.RecoverConfirmations();
         ready.SetResult();
     }
 

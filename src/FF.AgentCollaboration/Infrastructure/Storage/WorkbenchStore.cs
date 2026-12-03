@@ -46,6 +46,8 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             // [T04–T05] 旧记录沿用自身 ID。新引用记录保存项目路径或托管文档的原始 ID。
             if (!Read("PRAGMA table_info(inbox)", row => row.GetString(1)).Contains("document_ref"))
                 Exec("ALTER TABLE inbox ADD COLUMN document_ref TEXT");
+            if (!Read("PRAGMA table_info(inbox)", row => row.GetString(1)).Contains("reply_policy"))
+                Exec("ALTER TABLE inbox ADD COLUMN reply_policy TEXT");
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("session_title"))
                 Exec("ALTER TABLE windows ADD COLUMN session_title TEXT");
             foreach (var column in new[] {"terminal_mode", "active_terminal_mode"})
@@ -63,6 +65,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeTopics();
             InitializeChat();
             InitializeTeamProposals();
+            InitializeConfirmations();
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("role"))
                 Exec("ALTER TABLE windows ADD COLUMN role TEXT; ALTER TABLE windows ADD COLUMN new_session_pending INTEGER NOT NULL DEFAULT 0");
             if (!columns.Contains("launch_model_pending"))

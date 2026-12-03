@@ -190,3 +190,17 @@
 .chat-compose-recipient[data-peer=true] {
   padding-inline:var(--space-1);border-radius:var(--radius-small);border:1px solid var(--line-accent);background:var(--wash);
 }
+.chat-confirmation {
+  display:grid;gap:8px;margin-top:6px;padding:10px 12px;min-width:0;max-width:100%;
+  border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);
+}
+.chat-confirmation-heading,.chat-confirmation-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chat-confirmation-heading {justify-content:space-between}
+.chat-confirmation-heading span {color:var(--muted);font-size:var(--font-caption)}
+.chat-confirmation p,.chat-confirmation dl,.chat-confirmation pre {margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.chat-confirmation dl {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 8px}
+.chat-confirmation dt {color:var(--muted)}
+.chat-confirmation dd {margin:0;min-width:0}
+.chat-confirmation pre {padding:6px 8px;background:var(--surface);font-family:var(--font-mono)}
+.chat-confirmation-actions {justify-content:flex-end}
+.chat-confirmation-result {padding-top:6px;border-top:1px solid var(--line)}

@@ -1,0 +1,278 @@
+"""Verify window envelopes and local approval cards on a temporary workbench."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from hashlib import sha256
+from http.cookiejar import CookieJar
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+from base64 import b64encode
+import json
+import os
+import socket
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+
+from check_workbench import host, http, new_id
+
+
+def verify(executable, case, check_lan=False):
+    project = case / "project"
+    output = project / "output"
+    output.mkdir(parents=True)
+    (project / "docs").mkdir()
+    (project / "docs" / "update-public.pem").write_text("not read until digest checks pass")
+    payload = output / "payload.json"
+    payload.write_text('{"version":"1.0.21"}', encoding="utf-8")
+    outside = project / "outside.json"
+    outside.write_bytes(payload.read_bytes())
+    root = case / "state"
+    lan_port = None
+    if check_lan:
+        with socket.socket() as available:
+            available.bind(("", 0))
+            lan_port = available.getsockname()[1]
+    with host(executable, root, project, lan_http_port=lan_port) as base, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
+        def api(route, body=None, status=200, **headers):
+            code, data = http(base, "/api/" + route, body, timeout=15, **headers)
+            assert code == status, (route, code, data)
+            return data
+        topic = api("topics", {"name":"确认卡片", "project":str(project)})["id"]
+        route = f"topics/{topic}"
+        agents = {"sender":new_id(), "receiver":new_id()}
+        for name, window in agents.items():
+            db.execute("""INSERT INTO windows(id,name,engine,project,topic_id,grant_hash,online,active_terminal_mode)
+                VALUES(?,?,'codex',?,?,?,1,'platform')""",
+                (window,name,str(project),topic,sha256(name.encode()).hexdigest().upper()))
+        db.commit()
+        def cmd(name, command, body, status=200):
+            return api("agent/commands/"+command, body,status, **{"X-FF-Window-Grant":name})
+        def send(name, target, **options):
+            return cmd(name,"send_to_agent",{"target":agents[target],"message":"test","supersedePrevious":False,**options})["id"]
+        def receive(name, ident, policy):
+            db.execute("UPDATE inbox SET native_offer='manual' WHERE id=?", (ident,))
+            db.commit()
+            got=cmd(name,"receive_message",{"messageId":ident})
+            assert got["replyPolicy"]==policy and f"REPLY_POLICY: {policy}" in got["message"], got
+            api("agent/receipts/"+ident,{},204,**{"X-FF-Window-Grant":name})
+            return got
+        api(route+"/chat",{"text":"用户任务","targets":[agents["receiver"]]})
+        user_id=db.execute("SELECT id FROM inbox WHERE source='workbench-user'").fetchone()[0]
+        receive("receiver",user_id,"required")
+        receive("receiver",send("sender","receiver"),"none")
+        task=send("sender","receiver",autoReturnHint=True)
+        receive("receiver",task,"result_only")
+        receive("sender",send("receiver","sender",replyTo=task),"none")
+        receive("receiver",send("sender","receiver",replyPolicy="required"),"required")
+        cmd("sender","send_to_agent",{"target":agents["receiver"],"message":"x","replyPolicy":"unknown"},400)
+        page=api("page",{},**{"X-FF-Page":"open"})
+        view={"X-FF-View":page if isinstance(page,str) else page["id"]}
+        def card(kind, **args):
+            return cmd("sender","request_user_confirmation",{"kind":kind,"title":kind,"summary":"隔离验证",**args})["id"]
+        def decide(ident, decision, status=200, headers=view):
+            return api(f"{route}/confirmations/{ident}/decide",{"decision":decision},status,**headers)
+        def notified(ident, status):
+            notice=db.execute("SELECT id FROM inbox WHERE target=? AND source='workbench-confirmation' AND json_extract(text,'$.confirmationId')=?",
+                              (agents["sender"], ident)).fetchall()
+            assert len(notice)==1, notice
+            message=json.loads(receive("sender",notice[0][0],"none")["text"])
+            assert message["status"]==status, message
+            return message["result"]
+
+        def next_state(stream):
+            while line:=stream.readline():
+                if line.strip() == b"data: state":
+                    return
+            raise AssertionError("confirmation state stream closed")
+
+        def expect_decision(ident, decision, expected):
+            client=build_opener(ProxyHandler({}))
+            with client.open(base+"/api/events?page="+view["X-FF-View"],timeout=3) as events:
+                next_state(events)
+                assert decide(ident,decision)["status"]==expected
+                next_state(events)
+                chat=api(route+"/chat")
+                assert next(post for post in chat if post["id"]==ident)["confirmation"]["status"]==expected
+
+        approve=card("approval",details="**待确认**")
+        chat=api(route+"/chat")
+        assert next(post for post in chat if post["id"]==approve)["confirmation"]["status"]=="pending"
+        decide(approve,"confirm",403,headers={})
+        decide(approve,"confirm",403,headers={**view,"X-FF-Window-Grant":"sender"})
+        expect_decision(approve,"confirm","completed")
+        decide(approve,"confirm",409)
+        notified(approve,"completed")
+        reject=card("approval")
+        expect_decision(reject,"reject","rejected")
+        notified(reject,"rejected")
+
+        command=("Write-Output confirmed; Write-Output 'token=secret-test-value'" if os.name=="nt" else
+                 "printf 'confirmed\ntoken=secret-test-value\n'")
+        execution=card("local_command",command=command)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            decisions=list(pool.map(lambda _: http(base,f"/api/{route}/confirmations/{execution}/decide",
+                  {"decision":"confirm"},timeout=15,**view),range(2)))
+        assert sorted(code for code,_ in decisions)==[200,409], decisions
+        result=notified(execution,"completed")
+        assert result["exitCode"]==0 and "confirmed" in result["output"] and "secret-test-value" not in result["output"], result
+        command=("cmd.exe /d /c exit 7; Write-Output 'after-native-failure'" if os.name=="nt" else
+                 "printf 'after-native-failure\n'; exit 7")
+        failure=card("local_command",command=command)
+        expect_decision(failure,"confirm","failed")
+        result=notified(failure,"failed")
+        assert result["exitCode"]==7 and "after-native-failure" in result["output"], result
+
+        labels=("PRIVATE KEY","ENCRYPTED PRIVATE KEY","EC PRIVATE KEY","RSA PRIVATE KEY",
+                "OPENSSH PRIVATE KEY","PGP PRIVATE KEY BLOCK","ED25519 PRIVATE KEY","VENDOR_ED25519 PRIVATE KEY")
+        markers=[f"SYNTHETIC_BODY_{index}" for index in range(len(labels))]
+        lines=["before-private-blocks"]
+        for label, marker in zip(labels,markers):
+            lines.extend([f"-----BEGIN {label}-----",marker,marker+"_SECOND_LINE",f"-----END {label}-----"])
+        truncated="SYNTHETIC_TRUNCATED_BODY"
+        lines.extend(["after-complete-blocks","-----BEGIN PRIVATE KEY-----",truncated])
+        if os.name=="nt":
+            command="; ".join(f"Write-Output '{line}'" for line in lines)+"; Write-Output ('x' * 6200)"
+        else:
+            command="printf '%s\\n' "+" ".join(f"'{line}'" for line in lines)+"; printf '%6200s' x"
+        keys=card("local_command",command=command)
+        state=decide(keys,"confirm")
+        assert state["status"]=="completed",state["result"]
+        delivered=notified(keys,"completed")
+        for result in (state["result"],delivered):
+            summary_text=result["output"]
+            assert all(marker not in summary_text for marker in [*markers,truncated]),summary_text
+            assert summary_text.count("[私钥已隐藏]")==len(labels)+1,summary_text
+            assert "before-private-blocks" in summary_text and "after-complete-blocks" in summary_text,summary_text
+
+        # Pick a rendered label that cannot also appear verbatim in PowerShell's error source excerpt.
+        command=("Write-Progress -Activity ('fixture-' + 'progress') -Status ignored -PercentComplete 25; "
+                 "Write-Host '中文提示'; Write-Warning '中文警告'; Write-Output '中文标准输出'; Write-Error '中文错误输出'" if os.name=="nt" else
+                 "printf '%s\\n' '中文标准输出'; printf '%s\\n' '中文错误输出' >&2; exit 1")
+        localized=card("local_command",command=command)
+        state=decide(localized,"confirm")
+        assert state["status"]=="failed",state["result"]
+        delivered=notified(localized,"failed")
+        for result in (state["result"],delivered):
+            summary_text=result["output"]
+            assert result["exitCode"]==1 and "中文标准输出" in summary_text and "中文错误输出" in summary_text,result
+            if os.name=="nt":
+                assert "中文提示" in summary_text and "中文警告" in summary_text,result
+            assert "CLIXML" not in summary_text and "fixture-progress" not in summary_text,result
+        print("PASS all PEM / PGP private key bodies and truncated blocks are redacted, UTF-8 diagnostics stay readable")
+
+        if os.name=="nt":
+            python=sys.executable.replace("'","''")
+            command=(f"$ErrorActionPreference='Stop'; & '{python}' -X utf8 -c "
+                     "\"import sys; sys.stderr.write('原生中文提示\\n')\"; Write-Output '继续执行'")
+            stderr_notice=card("local_command",command=command)
+            state=decide(stderr_notice,"confirm")
+            assert state["status"]=="completed",state["result"]
+            delivered=notified(stderr_notice,"completed")
+            for result in (state["result"],delivered):
+                summary_text=result["output"]
+                assert result["exitCode"]==0 and "原生中文提示" in summary_text and "继续执行" in summary_text,result
+                assert "CLIXML" not in summary_text,result
+            print("PASS PowerShell Stop keeps running when a zero-exit native program writes UTF-8 stderr")
+
+        cmd("sender","request_user_confirmation",{"kind":"release_sign","title":"sign","summary":"test",
+            "payloadPath":str(outside),"expectedSha256":"0"*64},403)
+        signing=card("release_sign",payloadPath="output/payload.json",expectedSha256=sha256(payload.read_bytes()).hexdigest())
+        payload.write_text('{"version":"changed"}',encoding="utf-8")
+        assert decide(signing,"confirm")["status"]=="failed"
+        result=notified(signing,"failed")
+        assert "SHA-256" in result["summary"], result
+        assert not (output/"ff-acp-update.json").exists()
+        if pwsh:=shutil.which("pwsh"):
+            manifest=output/"ff-acp-update.json"
+            script=r"""
+$ErrorActionPreference='Stop'
+$key=[System.Security.Cryptography.ECDsa]::Create([System.Security.Cryptography.ECCurve+NamedCurves]::nistP256)
+try {
+  $data=[IO.File]::ReadAllBytes($env:FF_TEST_PAYLOAD)
+  $proof=$key.SignData($data,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)
+  [IO.File]::WriteAllText($env:FF_TEST_PUBLIC,$key.ExportSubjectPublicKeyInfoPem())
+  $manifest=@{payload=[Convert]::ToBase64String($data);signature=[Convert]::ToBase64String($proof)} | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText($env:FF_TEST_MANIFEST,$manifest)
+  [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($key.ExportSubjectPublicKeyInfo()))
+} finally { $key.Dispose() }
+"""
+            artifact=subprocess.run([pwsh,"-NoProfile","-NonInteractive","-EncodedCommand",
+                b64encode(script.encode("utf-16-le")).decode()],capture_output=True,encoding="utf-8",timeout=15,
+                env=dict(os.environ,FF_TEST_PAYLOAD=str(payload),FF_TEST_MANIFEST=str(manifest),
+                         FF_TEST_PUBLIC=str(project/"docs"/"update-public.pem")))
+            assert artifact.returncode==0,artifact.stderr
+            args={"payloadPath":"output/payload.json","expectedSha256":sha256(payload.read_bytes()).hexdigest(),"version":"changed"}
+            wrong=card("release_sign",**args)
+            assert "信任锚点" in decide(wrong,"confirm")["result"]["summary"]
+            notified(wrong,"failed")
+            valid=card("release_sign",**args,trustAnchorSha256=artifact.stdout.strip())
+            assert decide(valid,"confirm")["status"]=="completed"
+            assert notified(valid,"completed")["manifestSha256"].lower()==sha256(manifest.read_bytes()).hexdigest()
+            print("PASS verifier rejects wrong trust anchor and verifies an ephemeral-key DER manifest")
+        command_line = ["dotnet", executable] if executable.suffix==".dll" else [executable]
+        cli = subprocess.run([*command_line,"agent","request-user-confirmation","--kind","approval",
+              "--title","CLI fixture","--summary","test"],capture_output=True,encoding="utf-8",timeout=15,
+              env=dict(os.environ,FF_AGENT_PORT=str(urlsplit(base).port),FF_P0_WINDOW_GRANT="sender"))
+        assert cli.returncode==0, cli.stderr
+        cli_id=json.loads(cli.stdout)["id"]
+        if check_lan:
+            pairing=api("lan-access/pairing",{})
+            address=pairing["address"]
+            client=build_opener(ProxyHandler({}),HTTPCookieProcessor(CookieJar()))
+            with client.open(Request(address+"/lan-login",data=urlencode({"code":pairing["code"]}).encode(),
+                    headers={"Origin":address,"Content-Type":"application/x-www-form-urlencoded"}),timeout=10) as login:
+                assert login.status==200
+            with client.open(address+f"/api/{route}/chat",timeout=10) as history:
+                remote_card=next(post for post in json.load(history) if post["id"]==cli_id)["confirmation"]
+            assert not remote_card["canDecide"]
+            try:
+                client.open(Request(address+f"/api/{route}/confirmations/{cli_id}/decide",
+                    data=b'{"decision":"confirm"}',headers={**view,"Origin":address,"Content-Type":"application/json"}),timeout=10)
+                raise AssertionError("Paired LAN browser was allowed to approve")
+            except HTTPError as error:
+                assert error.code==403,error.code
+            print("PASS paired LAN clients can read cards but cannot approve")
+        assert decide(cli_id,"reject")["status"]=="rejected"
+        notified(cli_id,"rejected")
+        notifications=[]
+        class WakeHandler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                with closing(sqlite3.connect(root/"workbench.sqlite")) as reader:
+                    committed=reader.execute("SELECT id FROM user_confirmations WHERE json_extract(request,'$.Title')='MCP fixture'").fetchone()
+                notifications.append((self.path,self.headers.get("X-FF-Notify"),committed))
+                self.send_response(204)
+                self.end_headers()
+            def log_message(self,*args):
+                pass
+        with ThreadingHTTPServer(("127.0.0.1",0),WakeHandler) as listener:
+            watcher=threading.Thread(target=listener.serve_forever,daemon=True)
+            watcher.start()
+            try:
+                request={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                    "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test"}
+                }}
+                mcp=subprocess.run([*command_line,"workbench-mcp",root,"--notify-port",str(listener.server_port)],
+                    input=json.dumps(request)+"\n",capture_output=True,encoding="utf-8",timeout=15,
+                    env=dict(os.environ,FF_P0_WINDOW_GRANT="sender"))
+                assert mcp.returncode==0,mcp.stderr
+                returned=json.loads(mcp.stdout)["result"]
+                assert not returned.get("isError"),returned
+                mcp_id=json.loads(returned["content"][0]["text"])["id"]
+                assert notifications==[("/api/events/wake","1",(mcp_id,))],notifications
+            finally:
+                listener.shutdown()
+        print("PASS MCP card creation notifies the host after commit, SSE reflects final decisions, native exit status is preserved")
+        print("PASS envelope policies, confirmation permissions, CAS, local execution/redaction, signing path/digest, and automatic result")
+
+
+if __name__ == "__main__":
+    staging=Path(__file__).resolve().parent.parent/"output"
+    staging.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=staging,prefix="ff-confirmations-") as folder:
+        verify(Path(sys.argv[1]).resolve(),Path(folder).resolve(),"--lan" in sys.argv)

@@ -196,7 +196,8 @@ internal sealed partial class WorkbenchStore
         string? document = upload == null ? null : BindPeerFile(remote, upload, id);
         Mail(target.Item5, "reply-in", remote, target.Item1, label, item.Text, upload, id, item.RequestId);
         if (target.Item4 || Topic(target.Item5) is not { Status:"active" } team || team.LeaderWindowId != target.Item1) return;
-        QueueIncoming(id, Window(target.Item1), remote, label, "[EXTERNAL_REPLY] " + item.Text, document, null);
+        QueueIncoming(id, Window(target.Item1), remote, label, "[EXTERNAL_REPLY] " + item.Text, document, null,
+            InboxItem.ValidateReplyPolicy(item.ReplyPolicy));
         Exec("UPDATE inbox SET reply_to=$p1,final_reply=$p2 WHERE id=$p0", id, item.RequestId, item.FinalReply);
     }
 }

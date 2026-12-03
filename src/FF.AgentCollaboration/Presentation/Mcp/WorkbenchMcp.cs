@@ -13,6 +13,7 @@ internal static class WorkbenchMcp
     private static readonly object[] Tools =
     [
         AgentOperations.Commands[CollaborationTools.Send],
+        AgentOperations.Commands[CollaborationTools.RequestUserConfirmation],
         AgentOperations.Commands[CollaborationTools.ReportTask],
         AgentOperations.Commands[CollaborationTools.Receive],
         new { name="collab_call", description="Run a workbench command as this window. Use collab_help for its arguments.",
@@ -40,7 +41,7 @@ internal static class WorkbenchMcp
                 name = ((string?)input["command"] ?? "").Replace('-', '_');
                 input = input["args"] ?? new JsonObject();
             }
-            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive))
+            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
             AgentOperations.Validate(Definition(name)["inputSchema"]!,input);
             if (name == CollaborationTools.Receive)
@@ -52,7 +53,9 @@ internal static class WorkbenchMcp
             }
             if (name == CollaborationTools.FinishTopic)
                 return FinishTopic(port,grant,input);
-            return AgentOperations.Call(root,grant,name,input,port);
+            string result = AgentOperations.Call(root,grant,name,input,port);
+            if (name == CollaborationTools.RequestUserConfirmation) AgentOperations.NotifyWorkbench(port);
+            return result;
         }, () =>
         {
             using var state=new WorkbenchStore(root);
@@ -88,7 +91,7 @@ internal static class WorkbenchMcp
     internal static object? Message(InboxItem? item) => item == null ? null : new
     {
         id=item.Id, message=item.AsText(), text=item.Text, from=item.From,
-        document=item.Document!=null, attachments=item.Files.Length, manual=item.NativeOffer is "manual" or "deferred" or "priority"
+        replyPolicy=item.ReplyPolicy, document=item.Document!=null, attachments=item.Files.Length, manual=item.NativeOffer is "manual" or "deferred" or "priority"
     };
 
     private static string FinishTopic(int? port,string grant,JsonNode input)

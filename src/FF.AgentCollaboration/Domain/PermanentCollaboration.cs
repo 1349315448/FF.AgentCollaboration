@@ -14,7 +14,9 @@ internal sealed record GroupRouteMember(string Key, string Link, string Window, 
 internal sealed record GroupFileRef(string Id, string Name, bool Temporary=false);
 internal sealed record GroupFileRoute(string Message,string? Sender,string? Recipient);
 internal sealed record GroupPacket(string Id, string? Sender, string? Recipient, string Text, string? ReplyTo,
-    bool ExpectsReply, bool? FinalReply, GroupFileRef[] Files);
+    bool ExpectsReply, bool? FinalReply, GroupFileRef[] Files,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ReplyPolicy = null);
 internal sealed record GroupReceipt(string Id, string Delivery, string? Work);
 internal sealed record GroupExchange(GroupRoster? Roster, PeerQuota? Quota, bool AllowUpload, bool Revoke,
     GroupPacket? Message, string[] Track, GroupReceipt[] Receipts);

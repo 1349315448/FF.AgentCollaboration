@@ -128,12 +128,28 @@ function setHistoryOptions(select, choices) {
   for (const choice of choices) select.add(new Option(choice.name.slice(0, 100), choice.id));
 }
 
+function setSelectLoading(select, loading, loadingText, idleText) {
+  const field = select.closest(".field");
+  if (loading) {
+    select.replaceChildren(new Option(loadingText, ""));
+    select.disabled = true;
+    select.setAttribute("aria-busy", "true");
+    field?.setAttribute("data-loading", "true");
+  } else {
+    select.removeAttribute("aria-busy");
+    field?.removeAttribute("data-loading");
+    if (idleText != null) select.replaceChildren(new Option(idleText, ""));
+  }
+}
+
 function renderEfforts() {
+  const effort = byId("agent-effort");
+  setSelectLoading(effort, false);
   const model = models.find(item => item.id === byId("agent-model").value)
     || (byId("agent-model").value ? null : models.find(item => item.isDefault));
-  byId("agent-effort").replaceChildren(new Option("跟随模型默认", ""),
-    ...(model?.efforts || []).map(effort => new Option(effort, effort)));
-  byId("agent-effort").disabled = !model?.efforts?.length;
+  effort.replaceChildren(new Option("跟随模型默认", ""),
+    ...(model?.efforts || []).map(value => new Option(value, value)));
+  effort.disabled = !model?.efforts?.length;
 }
 
 let createHistory = [];
@@ -163,10 +179,9 @@ async function loadCatalogs() {
   const submit = byId("create-agent");
   const summary = byId("catalog-status");
   const mode = byId("agent-mode");
-  model.replaceChildren(new Option("跟随引擎默认", ""));
-  model.disabled = true;
   models = [];
-  renderEfforts();
+  setSelectLoading(model, true, "正在加载模型列表…");
+  setSelectLoading(byId("agent-effort"), true, "正在加载推理档位…");
   mode.replaceChildren(new Option("跟随引擎默认", ""));
   sessions.replaceChildren(new Option("正在读取…", ""));
   sessions.disabled = true;
@@ -251,6 +266,9 @@ async function loadCatalogs() {
           fallbackGuide.textContent = "手动指南 ↗";
         }
       }
+      setSelectLoading(model, false, "", "跟随引擎默认");
+      model.disabled = true;
+      renderEfforts();
       byId("engine-quota").replaceChildren();
       byId("refresh-quota").disabled = true;
       sessions.replaceChildren(new Option("请先安装引擎", ""));
@@ -260,6 +278,9 @@ async function loadCatalogs() {
     const account = await checkAccount(engine, selectedProject, controller.signal);
     if (controller.signal.aborted) return;
     if (!accountReady(account)) {
+      setSelectLoading(model, false, "", "跟随引擎默认");
+      model.disabled = true;
+      renderEfforts();
       sources.value = "";
       sessions.disabled = true;
       byId("history-field").hidden = byId("history-action").hidden = true;
@@ -271,12 +292,18 @@ async function loadCatalogs() {
     }
     sources.disabled = mode.disabled = false;
     if (!sources.value) {
+      setSelectLoading(model, false, "", "跟随引擎默认");
+      model.disabled = true;
+      renderEfforts();
       summary.textContent = "请选择新建或恢复会话";
       sources.focus();
       return;
     }
   } catch (error) {
     if (controller.signal.aborted) return;
+    setSelectLoading(model, false, "", "跟随引擎默认");
+    model.disabled = true;
+    renderEfforts();
     summary.textContent = error.message;
     byId("reload-catalog").hidden = false;
     return;
@@ -287,13 +314,24 @@ async function loadCatalogs() {
   const params = "?" + new URLSearchParams({ project: selectedProject });
   const query = route => request(route + engine + params, { signal: controller.signal });
   const errors = [];
+  if (profile?.models === false) {
+    setSelectLoading(model, false, "", "跟随引擎默认");
+    renderEfforts();
+  }
   const catalog = profile?.models !== false && query("/models/").then(choices => {
     if (controller.signal.aborted) return;
     models = choices;
+    setSelectLoading(model, false, "", "跟随引擎默认");
     choices.forEach(choice => model.add(new Option(choice.name + (choice.isDefault ? "（默认）" : ""), choice.id)));
     model.disabled = false;
     renderEfforts();
-  }).catch(error => { errors.push(error.message); });
+  }).catch(error => {
+    if (controller.signal.aborted) return;
+    setSelectLoading(model, false, "", "跟随引擎默认");
+    model.disabled = false;
+    renderEfforts();
+    errors.push(error.message);
+  });
   const saved = history && request("/sessions/" + engine + params + "&includeBound=true", {signal:controller.signal}).then(choices => {
     if (controller.signal.aborted) return;
     createHistory = choices;

@@ -703,6 +703,18 @@ button:disabled { cursor: default; opacity: .42; }
 .platform-config-caret { font-size:9px; opacity:.65; flex:none; }
 .platform-config-sep { flex:none; opacity:.55; user-select:none; }
 .platform-config-static { padding:1px 2px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.platform-config-loading { display:inline-flex; align-items:center; gap:5px; min-width:0; padding:1px 4px; color:var(--muted); }
+.platform-config-loading > span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.platform-option-loading { display:flex; align-items:center; gap:6px; }
+.field[data-loading="true"] { position:relative; }
+.field[data-loading="true"] select { cursor:progress; opacity:.82; }
+.field[data-loading="true"]::after {
+  content:""; display:inline-block; width:10px; height:10px;
+  border:1.5px solid var(--accent-text); border-inline-end-color:transparent;
+  border-radius:50%; animation:save-spin .75s linear infinite;
+  position:absolute; inset-inline-end:0; top:2px; pointer-events:none;
+}
+@media (prefers-reduced-motion: reduce) { .field[data-loading="true"]::after { animation:none; } }
 .platform-option-menu {
   position:absolute; inset-inline-end:10px; bottom:calc(100% + 4px); z-index:var(--layer-popover,30);
   min-width:190px; max-width:min(320px,calc(100% - 20px)); max-height:min(280px,46vh);

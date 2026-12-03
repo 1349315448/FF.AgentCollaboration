@@ -11,7 +11,7 @@ import { refresh } from "./workbench.js";
 let paneSessionRequest, configRequest, catalogRequest;
 let configModels = [];
 let sessionPane;
-let initialModel, initialEffort;
+let initialModel, initialEffort, configCatalogReady = false;
 
 let showArchivedSessions = false;
 let deleteCandidate;
@@ -70,7 +70,7 @@ function configPayload() {
   const selectedMode=byId("config-terminal-mode").value;
   if (selectedMode) fields.terminalMode=selectedMode;
   if (updatePermission.checked !== updatePermission.defaultChecked) fields.allowPlatformUpdate = updatePermission.checked;
-  if (!byId("config-model").disabled && !byId("config-model-fields").hidden) {
+  if (configCatalogReady && !byId("config-model").disabled && !byId("config-model-fields").hidden) {
     const model = byId("config-model").value || null, effort = byId("config-effort").value || null;
     if (engine !== sessionPane.agent.engine || model !== initialModel || effort !== initialEffort)
       Object.assign(fields, {model, effort, updateModel:true});
@@ -80,10 +80,27 @@ function configPayload() {
   return fields;
 }
 
+function setConfigSelectLoading(select, loading, loadingText, idleText) {
+  const field = select.closest(".field");
+  if (loading) {
+    select.replaceChildren(new Option(loadingText, ""));
+    select.disabled = true;
+    select.setAttribute("aria-busy", "true");
+    field?.setAttribute("data-loading", "true");
+  } else {
+    select.removeAttribute("aria-busy");
+    field?.removeAttribute("data-loading");
+    if (idleText != null) select.replaceChildren(new Option(idleText, ""));
+  }
+}
+
 function configEfforts() {
+  const effort = byId("config-effort");
+  setConfigSelectLoading(effort, false);
   const choice=byId("config-model").value;
   const model=configModels.find(m=>choice ? m.id===choice : m.isDefault);
-  byId("config-effort").replaceChildren(new Option("跟随模型默认",""),...(model?.efforts??[]).map(e=>new Option(e,e)));
+  effort.replaceChildren(new Option("跟随模型默认",""),...(model?.efforts??[]).map(e=>new Option(e,e)));
+  effort.disabled = false;
 }
 
 async function updateConfigEngine() {
@@ -97,15 +114,17 @@ async function updateConfigEngine() {
     ({platform:"正在使用平台终端",native:"正在使用原生终端"}[sessionPane.view?.effectiveTerminalMode] ?? "");
   byId("config-launch-fields").hidden = false;
   const modelField = byId("config-model");
-  modelField.disabled = true;
+  const effortField = byId("config-effort");
   byId("config-save").textContent = changed && agent.online ? "保存并重启终端" : "保存";
   byId("config-effect").textContent = changed && agent.online ? "切换引擎将重启当前终端" : "修改的模型和档位仅在下次启动时指定，之后跟随原生会话";
   byId("config-session-effect").textContent = agent.online ? "新建或切换会话将打开所选对话" : "下次打开时进入所选会话";
   const status=byId("config-catalog-status");
   configModels=[];
-  for (const field of ["model","mode"]) byId("config-"+field).replaceChildren(new Option("跟随引擎默认",""));
+  configCatalogReady=false;
+  byId("config-mode").replaceChildren(new Option("跟随引擎默认",""));
+  setConfigSelectLoading(modelField, true, "正在加载模型列表…");
+  setConfigSelectLoading(effortField, true, "正在加载推理档位…");
   byId("config-approval").value="";
-  configEfforts();
   status.textContent="正在读取引擎选项…";
   try {
     const caps=(await engineCapabilities())[engine];
@@ -129,6 +148,7 @@ async function updateConfigEngine() {
     const models=caps?.models===false ? [] : await request("/models/"+engine+"?"+new URLSearchParams({project:agent.project}),{signal:controller.signal});
     if(controller.signal.aborted) return;
     configModels=models;
+    setConfigSelectLoading(modelField, false, "", "跟随引擎默认");
     for(const m of models) modelField.add(new Option(m.name,m.id));
     const current = sessionPane.agent;
     if (!changed && current.model && !models.some(model=>model.id===current.model))
@@ -136,16 +156,34 @@ async function updateConfigEngine() {
     modelField.value = changed ? "" : current.model ?? "";
     configEfforts();
     if (!changed && current.effort) {
-      const effort = byId("config-effort");
-      if (![...effort.options].some(option=>option.value===current.effort))
-        effort.add(new Option(current.effort, current.effort));
-      effort.value = current.effort;
+      if (![...effortField.options].some(option=>option.value===current.effort))
+        effortField.add(new Option(current.effort, current.effort));
+      effortField.value = current.effort;
     }
     initialModel = modelField.value || null;
-    initialEffort = byId("config-effort").value || null;
+    initialEffort = effortField.value || null;
+    configCatalogReady = true;
     modelField.disabled = false;
     status.textContent="";
-  } catch(error){if(!controller.signal.aborted) status.textContent=error.message;}
+  } catch(error){
+    if(!controller.signal.aborted) {
+      configCatalogReady = false;
+      setConfigSelectLoading(modelField, false, "", "跟随引擎默认");
+      setConfigSelectLoading(effortField, false, "", "跟随模型默认");
+      const current = sessionPane.agent;
+      if (!changed && current.model) {
+        modelField.add(new Option(current.model, current.model));
+        modelField.value = current.model;
+      }
+      if (!changed && current.effort) {
+        effortField.add(new Option(current.effort, current.effort));
+        effortField.value = current.effort;
+      }
+      modelField.disabled = true;
+      effortField.disabled = true;
+      status.textContent=error.message;
+    }
+  }
 }
 
 async function loadDrawerHistory() {

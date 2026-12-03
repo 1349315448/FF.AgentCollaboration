@@ -77,13 +77,13 @@ internal sealed partial class WorkbenchStore
     internal IEnumerable<RemoteCapsule> RemoteRecipients(string topic,string caller) =>
         RemoteCapsules().Where(r => r.TopicId == topic && r.Status == "approved" && !r.DeniedAgentIds.Contains(caller));
 
-    private void QueueIncoming(string id, AgentWindow w, string source, string label, string body, string? path, string? hint)
+    private void QueueIncoming(string id, AgentWindow w, string source, string label, string body, string? path, string? hint, string? policy = null)
     {
         if (Topic(w.TopicId).Status != "active") throw new FederationException(409, "topic_closed");
         Exec("""
-            INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested)
-            VALUES($p0,$p1,$p2,$p3,$p4,'[]',$p5,$p6,'pending',$p7,$p8,CURRENT_TIMESTAMP,$p9)
-            """, id, source, w.Id, label, body, path != null, hint, path, w.TopicId, w.AutoReceive);
+            INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested,reply_policy)
+            VALUES($p0,$p1,$p2,$p3,$p4,'[]',$p5,$p6,'pending',$p7,$p8,CURRENT_TIMESTAMP,$p9,$p10)
+            """, id, source, w.Id, label, body, path != null, hint, path, w.TopicId, w.AutoReceive, policy);
     }
 
     private void QueuePeerRequest(PeerGrant grant, PeerMessage input, string body)
@@ -100,7 +100,7 @@ internal sealed partial class WorkbenchStore
         string reply = "用 FF.AgentCollaboration agent send-to-agent --target @reply-" + id + " 回信，--replyTo 填本条 MSG_ID，可附 Markdown 文档。";
         QueueIncoming(id, window, "peer-mailbox", label,
             header + body + (input.ExpectsReply ? "" : "\nGROUP_REPLY: 如需答复，请" + reply),
-            path, input.ExpectsReply ? "请" + reply : null);
+            path, input.ExpectsReply ? "请" + reply : null, InboxItem.ValidateReplyPolicy(input.ReplyPolicy));
         var files = BindAttachments(grant, input.Id, input.Id, id, input.AttachmentIds ?? []);
         if (files.Length > 0) Exec("UPDATE inbox SET files=$p1 WHERE id=$p0", id, JsonSerializer.Serialize(files));
         Exec("UPDATE inbox SET work_state='queued' WHERE id=$p0",id);
@@ -172,7 +172,7 @@ internal sealed partial class WorkbenchStore
         return published;
     }
 
-    internal InboxItem? SendFederated(string callerGrant, string address, string body, string[] files, string? document, string? hint, bool supersede, string? replyTo, bool? finalReply)
+    internal InboxItem? SendFederated(string callerGrant, string address, string body, string[] files, string? document, string? hint, bool supersede, string? replyTo, bool? finalReply, string? replyPolicy)
     {
         var caller = Caller(callerGrant);
         string name = address.TrimStart('@');
@@ -183,7 +183,7 @@ internal sealed partial class WorkbenchStore
             if (contact != null)
             {
                 RequireExternalLeader(caller);
-                if (replyTo == null) return SendContactNotice(callerGrant,caller,contact,body,document,files,hint);
+                if (replyTo == null) return SendContactNotice(callerGrant,caller,contact,body,document,files,hint,replyPolicy);
                 var original = ReceivedTaskFor(caller.Id,replyTo);
                 if (!Read("""
                     SELECT 1 FROM fed_incoming f JOIN fed_return_contact c ON c.grant_id=f.grant_id AND c.key=f.contact_key
@@ -233,7 +233,12 @@ internal sealed partial class WorkbenchStore
                     throw new FederationException(403, "reply_disabled");
             }
             string? upload = bytes == null ? null : SavePeerFile(g.Id, g.NodeId, id, filename!, bytes, Check).UploadId;
-            Atomic(() => { Check(); RecordPeerReply(g.Id, new(id, body, route.Item2, upload, FinalReply:replyTo==null ? null : finalReply??true)); });
+            Atomic(() =>
+            {
+                Check();
+                RecordPeerReply(g.Id, new(id, body, route.Item2, upload, FinalReply:replyTo==null ? null : finalReply??true)
+                { ReplyPolicy = replyPolicy });
+            });
             return new(id, g.Id, caller.Name, body, [], null, hint, "queued");
         }
         if (remote == null) throw new WorkbenchError("找不到远程 Agent");
@@ -243,15 +248,15 @@ internal sealed partial class WorkbenchStore
             RequireExternalLeader(current);
             if (!RemoteRecipients(caller.TopicId,caller.Id).Any(r => r.Id == remote.Id)) throw new WorkbenchError("外部授权已失效");
             if (supersede) SupersedePeer(caller.Id, remote.Id);
-            Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
-                id, remote.Id, caller.Id, body, filename, bytes,hint!=null);
+            Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply,reply_policy) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)",
+                id, remote.Id, caller.Id, body, filename, bytes,(replyPolicy ?? (hint!=null?"result_only":"none"))!="none",replyPolicy);
             Mail(caller.TopicId, "outgoing", caller.Id, remote.Id, remote.AgentName + " · " + remote.NodeName, body,taskId:id);
         });
         return new(id, remote.Id, caller.Name, body, [], null, hint, "queued");
     }
 
     private InboxItem QueueFederatedChat(AgentWindow caller, RemoteCapsule remote, string body, string? document,
-        string? hint, string post, bool supersede)
+        string? hint, string post, bool supersede, string? replyPolicy)
     {
         RequireExternalLeader(caller);
         string id = Guid.NewGuid().ToString("N");
@@ -265,17 +270,17 @@ internal sealed partial class WorkbenchStore
         }
         if (hint != null) body += "\n" + hint;
         if (supersede) SupersedePeer(caller.Id, remote.Id);
-        Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
-            id,remote.Id,caller.Id,body,name,bytes,hint != null);
+        Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply,reply_policy) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)",
+            id,remote.Id,caller.Id,body,name,bytes,(replyPolicy ?? (hint!=null?"result_only":"none"))!="none",replyPolicy);
         Mail(caller.TopicId,"outgoing",caller.Id,remote.Id,remote.AgentName,body,taskId:id);
         LinkChat(id,post,caller.TopicId,remote.Id,remote.AgentName,true);
         return new(id,remote.Id,caller.Name,body,[],document,hint,"queued");
     }
 
     internal List<PeerDispatch> Dispatches() => Read("""
-        SELECT id,remote,window_id,body,name,content,expects_reply,attach_to FROM fed_outbox WHERE state='pending' AND next_try<=unixepoch() ORDER BY rowid LIMIT 8
+        SELECT id,remote,window_id,body,name,content,expects_reply,attach_to,reply_policy FROM fed_outbox WHERE state='pending' AND next_try<=unixepoch() ORDER BY rowid LIMIT 8
         """, r => new PeerDispatch(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional(r, 4),
-            r.IsDBNull(5) ? null : (byte[])r[5],r.GetBoolean(6),Optional(r,7)));
+            r.IsDBNull(5) ? null : (byte[])r[5],r.GetBoolean(6),Optional(r,7),Optional(r,8)));
 
     // 0 尚未发出，1 首次发送中，2 存在可能被对端接受的尝试。后续限流不能撤销此前的未知结果。
     internal bool ClaimDispatch(string id) => Exec("UPDATE fed_outbox SET state='sending',started=CASE WHEN started=0 THEN 1 ELSE 2 END WHERE id=$p0 AND state='pending'", id) == 1;
@@ -320,7 +325,7 @@ internal sealed partial class WorkbenchStore
         {
             Caller(grant);
             if (supersede) SupersedePeer(caller.Id, remote.Id);
-            Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply) SELECT $p0,$p1,window_id,body,name,content,expects_reply FROM fed_outbox WHERE id=$p2", id, remote.Id, original);
+            Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply,reply_policy) SELECT $p0,$p1,window_id,body,name,content,expects_reply,reply_policy FROM fed_outbox WHERE id=$p2", id, remote.Id, original);
             Mail(caller.TopicId, "outgoing", caller.Id, remote.Id, remote.AgentName, prior.Body,taskId:id);
         });
         return new(id, remote.Id, caller.Name, prior.Body, [], null, null, "queued");

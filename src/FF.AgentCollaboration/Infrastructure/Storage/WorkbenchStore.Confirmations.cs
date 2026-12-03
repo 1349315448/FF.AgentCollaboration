@@ -1,0 +1,87 @@
+using System.Text.Json;
+using FF.AgentCollaboration.Application;
+using FF.AgentCollaboration.Domain;
+
+namespace FF.AgentCollaboration.Infrastructure.Storage;
+
+internal sealed partial class WorkbenchStore
+{
+    private void InitializeConfirmations() => Exec("""
+        CREATE TABLE IF NOT EXISTS user_confirmations(
+            id TEXT PRIMARY KEY, topic TEXT NOT NULL, requester TEXT NOT NULL, name TEXT NOT NULL, project TEXT NOT NULL,
+            request TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','running','completed','failed','rejected')),
+            result TEXT
+        );
+        """);
+
+    internal string RequestUserConfirmation(string grant, UserConfirmationRequest request)
+    {
+        string id = Guid.NewGuid().ToString("N");
+        Atomic(() =>
+        {
+            var caller = Caller(grant);
+            if (DedicatedReader(caller.Id))
+                throw new WorkbenchError("专用审阅终端不能申请本机确认", WorkbenchFailure.Forbidden);
+            var topic = Topic(caller.TopicId);
+            var frozen = ConfirmationExecution.Validate(request, topic.Project);
+            SaveChat(id, ChatOrigin.From(caller), frozen.Title!, []);
+            Exec("""
+                INSERT INTO user_confirmations(id,topic,requester,name,project,request,status)
+                VALUES($p0,$p1,$p2,$p3,$p4,$p5,'pending')
+                """, id, topic.Id, caller.Id, caller.Name, topic.Project, JsonSerializer.Serialize(frozen));
+        });
+        return id;
+    }
+
+    private const string ConfirmationColumns = "id,topic,requester,name,project,request,status,result";
+
+    private static UserConfirmation ReadConfirmation(Microsoft.Data.Sqlite.SqliteDataReader row) => new(
+        row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4),
+        JsonSerializer.Deserialize<UserConfirmationRequest>(row.GetString(5))!, row.GetString(6),
+        row.IsDBNull(7) ? null : JsonSerializer.Deserialize<UserConfirmationResult>(row.GetString(7)));
+
+    private UserConfirmation Confirmation(string topic, string id) =>
+        Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE topic=$p0 AND id=$p1",
+            ReadConfirmation, topic, id).SingleOrDefault()
+        ?? throw new WorkbenchError("找不到确认卡片", WorkbenchFailure.NotFound);
+
+    private Dictionary<string, UserConfirmation> Confirmations(string topic, string[] posts) =>
+        Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE topic=$p0 AND id IN (SELECT value FROM json_each($p1))",
+            ReadConfirmation, topic, JsonSerializer.Serialize(posts)).ToDictionary(card => card.Id);
+
+    internal UserConfirmation ClaimConfirmation(string topic, string id)
+    {
+        if (Exec("""
+            UPDATE user_confirmations SET status='running' WHERE id=$p0 AND topic=$p1 AND status='pending'
+              AND EXISTS(SELECT 1 FROM topics WHERE id=$p1 AND status='active' AND deleted_at IS NULL)
+            """, id, topic) != 1)
+            throw new WorkbenchError("确认卡片已处理或小组已归档", WorkbenchFailure.Conflict);
+        return Confirmation(topic, id);
+    }
+
+    internal UserConfirmation FinishConfirmation(UserConfirmation card, string status, UserConfirmationResult result)
+    {
+        Atomic(() =>
+        {
+            if (Exec("UPDATE user_confirmations SET status=$p1,result=$p2 WHERE id=$p0 AND status='running'",
+                card.Id, status, JsonSerializer.Serialize(result)) != 1)
+                throw new WorkbenchError("确认卡片已处理", WorkbenchFailure.Conflict);
+            var summary = JsonSerializer.Serialize(new { confirmationId = card.Id, kind = card.Request.Kind, status, result },
+                new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            Exec("""
+                INSERT INTO inbox(id,source,target,sender,text,files,document,state,topic_id,created_at,wake_requested,reply_policy)
+                SELECT $p0,'workbench-confirmation',w.id,'工作台', $p1,'[]',0,'pending',w.topic_id,CURRENT_TIMESTAMP,
+                       w.auto_receive AND w.closed=0 AND t.status='active','none'
+                FROM windows w LEFT JOIN topics t ON t.id=w.topic_id WHERE w.id=$p2
+                """, Guid.NewGuid().ToString("N"), summary, card.Requester);
+        });
+        return card with { Status = status, Result = result };
+    }
+
+    // 进程中断后执行结果可能未知，原卡片保持不可重放。
+    internal void RecoverConfirmations()
+    {
+        foreach (var card in Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE status='running'", ReadConfirmation))
+            FinishConfirmation(card, "failed", new("工作台在执行期间中断，请核对实际结果"));
+    }
+}

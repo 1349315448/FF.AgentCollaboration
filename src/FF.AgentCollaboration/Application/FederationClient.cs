@@ -207,7 +207,7 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
         using var db = Store();
         var remote = db.Remote(id);
         if (remote?.Status != "approved" || remote.Token == null) throw new FederationException(403, "peer_not_approved");
-        var message = new PeerMessage(WorkbenchInput.Id(input.Id), WorkbenchInput.Text(input.Text, "消息", 8000),ExpectsReply:dispatch?.ExpectsReply??input.ExpectsReply);
+        var message = new PeerMessage(WorkbenchInput.Id(input.Id), WorkbenchInput.Text(input.Text, "消息", 8000),ExpectsReply:dispatch?.ExpectsReply??input.ExpectsReply) { ReplyPolicy = dispatch?.ReplyPolicy ?? input.ReplyPolicy };
         if (dispatch?.Window == InboxItem.ChatUser)
         {
             db.RequireUserRemote(id,dispatch.Id);

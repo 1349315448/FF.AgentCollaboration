@@ -42,25 +42,51 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
         if (legacyModels is JsonArray legacy && method=="session/set_config_option" && JsonSerializer.SerializeToNode(parameters) is JsonObject opts && (string?)opts["configId"]=="model")
         {
             await pipe.Request("session/set_model",new {sessionId=(string?)opts["sessionId"], modelId=(string?)opts["value"]},ct);
-            legacy[0]!["currentValue"]=opts["value"]?.DeepClone();
+            if (legacy.FirstOrDefault(o=>(string?)o?["id"]=="model" || (string?)o?["category"]=="model") is JsonObject modelNode)
+                modelNode["currentValue"]=opts["value"]?.DeepClone();
             return new JsonObject {["configOptions"]=legacy.DeepClone()};
         }
         JsonNode result;
         if (method=="session/resume")
         {
-            try { result=await pipe.Request(resume,parameters,ct); }
-            catch (EngineRpcError error) when (fallbackResume!=null && error.Code==-32601)
-            { result=await pipe.Request(fallbackResume,parameters,ct); }
+            result=await ResumeWithRetry(parameters,ct);
         }
         else result=await pipe.Request(method,parameters,ct);
-        if (result["configOptions"]==null && result["models"] is JsonObject models && models["availableModels"] is JsonArray available)
+        var existingConfig=result["configOptions"] as JsonArray;
+        bool hasModelConfig=existingConfig?.Any(o=>(string?)o?["id"]=="model" || (string?)o?["category"]=="model")==true;
+        if (!hasModelConfig && result["models"] is JsonObject models && models["availableModels"] is JsonArray available && available.Count>0)
         {
             var options=new JsonArray(available.Select(item=>(JsonNode?)new JsonObject {
                 ["value"]=item?["modelId"]?.DeepClone(), ["name"]=item?["name"]?.DeepClone() }).ToArray());
-            result["configOptions"]=new JsonArray(new JsonObject { ["id"]="model",["currentValue"]=models["currentModelId"]?.DeepClone(),["options"]=options });
-            legacyModels=result["configOptions"]?.DeepClone();
+            var synthesized=new JsonObject { ["id"]="model",["category"]="model",["currentValue"]=models["currentModelId"]?.DeepClone(),["options"]=options };
+            if (existingConfig==null)
+            {
+                existingConfig=new JsonArray(synthesized);
+                result["configOptions"]=existingConfig;
+            }
+            else existingConfig.Add(synthesized);
+            legacyModels=existingConfig.DeepClone();
         }
         return result;
+    }
+
+    private async Task<JsonNode> ResumeWithRetry(object parameters,CancellationToken ct)
+    {
+        string activeMethod=resume;
+        for (int attempt=0;;attempt++)
+        {
+            try { return await pipe.Request(activeMethod,parameters,ct); }
+            catch (EngineRpcError error) when (activeMethod==resume && fallbackResume!=null && error.Code==-32601)
+            {
+                activeMethod=fallbackResume;
+                attempt=-1;
+            }
+            catch (EngineRpcError error) when (error.Code==-32023 && attempt<3)
+            {
+                // 引擎前序进程尚未释放会话写锁（如快速重启）时短暂退避重试。
+                await Task.Delay(350 * (attempt + 1),ct);
+            }
+        }
     }
     private JsonNode? legacyModels;
 

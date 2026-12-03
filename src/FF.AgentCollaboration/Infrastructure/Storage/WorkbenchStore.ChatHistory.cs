@@ -56,13 +56,14 @@ internal sealed partial class WorkbenchStore
                     Optional(r,15),r.GetBoolean(16)), Optional(r,17),r.GetBoolean(18),Optional(r,13)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
     }
 
-    internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null)
+    internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null, bool canDecide = false)
     {
         if (changes is { Length: > 40 } || changes?.Any(id => id.Length > 64) == true)
             throw new WorkbenchError("最多刷新 40 条消息");
         var rows = ChatRecords(topic,before,null,40,changes);
         var postIds = rows.Where(row=>row.Kind=="post").Select(row=>row.Id).ToArray();
         var approvals=UpdateApprovals(postIds);
+        var confirmations = Confirmations(topic, postIds);
         var addresses = Read("""
             SELECT d.post,CASE WHEN d.target=$p2 THEN '工作台用户' ELSE d.name END
             FROM chat_delivery d JOIN chat_post p ON p.id=d.post
@@ -88,7 +89,8 @@ internal sealed partial class WorkbenchStore
                 recipients=["工作台用户"];
             return new ChatPost(row.Id,row.Topic,row.Source,sender,row.Body,row.At,row.Reply,
                 files.Select(file => Attachment(file,row.GroupIncoming?null:row.Project)).ToArray(),receipts,row.Peer,row.Kind,row.Application,row.ReplyTopic,recipients,
-                approvals[row.Id].Any()?approvals[row.Id].ToArray():null);
+                approvals[row.Id].Any()?approvals[row.Id].ToArray():null,
+                confirmations.TryGetValue(row.Id, out var confirmation) ? confirmation with { CanDecide = canDecide } : null);
         }).ToArray();
     }
 

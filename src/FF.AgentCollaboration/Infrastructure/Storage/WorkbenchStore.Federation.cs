@@ -97,6 +97,10 @@ internal sealed partial class WorkbenchStore
         if (!remoteColumns.Contains("engine")) Exec("ALTER TABLE fed_remote ADD COLUMN engine TEXT");
         if (!remoteColumns.Contains("quota_snapshot"))
             Exec("ALTER TABLE fed_remote ADD COLUMN quota_snapshot TEXT");
+        if (!Read("PRAGMA table_info(fed_outbox)", r => r.GetString(1)).Contains("reply_policy"))
+            Exec("ALTER TABLE fed_outbox ADD COLUMN reply_policy TEXT");
+        if (!Read("PRAGMA table_info(fed_event)", r => r.GetString(1)).Contains("reply_policy"))
+            Exec("ALTER TABLE fed_event ADD COLUMN reply_policy TEXT");
         if (!Read("PRAGMA table_info(fed_outbox)", r => r.GetString(1)).Contains("attach_to"))
             Exec("ALTER TABLE fed_outbox ADD COLUMN attach_to TEXT");
         if (!Read("PRAGMA table_info(fed_mail)", r => r.GetString(1)).Contains("reply_to"))
@@ -502,9 +506,12 @@ internal sealed partial class WorkbenchStore
         var window = Window(g.WindowId);
         if (!Read("SELECT 1 FROM fed_request WHERE grant_id=$p0 AND id=$p1", r => true, grant, source).Any())
             throw new FederationException(404, "unknown_request");
-        if (Exec("INSERT OR IGNORE INTO fed_event(grant_id,id,kind,request_id,body,final_reply) VALUES($p0,$p1,'reply',$p2,$p3,$p4)", grant, id, source, body, input.FinalReply) == 0)
+        string? policy = InboxItem.ValidateReplyPolicy(input.ReplyPolicy);
+        if (Exec("INSERT OR IGNORE INTO fed_event(grant_id,id,kind,request_id,body,final_reply,reply_policy) VALUES($p0,$p1,'reply',$p2,$p3,$p4,$p5)",
+            grant, id, source, body, input.FinalReply, policy) == 0)
         {
-            if (!Read("SELECT 1 FROM fed_event WHERE grant_id=$p0 AND id=$p1 AND kind='reply' AND request_id=$p2 AND body=$p3 AND final_reply IS $p4", r => true, grant, id, source, body, input.FinalReply).Any() ||
+            if (!Read("SELECT 1 FROM fed_event WHERE grant_id=$p0 AND id=$p1 AND kind='reply' AND request_id=$p2 AND body=$p3 AND final_reply IS $p4 AND reply_policy IS $p5",
+                r => true, grant, id, source, body, input.FinalReply, policy).Any() ||
                 Read("SELECT file_id FROM fed_reply_doc WHERE grant_id=$p0 AND event_id=$p1", r => r.GetString(0), grant, id).SingleOrDefault() != input.UploadId)
                 throw new FederationException(409, "reply_id_conflict");
             return;
@@ -529,10 +536,11 @@ internal sealed partial class WorkbenchStore
     }
 
     internal List<PeerEvent> PeerEvents(string grant, long after, bool acceptsContacts, bool acceptsRemoval, bool acceptsHumanChat) => Read("""
-        SELECT e.seq,e.kind,e.request_id,e.body,d.file_id,f.name,e.final_reply,h.chat_to FROM fed_event e
+        SELECT e.seq,e.kind,e.request_id,e.body,d.file_id,f.name,e.final_reply,h.chat_to,e.reply_policy FROM fed_event e
         LEFT JOIN fed_reply_doc d ON e.kind='reply' AND d.grant_id=e.grant_id AND d.event_id=e.id LEFT JOIN fed_file f ON f.id=d.file_id
         LEFT JOIN fed_chat_outbox h ON e.kind='human-chat' AND h.id=e.id AND h.remote=e.grant_id AND h.direction='event'
         WHERE e.grant_id=$p0 AND e.seq>$p1 AND ($p2 OR e.kind!='contact') AND ($p3 OR e.kind!='contact-removed')
         AND ($p4 OR e.kind!='human-chat') ORDER BY e.seq LIMIT 32
-        """, r => new PeerEvent(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional(r, 4), Optional(r, 5), r.IsDBNull(6) ? null : r.GetBoolean(6),Optional(r,7)), grant, after, acceptsContacts, acceptsRemoval, acceptsHumanChat);
+        """, r => new PeerEvent(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), Optional(r, 4), Optional(r, 5),
+            r.IsDBNull(6) ? null : r.GetBoolean(6),Optional(r,7),Optional(r,8)), grant, after, acceptsContacts, acceptsRemoval, acceptsHumanChat);
 }

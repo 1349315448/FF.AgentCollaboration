@@ -60,10 +60,48 @@ internal static class ChatEndpoints
             return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",
                 name.StartsWith($"{index:00}-",StringComparison.Ordinal) ? name[3..] : name);
         });
-        chat.MapGet("", (string id,string? before,string? refresh) =>
+        chat.MapGet("", (string id,string? before,string? refresh,HttpContext http) =>
         {
             using var db = new WorkbenchStore(startup.Root);
-            return db.ChatHistory(WorkbenchInput.Id(id),before,refresh?.Split(','));
+            return db.ChatHistory(WorkbenchInput.Id(id),before,refresh?.Split(','),WorkbenchHost.IsLoopback(http));
+        });
+        app.MapPost("/api/topics/{topic}/confirmations/{id}/decide", async (string topic, string id,
+            UserConfirmationDecision input, HttpContext context, WorkbenchEvents events, Microsoft.Extensions.Logging.ILogger<Workbench> logger) =>
+        {
+            if (!WorkbenchHost.IsLocalPage(context))
+                throw new WorkbenchError("请在本机工作台页面处理确认卡片", WorkbenchFailure.Forbidden);
+            if (input.Decision is not ("confirm" or "reject"))
+                throw new WorkbenchError("请选择确认或拒绝");
+            using var db = new WorkbenchStore(startup.Root);
+            var card = db.ClaimConfirmation(WorkbenchInput.Id(topic), WorkbenchInput.Id(id));
+            events.Changed();
+            UserConfirmation Finish(string finalStatus, UserConfirmationResult finalResult)
+            {
+                var finished = db.FinishConfirmation(card, finalStatus, finalResult);
+                events.Changed();
+                return finished;
+            }
+            if (input.Decision == "reject") return Finish("rejected", new("用户已拒绝"));
+            string status;
+            UserConfirmationResult result;
+            try
+            {
+                result = await ConfirmationExecution.Execute(card);
+                status = result.ExitCode is null or 0 ? "completed" : "failed";
+            }
+            catch (WorkbenchError error)
+            {
+                status = "failed";
+                result = new(error.Message);
+            }
+            catch (Exception error)
+            {
+                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger,
+                    "Confirmation {ConfirmationId} failed: {ErrorType}", card.Id, error.GetType().Name);
+                status = "failed";
+                result = new(card.Request.Kind == "release_sign" ? "签名失败，请检查密钥、文件和权限" : "本机执行失败，请检查命令和工作目录");
+            }
+            return Finish(status, result);
         });
         chat.MapGet("/links",(string id) =>
         {

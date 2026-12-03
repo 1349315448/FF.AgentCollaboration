@@ -101,6 +101,7 @@ export function PlatformStatusBar() {
     }
   }
 
+  const loadingConfig = activity === "starting" || status == null;
   const canPickModel = status?.hasModelOptions === true;
   const canPickEffort = status?.hasEffortOptions === true;
   const activeChoices = openMenu === "model" ? options?.models ?? [] : openMenu === "effort" ? options?.efforts ?? [] : [];
@@ -118,25 +119,34 @@ export function PlatformStatusBar() {
         disabled={!!pending} onClick={() => void control("interrupt")}>{pending === "interrupt" ? "中断中…" : "中断"}</button>}
     </div> : <div className="platform-status-meta" title={[configuration, usage].filter(Boolean).join(" · ")}>
       <div className="platform-status-config">
-        {canPickModel ? <button type="button" className="platform-config-trigger platform-config-trigger--model" disabled={locked}
-          aria-haspopup="menu" aria-expanded={openMenu === "model"} title={lockHint ?? (pane.model ? `${pane.model}（点击切换模型）` : "点击切换模型")}
-          onClick={() => void toggleMenu("model")}>
-          <span>{pending === "options" ? "切换中…" : (pane.model || "模型")}</span>
-          <span className="platform-config-caret" aria-hidden="true">▾</span>
-        </button> : pane.model ? <span className="platform-config-static platform-config-trigger--model" title={pane.model}>{pane.model}</span> : null}
-        {canPickEffort ? <>
-          {(canPickModel || pane.model) && <span className="platform-config-sep" aria-hidden="true">·</span>}
-          <button type="button" className="platform-config-trigger" disabled={locked}
-            aria-haspopup="menu" aria-expanded={openMenu === "effort"} title={lockHint ?? "点击切换思考/推理档位"}
-            onClick={() => void toggleMenu("effort")}>
-            <span>{effort || "档位"}</span>
+        {loadingConfig ? <span className="platform-config-loading" aria-busy="true" title="正在加载可用模型与推理档位…">
+          <span className="platform-status-spin" aria-hidden="true" />
+          <span>{pane.model ? `${pane.model} · 加载选项…` : "加载模型与档位…"}</span>
+        </span> : <>
+          {canPickModel ? <button type="button" className="platform-config-trigger platform-config-trigger--model" disabled={locked}
+            aria-haspopup="menu" aria-expanded={openMenu === "model"} aria-busy={loadingOptions && openMenu === "model" || undefined}
+            title={lockHint ?? (pane.model ? `${pane.model}（点击切换模型）` : "点击切换模型")}
+            onClick={() => void toggleMenu("model")}>
+            {loadingOptions && openMenu === "model" && <span className="platform-status-spin" aria-hidden="true" />}
+            <span>{pending === "options" ? "切换中…" : (pane.model || "模型")}</span>
             <span className="platform-config-caret" aria-hidden="true">▾</span>
-          </button>
-        </> : effort ? <>
-          {(canPickModel || pane.model) && <span className="platform-config-sep" aria-hidden="true">·</span>}
-          <span className="platform-config-static">{effort}</span>
-        </> : null}
-        {(canPickModel || pane.model || canPickEffort || effort) && <span className="platform-config-sep" aria-hidden="true">·</span>}
+          </button> : pane.model ? <span className="platform-config-static platform-config-trigger--model" title={pane.model}>{pane.model}</span> : null}
+          {canPickEffort ? <>
+            {(canPickModel || pane.model) && <span className="platform-config-sep" aria-hidden="true">·</span>}
+            <button type="button" className="platform-config-trigger" disabled={locked}
+              aria-haspopup="menu" aria-expanded={openMenu === "effort"} aria-busy={loadingOptions && openMenu === "effort" || undefined}
+              title={lockHint ?? "点击切换思考/推理档位"}
+              onClick={() => void toggleMenu("effort")}>
+              {loadingOptions && openMenu === "effort" && <span className="platform-status-spin" aria-hidden="true" />}
+              <span>{effort || "档位"}</span>
+              <span className="platform-config-caret" aria-hidden="true">▾</span>
+            </button>
+          </> : effort ? <>
+            {(canPickModel || pane.model) && <span className="platform-config-sep" aria-hidden="true">·</span>}
+            <span className="platform-config-static">{effort}</span>
+          </> : null}
+        </>}
+        {(loadingConfig || canPickModel || pane.model || canPickEffort || effort) && <span className="platform-config-sep" aria-hidden="true">·</span>}
         <button type="button" className="platform-config-trigger" disabled={locked}
           aria-haspopup="menu" aria-expanded={openMenu === "approval"} title={lockHint ?? "点击切换审批策略"}
           onClick={() => void toggleMenu("approval")}>
@@ -163,7 +173,7 @@ export function PlatformStatusBar() {
             </span>
           </button>
         ))}
-      </> : loadingOptions && !activeChoices.length ? <p className="platform-option-empty">正在读取可用选项…</p>
+      </> : loadingOptions && !activeChoices.length ? <p className="platform-option-empty platform-option-loading"><span className="platform-status-spin" aria-hidden="true" /><span>{openMenu === "model" ? "正在加载模型列表…" : "正在加载推理档位…"}</span></p>
         : optionsError ? <p className="platform-option-empty platform-option-error">{optionsError}</p>
         : !activeChoices.length ? <p className="platform-option-empty">{openMenu === "model" ? "当前引擎未提供模型切换列表" : "当前模型未提供推理档位选项"}</p>
         : activeChoices.map((choice, index) => {

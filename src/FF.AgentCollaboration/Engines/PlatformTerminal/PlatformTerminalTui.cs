@@ -77,6 +77,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             AutoApprove ? "auto" : "ask");
     }
     private volatile JsonArray config=[];
+    private volatile JsonObject? legacyModes;
     private ITerminalBalance? lastBalance;
     private int turns,toolCount;
     private long used,size;
@@ -85,8 +86,9 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     private const string Muted="\x1b[90m",Reset="\x1b[0m";
     private const string Help="/model [编号或 ID]   /effort 或 /reasoning [档位]   /approval ask|auto\n/balance 或 /usage   /thought compact|on|off   /trace [轮次]\n/session   /new   /fork   /inbox   /clear   /help   /exit\nCtrl+O 展开执行详情，Ctrl+C 中断；选择菜单直接回车返回。";
 
-    internal void Config(JsonNode? options)
+    internal void Config(JsonNode? options, JsonObject? modes=null)
     {
+        if (modes!=null) legacyModes=modes;
         if (options is not JsonArray list) return;
         config=list;
         OptionsChanged?.Invoke(Current("model"),Current("reasoning_effort"),Selected("model",""),null);
@@ -116,22 +118,54 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         return Choices(option).FirstOrDefault(x=>x.Value==(string?)option?["currentValue"])?.Name ?? fallback;
     }
 
-    internal bool Matches(string key,string value) => Current(key)==value ||
-        Choices(Option(key)).Any(choice=>choice.Value==Current(key) &&
+    internal bool Matches(string key,string value) => MatchesIn(config,key,value);
+    private static bool MatchesIn(JsonArray? list,string key,string value)
+    {
+        if (list==null) return false;
+        var option=OptionIn(list,key);
+        string? current=(string?)option?["currentValue"];
+        return current==value || Choices(option).Any(choice=>choice.Value==current &&
             (choice.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
             (key=="model" && choice.Group!=null && choice.Value==System.Text.Json.JsonSerializer.Serialize(new[]{choice.Group,value}))));
-    internal void ResetSession(JsonNode? options)
+    }
+    internal static async Task<(bool Confirmed,JsonNode? Config)> TrySelectOption(
+        IPlatformTerminalDriver rpc,string session,JsonNode? configNode,string key,string value,CancellationToken ct)
     {
-        config=[]; Menu=null; used=size=0; turns=toolCount=0;
+        var list=configNode as JsonArray;
+        var option=list==null ? null : OptionIn(list,key);
+        var choices=Choices(option).ToArray();
+        if (choices.Length==0) return (false,configNode);
+        var match=choices.FirstOrDefault(x=>x.Value==value);
+        if (match==null && int.TryParse(value,out int n) && n>=1 && n<=choices.Length) match=choices[n-1];
+        if (match==null)
+        {
+            var candidates=choices.Where(x=>x.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
+                (key=="model" && x.Value==System.Text.Json.JsonSerializer.Serialize(new[]{x.Group,value}))).ToArray();
+            if (candidates.Length==1) match=candidates[0];
+        }
+        if (match==null) return (false,configNode);
+        if (match.Value==(string?)option?["currentValue"]) return (true,configNode);
+        try
+        {
+            var result=await rpc.Request("session/set_config_option",new {sessionId=session,configId=(string?)option?["id"] ?? key,value=match.Value},ct);
+            var nextConfig=result["configOptions"] as JsonArray;
+            bool confirmed=MatchesIn(nextConfig,key,match.Value);
+            return (confirmed,nextConfig ?? configNode);
+        }
+        catch (EngineRpcError) { return (false,configNode); }
+    }
+    internal void ResetSession(JsonNode? options, JsonObject? modes=null)
+    {
+        config=[]; legacyModes=modes; Menu=null; used=size=0; turns=toolCount=0;
         Turn.ResetSession();
-        Config(options);
+        Config(options, modes);
         StatusChanged?.Invoke();
     }
-    internal async Task Select(IPlatformTerminalDriver rpc,string session,string key,string value,CancellationToken ct)
+    internal async Task<bool> Select(IPlatformTerminalDriver rpc,string session,string key,string value,CancellationToken ct)
     {
         var option=Option(key);
         var choices=Choices(option).ToArray();
-        if (choices.Length==0) { Console.WriteLine(key=="model" ? "当前会话未提供模型菜单。" : "当前模型未提供思考强度选项。"); return; }
+        if (choices.Length==0) { Console.WriteLine(key=="model" ? "当前会话未提供模型菜单。" : "当前模型未提供思考强度选项。"); return false; }
         var match=choices.FirstOrDefault(x=>x.Value==value);
         if (match==null && int.TryParse(value,out int n) && n>=1 && n<=choices.Length) match=choices[n-1];
         if (match==null)
@@ -141,15 +175,17 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                 (key=="model" && x.Value==System.Text.Json.JsonSerializer.Serialize(new[]{x.Group,value}))).ToArray();
             if (candidates.Length==1) match=candidates[0];
         }
-        if (match==null) { Console.WriteLine("没有唯一匹配的选项，请按菜单编号选择。"); return; }
-        if (match.Value==(string?)option?["currentValue"]) return;
+        if (match==null) { Console.WriteLine("没有唯一匹配的选项，请按菜单编号选择。"); return false; }
+        if (match.Value==(string?)option?["currentValue"]) return true;
         try
         {
             var result=await rpc.Request("session/set_config_option",new {sessionId=session,configId=(string?)option?["id"] ?? key,value=match.Value},ct);
             Config(result["configOptions"]);
-            Console.WriteLine(Matches(key,match.Value)?"✓ "+Selected(key,match.Name):"引擎未确认该选项。");
+            bool confirmed=Matches(key,match.Value);
+            Console.WriteLine(confirmed?"✓ "+Selected(key,match.Name):"引擎未确认该选项。");
+            return confirmed;
         }
-        catch (EngineRpcError) { Console.WriteLine("Harness 未接受该选项，请重新打开菜单。"); }
+        catch (EngineRpcError) { Console.WriteLine("Harness 未接受该选项，请重新打开菜单。"); return false; }
     }
 
     internal async Task<bool> Command(string text,IPlatformTerminalDriver rpc,string session,CancellationToken ct)
@@ -207,6 +243,20 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                     {
                         try { await rpc.Request("session/set_approval",new {sessionId=session,policy=arg=="auto"?"never":"on-request"},ct); }
                         catch (EngineRpcError) { Console.WriteLine("引擎未接受新的审批策略。"); return true; }
+                    }
+                    else if (engine=="qwen")
+                    {
+                        try
+                        {
+                            var synced=await PlatformAcpMode.SyncQwenApproval(rpc,session,config,legacyModes,arg=="auto",ct);
+                            if (synced.Config is JsonArray nextConfig) config=nextConfig;
+                            if (synced.LegacyModes!=null) legacyModes=synced.LegacyModes;
+                        }
+                        catch (WorkbenchError error)
+                        {
+                            Console.WriteLine(error.Message);
+                            return true;
+                        }
                     }
                     AutoApprove=arg=="auto";
                     OptionsChanged?.Invoke(null,null,null,arg);

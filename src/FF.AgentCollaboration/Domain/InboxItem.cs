@@ -14,6 +14,8 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     public string? Kind => Source == RestartSource ? "resume_after_restart" : null;
     public string? ReplyTo { get; init; }
     public bool? FinalReply { get; init; }
+    internal string? ExplicitReplyPolicy { get; init; }
+    public string ReplyPolicy => ResolveReplyPolicy(Source, ExplicitReplyPolicy, ReplyTo, ReturnHint);
     public bool Acknowledged { get; init; }
     public string? NativeOffer { get; init; }
     internal string? QueueHint { get; init; }
@@ -24,10 +26,20 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
 
     internal string PtyPointer => $"MSG_ID: {Id[..8]} Read via ff_collab receive_message or agent receive-message";
 
+    internal static string? ValidateReplyPolicy(string? value) => value switch
+    {
+        null or "none" or "result_only" or "required" => value,
+        _ => throw new WorkbenchError("replyPolicy 必须是 none、result_only 或 required")
+    };
+
+    internal static string ResolveReplyPolicy(string? source, string? policy, string? replyTo, string? hint) =>
+        source is ChatUser or PaneUser ? "required" :
+            policy ?? (replyTo != null ? "none" : hint != null ? "result_only" : "none");
+
     internal string AsText()
     {
         string sender = FromTopic == null ? From : FromTopic + "/" + From;
-        var sections = new List<string> { $"MSG_ID: {Id[..8]}", $"FROM_AGENT: {sender}" };
+        var sections = new List<string> { $"MSG_ID: {Id[..8]}", $"FROM_AGENT: {sender}", $"REPLY_POLICY: {ReplyPolicy}" };
         if (Kind != null) sections.Add($"TYPE: {Kind}");
         if (Document == null) sections.Add("MSG: " + Text);
         else
@@ -37,7 +49,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         }
         if (Files.Length != 0) sections.Add("ATTACH_FILES: " + string.Join("; ", Files));
         if (ReplyTo != null) sections.Add($"REPLY_TO: {ReplyTo} | REPLY_KIND: {(FinalReply == false ? "progress" : "result")}");
-        if (ReturnHint != null) sections.Add("RETURN_HINT: " + ReturnHint);
+        if (ReturnHint != null && ReplyPolicy != "none") sections.Add("RETURN_HINT: " + ReturnHint);
         else if (Source == ChatUser)
             sections.Add($"GROUP_REPLY: 优先使用 ff_collab 的 send_to_agent 向 {ChatUserAddress} 回复，MCP 不可用时运行 FF.AgentCollaboration agent send-to-agent。replyTo 填本条 MSG_ID，确认或进展传 finalReply=false，最终答复传 finalReply=true。");
         var text = string.Join(" | ", sections).ReplaceLineEndings(" ");

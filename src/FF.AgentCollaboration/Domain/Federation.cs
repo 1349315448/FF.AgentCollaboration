@@ -22,6 +22,7 @@ internal sealed record PeerMessage(string Id, string Text, string? RequestId = n
 {
     public string[]? AttachmentIds { get; init; }
     public string? AttachTo { get; init; }
+    public string? ReplyPolicy { get; init; }
 }
 internal sealed record RemoteApplication(string TopicId, string Link, string Purpose)
 {
@@ -40,9 +41,10 @@ internal sealed record PeerQuota(string Mode, int? Limit, long? Remaining, bool 
             grant.Paused, grant.ResetAt);
 }
 internal sealed record PeerSession(string Id, string Status, string NodeId, string NodeName, string AgentName, bool Online, string WindowId, string? Token = null, PeerQuota? Quota = null,string? GroupName=null,string? Engine=null);
-internal sealed record PeerEvent(long Id, string Kind, string RequestId, string Text, string? DocumentId = null, string? FileName = null, bool? FinalReply = null, string? ChatTo = null);
+internal sealed record PeerEvent(long Id, string Kind, string RequestId, string Text, string? DocumentId = null, string? FileName = null,
+    bool? FinalReply = null, string? ChatTo = null, string? ReplyPolicy = null);
 internal sealed record PeerMail(long Seq, string TopicId, string Kind, string Source, string Target, string Label, string Text, string CreatedAt, bool HasDocument, string? WorkState, string? DeliveryState, int AttachmentCount);
-internal sealed record PeerDispatch(string Id, string Remote, string Window, string Text, string? FileName, byte[]? Content, bool ExpectsReply, string? AttachTo);
+internal sealed record PeerDispatch(string Id, string Remote, string Window, string Text, string? FileName, byte[]? Content, bool ExpectsReply, string? AttachTo, string? ReplyPolicy = null);
 internal sealed record OutgoingAttachment(string Id,string Name,byte[]? Content,bool Temporary=false);
 internal sealed record PeerAttachmentApproval(string Id, string AgentId, string AgentName, string Recipient, string[] Files, string? Original);
 internal sealed record PeerUpload(string UploadId, string PathHint);

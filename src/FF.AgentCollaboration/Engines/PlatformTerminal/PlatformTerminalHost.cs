@@ -17,7 +17,8 @@ internal static partial class PlatformTerminalHost
     internal const string CollaborationIntroduction =
         "这是工作台绑定的会话。优先使用 ff_collab MCP 的 send_to_agent、report_task_status 和 receive_message。" +
         "用 collab_call 调用其他协作命令，用 collab_help 查询参数。MCP 不可用时使用 FF.AgentCollaboration agent CLI。" +
-        "收到仅含 MSG_ID 的提醒时先领取正文，回信使用信封指定的对象和 replyTo。";
+        "收到 MSG_ID 提醒时先领取正文。按 REPLY_POLICY 回复，none 无需回复，result_only 只回最终结果，required 必须回复。" +
+        "回信使用信封指定的对象和 replyTo。请用户确认时发送 request_user_confirmation 卡片。";
     internal const string DshIntroduction="也可用 ff_agent_command 调用当前窗口的 CLI。处理任务前加载 ff-agent-collab Skill。";
     internal static bool IsConversationCommand(string text) =>
         text.Trim().Split(' ',2)[0].ToLowerInvariant() is "/model" or "/effort" or "/approval" or "/reconnect";
@@ -57,12 +58,16 @@ internal static partial class PlatformTerminalHost
             Environment.SetEnvironmentVariable(CopilotAcpMode.LaunchVariable,null);
             string? requestedMode=Environment.GetEnvironmentVariable(PlatformAcpMode.LaunchVariable);
             Environment.SetEnvironmentVariable(PlatformAcpMode.LaunchVariable,null);
-            async Task<JsonNode?> ConfigureMode(IPlatformTerminalDriver driver, string id, JsonNode loaded, CancellationToken ct)
+            PlatformTerminalTui? displayTui=null;
+            async Task<(JsonNode? Config, JsonObject? LegacyModes)> ConfigureMode(IPlatformTerminalDriver driver, string id, JsonNode loaded, CancellationToken ct)
             {
-                if (copilotAutopilot) return await CopilotAcpMode.ApplyAutopilot(driver, id, loaded, ct);
+                var modes=loaded["modes"] as JsonObject;
+                if (copilotAutopilot) return (await CopilotAcpMode.ApplyAutopilot(driver, id, loaded, ct), modes);
                 if (PlatformAcpMode.CanNegotiate(engine, requestedMode))
-                    return await PlatformAcpMode.Apply(driver, id, loaded, requestedMode!, ct);
-                return loaded["configOptions"];
+                    return (await PlatformAcpMode.Apply(driver, id, loaded, requestedMode!, ct), modes);
+                if (engine=="qwen")
+                    return await PlatformAcpMode.SyncQwenApproval(driver, id, loaded["configOptions"], modes, displayTui?.AutoApprove ?? autoApprove, ct);
+                return (loaded["configOptions"], modes);
             }
             CodexRpcDriver.TakeLaunchOptions();
             ClaudeRpcDriver.TakeLaunchOptions();
@@ -70,7 +75,6 @@ internal static partial class PlatformTerminalHost
             string? control=Environment.GetEnvironmentVariable(PlatformTerminalControl.Variable);
             Environment.SetEnvironmentVariable(PlatformTerminalControl.Variable,null);
             if (control!=null) client.DefaultRequestHeaders.Add("X-FF-Platform-Terminal",control);
-            PlatformTerminalTui? displayTui=null;
             async Task Activity(string value)
             {
                 displayTui?.Activity(value);
@@ -87,6 +91,7 @@ internal static partial class PlatformTerminalHost
             var tui=new PlatformTerminalTui(engine,cwd,autoApprove,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null) {
                 StatusChanged=control==null ? null : ()=>statusChanges.Writer.TryWrite(true),
                 OptionsChanged=(model,effort,display,approval)=>{
+                if (approval!=null) requestedMode=null;
                 if (control!=null) optionChanges.Writer.TryWrite(true);
                 if (!Path.IsPathFullyQualified(root ?? "")) return;
                 try
@@ -140,12 +145,8 @@ internal static partial class PlatformTerminalHost
             tui.CanSteer=()=>rpc.CanSteer;
             var replayingHistory=new PlatformHistory(fresh?null:session);
             rpc.Notice=replayingHistory.Notice;
-            stage=mcpServers.Count==0 ? "恢复会话" : "恢复会话并连接托管 MCP";
-            boot.CancelAfter(TimeSpan.FromSeconds(60));
-            JsonNode resumed;
-            if (fresh)
+            async Task<(string Id, JsonNode Loaded)> StartNewSession(IPlatformTerminalDriver driver, CancellationToken ct)
             {
-                stage="创建会话";
                 object create=new {cwd,mcpServers};
                 if (engine is "codex" or "traecli")
                 {
@@ -153,22 +154,61 @@ internal static partial class PlatformTerminalHost
                     var window=state.Caller(grant);
                     create=new {cwd,mcpServers,title=window.SessionTitle ?? window.Name};
                 }
-                resumed=await rpc.Request("session/new",create,boot.Token);
-                string? id=(string?)resumed["sessionId"];
+                var created=await driver.Request("session/new",create,ct);
+                string? id=(string?)created["sessionId"];
                 if (id==null || !adapter.ValidSessionId(id)) throw new WorkbenchError("引擎返回了无效会话编号");
-                using var db=Database();
-                var initial=db.Caller(grant);
-                db.PlatformSession(grant,null,id,initial.SessionTitle);
-                session=id;
+                return (id, created);
             }
-            else resumed=await rpc.Request("session/resume",new {sessionId=session,cwd,mcpServers},boot.Token);
+            void CommitSessionBinding(string? expectedSession, string nextId)
+            {
+                using var db=Database();
+                var current=db.Caller(grant);
+                db.PlatformSession(grant,expectedSession,nextId,current.SessionTitle);
+                session=nextId;
+            }
+            stage=mcpServers.Count==0 ? "恢复会话" : "恢复会话并连接托管 MCP";
+            boot.CancelAfter(TimeSpan.FromSeconds(60));
+            JsonNode resumed;
+            string boundSession=session;
+            bool createdOnBoot=false;
+            bool recoveredEmptyQwen=false;
+            if (fresh)
+            {
+                stage="创建会话";
+                (boundSession, resumed)=await StartNewSession(rpc,boot.Token);
+                createdOnBoot=true;
+            }
+            else
+            {
+                try { resumed=await rpc.Request("session/resume",new {sessionId=session,cwd,mcpServers},boot.Token); }
+                catch (EngineRpcError error) when (engine=="qwen" && error.Code==-32002 && QwenEngine.IsConfirmedEmptySession(cwd,session))
+                {
+                    // 仅当本工作目录存在同名 0 字节会话文件（确认为本窗未开启首轮的空会话）时才新建，且待全部初始化就绪后再写回绑定。
+                    stage="创建会话";
+                    (boundSession, resumed)=await StartNewSession(rpc,boot.Token);
+                    recoveredEmptyQwen=true;
+                }
+            }
             stage="设置运行模式";
-            tui.Config(await ConfigureMode(rpc,session,resumed,boot.Token));
+            var configured=await ConfigureMode(rpc,boundSession,resumed,boot.Token);
+            JsonNode? bootConfig=configured.Config;
             stage="应用启动模型设置";
-            if (control!=null) optionChanges.Writer.TryWrite(true);
             foreach (var (key,variable) in new[]{("model","FF_DSH_MODEL"),("reasoning_effort","FF_DSH_EFFORT")})
                 if (Environment.GetEnvironmentVariable(variable) is {Length:>0} option)
-                    await tui.Select(rpc,session,key,option,boot.Token);
+                {
+                    var (selected, nextBootConfig)=await PlatformTerminalTui.TrySelectOption(rpc,boundSession,bootConfig,key,option,boot.Token);
+                    if (selected) bootConfig=nextBootConfig;
+                    else if (recoveredEmptyQwen)
+                        throw new WorkbenchError($"引擎未确认指定的{(key=="model"?"模型":"推理档位")} {option}");
+                }
+            if (createdOnBoot) CommitSessionBinding(null,boundSession);
+            else if (recoveredEmptyQwen)
+            {
+                CommitSessionBinding(session,boundSession);
+                Console.WriteLine("原千问会话尚未产生对话记录，已新建会话继续。");
+            }
+            if (control!=null) optionChanges.Writer.TryWrite(true);
+            tui.Config(bootConfig,configured.LegacyModes);
             using var interrupt=new PlatformInterrupt(rpc,()=>session,display.Pause,stop);
             interrupt.Listen();
             CancellationToken turn=default;
@@ -184,6 +224,7 @@ internal static partial class PlatformTerminalHost
             using var reconnecting=new SemaphoreSlim(1);
             using var steering=new SemaphoreSlim(1);
             bool introduced=false;
+            bool createdEmptyInThisRun=createdOnBoot || recoveredEmptyQwen;
             using var editor=new PlatformKeyboard(()=>tui.MenuSize,interrupt.Escape,()=>tui.IsIdle,stop.Token);
             Task<string?> ReadKeyboard() => keyboard ??= Task.Run(()=>editor.Read(stop.Token));
             async Task<string?> TakeKeyboard(CancellationToken ct)
@@ -326,18 +367,41 @@ internal static partial class PlatformTerminalHost
                 {
                     string? model=tui.Current("model"), effort=tui.Current("reasoning_effort");
                     next=await ConnectDriver(engine,cwd,session,ct);
-                    var loaded=await next.Request("session/resume",new {sessionId=session,cwd,mcpServers},ct);
-                    tui.Config(await ConfigureMode(next,session,loaded,ct));
-                    if (model!=null) await tui.Select(next,session,"model",model,ct);
-                    if (effort!=null) await tui.Select(next,session,"reasoning_effort",effort,ct);
+                    JsonNode loaded;
+                    string targetSession=session;
+                    bool createdFresh=false;
+                    try { loaded=await next.Request("session/resume",new {sessionId=session,cwd,mcpServers},ct); }
+                    catch (EngineRpcError error) when (engine=="qwen" && error.Code==-32002 && !introduced && (createdEmptyInThisRun || QwenEngine.IsConfirmedEmptySession(cwd,session)))
+                    {
+                        (targetSession, loaded)=await StartNewSession(next,ct);
+                        createdFresh=true;
+                    }
+                    var nextConfigured=await ConfigureMode(next,targetSession,loaded,ct);
+                    JsonNode? candidateConfig=nextConfigured.Config;
+                    if (model!=null)
+                    {
+                        var (ok, updated)=await PlatformTerminalTui.TrySelectOption(next,targetSession,candidateConfig,"model",model,ct);
+                        if (ok) candidateConfig=updated;
+                        else if (createdFresh) throw new WorkbenchError($"引擎未确认指定的模型 {model}");
+                    }
+                    if (effort!=null)
+                    {
+                        var (ok, updated)=await PlatformTerminalTui.TrySelectOption(next,targetSession,candidateConfig,"reasoning_effort",effort,ct);
+                        if (ok) candidateConfig=updated;
+                        else if (createdFresh) throw new WorkbenchError($"引擎未确认指定的推理档位 {effort}");
+                    }
                     if (engine is "codex" or "traecli" or "claude")
-                        await next.Request("session/set_approval",new {sessionId=session,policy=tui.AutoApprove?"never":"on-request"},ct);
+                        await next.Request("session/set_approval",new {sessionId=targetSession,policy=tui.AutoApprove?"never":"on-request"},ct);
+                    if (createdFresh) CommitSessionBinding(session,targetSession);
+                    tui.Config(candidateConfig,nextConfigured.LegacyModes);
                     rpc.Replace(next);
                     next=null;
                     tui.ConnectionStatus(null);
                     introduced=false;
-                    Console.WriteLine("\x1b[2m── 已原位重连会话 ──\x1b[0m");
-                    display.Marker("divider","已原位重连会话");
+                    createdEmptyInThisRun=createdFresh;
+                    string markerText=createdFresh ? "已新建会话" : "已原位重连会话";
+                    Console.WriteLine($"\x1b[2m── {markerText} ──\x1b[0m");
+                    display.Marker("divider",markerText);
                 }
                 catch (Exception error) when (error is EngineRpcError or WorkbenchError or IOException or OperationCanceledException or JsonException)
                 {
@@ -492,7 +556,7 @@ internal static partial class PlatformTerminalHost
                 var historyReplay=new PlatformHistory(target);
                 next.Notice=historyReplay.Notice;
                 JsonNode loaded;
-                JsonNode? nextOptions;
+                (JsonNode? Config, JsonObject? LegacyModes) nextConfigured;
                 try
                 {
                     if (target==null)
@@ -504,14 +568,15 @@ internal static partial class PlatformTerminalHost
                         if (target==null || !adapter.ValidSessionId(target) || target==session) throw new WorkbenchError("引擎未返回独立会话编号");
                     }
                     else loaded=await next.Request("session/resume",new {sessionId=target,cwd,mcpServers},ct);
-                    nextOptions=await ConfigureMode(next,target,loaded,ct);
+                    nextConfigured=await ConfigureMode(next,target,loaded,ct);
                     db.PlatformSession(grant,session,target,nextTitle);
                 }
                 catch { next.Dispose(); throw; }
                 rpc.Replace(next);
                 session=target;
                 introduced=false;
-                tui.ResetSession(nextOptions);
+                createdEmptyInThisRun=change.Action=="new";
+                tui.ResetSession(nextConfigured.Config,nextConfigured.LegacyModes);
                 Console.WriteLine("已切换会话 "+Printable(nextTitle ?? session));
                 historyReplay.Render(session,display,RenderUpdate);
             }
@@ -741,12 +806,13 @@ internal static partial class PlatformTerminalHost
             using var close=new CancellationTokenSource(TimeSpan.FromSeconds(5));
             if (nativeRequested) return 79;
             try { if (rpc.Connected) await rpc.Request("session/close",new {sessionId=session},close.Token); }
-            catch (EngineRpcError error) when (error.Code == -32601) { }
+            catch (Exception error) when (error is EngineRpcError or IOException or JsonException or OperationCanceledException) { }
             return 0;
         }
         catch (Exception error) when (error is IOException or WorkbenchError or EngineRpcError or HttpRequestException or OperationCanceledException or JsonException)
         {
-            Console.Error.WriteLine($"{engine} 在「{stage}」阶段中断（{error.GetType().Name}），请核对引擎安装、凭据和会话来源。");
+            string detail=error is EngineRpcError rpcError ? $"{error.GetType().Name} {rpcError.Code}" : error.GetType().Name;
+            Console.Error.WriteLine($"{engine} 在「{stage}」阶段中断（{detail}），请核对引擎安装、凭据和会话来源。");
             if (stage=="设置运行模式") return 76;
             bool binding=stage=="创建会话" || stage.StartsWith("恢复会话",StringComparison.Ordinal);
             if (binding && engine!="dsh" && error is EngineRpcError {Code:-32000}) return 77;

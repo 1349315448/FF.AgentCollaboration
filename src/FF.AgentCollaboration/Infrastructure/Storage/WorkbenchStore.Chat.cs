@@ -232,7 +232,7 @@ internal sealed partial class WorkbenchStore
     }
 
     internal InboxItem[] PostAgentChat(string grant, string[] targets, string body, string[] files, string? document,
-        string? hint, bool allMembers, string[] external, bool supersede = false)
+        string? hint, bool allMembers, string[] external, bool supersede = false, string? replyPolicy = null)
     {
         if (targets.Length > 50 || external.Length > 50) throw new WorkbenchError("收件人超过 50 位");
         var created = new List<string>();
@@ -271,15 +271,15 @@ internal sealed partial class WorkbenchStore
                 SaveChat(post,origin,body,path == null ? attachments : [path,..attachments]);
                 foreach (var agent in local)
                 {
-                    var item = EnqueueLocal(origin,agent,body,attachments,hint,path,supersede,null,true,created);
+                    var item = EnqueueLocal(origin,agent,body,attachments,hint,path,supersede,null,true,created,replyPolicy:replyPolicy);
                     LinkChat(item.Id,post,agent.TopicId,agent.Id,agent.Name);
                     deliveries.Add(item);
                 }
                 foreach (string id in requestedRemote)
-                    deliveries.Add(QueueFederatedChat(source,allowed[id],body,path,hint,post,supersede));
+                    deliveries.Add(QueueFederatedChat(source,allowed[id],body,path,hint,post,supersede,replyPolicy));
                 foreach (string id in designatedGroups)
                     deliveries.Add(QueueGroupMessage(groups[id],origin,post,body,path==null?attachments:[path,..attachments],
-                        expectsReply:hint!=null,supersede:supersede));
+                        expectsReply:(replyPolicy ?? (hint!=null?"result_only":"none"))!="none",supersede:supersede,replyPolicy:replyPolicy));
             });
             return deliveries.ToArray();
         }

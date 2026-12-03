@@ -16,7 +16,7 @@ internal sealed partial class WorkbenchStore
     }
 
     private InboxItem QueueGroupMessage(GroupRouteMember target,ChatOrigin actor,string post,string text,
-        string[] paths,string? replyTo=null,bool expectsReply=false,bool? final=null,bool supersede=false,bool temporary=false)
+        string[] paths,string? replyTo=null,bool expectsReply=false,bool? final=null,bool supersede=false,bool temporary=false,string? replyPolicy=null)
     {
         var link=Group(target.Link);
         var grant=Grant(link.Id);
@@ -44,7 +44,7 @@ internal sealed partial class WorkbenchStore
                 """,link.Id);
         }
         var files=QueueGroupFiles(id,post,paths,temporary);
-        var packet=new GroupPacket(id,actor.Id==InboxItem.ChatUser?null:actor.Id,recipient,text,replyTo,expectsReply,final,files);
+        var packet=new GroupPacket(id,actor.Id==InboxItem.ChatUser?null:actor.Id,recipient,text,replyTo,expectsReply,final,files,replyPolicy);
         Exec("""
             INSERT INTO fed_group_mail(id,link,post,incoming,packet,target,sender,delivery)
             VALUES($p0,$p1,$p2,0,$p3,$p4,$p5,'pending')
@@ -83,7 +83,7 @@ internal sealed partial class WorkbenchStore
     }
 
     internal InboxItem? SendGroupCollaboration(string caller,string address,string text,string[] files,string? document,
-        string? hint,bool supersede,string? replyTo,bool? final)
+        string? hint,bool supersede,string? replyTo,bool? final,string? replyPolicy)
     {
         var actor=Caller(caller);
         string key=GroupAddress(address);
@@ -118,12 +118,12 @@ internal sealed partial class WorkbenchStore
                     throw new WorkbenchError("回信目标须对应原来信",WorkbenchFailure.Forbidden);
                 SaveChat(post,origin,text,paths,original.Post);
                 if (task.ExpectsReply) RecordTaskReply(task,final??true);
-                result=QueueGroupMessage(replyTarget,origin,post,text,paths,original.Id,final:final??true);
+                result=QueueGroupMessage(replyTarget,origin,post,text,paths,original.Id,final:final??true,replyPolicy:replyPolicy);
             }
             else
             {
                 SaveChat(post,origin,text,paths);
-                result=QueueGroupMessage(target!,origin,post,text,paths,expectsReply:hint!=null,supersede:supersede);
+                result=QueueGroupMessage(target!,origin,post,text,paths,expectsReply:(replyPolicy ?? (hint!=null?"result_only":"none"))!="none",supersede:supersede,replyPolicy:replyPolicy);
             }
         });
         return result;
@@ -207,7 +207,7 @@ internal sealed partial class WorkbenchStore
                 """,link.Id,id,text,grant.PermissionMode,packet.ExpectsReply,packet.Sender);
             Exec("INSERT INTO fed_incoming(local,grant_id,request) VALUES($p0,$p1,$p2)",inbox,link.Id,id);
             QueueIncoming(inbox,window,"peer-mailbox",from.Name+" · "+link.Remote.Name,readMode+text+
-                (packet.ReplyTo==null && !packet.ExpectsReply?"\nGROUP_REPLY: "+reply:""),null,packet.ExpectsReply?reply:null);
+                (packet.ReplyTo==null && !packet.ExpectsReply?"\nGROUP_REPLY: "+reply:""),null,packet.ExpectsReply?reply:null, packet.Sender==null?"required":InboxItem.ValidateReplyPolicy(packet.ReplyPolicy) ?? (packet.ReplyTo!=null?"none":null));
             Exec("UPDATE inbox SET files=$p1,work_state='queued' WHERE id=$p0",inbox,JsonSerializer.Serialize(paths));
             LinkChat(inbox,id,topic.Id,window.Id,window.Name);
         }

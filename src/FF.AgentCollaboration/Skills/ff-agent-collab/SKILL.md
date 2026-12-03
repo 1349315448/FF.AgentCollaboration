@@ -8,6 +8,13 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 平台协作优先使用 `ff_collab` MCP。发信、状态和收件分别调用 `send_to_agent`、`report_task_status`、`receive_message`。其他命令通过 `collab_call(command, args)` 调用，用 `collab_help(command?)` 查询。MCP 不可用时，使用本页的 `FF.AgentCollaboration agent` 命令。
 
+## 回复与用户确认
+
+- `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
+- `REPLY_POLICY: result_only` 仅回最终结果。派单时可显式指定此档，使用旧 `autoReturnHint` 的派单沿用这一默认。开始工作用 `report_task_status` 上报，不发送「收到」回信。
+- `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 简短确认，完成时使用 `finalReply: true`，两条都关联原来信。Agent 的明确提问直接答复。
+- 需要用户决策、发布签名或执行本机命令时，调用 `request_user_confirmation`（CLI 为 `agent request-user-confirmation`）。类型分别为 `approval`、`release_sign` 和 `local_command`。由用户在本机群聊点击确认或拒绝，卡片自动回送结果。不要把命令贴给用户让其复制执行。
+
 ## 回答用户如何操作工作台
 
 用户问功能或入口时，从下表定位。先说工作台里的按钮和点击顺序，再说明适用条件。用户只提问时，直接解释操作。用户明确要求执行协作操作时，才运行对应 CLI 命令。
@@ -40,13 +47,13 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 ### 投递与接收任务规范
 
 - 一项任务由一名负责人从接单做到交付，包括验证和回报。遇到问题由负责人先排查；能在授权范围内解决的直接处理。发布由指定的发布负责人完成打包、签署、上线和结果回报。
-- 确认缺少权限时，负责人通过原任务可用的群聊或回信入口，直接向有权批准的用户说明目标、具体操作和授权入口。用户完成授权、平台权限生效后，由原负责人续办；若用户拒绝，就在原任务说明结果。账号登录或密钥解锁在对应的授权界面完成。
+- 缺少权限时，负责人在原话题发确认卡片，写清目标、操作和风险。用户确认且平台权限生效后，由原负责人续办。用户拒绝时在原任务说明结果。账号登录或密钥解锁由用户在对应授权界面完成。
 - 同一版本或制品，在相同条件下已有一人验证通过且覆盖验收项，直接采用该结果。发生变更或发现证据缺口时，只验证受影响的部分。另派测试或独立复核由用户明确指定。
 - 群里只发需要用户决定的事项、影响交付的异常和最终结果。完成时给出结果、必要的验证结论和交付位置；平台已登记的状态和同一授权请求无需在多个窗口转述。
 - 发任务时写清项目、模块和入口，以及要完成的目标、范围、约束和验收方式。细节较多时用 `document` 附原文，正文保留摘要。收到「待补充」回信后，补上对方缺少的具体位置或前提。
 - 询问或派任务须指定 `target` 或 `targets`。群聊无 @ 的消息留在本组。工作台用户的提问按 `GROUP_REPLY` 或 `RETURN_HINT` 中指定的地址和原 MSG_ID 回复。本机群聊使用 `@工作台用户`，跨端常驻协作按原信封使用 `@reply-…`。
-- **收到新任务或协作消息先给确认与下一步计划**：收到用户或协作者发来的新任务、需求或交接（非 `REPLY_KIND: progress` 的普通进展回信）后，应第一时间用 `send-to-agent` 发一条简短中途回信（带 `replyTo` 和 `finalReply: false`），说明已收到以及下一步准备做什么或排在什么任务之后（如“好的，立马开始处理 xxx”或“好的，手头 xxx 完成后马上接手”）；真正完成后再发 `finalReply: true` 汇报最终结果。不要对他人的中途确认回信本身再回复“收到”，避免循环刷屏。
-- 对熟悉的任务，或能顺着入口读源码确定做法的任务，直接推进。只有会话和知识库仍无法确定位置或前提时，才上报 `need_info`，用 `replyTo` 关联原消息并加 `finalReply: false`，请发件人补充。澄清后对原消息重新上报 `working`。
+- 先看信封的 `REPLY_POLICY`。群聊用户交办的 `required` 任务可简短确认下一步。收到 `result_only` 任务后用 `report-task-status` 上报 `working`，完成或受阻时只回一条最终结果。`none` 无需回信。
+- 对熟悉的任务，或能顺着入口读源码确定做法的任务，直接推进。只有会话和知识库仍无法确定前提时才上报 `need_info`。`required` 可用关联回信说明需要补充的内容，`result_only` 无法继续时用最终回信说明阻塞。澄清后按当前任务上报状态。
 - 碰到值得复用的新入口、业务规则或排查结论时，调用 `read-knowledge-skill`，按对应层级记录。已有准确记录的内容无需重复归档。
 
 ## 3. CLI 命令
@@ -56,9 +63,10 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 | 子命令 | 调用参数 | 成功结果 |
 |---|---|---|
 | `list-windows` | `detail?`、`allTopics?` 均为布尔值，默认 false。本地条目含 name、online，按需返回 role 和 leader。detail 增加 id、engine、project；allTopics 增加 topic。显式查询授权范围时远程条目含胶囊 id、node，detail 时带 remote。 | 窗口对象数组 |
-| `send-to-agent` | 新消息必填字符串 target、message。可选 document 为项目或所属话题归档内已有 Markdown 路径，此时摘要最多 500 字符。files 为发件项目内已有文件路径数组，最多 20 个。受限协助使用单份 document，常驻协作使用 document 或已获授权的 files。autoReturnHint 为布尔值或不超过 1000 字符的自定义回信要求。supersedePrevious 默认 true，独立任务显式设 false。replyTo 为原 MSG_ID（8 位或完整）；finalReply 默认 true，仅用于关联回信。 | `{"id":"…","status":"queued","document":null}`，可能附 hint |
+| `send-to-agent` | 新消息必填字符串 target、message。可选 document 为项目或所属话题归档内已有 Markdown 路径，此时摘要最多 500 字符。files 为发件项目内已有文件路径数组，最多 20 个。受限协助使用单份 document，常驻协作使用 document 或已获授权的 files。replyPolicy 可取 none、result_only、required。autoReturnHint 为布尔值或不超过 1000 字符的自定义回信要求，未指定策略时采用 result_only。supersedePrevious 默认 true，独立任务显式设 false。replyTo 为原 MSG_ID（8 位或完整），finalReply 默认 true，仅用于关联回信。 | `{"id":"…","status":"queued","document":null}`，可能附 hint |
 | `send-to-agent` 重发／撤回 | resend 为自己原消息的完整 ID，可附 target 改投；原文档与附件复用。cancel 传完整 ID，或传 true 加 target 撤回最近一条可撤回消息。 | 重发返回新的 queued 编号；撤回返回 id、status 为 cancelled |
 | `send-to-agent` 多收件人 | 新消息可用 `targets` 指定多个收件地址。默认保留已有待办，可用 `supersedePrevious: true` 覆盖同方向待办。 | 每位收件人有单独的投递编号 |
+| `request-user-confirmation` | 必填 kind、title、summary。approval 记录用户决策，local_command 传 command 和可选 workingDirectory，release_sign 传 payloadPath 与 expectedSha256。用 `--help` 查看完整参数。 | `{"id":"…","status":"pending"}`。用户在本机群聊处理后，结果自动回传本窗口。 |
 | `update-team-context` | 当前组长可传 `goal` 更新小组目标，或传 `roles` 数组更新本组成员职责。每项含 `agentId` 和 `role`。 | `{"status":"updated"}` |
 | `send-peer-files` | 用于受限协助。新消息传远程 `target` 和 `message`，追加附件传原 `attachTo` ID。常驻协作通过 `send-to-agent` 的 `document` 发送 Markdown，普通文件可由工作台用户直接发送，或在 Agent 已获本机发文件授权时通过 `files` 发送。 | `awaiting_user` 时提醒用户核对接收方和文件。`queued` 表示已入队。 |
 | `show-external-collaboration-approval` | `applicationId` 是系统通知给出的完整编号，只能打开本窗口收到的待审申请。 | `status: "awaiting_user"`。请让用户在工作台决定。 |
@@ -94,10 +102,10 @@ FF.AgentCollaboration agent send-to-agent --json '{"targets":["@接口","@测试
 FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","replyTo":"1258ab45","message":"接口验证通过，回归结果已确认。"}'
 FF.AgentCollaboration agent report-task-status --json '{"messageId":"1258ab45","status":"working"}'
 FF.AgentCollaboration agent report-task-status --json '{"messageId":"4b0a542c","status":"need_info"}'
-FF.AgentCollaboration agent send-to-agent --json '{"target":"@发起方","replyTo":"4b0a542c","message":"请补充接口所属项目、路由与复现入口。","finalReply":false}'
+FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","replyTo":"4b0a542c","message":"请补充接口所属项目、路由与复现入口。","finalReply":false}'
 FF.AgentCollaboration agent report-task-status --json '{"messageId":"4b0a542c","status":"working"}'
 FF.AgentCollaboration agent read-handoff-doc --json '{"pathOrId":"1258ab45"}'
-FF.AgentCollaboration agent send-to-agent --json '{"target":"@发起方","replyTo":"1258ab45","message":"已核对请求格式，正在核对响应","finalReply":false}'
+FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","replyTo":"1258ab45","message":"已核对请求格式，正在核对响应","finalReply":false}'
 FF.AgentCollaboration agent send-to-agent --json '{"target":"@发起方","replyTo":"1258ab45","message":"协议兼容，回归通过","document":"docs/review.md","finalReply":true}'
 FF.AgentCollaboration agent report-task-status --json '{"messageId":"a317f091","status":"completed"}'
 FF.AgentCollaboration agent send-to-agent --json '{"cancel":"1258ab4512344321ab1234567890cdef"}'
@@ -125,7 +133,7 @@ FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","
 
 - `delivery_uncertain` 表示终端内可能已有消息，先核对原会话，确认未执行再重发；一次重发会产生新编号。
 - 撤回和重发是独立调用。撤回参数不与正文或文档混传。覆盖仅针对自己发给同一目标的可撤回消息，无法中断已开始的工作。
-- 带 RETURN_HINT 的任务用 replyTo 回信结案。中途的“收到”显式传 finalReply=false，关联回信不用 autoReturnHint。
+- 按 REPLY_POLICY 决定是否回信。result_only 用 replyTo 和 finalReply=true 结案，none 无需回信。群聊用户的 required 任务若需中途确认，显式传 finalReply=false。关联回信省略 autoReturnHint。
 - 只有 MSG 的信封直接阅读正文。短编号有冲突时使用完整编号，路径不存在或超出授权目录时先更正路径。
 
 ## 6. 工作台更新后继续任务

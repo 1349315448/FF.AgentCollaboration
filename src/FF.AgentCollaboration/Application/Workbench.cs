@@ -751,7 +751,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     {
         string? value = EmptyToNull(option);
         if (value != null && (value.Length > 140 || value.StartsWith('-') ||
-            value.Any(character => !(char.IsAsciiLetterOrDigit(character) || "._:/-".Contains(character)))))
+            value.Any(character => !(char.IsAsciiLetterOrDigit(character) || "._:/-()".Contains(character)))))
             throw new WorkbenchError($"{label}格式不正确");
         return value;
     }
@@ -1023,8 +1023,8 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     {
         await startup.Ready.WaitAsync(stoppingToken);
         await startup.Listening.WaitAsync(stoppingToken);
-        await RestoreStartupAgents(stoppingToken);
         // 同一连接的 data_version 可识别老版本 MCP 提交或通知丢失的情况。
+        await RestoreStartupAgents(stoppingToken);
         using var state = new WorkbenchStore(Root);
         long version = state.DataVersion;
         using var fallback = new Timer(_ => events.Wake(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));

@@ -7,6 +7,7 @@ import { request } from "../../services/api";
 import { openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
 import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { ChatMarkedText,findChatTextMarks } from "./ChatMarkedText";
+import { UserConfirmationCard } from "./UserConfirmationCard";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const attachmentRoute = (topic:string,post:string,key:string) =>
@@ -150,11 +151,12 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
           </header>
           {reply&&<button className="chat-quote" type="button" onClick={()=>listRef.current?.querySelector(
             '[data-message="'+CSS.escape(reply.id)+'"]')?.scrollIntoView({block:"center"})}>回复 {reply.sender} · {reply.text}</button>}
-          <div className="chat-text"><ChatMarkedText text={post.text} marks={findChatTextMarks(post.text,
-            post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>
+          {!post.confirmation && <div className="chat-text"><ChatMarkedText text={post.text} marks={findChatTextMarks(post.text,
+            post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>}
           {post.application && <ApplicationActions id={post.application} group={groupApplications.get(post.application)}
             status={post.kind==="group-application"?groupApplications.get(post.application)?.status:applications.get(post.application)} notice={notice}/>}
           {post.authorizations?.map(approval=><UpdateApproval key={approval.id} approval={approval} notice={notice}/>)}
+          {post.confirmation && <UserConfirmationCard topic={topic} confirmation={post.confirmation} notice={notice}/>}
           {post.attachments.length>0&&<div className="chat-attachments">{post.attachments.map(file=>{
             const route=attachmentRoute(topic,post.id,file.key);
             const expired=file.expiresAt!=null && file.expiresAt*1000<=Date.now();

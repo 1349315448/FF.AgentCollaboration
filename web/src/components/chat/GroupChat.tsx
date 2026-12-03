@@ -31,7 +31,8 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
     const data = await request<ChatPost[]>(route,{signal});
     const earliest=data.at(-1);
     const older=data.length===40 && earliest ? displayedRef.current.filter(post=>position(post)<position(earliest)):[];
-    const refresh=older.filter(post=>post.authorizations?.some(item=>["pending","scheduling","scheduled"].includes(item.status)) || post.receipts.some(r=>!r.acknowledged &&
+    const refresh=older.filter(post=>post.confirmation?.status==="pending" || post.confirmation?.status==="running" ||
+      post.authorizations?.some(item=>["pending","scheduling","scheduled"].includes(item.status)) || post.receipts.some(r=>!r.acknowledged &&
       (["pending","writing","sending","accepted","offered","cli_queued","pointer_sent","delivery_uncertain"].includes(r.delivery)||
        ["queued","received","working","replying","need_info"].includes(r.work??"")))).map(post=>post.id);
     const batches:Promise<ChatPost[]>[]=[];

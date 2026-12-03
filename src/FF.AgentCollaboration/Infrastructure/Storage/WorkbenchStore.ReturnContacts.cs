@@ -100,7 +100,8 @@ internal sealed partial class WorkbenchStore
     internal void ContactsPublished(string remote,bool published) =>
         Exec("UPDATE fed_remote SET contacts_published=$p1 WHERE id=$p0 AND contacts_published!=$p1",remote,published);
 
-    private InboxItem SendContactNotice(string grant, AgentWindow caller, ReturnContact contact, string body, string? document,string[] files,string? hint)
+    private InboxItem SendContactNotice(string grant, AgentWindow caller, ReturnContact contact, string body, string? document,
+        string[] files,string? hint,string? replyPolicy)
     {
         if (document != null || files.Length != 0 || hint != null || body.Length > 8000)
             throw new WorkbenchError("联系人通知支持 8000 字以内的文本，回送任务文档请关联原 MSG_ID");
@@ -110,10 +111,10 @@ internal sealed partial class WorkbenchStore
             Caller(grant);
             if (DedicatedReader(caller.Id)) throw new WorkbenchError("专用审阅终端只能回信给当前任务",WorkbenchFailure.Forbidden);
             if (Exec("""
-                INSERT INTO fed_event(grant_id,id,kind,request_id,body)
-                SELECT g.id,$p2,'contact',c.key,$p3 FROM fed_return_contact c JOIN fed_grant g ON g.id=c.grant_id
+                INSERT INTO fed_event(grant_id,id,kind,request_id,body,reply_policy)
+                SELECT g.id,$p2,'contact',c.key,$p3,$p4 FROM fed_return_contact c JOIN fed_grant g ON g.id=c.grant_id
                 JOIN fed_share s ON s.window_id=g.window_id WHERE g.window_id=$p0 AND c.id=$p1 AND g.status='approved' AND g.paused=0
-                """,caller.Id,contact.Id,id,body)!=1) throw new WorkbenchError("回信联系人已失效或暂停",WorkbenchFailure.Forbidden);
+                """,caller.Id,contact.Id,id,body,replyPolicy)!=1) throw new WorkbenchError("回信联系人已失效或暂停",WorkbenchFailure.Forbidden);
             Mail(caller.TopicId,"reply-out",caller.Id,contact.Id,contact.Name+" · "+contact.NodeName,body);
         });
         return new(id,contact.Id,caller.Name,body,[],null,null,"queued");
@@ -130,7 +131,8 @@ internal sealed partial class WorkbenchStore
             """,r=>(Agent:r.GetString(0),Topic:r.GetString(1),Label:r.GetString(3)+" · "+r.GetString(2)),remote,item.RequestId).SingleOrDefault();
         if (address.Agent == null) return;
         string id = Guid.NewGuid().ToString("N");
-        QueueIncoming(id,Window(address.Agent),remote,address.Label,"[EXTERNAL_REPLY] "+item.Text,null,null);
+        QueueIncoming(id,Window(address.Agent),remote,address.Label,"[EXTERNAL_REPLY] "+item.Text,null,null,
+            InboxItem.ValidateReplyPolicy(item.ReplyPolicy));
         Mail(address.Topic,"reply-in",remote,address.Agent,address.Label,item.Text,taskId:id);
     }
 }

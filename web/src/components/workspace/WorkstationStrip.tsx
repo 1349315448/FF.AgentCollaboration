@@ -32,6 +32,7 @@ function WorkstationStripChip({
       aria-label={(member.external?"联系 @":"@")+member.name+" · "+member.status+(duration?" "+duration.text:"")+(tileHint?" · "+tileHint:"")} onClick={member.open}>
       <span className="nav-dot agent-light" aria-hidden="true"/>
       <span className="workstation-chip-name">@{member.name}</span>
+      {!member.external && duration && <span className="workstation-chip-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}>{duration.text}</span>}
     </button>
     {!member.external && <PaneActions id={member.id} card />}
   </div>;

@@ -11,7 +11,7 @@ internal sealed partial class WorkbenchStore
     private const string InboxColumns = """
         id,target,sender,text,files,document,return_hint,state,document_ref,
         (SELECT t.name FROM windows s JOIN topics t ON t.id=s.topic_id
-         WHERE s.id=inbox.source AND s.topic_id<>inbox.topic_id),source,acknowledged,reply_to,final_reply,native_offer
+         WHERE s.id=inbox.source AND s.topic_id<>inbox.topic_id),source,acknowledged,reply_to,final_reply,native_offer,reply_policy
         """;
 
     private Func<SqliteDataReader, InboxItem> ReadInboxItem()
@@ -24,7 +24,7 @@ internal sealed partial class WorkbenchStore
             string? path = managed ? DocumentPath(directory, reference ?? row.GetString(0)) : reference;
             return new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3),
                 JsonSerializer.Deserialize<string[]>(row.GetString(4))!, path, Optional(row, 6), row.GetString(7))
-            { ProjectDocument = !managed && reference != null, FromTopic = Optional(row, 9), Source = row.GetString(10), Acknowledged = row.GetBoolean(11), ReplyTo = Optional(row, 12), FinalReply = row.IsDBNull(13) ? null : row.GetBoolean(13), NativeOffer = Optional(row,14) };
+            { ProjectDocument = !managed && reference != null, FromTopic = Optional(row, 9), Source = row.GetString(10), Acknowledged = row.GetBoolean(11), ReplyTo = Optional(row, 12), FinalReply = row.IsDBNull(13) ? null : row.GetBoolean(13), NativeOffer = Optional(row,14), ExplicitReplyPolicy = Optional(row,15) };
         };
     }
 
@@ -56,7 +56,7 @@ internal sealed partial class WorkbenchStore
     }
 
     internal InboxItem Send(string grant, string targetAddress, string message, IReadOnlyList<string> files,
-        string? returnHint, string? document, bool supersedePrevious, string? replyTo = null, bool finalReply = true)
+        string? returnHint, string? document, bool supersedePrevious, string? replyTo = null, bool finalReply = true, string? replyPolicy = null)
     {
         InboxItem? record = null;
         var createdDocuments = new List<string>();
@@ -75,7 +75,7 @@ internal sealed partial class WorkbenchStore
                     RecordTaskReply(task, finalReply);
                     parent = task.Id;
                 }
-                record = EnqueueLocal(ChatOrigin.From(source), target, message, files, returnHint, document, supersedePrevious, parent, finalReply, createdDocuments);
+                record = EnqueueLocal(ChatOrigin.From(source), target, message, files, returnHint, document, supersedePrevious, parent, finalReply, createdDocuments, replyPolicy: replyPolicy);
             });
             return record!;
         }
@@ -95,7 +95,7 @@ internal sealed partial class WorkbenchStore
 
     private InboxItem EnqueueLocal(ChatOrigin source, AgentWindow target, string message, IReadOnlyList<string> files,
         string? returnHint, string? document, bool supersedePrevious, string? parent, bool finalReply, List<string> createdDocuments,
-        IReadOnlyList<string>? uploaded = null, string? messageId = null)
+        IReadOnlyList<string>? uploaded = null, string? messageId = null, string? replyPolicy = null)
     {
         string? reference = document == null ? null : ProjectMarkdown(source.Project, Topic(source.Topic).Folder, document);
         string[] attachments = files.Select(file => ProjectFolders.Attachment(source.Project,file)).Concat(uploaded ?? []).ToArray();
@@ -122,12 +122,12 @@ internal sealed partial class WorkbenchStore
         }
         if (supersedePrevious && parent == null) Supersede(source.Id, target.Id);
         Exec("""
-            INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested,work_state,reply_to,final_reply)
-            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,'pending',$p8,$p9,CURRENT_TIMESTAMP,$p10,$p11,$p12,$p13)
+            INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested,work_state,reply_to,final_reply,reply_policy)
+            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,'pending',$p8,$p9,CURRENT_TIMESTAMP,$p10,$p11,$p12,$p13,$p14)
             """, id, source.Id, target.Id, source.Name, summary, JsonSerializer.Serialize(attachments), longMessage, returnHint,
-            managedReference ?? reference, target.TopicId, source.Id != InboxItem.PaneUser && target.AutoReceive && Topic(target.TopicId).Status == "active", parent == null ? "queued" : null, parent, parent == null ? null : (bool?)finalReply);
+            managedReference ?? reference, target.TopicId, source.Id != InboxItem.PaneUser && target.AutoReceive && Topic(target.TopicId).Status == "active", parent == null ? "queued" : null, parent, parent == null ? null : (bool?)finalReply, replyPolicy);
         return new(id, target.Id, source.Name, summary, attachments, longMessage ? createdDocuments[^1] : reference, returnHint, "pending")
-        { ProjectDocument = reference != null, Source = source.Id, QueueHint = QueueHint(target), ReplyTo = parent, FinalReply = parent == null ? null : finalReply };
+        { ProjectDocument = reference != null, Source = source.Id, QueueHint = QueueHint(target), ReplyTo = parent, FinalReply = parent == null ? null : finalReply, ExplicitReplyPolicy = replyPolicy };
     }
 
     private static string DocumentPath(string directory, string reference) =>
@@ -178,10 +178,10 @@ internal sealed partial class WorkbenchStore
             if (supersedePrevious && original.ReplyTo == null) Supersede(source.Id, recipient.Id);
             string id = Guid.NewGuid().ToString("N");
             Exec("""
-                INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested,work_state,reply_to,final_reply)
+                INSERT INTO inbox(id,source,target,sender,text,files,document,return_hint,state,document_ref,topic_id,created_at,wake_requested,work_state,reply_to,final_reply,reply_policy)
                 SELECT $p1,source,$p2,sender,text,files,document,return_hint,'pending',
                        CASE WHEN document=1 THEN coalesce(document_ref,id) ELSE document_ref END,$p3,CURRENT_TIMESTAMP,$p4,
-                       CASE WHEN work_state IS NOT NULL THEN 'queued' END,reply_to,final_reply
+                       CASE WHEN work_state IS NOT NULL THEN 'queued' END,reply_to,final_reply,reply_policy
                 FROM inbox WHERE id=$p0
                 """, originalId, id, recipient.Id, recipient.TopicId, recipient.AutoReceive && Topic(recipient.TopicId).Status == "active");
             record = original with { Id = id, Target = recipient.Id, State = "pending", Acknowledged = false, QueueHint = QueueHint(recipient) };

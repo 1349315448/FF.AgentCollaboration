@@ -11,7 +11,8 @@ internal sealed partial class WorkbenchStore
         if (reference.Length is not (8 or 32) || !reference.All(Uri.IsHexDigit))
             throw new WorkbenchError("请提供消息的 MSG_ID 或完整编号");
         var matches = Read("""
-            SELECT id,source,work_state,return_hint IS NOT NULL FROM inbox
+            SELECT id,source,work_state,CASE WHEN reply_policy IS NULL THEN return_hint IS NOT NULL ELSE reply_policy<>'none' END
+            FROM inbox
             WHERE target=$p0 AND id GLOB $p1 AND acknowledged=0 AND work_state IS NOT NULL
             AND state IN ('writing','delivered','delivery_uncertain')
             AND NOT EXISTS(SELECT 1 FROM fed_incoming f JOIN fed_grant g ON g.id=f.grant_id

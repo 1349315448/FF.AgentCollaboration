@@ -40,9 +40,30 @@ internal static class AgentOperations
                     supersedePrevious = new { type = "boolean", @default = true, description = "Replace your earlier pending or uncertain messages to this recipient. Set false for independent tasks." },
                     cancel = new { type = new[] { "string", "boolean" }, description = "Retract your own pending or uncertain message by its 8-hex MSG_ID or 32-hex message ID, or pass true with target to retract the latest eligible message." },
                     files = new { type = "array", items = new { type = "string" }, description = "Existing project files, up to 20 per message. Deliver user-facing artifacts to @工作台用户. Include replyTo for a group chat request; omit it for an original CLI request." },
+                    replyPolicy = new { type = "string", @enum = new[] { "none", "result_only", "required" } },
                     autoReturnHint = new { type = new[] { "string", "boolean" }, description = "Optional instruction to return results. True asks the recipient to reply using send-to-agent." }
                 },
                 additionalProperties = false
+            }
+        },
+        new
+        {
+            name = CollaborationTools.RequestUserConfirmation, description = "Ask the workbench user to confirm one action in the current group chat.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    kind = new { type = "string", @enum = new[] { "approval", "local_command", "release_sign" } },
+                    title = new { type = "string", maxLength = 120 }, summary = new { type = "string", maxLength = 2000 },
+                    details = new { type = "string", maxLength = 6000 }, command = new { type = "string", maxLength = 12000 },
+                    workingDirectory = new { type = "string", maxLength = 4096 }, riskNote = new { type = "string", maxLength = 1000 },
+                    confirmLabel = new { type = "string", maxLength = 24 }, rejectLabel = new { type = "string", maxLength = 24 },
+                    payloadPath = new { type = "string", maxLength = 4096 }, expectedSha256 = new { type = "string", maxLength = 64 },
+                    version = new { type = "string", maxLength = 80 }, keyName = new { type = "string", maxLength = 200 },
+                    publicKeyPath = new { type = "string", maxLength = 4096 }, trustAnchorSha256 = new { type = "string", maxLength = 64 }
+                },
+                required = new[] { "kind", "title", "summary" }, additionalProperties = false
             }
         },
         new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. If a reply was requested send the final result with send-to-agent and replyTo instead of completed.",
@@ -178,6 +199,16 @@ internal static class AgentOperations
     private static readonly HttpClient Updates = new(new SocketsHttpHandler { AllowAutoRedirect=false, UseProxy=false })
         { Timeout=TimeSpan.FromSeconds(12) };
 
+    internal static void NotifyWorkbench(int? port)
+    {
+        if (port is not > 0) return;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/api/events/wake");
+        request.Headers.Add("X-FF-Notify", "1");
+        try { using var response = Notifications.Send(request); }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+        { /* SQLite 中已提交的变更仍可由宿主的 data_version 检查发现。 */ }
+    }
+
     internal static AgentWindow Caller(WorkbenchStore state, string grant)
     {
         var window = state.Caller(grant);
@@ -192,6 +223,13 @@ internal static class AgentOperations
             if(state.DedicatedReader(caller.Id)) throw new WorkbenchError("专用审阅会话不支持该操作",WorkbenchFailure.Forbidden);
         switch (name)
         {
+            case CollaborationTools.RequestUserConfirmation:
+                return JsonSerializer.Serialize(new
+                {
+                    id = state.RequestUserConfirmation(grant, input.Deserialize<UserConfirmationRequest>(KnowledgeJson)
+                        ?? throw new WorkbenchError("缺少确认卡片参数")),
+                    status = "pending"
+                });
             case CollaborationTools.WorkbenchUpdate:
                 if(port==null || state.DedicatedReader(caller.Id))
                     throw new WorkbenchError("当前终端没有工作台更新通道",WorkbenchFailure.Forbidden);
@@ -323,7 +361,7 @@ internal static class AgentOperations
                         throw new WorkbenchError("targets 用于向选定成员发送一条新消息");
                     return JsonSerializer.Serialize(HandoffService.SendGroup(state,grant,input["targets"]!.Deserialize<string[]>()!,
                         (string?)input["message"],(string?)input["document"],input["files"]?.Deserialize<string[]>() ?? [],
-                        ReturnHint(input),(bool?)input["supersedePrevious"] ?? false),KnowledgeJson);
+                        ReturnHint(input),(bool?)input["supersedePrevious"] ?? false, (string?)input["replyPolicy"]),KnowledgeJson);
                 }
                 if ((bool?)input["broadcast"] == true)
                 {
@@ -333,7 +371,7 @@ internal static class AgentOperations
                         throw new WorkbenchError("@全部 只用于发送新消息，请按独立消息编号回信、撤回或重发");
                     return JsonSerializer.Serialize(HandoffService.Broadcast(state, grant, (string?)input["message"],
                         (string?)input["document"], input["files"]?.Deserialize<string[]>() ?? [], ReturnHint(input),
-                        input["externalTargets"]?.Deserialize<string[]>() ?? []), KnowledgeJson);
+                        input["externalTargets"]?.Deserialize<string[]>() ?? [], (string?)input["replyPolicy"]), KnowledgeJson);
                 }
                 if (input["externalTargets"] != null) throw new WorkbenchError("仅 @全部 支持指定外部组员");
                 if (input.AsObject().ContainsKey("cancel"))
@@ -350,7 +388,7 @@ internal static class AgentOperations
                 }
                 return Queued(HandoffService.Send(state, grant, (string?)input["target"], (string?)input["message"],
                     (string?)input["document"], (string?)input["resend"], input["files"]?.Deserialize<string[]>() ?? [], ReturnHint(input),
-                    (bool?)input["supersedePrevious"] ?? true,(string?)input["replyTo"],(bool?)input["finalReply"]));
+                    (bool?)input["supersedePrevious"] ?? true,(string?)input["replyTo"],(bool?)input["finalReply"],(string?)input["replyPolicy"]));
             case CollaborationTools.ReadDocument:
                 if(state.DedicatedReader(caller.Id))
                     return state.ReadCurrentPeerDocument(grant,WorkbenchInput.Text((string?)input["pathOrId"],"交接文档",4096));

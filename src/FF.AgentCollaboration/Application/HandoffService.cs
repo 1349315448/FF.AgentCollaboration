@@ -9,27 +9,27 @@ internal static class HandoffService
     internal const string AllMembers = "@全部";
 
     internal static object Broadcast(WorkbenchStore state, string grant, string? text, string? document, string[] files,
-        string? hint, string[] externalTargets)
+        string? hint, string[] externalTargets, string? replyPolicy)
     {
         var local = state.PostAgentChat(grant,[],Message(text,document,files),files,document,NormalizeHint(hint),
-            allMembers:true,external:externalTargets.Select(WorkbenchInput.Id).ToArray());
+            allMembers:true,external:externalTargets.Select(WorkbenchInput.Id).ToArray(),replyPolicy:replyPolicy);
         return DeliveryList(local);
     }
 
     internal static object SendGroup(WorkbenchStore state, string grant, string[] targets, string? text, string? document,
-        string[] files, string? hint, bool supersede) => DeliveryList(state.PostAgentChat(grant, targets.Select(target =>
+        string[] files, string? hint, bool supersede, string? replyPolicy) => DeliveryList(state.PostAgentChat(grant, targets.Select(target =>
             WorkbenchInput.Text(target,"收件 Agent",160)).ToArray(),Message(text,document,files),files,document,NormalizeHint(hint),
-            allMembers:false,external:[],supersede:supersede));
+            allMembers:false,external:[],supersede:supersede,replyPolicy:replyPolicy));
 
     private static object DeliveryList(InboxItem[] items) =>
         new { deliveries = items.Select(item => new { item.Id, item.Target, status = "queued" }).ToArray() };
 
     internal static InboxItem Send(WorkbenchStore state, string grant, string? targetValue, string? messageValue,
-        string? documentValue, string? resendValue, string[] files, string? hint, bool supersedePrevious, string? replyTo=null, bool? finalReply=null)
+        string? documentValue, string? resendValue, string[] files, string? hint, bool supersedePrevious, string? replyTo=null, bool? finalReply=null, string? replyPolicy=null)
     {
         if (resendValue != null)
         {
-            if (messageValue != null || documentValue != null || replyTo != null || finalReply != null)
+            if (messageValue != null || documentValue != null || replyTo != null || finalReply != null || replyPolicy != null)
                 throw new WorkbenchError("重发时请省略 message 和 document");
             string? address = targetValue == null ? null : WorkbenchInput.Text(targetValue, "收件 Agent", 160);
             string id=WorkbenchInput.Id(resendValue);
@@ -46,9 +46,9 @@ internal static class HandoffService
                 throw new WorkbenchError("回复工作台用户时请关联 MSG_ID；主动交付时请附上文件或网址");
             return state.PostToUserChat(grant,replyTo,message,files,documentValue,finalReply ?? true);
         }
-        return state.SendGroupCollaboration(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply)
-            ?? state.SendFederated(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply)
-            ?? state.Send(grant, target, message, files, hint, documentValue, supersedePrevious,replyTo,finalReply??true);
+        return state.SendGroupCollaboration(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply,replyPolicy)
+            ?? state.SendFederated(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply,replyPolicy)
+            ?? state.Send(grant, target, message, files, hint, documentValue, supersedePrevious,replyTo,finalReply??true,replyPolicy);
     }
 
     private static bool HasDeliveryLink(string message) =>
