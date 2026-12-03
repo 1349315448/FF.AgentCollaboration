@@ -9,8 +9,8 @@ internal sealed class PlatformTurnWatch(Action<string?> stalled) : IDisposable
             ? TimeSpan.FromMilliseconds(Math.Clamp(ms,100,600_000))
             : TimeSpan.FromSeconds(seconds);
 
-    private readonly TimeSpan first=TimeoutFor("FF_PLATFORM_FIRST_BYTE_TIMEOUT_MS",45);
-    private readonly TimeSpan idle=TimeoutFor("FF_PLATFORM_IDLE_TIMEOUT_MS",90);
+    private readonly TimeSpan first=TimeoutFor("FF_PLATFORM_FIRST_BYTE_TIMEOUT_MS",180);
+    private readonly TimeSpan idle=TimeoutFor("FF_PLATFORM_IDLE_TIMEOUT_MS",180);
     private readonly object gate=new();
     private Timer? timer;
     private long last;

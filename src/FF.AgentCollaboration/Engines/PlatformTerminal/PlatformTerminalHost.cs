@@ -563,6 +563,40 @@ internal static partial class PlatformTerminalHost
                 { Console.WriteLine(error.Message); }
             }
             editor.Reconnect=()=>_=ReconnectFromKeyboard();
+            editor.BusySubmit=(text,enqueue)=>{
+                if (control==null || string.IsNullOrEmpty(grant) || !Path.IsPathFullyQualified(root ?? "") ||
+                    Volatile.Read(ref pendingPermission)!=null || !rpc.Connected || reconnecting.CurrentCount==0) return false;
+                try
+                {
+                    using var db=Database();
+                    var window=db.Caller(grant);
+                    if (!window.AutoReceive || window.ReceiveMode!="immediate") return false;
+                }
+                catch (Exception error) when (error is IOException or Microsoft.Data.Sqlite.SqliteException or WorkbenchError) { return false; }
+                if (rpc.CanSteer)
+                {
+                    _=Task.Run(async ()=>{
+                        if (!steering.Wait(0)) { enqueue(); return; }
+                        try
+                        {
+                            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                            deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                            long activeTurn=display.TranscriptTurn;
+                            await rpc.Request("session/steer",new {sessionId=session,prompt=new[]{new {type="text",text}}},deadline.Token);
+                            display.Pause(()=>ShowInput(null,null,text,0,false));
+                            display.InputDuringTurn(activeTurn,new(Safe(Printable(text))));
+                            watch.Touch();
+                        }
+                        catch (Exception error) when (error is EngineRpcError or IOException or OperationCanceledException or ObjectDisposedException)
+                        { enqueue(); }
+                        finally { steering.Release(); tui.StatusChanged?.Invoke(); }
+                    },stop.Token);
+                    return true;
+                }
+                enqueue();
+                interrupt.Escape();
+                return true;
+            };
             if (control!=null) _=PlatformTerminalControl.Listen(control,Control,stop.Token);
             tui.Welcome();
             replayingHistory.Render(session,display,RenderUpdate);
@@ -660,7 +694,9 @@ internal static partial class PlatformTerminalHost
                         (engine=="dsh" ? DshIntroduction : "")+"\n"+text;
                     watch.Start();
                     var outcome=await rpc.Request("session/prompt",new {sessionId=session,prompt=new[]{new {type="text",text=prompt}}},request.Token);
-                    bool completed=(string?)outcome["stopReason"] is "end_turn" or "max_tokens" or "max_turn_requests" or "refusal";
+                    string? stopReason=(string?)outcome["stopReason"];
+                    bool completed=stopReason is "end_turn" or "max_tokens" or "max_turn_requests" or "refusal"
+                        || turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
                     receipt?.TrySetResult(completed);
                     introduced |= completed || receipt?.Task is {IsCompletedSuccessfully:true,Result:true};
                 }

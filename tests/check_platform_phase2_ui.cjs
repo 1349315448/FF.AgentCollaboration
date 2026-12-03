@@ -170,6 +170,7 @@ async function verify() {
       assert.ok(fs.readFileSync(path.join(project,"interrupt-phase2.fixture"),"utf8").includes("cancelled"));
       await image(theme+"-message-echo");
       await waitPhase("idle");
+      assert.equal((await (await page.request.get(base+"/api/messages/"+claimed)).json()).state,"delivered");
       await send("trace-display-fixture");
       await waitPhase("thinking");
       const chip=header.locator(".platform-status-usage");

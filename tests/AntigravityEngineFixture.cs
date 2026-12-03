@@ -59,7 +59,7 @@ internal static class AntigravityEngineFixture
                     }
                     if (method=="initialize")
                     {
-                        result=new {protocolVersion=1,agentCapabilities=new {loadSession=true}};
+                        result=new {protocolVersion=1,agentCapabilities=new {loadSession=true,sessionCapabilities=new {resume=new {},load=new {}}}};
                         if (argsMap.ContainsKey("clientInfo")) File.AppendAllText("acp-handshakes.fixture","hello\n");
                     }
                     if ((method=="session/new" || method=="session/load") && argsMap.ContainsKey("mcpServers"))

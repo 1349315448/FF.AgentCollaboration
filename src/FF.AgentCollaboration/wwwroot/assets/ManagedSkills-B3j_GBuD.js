@@ -1,4 +1,4 @@
-import{q as de,h as i,r as m,j as t,e as Y,c as me}from"./index-BEw8JOyI.js";import{R as ue,C as D}from"./ResourceCatalog-DzrVb5xY.js";import{M as _}from"./MarkdownBody-BZjtY1B9.js";import"./codeHighlight-CRp2nePz.js";const u="/managed-skills",ne=(o="my-skill")=>`---
+import{q as de,h as i,r as m,j as t,e as Y,c as me}from"./index-CwljBcNX.js";import{R as ue,C as D}from"./ResourceCatalog-CFSJSYQA.js";import{M as _}from"./MarkdownBody-C6KLpzrb.js";import"./codeHighlight-CRp2nePz.js";const u="/managed-skills",ne=(o="my-skill")=>`---
 name: `+o+`
 description: 说明何时使用此技能
 ---

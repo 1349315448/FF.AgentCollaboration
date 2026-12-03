@@ -164,7 +164,7 @@ export function PaneComposer() {
     {queued.map(message=>{
       const body = message.text.trim() || (message.files[0] ?? message.document)?.split(/[\\/]/).pop() || "附件";
       const label = message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? "CLI 已入队，待接收" : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
-        : message.state==="writing" ? "发送中" : pane.platform && message.state==="pending" ? `排队 #${++order}` : message.nativeOffer ? "待领取" : "待发送";
+        : message.state==="writing" ? "发送中" : pane.platform && message.state==="pending" ? (message.nativeOffer==="priority" ? "正在打断 · 立即发送" : `排队 #${++order}`) : message.nativeOffer ? "待领取" : "待发送";
       const own=message.source==="workbench-pane-user", canWithdraw=message.state==="pending" && (own || pane.platform);
       const busy=view?.activity==="working" || view?.activity==="waiting";
       return <li key={message.id} title={body}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small>

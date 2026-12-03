@@ -29,6 +29,10 @@ export interface DeskMember extends AgentSupervision {
 const statusBadges: Partial<Record<DeskMember["supervision"], string>> = {
   attention: "待介入", review: "待验收", danger: "待核对", reading: "查看信息"
 };
+function isLowQuota(value?: string) {
+  const match = value?.match(/(\d+(?:\.\d+)?)%/);
+  return match ? Number(match[1]) <= 20 : false;
+}
 
 export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
   member: DeskMember;
@@ -54,6 +58,15 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
       <WorkstationCubicle agentId={member.id} state={member.supervision} engineId={member.engineId} leader={member.leader} away={away} styleMode={styleMode} />
     </button>
     <div className="desk-bubble">
+      {value && (member.external
+        ? <span className="desk-quota desk-quota--float" data-low={isLowQuota(value) || undefined}>{value}</span>
+        : <button type="button" className="text-button desk-quota desk-quota--float" data-low={isLowQuota(value) || undefined}
+            title={quota?.title} disabled={quota?.loading} aria-label={value + "，点击刷新额度"}
+            onClick={async event => {
+              event.stopPropagation();
+              const {loadQuota} = await import("../../runtime/quota.js");
+              loadQuota(member.engineId, true, member.project);
+            }}>{value}</button>)}
       <div className="desk-bubble-head">
         <button type="button" className="desk-bubble-open" onClick={member.open} aria-label={label} title={description}>
           <span className="nav-dot agent-light" aria-hidden="true"/>
@@ -78,12 +91,6 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
           {badge && duration && <span className="desk-duration desk-duration--meta" data-long={duration.long || undefined} data-paused={duration.paused || undefined} title={durationTip}>{duration.text}</span>}
           <span>{member.engine}</span>
           {member.model && <span className="desk-model" title={member.modelTitle}>{member.model}</span>}
-          {value && (member.external ? <span className="desk-quota">{value}</span> :
-            <button type="button" className="text-button desk-quota" title={quota?.title} disabled={quota?.loading}
-              aria-label={value + "，点击刷新额度"} onClick={async () => {
-                const {loadQuota} = await import("../../runtime/quota.js");
-                loadQuota(member.engineId, true, member.project);
-              }}>{value}</button>)}
         </span>
       </div>
     </div>

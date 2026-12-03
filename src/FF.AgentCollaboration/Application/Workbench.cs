@@ -1105,10 +1105,11 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
 
     private async Task TrySteer(AgentWindow recipient,TerminalSession terminal,InboxItem item,CancellationToken ct)
     {
-        if (recipient.ReceiveMode!="immediate" || item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
+        if (!recipient.AutoReceive || recipient.ReceiveMode!="immediate" || item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
             terminal.ControlName is not { } control ||
-            terminal.ProtocolActivity!="working" || terminal.PlatformStatus?.CanSteer!=true) return;
-        try { await PlatformTerminalControl.Send(control,new("steer",Id:item.Id),ct); events.Changed(); }
+            terminal.ProtocolActivity!="working" || terminal.PlatformStatus?.PendingApproval!=null) return;
+        string action=terminal.PlatformStatus?.CanSteer==true ? "steer" : "interrupt-send";
+        try { await PlatformTerminalControl.Send(control,new(action,Id:item.Id),ct); events.Changed(); }
         catch (WorkbenchError error) when (error.Failure is WorkbenchFailure.Conflict or WorkbenchFailure.Unavailable)
         { logger.LogDebug("Busy delivery was deferred for {Message}",item.Id); }
     }

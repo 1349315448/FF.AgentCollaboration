@@ -42,7 +42,7 @@ internal sealed partial class WorkbenchStore
             SELECT $p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,id,$p9,$p10,$p11,$p12,$p13,$p14,$p15 FROM topics WHERE id=$p8 AND status='active'
             """, agent.Id, agent.Name, agent.Engine, agent.Project, agent.Model, agent.Session, agent.Effort, agent.Mode, agent.TopicId, agent.AutoReceive, agent.Role,
             agent.Approval, agent.NewSessionPending, agent.LaunchModelPending, agent.TerminalMode,
-            (agent.TerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine)) == "platform" ? "immediate" : "queued") == 0)
+            (agent.TerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine)) == "platform" && agent.Engine is "codex" or "traecli" or "zcode" or "claude" ? "immediate" : "queued") == 0)
             throw new WorkbenchError("请先重新打开这个话题", WorkbenchFailure.Conflict);
     }
     internal void RenameWindow(string id, string name)

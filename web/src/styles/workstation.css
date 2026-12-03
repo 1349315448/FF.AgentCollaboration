@@ -168,6 +168,20 @@
 }
 .desk-meta > span + :is(span,button)::before { content:" · "; white-space:pre; }
 .desk-quota { font:inherit; padding:0; color:var(--text); font-variant-numeric:tabular-nums; }
+.desk-quota--float {
+  position:absolute; right:8px; bottom:calc(100% - 4px); z-index:2;
+  display:inline-flex; align-items:center; max-width:calc(100% - 16px);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  padding:1px 7px; border:1px solid var(--line-hover); border-radius:999px;
+  background:color-mix(in srgb,var(--surface) 96%,transparent);
+  color:var(--text); font:10.5px/1.35 var(--font-mono); font-variant-numeric:tabular-nums;
+  box-shadow:0 2px 6px color-mix(in srgb,var(--terminal) 35%,transparent);
+}
+.desk-quota--float[data-low="true"] {
+  color:var(--attention-text);
+  border-color:color-mix(in srgb,var(--attention-text) 45%,var(--line-hover));
+}
+button.desk-quota--float:hover { border-color:var(--line-accent); background:var(--elevated); }
 .workstation-more {
   display:grid; place-items:center; flex:none; width:22px; height:22px; padding:0;
   border:0; border-radius:6px; font-size:14px; color:var(--muted);

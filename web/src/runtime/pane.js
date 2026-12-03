@@ -289,6 +289,7 @@ function updatePane(pane, view) {
   receiveMode.value = agent.receiveMode ?? "queued";
   receiveMode.title = receiveMode.value === "queued" ? "等待 Agent 空闲后投递。"
     : agent.engine === "codex" && view.nativeInbox ? "工作中可追加时直接发送；正在输入或等待审批时交给 Codex 队列。"
+    : view.nativeInbox && view.effectiveTerminalMode === "platform" ? "支持忙时追加时直接追加；不支持追加的引擎将自动打断当前输出并立即发送（审批中不打断）。"
     : view.nativeInbox ? "立即通知原生会话，处理时机由 CLI 决定。"
     : "CLI 支持忙时追加时立即发送；正在输入、等待审批或无法追加时继续排队。";
   receiveMode.hidden = !agent.receiveMode;

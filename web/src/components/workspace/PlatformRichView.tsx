@@ -18,6 +18,17 @@ function seconds(ms:number) {
 const actionNames={read:"读取",write:"修改",command:"命令",collab:"协作",other:"工具"};
 const toolStates={running:"进行中",completed:"完成",failed:"失败"};
 
+function latestLine(text?:string) {
+  if (!text) return "";
+  const lines=text.replace(/\u001b\[[0-9;]*[A-Za-z]/g,"").split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+  return (lines.at(-1)??"").replace(/\s+/g," ").slice(0,220);
+}
+function formatToolPreview(tool:ToolStep) {
+  const label=`${actionNames[tool.category]} ${tool.target||tool.name}`.trim();
+  const out=tool.category!=="read" || tool.status==="failed" ? latestLine(tool.output) : "";
+  return out ? `${label} · ${out}` : label;
+}
+
 function Input({input,added=false}:{input:TurnInput;added?:boolean}) {
   const fromUser=!input.sender || input.sender==="工作台用户";
   return <div className="platform-turn-input" data-added={added||undefined} data-own={fromUser||undefined}>
@@ -47,34 +58,49 @@ function ToolRow({tool,details}:{tool:ToolStep;details:boolean}) {
 
 function Steps({entry}:{entry:Entry}) {
   const [choice,setChoice]=useState<boolean>();
-  const [all,setAll]=useState(false);
+  const latestSource=useRef<{thought:string;toolKey:string;prefer:"thought"|"tool"}>({thought:"",toolKey:"",prefer:"thought"});
   const tools=entry.tools??[], approvals=entry.approvals??[];
   const reads=tools.filter(tool=>tool.category==="read").length, failures=tools.filter(tool=>tool.status==="failed").length;
   const writes=tools.filter(tool=>tool.category==="write").length, commands=tools.filter(tool=>tool.category==="command").length;
   const live=entry.inProgress && (!entry.answer || tools.some(tool=>tool.status==="running"));
-  const open=choice??live, details=all||choice===true||!live;
+  const wasLive=useRef(live);
+  useEffect(()=>{
+    if (wasLive.current && !live) setChoice(undefined);
+    wasLive.current=live;
+  },[live]);
+  const open=choice??live, details=!live;
+  const latest=(entry.thoughtTail??entry.thought)?.trim().split(/[。！？\n]+/).filter(Boolean).at(-1)?.slice(-200);
+  const lastTool=tools.at(-1);
+  const thoughtKey=(entry.thoughtTail??entry.thought??"").slice(-240);
+  const toolKey=lastTool ? `${lastTool.id}:${lastTool.status}:${lastTool.output.length}` : "";
+  if (thoughtKey!==latestSource.current.thought) latestSource.current={thought:thoughtKey,toolKey,prefer:"thought"};
+  else if (toolKey!==latestSource.current.toolKey) latestSource.current={thought:thoughtKey,toolKey,prefer:"tool"};
   if (!entry.thought && !tools.length && !approvals.length && !live) return null;
-  const key=tools.filter(tool=>tool.category!=="read" || tool.status==="failed");
   const summary=[entry.thought && (entry.thoughtMs?`思考 ${seconds(entry.thoughtMs)}`:"思考"),
     reads>0 && `探索 ${reads} 次`,writes>0 && `修改 ${writes} 处`,commands>0 && `命令 ${commands} 次`,
     tools.length>0 && !reads && !writes && !commands && `工具 ${tools.length} 次`,
     approvals.length>0 && `审批 ${approvals.length} 次`].filter(Boolean);
-  const latest=(entry.thoughtTail??entry.thought)?.trim().split(/[。！？\n]+/).filter(Boolean).at(-1)?.slice(-200);
+  const running=[...tools].reverse().find(tool=>tool.status==="running");
+  const thoughtPreview=latest?.replace(/\s+/g," ").trim()??"";
+  const toolPreview=lastTool ? formatToolPreview(lastTool) : "";
+  const preview=!live ? ""
+    : running ? formatToolPreview(running)
+    : latestSource.current.prefer==="tool" ? (toolPreview || thoughtPreview || "等待模型响应…")
+    : (thoughtPreview || toolPreview || "等待模型响应…");
+  const showPreview=live && Boolean(preview) && (!open || Boolean(running) || latestSource.current.prefer==="tool");
   return <section className="platform-steps" data-live={live||undefined}>
     <button type="button" className="platform-steps-toggle" aria-expanded={open} onClick={()=>setChoice(!open)}>
       <span aria-hidden="true">{open?"▾":"▸"}</span>
       {live && <span className="platform-status-spin" aria-hidden="true"/>}
-      <span>{live?"执行进度":summary.join(" · ")||"执行步骤"}</span>
+      <span className="platform-steps-label">{live?"执行进度":summary.join(" · ")||"执行步骤"}</span>
+      {showPreview && <span className="platform-steps-preview" title={preview}>{preview}</span>}
       {failures>0 && <strong className="platform-step-failure">✗ {failures} 项失败</strong>}
     </button>
     {open && <div className="platform-steps-body">
       {latest && <div className="platform-thought" data-summary={!details||undefined}>{details ? entry.thought : latest}</div>}
       {live && !latest && !tools.length && <small>等待模型响应…</small>}
-      {!details && reads>0 && <span className="platform-read-count">已读取/搜索 {reads} 次</span>}
-      {!!tools.length && <ul>{(details?tools:key.slice(-5)).map(tool=><ToolRow key={tool.id} tool={tool} details={details}/>)}</ul>}
-      {details && !!approvals.length && <ul className="platform-step-approvals">{approvals.map((value,index)=><li key={index}>{value}</li>)}</ul>}
-      {!details && tools.length>0 && <button type="button" className="text-button platform-steps-more"
-        onClick={()=>{setAll(true);setChoice(true);}}>查看全部 {tools.length} 步</button>}
+      {!!tools.length && <ul>{tools.map(tool=><ToolRow key={tool.id} tool={tool} details={details}/>)}</ul>}
+      {!!approvals.length && <ul className="platform-step-approvals">{approvals.map((value,index)=><li key={index}>{value}</li>)}</ul>}
     </div>}
   </section>;
 }
@@ -90,7 +116,7 @@ const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:E
   </article>;
 });
 
-export function PlatformRichView({id,project,active}:{id:string;project:string;active:boolean}) {
+export function PlatformRichView({id,project,active,booting=false}:{id:string;project:string;active:boolean;booting?:boolean}) {
   const region=useRef<HTMLDivElement>(null);
   const scroller=useRef<HTMLDivElement>(null);
   const contents=useRef<HTMLDivElement>(null);
@@ -162,7 +188,7 @@ export function PlatformRichView({id,project,active}:{id:string;project:string;a
       lastScrollTop.current=node.scrollTop;
     }}>
       <div className="platform-transcript-content" ref={contents}>
-        {!entries.length && <p className="platform-transcript-empty">{connected?"输入消息开始对话":"正在连接对话…"}</p>}
+        {!entries.length && !booting && <p className="platform-transcript-empty">{connected?"输入消息开始对话":"正在连接对话…"}</p>}
         {!!entries.length && !connected && <p className="platform-transcript-notice" role="status">正在重新连接对话…</p>}
         {entries.map(entry=><ConversationEntry key={entry.id} entry={entry} project={project}/>)}
       </div>

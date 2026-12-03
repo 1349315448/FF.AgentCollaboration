@@ -77,8 +77,10 @@ async function verify(){
       const text="rich-view-fixture "+theme;
       await send(text);
       const record=turn(text);
-      await record.getByText("已读取/搜索 3 次",{exact:true}).waitFor();
-      await record.getByText("fixture.cs",{exact:true}).waitFor();
+      await record.locator(".platform-step").nth(6).waitFor();
+      await record.locator(".platform-step",{hasText:"修改"}).getByText("fixture.cs",{exact:true}).waitFor();
+      assert.equal(await record.getByRole("button",{name:/查看全部/}).count(),0);
+      assert.match(await record.locator(".platform-steps-preview").textContent(),/dotnet build/);
       await record.getByText("dotnet build",{exact:true}).waitFor();
       await record.getByText("dotnet test",{exact:true}).waitFor();
       await record.getByText("@测试搭档",{exact:true}).waitFor();

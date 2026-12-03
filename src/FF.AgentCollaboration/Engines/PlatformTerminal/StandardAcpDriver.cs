@@ -4,7 +4,7 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,bool canFork=false) : IPlatformTerminalDriver
+internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallbackResume=null,bool canFork=false) : IPlatformTerminalDriver
 {
     public Action<string,JsonNode?> Notice { set=>pipe.Notice=value; }
     public Func<JsonNode?,CancellationToken,Task<object>>? Permission { set=>pipe.Permission=value; }
@@ -27,9 +27,11 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,bool canFork=
                 clientInfo=new {name="ff-workbench",version="1"}},ct);
             var caps=hello["agentCapabilities"];
             if ((int?)hello["protocolVersion"]!=1) throw new WorkbenchError("引擎 ACP 版本不兼容");
-            string resume=caps?["sessionCapabilities"]?["resume"] is JsonObject ? "session/resume"
-                : (bool?)caps?["loadSession"]==true ? "session/load" : throw new WorkbenchError("引擎未提供会话恢复");
-            return new StandardAcpDriver(pipe,resume,caps?["sessionCapabilities"]?["fork"] is JsonObject);
+            bool canLoad=(bool?)caps?["loadSession"]==true || caps?["sessionCapabilities"]?["load"] is JsonObject;
+            bool canResume=caps?["sessionCapabilities"]?["resume"] is JsonObject;
+            string resume=canLoad ? "session/load"
+                : canResume ? "session/resume" : throw new WorkbenchError("引擎未提供会话恢复");
+            return new StandardAcpDriver(pipe,resume,canLoad && canResume ? "session/resume" : null,caps?["sessionCapabilities"]?["fork"] is JsonObject);
         }
         catch { pipe.Dispose(); throw; }
     }
@@ -43,8 +45,14 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,bool canFork=
             legacy[0]!["currentValue"]=opts["value"]?.DeepClone();
             return new JsonObject {["configOptions"]=legacy.DeepClone()};
         }
-        if (method=="session/resume") method=resume;
-        var result=await pipe.Request(method,parameters,ct);
+        JsonNode result;
+        if (method=="session/resume")
+        {
+            try { result=await pipe.Request(resume,parameters,ct); }
+            catch (EngineRpcError error) when (fallbackResume!=null && error.Code==-32601)
+            { result=await pipe.Request(fallbackResume,parameters,ct); }
+        }
+        else result=await pipe.Request(method,parameters,ct);
         if (result["configOptions"]==null && result["models"] is JsonObject models && models["availableModels"] is JsonArray available)
         {
             var options=new JsonArray(available.Select(item=>(JsonNode?)new JsonObject {

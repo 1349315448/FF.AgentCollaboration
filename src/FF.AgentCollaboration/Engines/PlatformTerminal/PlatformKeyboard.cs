@@ -15,6 +15,7 @@ internal sealed class PlatformKeyboard : IDisposable
     private Action? repaintDraft;
     private TaskCompletionSource<(string? Value,bool Ui)>? approval;
     internal Action? Reconnect { get; set; }
+    internal Func<string,Action,bool>? BusySubmit { get; set; }
 
     internal async Task<(string? Value,bool Ui)> Approval(TaskCompletionSource<(string? Value,bool Ui)> answer,CancellationToken ct)
     {
@@ -206,6 +207,7 @@ internal sealed class PlatformKeyboard : IDisposable
                         if (canTrace()) Console.Write("\r\x1b[2K");
                         if (!canTrace() && text.Trim().Equals("/reconnect",StringComparison.OrdinalIgnoreCase) && Reconnect!=null)
                             Reconnect();
+                        else if (!canTrace() && !string.IsNullOrWhiteSpace(text) && BusySubmit?.Invoke(text,()=>lines.Writer.TryWrite(text))==true) { }
                         else lines.Writer.TryWrite(text);
                         draft.Clear(); cursor=0; index=history.Count; selection=0; saved="";
                     }
