@@ -45,6 +45,22 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         Terminal(id) is {Online:true,ControlName:not null} terminal ? terminal.Transcript :
             throw new WorkbenchError("平台终端未启动",WorkbenchFailure.Conflict);
 
+    internal PlatformTerminalOptions PlatformOptions(string id) =>
+        Terminal(id) is {Online:true,ControlName:not null} terminal
+            ? terminal.PlatformOptions ?? new PlatformTerminalOptions(null,[],null,[],"ask")
+            : throw new WorkbenchError("平台终端未启动",WorkbenchFailure.Conflict);
+
+    internal void UpdatePlatformOptions(string id,string control,PlatformTerminalOptions options)
+    {
+        var terminal=PlatformTerminal(id,control);
+        static bool ValidChoices(PlatformOptionChoice[]? list) =>
+            list is { Length: <= 200 } && list.All(item=>item!=null && item.Value?.Length is >0 and <=240 && item.Name?.Length<=240 && (item.Group==null || item.Group.Length<=120));
+        if (!ValidChoices(options.Models) || !ValidChoices(options.Efforts) ||
+            options.CurrentModel?.Length>240 || options.CurrentEffort?.Length>240 || options.Approval is not ("auto" or "ask"))
+            throw new WorkbenchError("终端可选配置格式不正确");
+        terminal.PlatformOptions=options;
+    }
+
     internal void UpdateTranscript(string id,string control,PlatformTranscriptBatch batch)
     {
         var terminal=PlatformTerminal(id,control);
@@ -66,7 +82,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
     private static bool EntryInputTooLong(PlatformTurnInput? input) =>
         input?.Text?.Length>12000 || input?.Sender?.Length>120 || input?.ShortId?.Length>8;
 
-    internal async Task PlatformAction(string id,string terminalGeneration,string action,string? requestId,string? value,CancellationToken ct)
+    internal async Task PlatformAction(string id,string terminalGeneration,string action,string? requestId,string? value,CancellationToken ct,string? model=null,string? effort=null)
     {
         if (!terminals.TryGetValue(id,out var terminal) || terminal.Generation!=terminalGeneration ||
             !terminal.Online || terminal.ControlName is not { } control)
@@ -99,8 +115,19 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 throw new WorkbenchError("请在终端视图执行该指令");
             if (value.Equals("/reconnect",StringComparison.OrdinalIgnoreCase)) action="reconnect";
         }
+        else if (action=="approval")
+        {
+            if (value is not ("auto" or "ask")) throw new WorkbenchError("请选择自动审批或询问审批");
+        }
+        else if (action=="options")
+        {
+            model=string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+            effort=string.IsNullOrWhiteSpace(effort) ? null : effort.Trim();
+            if (model==null && effort==null) throw new WorkbenchError("请选择要切换的模型或推理档位");
+            if (model?.Length>240 || effort?.Length>240) throw new WorkbenchError("模型或推理档位参数过长");
+        }
         else if (action is not ("reconnect" or "interrupt")) throw new WorkbenchError("不支持的终端操作");
-        try { await PlatformTerminalControl.Send(control,new(action,value,Id:requestId),ct); }
+        try { await PlatformTerminalControl.Send(control,new(action,value,model,effort,requestId),ct); }
         finally { events.Changed(); }
     }
 

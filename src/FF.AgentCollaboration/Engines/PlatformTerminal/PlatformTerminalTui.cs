@@ -56,12 +56,27 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     }
     internal PlatformTerminalStatus Status()
     {
+        var snapshot=config;
+        bool hasModels=Choices(OptionIn(snapshot,"model")).Skip(1).Any();
+        bool hasEfforts=Choices(OptionIn(snapshot,"reasoning_effort")).Skip(1).Any();
         lock (bar)
             return new(connection.Phase??Turn.Phase,connection.Phase==null?Turn.Detail:connection.Detail,
-                Turn.ToolCount,used,size,permission,IsWorking && CanSteer?.Invoke()==true);
+                Turn.ToolCount,used,size,permission,IsWorking && CanSteer?.Invoke()==true,hasModels,hasEfforts);
     }
     internal string? Current(string key) => (string?)Option(key)?["currentValue"];
-    private JsonArray config=[];
+    internal PlatformTerminalOptions OptionMenu()
+    {
+        var snapshot=config;
+        var modelOpt=OptionIn(snapshot,"model");
+        var effortOpt=OptionIn(snapshot,"reasoning_effort");
+        return new(
+            (string?)modelOpt?["currentValue"],
+            Choices(modelOpt).Select(c=>new PlatformOptionChoice(c.Value,c.Name,c.Group)).ToArray(),
+            (string?)effortOpt?["currentValue"],
+            Choices(effortOpt).Select(c=>new PlatformOptionChoice(c.Value,c.Name,c.Group)).ToArray(),
+            AutoApprove ? "auto" : "ask");
+    }
+    private volatile JsonArray config=[];
     private ITerminalBalance? lastBalance;
     private int turns,toolCount;
     private long used,size;
@@ -75,11 +90,13 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         if (options is not JsonArray list) return;
         config=list;
         OptionsChanged?.Invoke(Current("model"),Current("reasoning_effort"),Selected("model",""),null);
+        StatusChanged?.Invoke();
     }
 
     private sealed record Choice(string Value,string Name,string? Group);
-    private JsonNode? Option(string key) => config.FirstOrDefault(o=>(string?)o?["id"]==key) ??
-        config.FirstOrDefault(o=>(string?)o?["category"]==(key=="reasoning_effort" ? "thought_level" : key));
+    private JsonNode? Option(string key) => OptionIn(config,key);
+    private static JsonNode? OptionIn(JsonArray list,string key) => list.FirstOrDefault(o=>(string?)o?["id"]==key) ??
+        list.FirstOrDefault(o=>(string?)o?["category"]==(key=="reasoning_effort" ? "thought_level" : key));
     private static IEnumerable<Choice> Choices(JsonNode? option)
     {
         foreach (var item in option?["options"] as JsonArray ?? [])
@@ -100,7 +117,9 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     }
 
     internal bool Matches(string key,string value) => Current(key)==value ||
-        Choices(Option(key)).Any(choice=>choice.Value==Current(key) && choice.Name.Equals(value,StringComparison.OrdinalIgnoreCase));
+        Choices(Option(key)).Any(choice=>choice.Value==Current(key) &&
+            (choice.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
+            (key=="model" && choice.Group!=null && choice.Value==System.Text.Json.JsonSerializer.Serialize(new[]{choice.Group,value}))));
     internal void ResetSession(JsonNode? options)
     {
         config=[]; Menu=null; used=size=0; turns=toolCount=0;

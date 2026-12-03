@@ -78,9 +78,12 @@ internal sealed class QwenEngine(string cwd) : ConfiguredTerminalEngine
     }
     internal override EngineCapabilities Capabilities => new("审批模式",
         [new("default", "默认审批"), new("plan", "计划"), new("auto-edit", "自动编辑")],
-        ["new", "resume", "archive", "restore"], NativeArchive: false, Models: false, Efforts: false);
-    internal override Task<IReadOnlyList<ModelChoice>> ListModels(CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<ModelChoice>>([]);
+        ["new", "resume", "archive", "restore"], NativeArchive: false, Models: true, Efforts: true);
+    internal override async Task<IReadOnlyList<ModelChoice>> ListModels(CancellationToken ct)
+    {
+        try { return await StandardAcpDriver.ListModels("qwen", cwd, ct); }
+        catch (Exception error) when (error is IOException or EngineRpcError or WorkbenchError or OperationCanceledException) { return []; }
+    }
 
     internal override async Task<IReadOnlyList<HistorySession>> ListSessions(CancellationToken ct, bool archived)
     {

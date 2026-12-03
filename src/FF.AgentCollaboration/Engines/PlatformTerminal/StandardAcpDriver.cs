@@ -63,4 +63,63 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
         return result;
     }
     private JsonNode? legacyModels;
+
+    internal static async Task<IReadOnlyList<ModelChoice>> ListModels(string engine,string cwd,CancellationToken ct)
+    {
+        string[] args=engine switch {
+            "copilot" => ["--acp","--no-auto-update","--log-level","none"],
+            "antigravity" or "opencode" => ["acp"],
+            "qwen" or "codebuddy" or "qoder" => ["--acp"],
+            _ => throw new WorkbenchError("当前引擎不提供 ACP v1")
+        };
+        using var pipe=new RpcPipe(EngineExecutable.FindExecutable(engine),args,cwd,null);
+        using var cancel=ct.Register(pipe.Abort);
+        var hello=await pipe.Request("initialize",new {protocolVersion=1,clientCapabilities=new {},
+            clientInfo=new {name="ff-workbench",version="1"}},ct);
+        var created=await pipe.Request("session/new",new {cwd,mcpServers=Array.Empty<object>()},ct);
+        try
+        {
+            var config=created["configOptions"] as JsonArray;
+            JsonNode? Find(string key) => config?.FirstOrDefault(o=>(string?)o?["id"]==key) ??
+                config?.FirstOrDefault(o=>(string?)o?["category"]==(key=="reasoning_effort" ? "thought_level" : key));
+            string[] efforts=FlattenOptions(Find("reasoning_effort")).Select(x=>x.Value).Distinct(StringComparer.Ordinal).ToArray();
+            var modelOpt=Find("model");
+            var list=new List<ModelChoice>();
+            if (modelOpt!=null)
+            {
+                string? current=(string?)modelOpt["currentValue"];
+                foreach (var (value,name) in FlattenOptions(modelOpt))
+                    list.Add(new(value,name,value==current,efforts));
+            }
+            else if (created["models"] is JsonObject models && models["availableModels"] is JsonArray available)
+            {
+                string? current=(string?)models["currentModelId"];
+                foreach (var item in available)
+                    if ((string?)item?["modelId"] is { Length:>0 } id)
+                        list.Add(new(id,(string?)item["name"]??id,id==current,efforts));
+            }
+            return list.DistinctBy(m=>m.Id,StringComparer.Ordinal).ToArray();
+        }
+        finally
+        {
+            if (hello["agentCapabilities"]?["sessionCapabilities"]?["close"] is JsonObject && (string?)created["sessionId"] is string sid)
+            {
+                using var close=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try { await pipe.Request("session/close",new {sessionId=sid},close.Token); } catch { }
+            }
+        }
+    }
+
+    private static IEnumerable<(string Value,string Name)> FlattenOptions(JsonNode? option)
+    {
+        foreach (var item in option?["options"] as JsonArray ?? [])
+        {
+            if (item?["options"] is JsonArray children)
+            {
+                foreach (var child in children)
+                    if ((string?)child?["value"] is { Length:>0 } v) yield return (v,(string?)child["name"]??v);
+            }
+            else if ((string?)item?["value"] is { Length:>0 } v) yield return (v,(string?)item["name"]??v);
+        }
+    }
 }

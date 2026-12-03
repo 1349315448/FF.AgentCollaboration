@@ -209,8 +209,8 @@ def verify(executable, directory):
             assert ("fork" in profile["sessionActions"]) == (engine in {"codex","copilot","claude","traecli","codebuddy","qoder"})
             assert ("latest" in profile["sessionActions"]) == (engine == "copilot")
             assert profile["nativeArchive"] == (engine in {"codex","traecli"})
-            assert profile["models"] == (engine not in {"qwen","zcode"})
-            assert profile["efforts"] == (engine in {"codex","copilot","claude","traecli","dsh"})
+            assert profile["models"] == (engine not in {"zcode"})
+            assert profile["efforts"] == (engine in {"codex","copilot","claude","traecli","dsh","codebuddy","qwen"})
             assert all(m["id"] and m["label"] for m in profile["modes"])
         for engine, guide in (("codebuddy", "套餐与用量"), ("qwen", "/usage"), ("zcode", "Coding Plan")):
             quota = http(base, "/api/quota/" + engine)[1]

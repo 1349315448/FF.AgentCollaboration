@@ -110,12 +110,13 @@ internal sealed partial class WorkbenchStore
             throw new WorkbenchError("会话已被其他窗口占用或当前绑定已变更",WorkbenchFailure.Conflict);
     }
 
-    internal void PlatformOptions(string grant,string session,string? model,string? effort,string? display,string? approval) =>
+    internal void PlatformOptions(string grant,string session,string? model,string? effort,string? display,string? approval,bool updateEffort=false) =>
         Exec("""
-            UPDATE windows SET model=COALESCE($p2,model),session_model=COALESCE($p4,session_model),effort=COALESCE($p3,effort),
+            UPDATE windows SET model=COALESCE($p2,model),session_model=COALESCE($p4,session_model),
+              effort=CASE WHEN $p6=1 THEN $p3 ELSE COALESCE($p3,effort) END,
               approval=COALESCE($p5,approval),launch_model_pending=0
             WHERE grant_hash=$p0 AND online=1 AND closed=0 AND session=$p1 AND (active_terminal_mode='platform' OR engine='dsh')
-            """,Hash(grant),session,model,effort,display,approval);
+            """,Hash(grant),session,model,effort,display,approval,updateEffort ? 1 : 0);
 
     internal void Offline(string id) => Exec("UPDATE windows SET grant_hash=NULL,online=0 WHERE id=$p0", id);
     internal bool BindAntigravitySession(string grant, string session) => Exec("""

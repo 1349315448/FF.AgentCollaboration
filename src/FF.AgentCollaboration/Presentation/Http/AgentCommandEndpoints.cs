@@ -50,6 +50,12 @@ internal static class AgentCommandEndpoints
             host.UpdatePlatformStatus(caller.Id,context.Request.Headers["X-FF-Platform-Terminal"].ToString(),status);
             return Results.NoContent();
         });
+        group.MapPost("/platform-terminal/options",(PlatformTerminalOptions options,HttpContext context,Workbench host)=>{
+            using var state=new WorkbenchStore(startup.Root);
+            var caller=AgentOperations.Caller(state,context.Request.Headers["X-FF-Window-Grant"].ToString());
+            host.UpdatePlatformOptions(caller.Id,context.Request.Headers["X-FF-Platform-Terminal"].ToString(),options);
+            return Results.NoContent();
+        });
         group.MapPost("/platform-terminal/transcript",(PlatformTranscriptBatch batch,HttpContext context,Workbench host)=>{
             using var state=new WorkbenchStore(startup.Root);
             var caller=AgentOperations.Caller(state,context.Request.Headers["X-FF-Window-Grant"].ToString());

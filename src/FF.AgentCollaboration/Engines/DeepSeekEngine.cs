@@ -338,6 +338,7 @@ internal sealed partial class DeepSeekEngine(string cwd) : Engine
 
     internal override IReadOnlyList<ModelChoice> KnownModels { get; } = [
         new("deepseek-flash","DeepSeek-V4.1-Flash",true,["off","low","high","max"]),
+        new("deepseek-v4-flash","deepseek-v4-flash",false,["off","low","high","max"]),
         new("deepseek-v4-pro","DeepSeek-V4-Pro",false,["off","low","high","max"])
     ];
 

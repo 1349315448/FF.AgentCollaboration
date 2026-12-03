@@ -121,6 +121,7 @@ internal sealed partial class TerminalSession : IDisposable
     internal PlatformTranscriptLog Transcript { get; } = new();
     internal volatile string ProtocolActivity="starting";
     internal volatile PlatformTerminalStatus? PlatformStatus;
+    internal volatile PlatformTerminalOptions? PlatformOptions;
     internal string? FallbackReason { get; init; }
     internal bool NativeInbox { get; init; }
     internal Func<string, CancellationToken, Task>? Enqueue { get; init; }

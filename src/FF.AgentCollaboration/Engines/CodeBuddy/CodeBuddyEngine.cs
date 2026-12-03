@@ -85,11 +85,20 @@ internal sealed class CodeBuddyEngine(string cwd) : ConfiguredTerminalEngine
     protected override string QuotaGuide => "请在 CodeBuddy 官网的「个人主页 → 套餐与用量」查看可用积分。终端内的 /cost 显示当前会话消耗。";
     internal override EngineCapabilities Capabilities => new("权限模式",
         [new("default", "默认审批"), new("plan", "计划"), new("acceptEdits", "接受编辑")],
-        ["new", "resume", "fork", "archive", "restore"], NativeArchive: false, Efforts: false);
+        ["new", "resume", "fork", "archive", "restore"], NativeArchive: false, Efforts: true);
 
-    internal override IReadOnlyList<ModelChoice> KnownModels { get; } =
-        new[] { "default-model", "fast-model", "balanced-model", "primary-model", "deep-model" }
-            .Select(id => new ModelChoice(id, id, id == "default-model", [])).ToArray();
+    internal override async Task<IReadOnlyList<ModelChoice>> ListModels(CancellationToken ct)
+    {
+        try
+        {
+            var models = await StandardAcpDriver.ListModels("codebuddy", cwd, ct);
+            if (models.Count > 0) return models;
+        }
+        catch (Exception error) when (error is IOException or EngineRpcError or WorkbenchError or OperationCanceledException) { }
+        return KnownModels;
+    }
+
+    internal override IReadOnlyList<ModelChoice> KnownModels { get; } = [];
 
     internal override Task<IReadOnlyList<HistorySession>> ListSessions(CancellationToken ct, bool archived)
     {

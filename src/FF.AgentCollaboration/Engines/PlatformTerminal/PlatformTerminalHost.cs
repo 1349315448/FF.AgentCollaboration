@@ -83,14 +83,16 @@ internal static partial class PlatformTerminalHost
             }
             Infrastructure.Storage.WorkbenchStore Database() => new(root!);
             var statusChanges=Channel.CreateBounded<bool>(1);
+            var optionChanges=Channel.CreateBounded<bool>(1);
             var tui=new PlatformTerminalTui(engine,cwd,autoApprove,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null) {
                 StatusChanged=control==null ? null : ()=>statusChanges.Writer.TryWrite(true),
                 OptionsChanged=(model,effort,display,approval)=>{
+                if (control!=null) optionChanges.Writer.TryWrite(true);
                 if (!Path.IsPathFullyQualified(root ?? "")) return;
                 try
                 {
                     using var db=Database();
-                    db.PlatformOptions(grant,session,model,effort,string.IsNullOrEmpty(display)?null:display,approval);
+                    db.PlatformOptions(grant,session,model,effort,string.IsNullOrEmpty(display)?null:display,approval,updateEffort:approval==null);
                 }
                 catch (Exception e) when (e is IOException or Microsoft.Data.Sqlite.SqliteException or WorkbenchError) { }
             }};
@@ -103,7 +105,11 @@ internal static partial class PlatformTerminalHost
                 _=transcript.Publish(client,stop.Token);
             }
             using var watch=new PlatformTurnWatch(detail=>tui.ConnectionStatus(detail==null?null:"stalled",detail));
-            if (control!=null) _=ReportStatus(client,statusChanges.Reader,tui.Status,stop.Token);
+            if (control!=null)
+            {
+                _=ReportStatus(client,statusChanges.Reader,tui.Status,stop.Token);
+                _=ReportOptions(client,optionChanges.Reader,tui.OptionMenu,stop.Token);
+            }
             string? secret=engine=="dsh" ? DeepSeekEngine.Credential(cwd).Key : null;
             string label=engine=="dsh" ? "DeepSeek" : engine;
             string Safe(string text)=>string.IsNullOrEmpty(secret) ? text : text.Replace(secret,"[已隐藏]",StringComparison.Ordinal);
@@ -159,6 +165,7 @@ internal static partial class PlatformTerminalHost
             stage="设置运行模式";
             tui.Config(await ConfigureMode(rpc,session,resumed,boot.Token));
             stage="应用启动模型设置";
+            if (control!=null) optionChanges.Writer.TryWrite(true);
             foreach (var (key,variable) in new[]{("model","FF_DSH_MODEL"),("reasoning_effort","FF_DSH_EFFORT")})
                 if (Environment.GetEnvironmentVariable(variable) is {Length:>0} option)
                     await tui.Select(rpc,session,key,option,boot.Token);
@@ -911,6 +918,32 @@ internal static partial class PlatformTerminalHost
                 catch (HttpRequestException) { }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
                 await Task.Delay(160,ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    private static async Task ReportOptions(HttpClient client,ChannelReader<bool> changes,Func<PlatformTerminalOptions> snapshot,CancellationToken ct)
+    {
+        string? published=null;
+        try
+        {
+            await foreach (var _ in changes.ReadAllAsync(ct))
+            {
+                var options=snapshot();
+                string encoded=JsonSerializer.Serialize(options);
+                if (encoded==published) continue;
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                deadline.CancelAfter(TimeSpan.FromSeconds(3));
+                try
+                {
+                    using var response=await client.PostAsJsonAsync("platform-terminal/options",options,deadline.Token);
+                    if (response.StatusCode==System.Net.HttpStatusCode.Forbidden) return;
+                    if (response.IsSuccessStatusCode) published=encoded;
+                }
+                catch (HttpRequestException) { }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+                await Task.Delay(120,ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
