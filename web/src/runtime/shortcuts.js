@@ -1,8 +1,10 @@
 import { request } from "../services/api";
 import { byId, feedback, node, setBusy } from "./dom.js";
+import { composerTarget } from "./mentions.js";
 import { engineNames, insert, paneAction } from "./pane.js";
 
 async function loadShortcuts(pane, menu) {
+  const toComposer = !!composerTarget(pane);
   const loading = node("p", "selection-empty", "正在读取…");
   menu.replaceChildren(loading);
   const engine = pane.agent.engine;
@@ -15,6 +17,10 @@ async function loadShortcuts(pane, menu) {
       button.append(node("code", "", command), node("small", "", note));
       button.addEventListener("click", () => {
         menu.hidePopover();
+        if (toComposer || pane.surface?.dataset.conversation) {
+          pane.element.dispatchEvent(new CustomEvent("ff:pane-insert", { detail: { text: command, kind: "text" } }));
+          return;
+        }
         paneAction(pane, () => insert(pane, command));
       });
       return button;

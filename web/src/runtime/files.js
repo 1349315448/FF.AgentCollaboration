@@ -1,13 +1,16 @@
 import { request } from "../services/api";
 import { byId, feedback, node } from "./dom.js";
+import { composerTarget } from "./mentions.js";
 import { insert, paneAction } from "./pane.js";
 
 let fileRequest;
 let fileTimer;
 let filePane;
+let fileToComposer = false;
 const selectedFiles = new Set();
 function openFiles(pane) {
   filePane = pane;
+  fileToComposer = !!composerTarget(pane);
   selectedFiles.clear();
   byId("file-query").value = "";
   byId("files-dialog").showModal();
@@ -62,7 +65,12 @@ byId("files-dialog").addEventListener("close", () => { fileRequest?.abort(); cle
 byId("insert-files").addEventListener("click", () => {
   const text = Array.from(selectedFiles, path => /\s/.test(path) ? '"' + path + '"' : path).join(" ") + " ";
   const pane = filePane;
+  const toComposer = fileToComposer || !!pane?.surface?.dataset.conversation;
   byId("files-dialog").close();
+  if (toComposer && pane) {
+    pane.element.dispatchEvent(new CustomEvent("ff:pane-insert", { detail: { text, kind: "text" } }));
+    return;
+  }
   paneAction(pane, () => insert(pane, text));
 });
 

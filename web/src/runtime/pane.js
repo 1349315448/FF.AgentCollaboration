@@ -158,9 +158,15 @@ function makePane(agent) {
   const mentionButton = element.querySelector(".insert-agent");
   mentionButton.addEventListener("mousedown", event => event.preventDefault());
   mentionButton.addEventListener("click", () => openPeers(pane));
-  element.querySelector(".insert-file").addEventListener("click", () => openFiles(pane));
+  element.addEventListener("ff:pane-open-peers", () => openPeers(pane));
+  element.addEventListener("ff:pane-open-files", () => openFiles(pane));
+  const fileButton = element.querySelector(".insert-file");
+  fileButton.addEventListener("mousedown", event => event.preventDefault());
+  fileButton.addEventListener("click", () => openFiles(pane));
   const menu = element.querySelector(".shortcut-menu");
-  element.querySelector(".shortcuts-toggle").popoverTargetElement = menu;
+  const shortcutsButton = element.querySelector(".shortcuts-toggle");
+  shortcutsButton.addEventListener("mousedown", event => event.preventDefault());
+  shortcutsButton.popoverTargetElement = menu;
   menu.addEventListener("toggle", event => {
     if (event.newState === "open") loadShortcuts(pane, menu);
   });

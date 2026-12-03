@@ -58,6 +58,9 @@ function ToolRow({tool,details}:{tool:ToolStep;details:boolean}) {
 
 function Steps({entry}:{entry:Entry}) {
   const [choice,setChoice]=useState<boolean>();
+  const bodyRef=useRef<HTMLDivElement>(null);
+  const followBody=useRef(true);
+  const lastBodyScroll=useRef(0);
   const latestSource=useRef<{thought:string;toolKey:string;prefer:"thought"|"tool"}>({thought:"",toolKey:"",prefer:"thought"});
   const tools=entry.tools??[], approvals=entry.approvals??[];
   const reads=tools.filter(tool=>tool.category==="read").length, failures=tools.filter(tool=>tool.status==="failed").length;
@@ -66,6 +69,7 @@ function Steps({entry}:{entry:Entry}) {
   const wasLive=useRef(live);
   useEffect(()=>{
     if (wasLive.current && !live) setChoice(undefined);
+    if (!wasLive.current && live) followBody.current=true;
     wasLive.current=live;
   },[live]);
   const open=choice??live, details=!live;
@@ -75,6 +79,12 @@ function Steps({entry}:{entry:Entry}) {
   const toolKey=lastTool ? `${lastTool.id}:${lastTool.status}:${lastTool.output.length}` : "";
   if (thoughtKey!==latestSource.current.thought) latestSource.current={thought:thoughtKey,toolKey,prefer:"thought"};
   else if (toolKey!==latestSource.current.toolKey) latestSource.current={thought:thoughtKey,toolKey,prefer:"tool"};
+  useLayoutEffect(()=>{
+    const box=bodyRef.current;
+    if (!open || !live || !box || !followBody.current) return;
+    box.scrollTop=box.scrollHeight;
+    lastBodyScroll.current=box.scrollTop;
+  },[open,live,tools.length,toolKey,thoughtKey]);
   if (!entry.thought && !tools.length && !approvals.length && !live) return null;
   const summary=[entry.thought && (entry.thoughtMs?`思考 ${seconds(entry.thoughtMs)}`:"思考"),
     reads>0 && `探索 ${reads} 次`,writes>0 && `修改 ${writes} 处`,commands>0 && `命令 ${commands} 次`,
@@ -89,14 +99,25 @@ function Steps({entry}:{entry:Entry}) {
     : (thoughtPreview || toolPreview || "等待模型响应…");
   const showPreview=live && Boolean(preview) && (!open || Boolean(running) || latestSource.current.prefer==="tool");
   return <section className="platform-steps" data-live={live||undefined}>
-    <button type="button" className="platform-steps-toggle" aria-expanded={open} onClick={()=>setChoice(!open)}>
+    <button type="button" className="platform-steps-toggle" aria-expanded={open} onClick={()=>{
+      const next=!open;
+      if (next && live) followBody.current=true;
+      setChoice(next);
+    }}>
       <span aria-hidden="true">{open?"▾":"▸"}</span>
       {live && <span className="platform-status-spin" aria-hidden="true"/>}
       <span className="platform-steps-label">{live?"执行进度":summary.join(" · ")||"执行步骤"}</span>
       {showPreview && <span className="platform-steps-preview" title={preview}>{preview}</span>}
       {failures>0 && <strong className="platform-step-failure">✗ {failures} 项失败</strong>}
     </button>
-    {open && <div className="platform-steps-body">
+    {open && <div className="platform-steps-body" ref={bodyRef} onScroll={()=>{
+      const box=bodyRef.current;
+      if (!box || !box.clientHeight) return;
+      const gap=box.scrollHeight-box.clientHeight-box.scrollTop;
+      if (gap<=24) followBody.current=true;
+      else if (box.scrollTop<lastBodyScroll.current-1) followBody.current=false;
+      lastBodyScroll.current=box.scrollTop;
+    }}>
       {latest && <div className="platform-thought" data-summary={!details||undefined}>{details ? entry.thought : latest}</div>}
       {live && !latest && !tools.length && <small>等待模型响应…</small>}
       {!!tools.length && <ul>{tools.map(tool=><ToolRow key={tool.id} tool={tool} details={details}/>)}</ul>}

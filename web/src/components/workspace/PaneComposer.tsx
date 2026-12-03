@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
-import { useWorkbench } from "../../store/workbenchStore";
+import { approvedGroupRecipients } from "../../services/permanentGroups";
+import { mentionShortcut, useWorkbench } from "../../store/workbenchStore";
+import { ChatMarkedText, findChatTextMarks } from "../chat/ChatMarkedText";
 import { chatTargets, groupLinks, type ChatTarget } from "../chat/chatModel";
 import { EmojiPicker, MemberPicker } from "../chat/ComposerPicker";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
@@ -15,6 +17,13 @@ interface Attachment { file:File; preview?:string }
 const fileLimit = 20 * 1024 * 1024;
 const attachmentImageTypes:Record<string,string>={png:"png",jpg:"jpeg",jpeg:"jpeg",gif:"gif",webp:"webp",avif:"avif",bmp:"bmp",svg:"svg+xml"};
 
+function shortcutChord(event:KeyboardEvent) {
+  if (event.metaKey || event.getModifierState("AltGraph") || !(event.ctrlKey || event.altKey)) return null;
+  const letter = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(event.code);
+  if (!letter) return null;
+  return [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", letter[1] || letter[2]].filter(Boolean).join("+");
+}
+
 export function PaneComposer() {
   const pane = usePane();
   const platformView=usePaneView();
@@ -24,6 +33,8 @@ export function PaneComposer() {
   const [choice,setChoice] = useState(0);
   const [dismissed,setDismissed] = useState(false);
   const [emojiOpen,setEmojiOpen] = useState(false);
+  const [composing,setComposing] = useState(false);
+  const [insertedMentions,setInsertedMentions] = useState<string[]>([]);
   const [attachments,setAttachments] = useState<Attachment[]>([]);
   const [preview,setPreview] = useState<Attachment>();
   const [error,setError] = useState("");
@@ -33,7 +44,11 @@ export function PaneComposer() {
   const pending = useRef(false);
   const requestId = useRef("");
   const urls = useRef(new Set<string>());
+  const selection = useRef({start:0,end:0});
+  const textRef = useRef("");
+  textRef.current = text;
   const editor = useRef<HTMLTextAreaElement>(null);
+  const highlight = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { const active=urls.current; return () => active.forEach(url=>URL.revokeObjectURL(url)); },[]);
@@ -45,11 +60,46 @@ export function PaneComposer() {
   const suggestions = topic && token ? chatTargets(snapshot,topic,groupLinks(snapshot,topic))
     .filter(item=>item.kind==="agent" && [item.name,item.engine,item.project,item.detail,item.groupName].join(" ").toLocaleLowerCase().includes(token[1].toLocaleLowerCase())) : [];
 
+  const topicNames = new Map((snapshot?.topics ?? []).map(item=>[item.id,item.name]));
+  const addresses = new Set<string>(["@全部", ...insertedMentions]);
+  const references = new Set<string>();
+  for (const item of snapshot?.windows ?? []) {
+    addresses.add("@"+item.agent.name);
+    references.add("#"+item.agent.name);
+    const owner = topicNames.get(item.agent.topicId);
+    if (owner) {
+      addresses.add("@"+owner+"/"+item.agent.name);
+      references.add("#"+owner+"/"+item.agent.name);
+    }
+  }
+  for (const remote of snapshot?.federation?.remotes ?? []) {
+    addresses.add("@"+remote.id);
+    addresses.add("@"+remote.agentName);
+    references.add("#"+remote.agentName);
+  }
+  for (const contact of snapshot?.federation?.contacts ?? []) {
+    addresses.add("@"+contact.id);
+    addresses.add("@"+contact.name);
+    references.add("#"+contact.name);
+  }
+  if (agent) {
+    for (const member of approvedGroupRecipients(snapshot?.federation?.groups,agent.topicId,agent.id)) {
+      addresses.add("@"+member.key);
+      addresses.add("@"+member.name);
+      references.add("#"+member.name);
+    }
+  }
+  const marks = text ? findChatTextMarks(text,[...addresses],[...references]).filter(mark=>!mark.href) : [];
+
   function fitEditor() {
     const field=editor.current;
     if (!field || !field.clientWidth) return;
     field.style.height="auto";
     field.style.height=field.scrollHeight+"px";
+    if (highlight.current) {
+      highlight.current.style.width=field.clientWidth+"px";
+      highlight.current.scrollTop=field.scrollTop;
+    }
   }
   useLayoutEffect(fitEditor,[text]);
   useLayoutEffect(()=>{
@@ -61,6 +111,40 @@ export function PaneComposer() {
     });
     resize.observe(field.parentElement!);
     return ()=>resize.disconnect();
+  },[pane?.id,agent?.dedicatedReadOnly]);
+  useEffect(()=>{
+    const root=editor.current?.closest(".pane");
+    if (!root) return;
+    const onInsert=(event:Event)=>{
+      const detail=(event as CustomEvent<{text?:string;kind?:"mention"|"text"}>).detail;
+      const raw=detail?.text??"";
+      if (!raw || pending.current) return;
+      const current=textRef.current;
+      const field=editor.current;
+      const rawStart=field ? selection.current.start : current.length;
+      const rawEnd=field ? selection.current.end : current.length;
+      const start=Math.max(0,Math.min(rawStart,current.length));
+      const end=Math.max(start,Math.min(rawEnd,current.length));
+      const prefix=start>0 && !/\s/.test(current[start-1]) ? " " : "";
+      const suffix=detail?.kind==="mention" && !/\s/.test(current[end]??"") ? " " : "";
+      const value=prefix+raw+suffix;
+      if (detail?.kind==="mention" && raw.startsWith("@")) {
+        setInsertedMentions(items=>items.includes(raw)?items:[...items,raw]);
+      }
+      changed();
+      const next=current.slice(0,start)+value+current.slice(end);
+      textRef.current=next;
+      setText(next);
+      const position=start+value.length;
+      selection.current={start:position,end:position};
+      setCaret(position);
+      requestAnimationFrame(()=>{
+        editor.current?.focus();
+        editor.current?.setSelectionRange(position,position);
+      });
+    };
+    root.addEventListener("ff:pane-insert",onInsert);
+    return ()=>root.removeEventListener("ff:pane-insert",onInsert);
   },[pane?.id,agent?.dedicatedReadOnly]);
 
   function changed() {
@@ -86,8 +170,10 @@ export function PaneComposer() {
   }
   function insert(value:string,start:number,end:number) {
     changed();
-    setText(text.slice(0,start)+value+text.slice(end));
+    const next=text.slice(0,start)+value+text.slice(end);
+    setText(next);
     const position=start+value.length;
+    selection.current={start:position,end:position};
     setCaret(position);
     requestAnimationFrame(()=>{ editor.current?.focus(); editor.current?.setSelectionRange(position,position); });
   }
@@ -103,7 +189,7 @@ export function PaneComposer() {
         await request(`/windows/${pane.id}/platform-control`,{method:"POST",
           body:{terminal:pane.platform?.terminal,action:"command",value:command}});
         if (/^\/(?:model|effort)$/i.test(command)) platformView.showTerminal();
-        setText(""); setCaret(0); requestId.current="";
+        setText(""); setInsertedMentions([]); setCaret(0); selection.current={start:0,end:0}; requestId.current="";
         return;
       }
       if (!requestId.current) requestId.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
@@ -111,7 +197,7 @@ export function PaneComposer() {
       form.append("id",requestId.current); form.append("text",text);
       attachments.forEach(({file})=>form.append("files",file,file.name));
       await request("/windows/"+pane.id+"/messages",{method:"POST",body:form});
-      attachments.forEach(release); setAttachments([]); setText(""); setCaret(0); requestId.current="";
+      attachments.forEach(release); setAttachments([]); setText(""); setInsertedMentions([]); setCaret(0); selection.current={start:0,end:0}; requestId.current="";
     } catch (e) { setError(e instanceof Error?e.message:"发送失败，草稿已保留"); }
     finally { pending.current=false; setSending(false); }
   }
@@ -146,6 +232,7 @@ export function PaneComposer() {
           if (!field) return;
           field.focus();
           field.setSelectionRange(field.value.length,field.value.length);
+          selection.current={start:field.value.length,end:field.value.length};
           setCaret(field.value.length);
         });
       } else {
@@ -190,13 +277,32 @@ export function PaneComposer() {
       <button type="button" disabled={sending} aria-label={"移除 "+item.file.name} onClick={()=>{changed(); release(item); setAttachments(attachments.filter(a=>a!==item));}}><WorkspaceIcon name="close"/></button>
     </span>)}</div>}
     <div className="chat-compose-box">
-      <div className="chat-editor"><textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"}
+      <div className="chat-editor" data-highlight={marks.length>0 && !composing}>
+        <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
+          <ChatMarkedText text={text} marks={marks}/>
+          {text.endsWith("\n")&&"\u200b"}
+        </div>
+        <textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"}
         aria-expanded={!!token} aria-controls={token?"pane-members-"+pane.id:undefined}
-        onSelect={e=>setCaret(e.currentTarget.selectionStart)}
-        onChange={e=>{changed(); setText(e.target.value); setCaret(e.target.selectionStart);}}
+        onCompositionStart={()=>setComposing(true)}
+        onCompositionEnd={()=>setComposing(false)}
+        onScroll={e=>{if(highlight.current)highlight.current.scrollTop=e.currentTarget.scrollTop;}}
+        onSelect={e=>{selection.current={start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd}; setCaret(e.currentTarget.selectionStart);}}
+        onChange={e=>{changed(); setText(e.target.value); selection.current={start:e.target.selectionStart,end:e.target.selectionEnd}; setCaret(e.target.selectionStart);}}
         onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault(); add(Array.from(e.clipboardData.files));}}}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
+          const chord=shortcutChord(e.nativeEvent);
+          if(chord===mentionShortcut){
+            e.preventDefault();
+            e.currentTarget.closest(".pane")?.dispatchEvent(new Event("ff:pane-open-peers"));
+            return;
+          }
+          if(chord==="Alt+Shift+F"){
+            e.preventDefault();
+            e.currentTarget.closest(".pane")?.dispatchEvent(new Event("ff:pane-open-files"));
+            return;
+          }
           if(e.key==="Escape" && (emojiOpen || token)){e.preventDefault();setDismissed(true);setEmojiOpen(false);return;}
           if(suggestions.length){
             if(e.key==="ArrowDown" || e.key==="ArrowUp"){e.preventDefault(); setChoice((choice+(e.key==="ArrowDown"?1:-1)+suggestions.length)%suggestions.length); return;}

@@ -43,16 +43,38 @@ function applyMentionShortcut(value) {
   }
 }
 
+function composerTarget(pane) {
+  const field = pane?.element?.querySelector(".pane-composer textarea");
+  if (!field || field.disabled || field.readOnly) return null;
+  if (pane.surface?.dataset.conversation) return field;
+  if (document.activeElement === field) return field;
+  if (!pane.element.querySelector(".terminal-viewport")?.contains(document.activeElement) && field.value.length > 0) return field;
+  return null;
+}
+
 function positionPeers() {
   if (!picking || !mentionPicker.open) return;
-  const {pane, screen} = picking;
+  const {pane, screen, composer, anchor} = picking;
+  const margin = 6;
+  const desired = peerSearch.offsetHeight + Math.min(190, peerOptions.scrollHeight) + peerStatus.offsetHeight + 28;
+  if (composer) {
+    const box = (anchor || composer).getBoundingClientRect();
+    const button = pane.element.querySelector(".insert-agent");
+    const buttonRect = button?.getBoundingClientRect();
+    const x = buttonRect?.width ? buttonRect.left : box.left;
+    const above = box.top - 2 * margin, below = innerHeight - box.bottom - 2 * margin;
+    const putAbove = above >= desired || above >= below;
+    mentionPicker.style.maxHeight = Math.max(0, putAbove ? above : below) + "px";
+    mentionPicker.style.left = Math.max(margin, Math.min(x, innerWidth - margin - mentionPicker.offsetWidth)) + "px";
+    mentionPicker.style.top = Math.max(margin, putAbove ? box.top - margin - mentionPicker.offsetHeight : box.bottom + margin) + "px";
+    return;
+  }
   const rect = screen.getBoundingClientRect(), term = pane.term, buffer = term.buffer.active;
   const row = Math.max(0, Math.min(term.rows - 1, buffer.baseY + buffer.cursorY - buffer.viewportY));
-  const cellHeight = rect.height / term.rows, margin = 6;
+  const cellHeight = rect.height / term.rows;
   const x = rect.left + buffer.cursorX * rect.width / term.cols;
   const y = Math.max(margin, Math.min(innerHeight - margin, rect.top + row * cellHeight));
   const above = y - 2 * margin, below = innerHeight - y - cellHeight - 2 * margin;
-  const desired = peerSearch.offsetHeight + Math.min(190, peerOptions.scrollHeight) + peerStatus.offsetHeight + 28;
   const putAbove = above >= desired || above >= below;
   mentionPicker.style.maxHeight = Math.max(0, putAbove ? above : below) + "px";
   mentionPicker.style.left = Math.max(margin, Math.min(x, innerWidth - margin - mentionPicker.offsetWidth)) + "px";
@@ -109,7 +131,9 @@ function renderPeers(reset = false) {
   const state = picking;
   if (!state) return;
   const {pane} = state;
-  if (!pane.view.agent.online || pane.socket !== state.socket || pane.socket.readyState !== WebSocket.OPEN ||
+  const invalidSocket = !state.composer && (pane.socket !== state.socket || pane.socket.readyState !== WebSocket.OPEN);
+  const invalidComposer = state.composer && !state.composer.isConnected;
+  if (!pane.view?.agent.online || invalidSocket || invalidComposer ||
       pane.generation !== state.generation || panes.get(pane.agent.id) !== pane || pane.element.hidden || pane.surface.hidden) {
     cancelPeerSource();
     return;
@@ -124,6 +148,12 @@ function renderPeers(reset = false) {
     .filter(group=>group.leaderWindowId).map(group=>group.id) : []);
   const linked = new Map(groupLinkSides(snapshot.groupLinks,pane.agent.topicId)
     .filter(link=>allowedGroups.has(link.id)&&includedMember(link.mode,link.members,pane.agent.id,leader)).map(link=>[link.id,link]));
+  const remotes = (snapshot.federation?.remotes ?? []).filter(r => leader && r.topicId === pane.agent.topicId && remoteOnline(r) && !r.deniedAgentIds?.includes(pane.agent.id))
+    .map(r => ({id:r.id, online:true, name:r.agentName, title:r.nodeName, topic:topics.get(r.topicId) ?? "", same:true,
+      address:"@" + r.id, label:"外部 · " + r.nodeName}));
+  const contacts = (snapshot.federation?.contacts ?? []).filter(c=>leader && c.windowId===pane.agent.id && c.online && c.canMention)
+    .map(c=>({id:c.id, online:true, name:c.name, title:c.nodeName, topic:"", same:true, address:"@"+c.id, label:"回信 · "+c.nodeName}));
+  const externalNames = new Set([...remotes, ...contacts].map(item => item.name.toLocaleLowerCase()));
   const locals = snapshot.windows.filter(w => w.agent.id !== pane.agent.id &&
     (w.agent.topicId===pane.agent.topicId ||
       !pane.agent.dedicatedReadOnly && !w.agent.dedicatedReadOnly && linked.has(w.agent.topicId) &&
@@ -132,14 +162,10 @@ function renderPeers(reset = false) {
     const project = otherProjects.get(agent.topicId)?.project;
     const baseLabel = project ? project + " · " + topic : (same ? "" : topic);
     const label = agent.online ? (baseLabel || undefined) : [baseLabel, "离线 · 可唤醒"].filter(Boolean).join(" · ");
+    const qualify = !same || agent.name === "全部" || externalNames.has(agent.name.toLocaleLowerCase());
     return {id:agent.id, terminal:agent.online ? (terminal ?? "") : "", online:agent.online, name:agent.name, title:agent.sessionTitle || "", topic, same,
-      label, address:"@" + (same ? "" : topic + "/") + agent.name};
+      label, address:"@" + (qualify && topic ? topic + "/" : "") + agent.name};
   });
-  const remotes = (snapshot.federation?.remotes ?? []).filter(r => leader && r.topicId === pane.agent.topicId && remoteOnline(r) && !r.deniedAgentIds?.includes(pane.agent.id))
-    .map(r => ({id:r.id, online:true, name:r.agentName, title:r.nodeName, topic:topics.get(r.topicId) ?? "", same:true,
-      address:"@" + r.id, label:"外部 · " + r.nodeName}));
-  const contacts = (snapshot.federation?.contacts ?? []).filter(c=>leader && c.windowId===pane.agent.id && c.online && c.canMention)
-    .map(c=>({id:c.id, online:true, name:c.name, title:c.nodeName, topic:"", same:true, address:"@"+c.id, label:"回信 · "+c.nodeName}));
   const groupMembers=approvedGroupRecipients(snapshot.federation?.groups,pane.agent.topicId,pane.agent.id)
     .filter(member=>member.online&&member.engine).map(member=>({id:member.key, online:true, name:member.name, title:member.user, topic:member.topic,
       same:false, address:"@"+member.key, label:member.topic+" · "+member.user}));
@@ -158,6 +184,7 @@ function renderPeers(reset = false) {
     button.id = "peer-" + row.id;
     button.tabIndex = -1;
     button.dataset.id = row.id;
+    button.dataset.address = row.address;
     if (row.terminal !== undefined) button.dataset.terminal = row.terminal;
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", "false");
@@ -176,11 +203,20 @@ function renderPeers(reset = false) {
 }
 
 function openPeers(pane) {
-  if (picking || !pane.view?.agent.online || !pane.socket || pane.socket.readyState > WebSocket.OPEN) return;
+  if (picking || !pane.view?.agent.online) return;
   if (!snapshot.mentionShortcut) {
     feedback(pane.element.querySelector(".pane-error"), "请在下次启动新版工作台后使用在线 Agent 选择器。");
     return;
   }
+  const composer = composerTarget(pane);
+  if (composer) {
+    const anchor = pane.element.querySelector(".pane-composer .chat-compose-box") || composer;
+    const state = {pane, generation:pane.generation, composer, anchor, request:++pickerSequence};
+    picking = state;
+    showPeers(pane, state.request);
+    return;
+  }
+  if (!pane.socket || pane.socket.readyState > WebSocket.OPEN) return;
   const screen = pane.element.querySelector(".xterm-screen");
   if (!screen) return;
   const state = {pane, socket:pane.socket, generation:pane.generation, screen, request:++pickerSequence};
@@ -207,9 +243,9 @@ function cancelPeerSource() {
 
 function showPeers(pane, request) {
   const state = picking;
-  if (!state || state.request !== request || state.pane !== pane || state.socket !== pane.socket || mentionPicker.open) return;
+  if (!state || state.request !== request || state.pane !== pane || (!state.composer && state.socket !== pane.socket) || mentionPicker.open) return;
   if (isDialogOpen() || pane.element.hidden || pane.surface.hidden) { finishPicker(); return; }
-  const {screen} = state;
+  const {screen, composer, anchor} = state;
   pane.element.querySelector(".insert-agent").removeAttribute("aria-busy");
   peerSearch.value = "";
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -217,15 +253,29 @@ function showPeers(pane, request) {
   peerSearch.focus({preventScroll:true});
   renderPeers(true);
   state.resize = new ResizeObserver(positionPeers);
-  state.resize.observe(screen);
-  state.cursor = pane.term.onCursorMove(positionPeers);
-  state.scroll = pane.term.onScroll(positionPeers);
+  if (composer) {
+    state.resize.observe(anchor || composer);
+  } else {
+    state.resize.observe(screen);
+    state.cursor = pane.term.onCursorMove(positionPeers);
+    state.scroll = pane.term.onScroll(positionPeers);
+  }
 }
 
 async function confirmPeer(button) {
   const state = picking;
   if (!state || !button || state.sending || !peerOptions.contains(button)) return;
-  const {pane, generation} = state, {id,terminal} = button.dataset;
+  const {pane, generation, composer} = state, {id, terminal, address} = button.dataset;
+  if (composer) {
+    if (!address) return;
+    state.handledFocus = true;
+    closePeerPicker();
+    finishPicker();
+    pane.element.dispatchEvent(new CustomEvent("ff:pane-insert", {
+      detail: { text: address, kind: "mention" }
+    }));
+    return;
+  }
   state.sending = true;
   try {
     await request(windowRoute(pane) + "/mention", {method:"POST",
@@ -278,15 +328,21 @@ function finishPicker() {
   state.resize?.disconnect();
   state.cursor?.dispose();
   state.scroll?.dispose();
-  state.socket.removeEventListener("open", state.onOpen);
-  state.socket.removeEventListener("close", state.disconnect);
-  if (state.socket.readyState === WebSocket.OPEN) state.socket.send(JSON.stringify({type:"mention-picker",open:false}));
+  if (state.socket) {
+    state.socket.removeEventListener("open", state.onOpen);
+    state.socket.removeEventListener("close", state.disconnect);
+    if (state.socket.readyState === WebSocket.OPEN) state.socket.send(JSON.stringify({type:"mention-picker",open:false}));
+  }
   const {pane} = state;
-  if (pane.generation === state.generation && pane.view.agent.online && !pane.element.hidden && !pane.surface.hidden &&
-      !isDialogOpen()) focusTerminalInput(pane);
+  if (state.handledFocus) return;
+  if (pane.generation === state.generation && pane.view?.agent.online && !pane.element.hidden && !pane.surface.hidden &&
+      !isDialogOpen()) {
+    if (state.composer?.isConnected) state.composer.focus();
+    else focusTerminalInput(pane);
+  }
 }
 mentionPicker.addEventListener("close", finishPicker);
 window.addEventListener("resize", positionPeers);
 document.addEventListener("scroll", event => { if (!mentionPicker.contains(event.target)) positionPeers(); }, true);
 
-export { applyMentionShortcut, finishPicker, labelMentionButton, mentionChord, mentionPicker, openPeers, picking, renderPeers, showPeers };
+export { applyMentionShortcut, composerTarget, finishPicker, labelMentionButton, mentionChord, mentionPicker, openPeers, picking, renderPeers, showPeers };

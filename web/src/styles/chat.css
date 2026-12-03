@@ -85,7 +85,7 @@
 .chat-editor-highlight {position:absolute;inset:0;padding:7px 8px;overflow:hidden;visibility:hidden;
   pointer-events:none;font:var(--font-body)/1.5 var(--font-ui);color:var(--text)}
 .chat-editor[data-highlight=true] .chat-editor-highlight {visibility:visible}
-.chat-editor[data-highlight=true] #group-chat-input {color:transparent;caret-color:var(--text)}
+.chat-editor[data-highlight=true] textarea {color:transparent;caret-color:var(--text)}
 .chat-address {color:var(--accent-text)}
 .chat-reference {color:var(--collab-peer)}
 .chat-recipient-main {display:flex;align-items:center;gap:6px;min-width:0}
@@ -123,7 +123,9 @@
 .pane-composer .chat-compose-box {display:flex; align-items:flex-end; background:var(--raised); border:0; border-radius:var(--radius-medium);}
 .pane-composer .chat-compose-box:focus-within {outline:1px solid var(--line-accent);}
 .pane-composer .chat-editor {flex:1; min-width:0;}
-.pane-composer .chat-editor textarea {min-height:0;max-height:min(9em,22vh);resize:none;scrollbar-gutter:auto}
+.pane-composer .chat-editor-highlight,.pane-composer .chat-editor textarea {scrollbar-gutter:auto}
+.pane-composer .chat-editor textarea {min-height:0;max-height:min(9em,22vh);resize:none}
+.pane-composer .chat-address {background:color-mix(in srgb, var(--accent) 16%, transparent);border-radius:4px}
 .pane-composer .chat-composer-tools {flex:none; gap:1px; padding:2px 3px;}
 .pane-composer .chat-composer-tools > .text-button {width:24px;height:24px;}
 .chat-composer-tools {display:flex;align-items:center;gap:3px;padding:2px 6px 4px}
