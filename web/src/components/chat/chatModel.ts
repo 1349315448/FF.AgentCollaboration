@@ -40,6 +40,7 @@ export function deliveryLabel(receipt:Receipt, activity?:Activity) {
   if (receipt.delivery==="cancelled") return deliveryLabels.cancelled;
   if (receipt.acknowledged) return deliveryLabels.ignored;
   if (receipt.delivery==="pending" && !receipt.acknowledged) {
+    if (activity==="waking") return "正在唤醒";
     if (activity==="starting") return "等待开机";
     if (activity==="offline") return "等待上线";
     if (activity==="working" || activity==="reading") return "平台排队中";

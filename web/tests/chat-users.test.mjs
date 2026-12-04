@@ -6,7 +6,10 @@ test("member picker groups native, direct and partner agents by the owning topic
   const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
     optimizeDeps:{noDiscovery:true},logLevel:"error"});
   try {
-    const {chatTargets,groupLinks}=await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    const {chatTargets,groupLinks,deliveryLabel}=await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    assert.equal(deliveryLabel({delivery:"pending"},"waking"),"正在唤醒");
+    assert.equal(deliveryLabel({delivery:"pending"},"offline"),"等待上线");
+    assert.equal(deliveryLabel({delivery:"delivered"},"waking"),"已接收");
     const topic=(id,project)=>({id,name:id,status:"active",project,leaderWindowId:id+"-lead"});
     const home=topic("开发","/one"), other=topic("运维","/two"), partner=topic("联调","/one");
     const window=(group,id=group.leaderWindowId)=>({activity:"offline",agent:{id,name:id,topicId:group.id,engine:"codex"}});

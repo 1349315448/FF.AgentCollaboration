@@ -1,12 +1,53 @@
+import { useEffect, useState } from "react";
+import { useMobileViewport } from "../../services/mobileViewport";
 import { navigation } from "../../services/navigation";
+import { remoteWorkbench } from "../../services/workbenchPage";
 import { useWorkbench } from "../../store/workbenchStore";
 import { TeamProposalControl } from "../dialogs/TeamProposalDialog";
 import { topicCounts } from "./topicCounts";
 
 export type MobileSurface = "chat"|"terminal"|"topics"|"settings";
 
+const keyboardInputs = 'textarea:not([readonly]), input:is(:not([type]), [type=text], [type=search], [type=email], [type=password], [type=tel], [type=url], [type=number]):not([readonly]), [contenteditable=true]';
+
 export function MobileNavigation({surface,select}:{surface:MobileSurface;select:(value:MobileSurface)=>void}) {
-  return <nav className="mobile-navigation" aria-label="手机工作区">
+  const mobile=useMobileViewport();
+  const [keyboardOpen,setKeyboardOpen]=useState(false);
+  useEffect(()=>{
+    if (!mobile) return;
+    // Portal 的同源外层窗口才有软键盘引起的可见视口变化。
+    const host=remoteWorkbench && window.frameElement ? window.parent : window;
+    const visual=host.visualViewport;
+    let width=0, restingHeight=0, frame=0;
+    function measure() {
+      const height=visual ? visual.height*visual.scale : host.innerHeight;
+      if (width!==host.innerWidth) {
+        width=host.innerWidth;
+        restingHeight=0;
+      }
+      // resizes-content 同时缩放布局和可见视口，需要保留同宽时键盘收起的高度。
+      restingHeight=Math.max(restingHeight,host.innerHeight,height);
+      setKeyboardOpen(document.activeElement?.matches(keyboardInputs)===true
+        && restingHeight-height>=100);
+    }
+    function afterFocusChange() {
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(measure);
+    }
+    measure();
+    visual?.addEventListener("resize",measure);
+    host.addEventListener("resize",measure);
+    document.addEventListener("focusin",measure);
+    document.addEventListener("focusout",afterFocusChange);
+    return ()=>{
+      visual?.removeEventListener("resize",measure);
+      host.removeEventListener("resize",measure);
+      document.removeEventListener("focusin",measure);
+      document.removeEventListener("focusout",afterFocusChange);
+      cancelAnimationFrame(frame);
+    };
+  },[mobile]);
+  return <nav className="mobile-navigation" aria-label="手机工作区" hidden={keyboardOpen}>
     {([["chat","群聊"],["terminal","成员与终端"],["topics","小组"],["settings","设置"]] as const).map(([value,label])=>
       <button key={value} type="button" className="ui-button ui-button--ghost"
         aria-pressed={surface===value} onClick={()=>{if(value==="chat" || value==="terminal")navigation.showWorkspaceSurface(value);select(value);}}>{label}</button>

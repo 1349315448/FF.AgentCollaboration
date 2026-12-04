@@ -26,6 +26,7 @@ export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupe
     return {supervision:"review",status:"待验收",statusDetail:"有未领取的结果回信",replyCount};
   if (replies.length)
     return {supervision:"attention",status:"待介入",statusDetail:"有未领取的进度回信"};
+  if (activity==="waking") return {supervision:"starting",status:"正在唤醒",statusDetail:"收到消息，正在启动终端与加载会话"};
   if (!agent.online) return {supervision:"offline",status:"离线"};
   if (activity==="starting") return {supervision:"starting",status:"开机中",statusDetail:"正在启动终端与加载会话"};
   if (activity==="reading") return {supervision:"reading",status:"正在查看信息",statusDetail:"消息已投递，等待 Agent 开始处理"};

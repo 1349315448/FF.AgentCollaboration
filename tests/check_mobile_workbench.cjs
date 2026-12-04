@@ -186,6 +186,35 @@ async function phone(browser, width, height) {
       await picture.waitFor();
     }
     const nav=app.getByRole("navigation",{name:"手机工作区"});
+    async function checkKeyboard(field,source) {
+      await field.focus();
+      await nav.waitFor();
+      const draft=await field.inputValue();
+      if (source==="visual") {
+        await page.evaluate(()=>{
+          const viewport=window.visualViewport;
+          Object.defineProperty(viewport,"height",{value:innerHeight-260,configurable:true});
+          viewport.dispatchEvent(new Event("resize"));
+        });
+      } else {
+        await page.setViewportSize({width,height:height-240});
+      }
+      await nav.waitFor({state:"hidden"});
+      assert.equal(await field.evaluate(node=>document.activeElement===node),true);
+      await save(source==="visual"?"群聊-键盘隐藏底栏":"窗格-键盘隐藏底栏");
+      if (source==="visual") {
+        await page.evaluate(()=>{
+          delete window.visualViewport.height;
+          window.visualViewport.dispatchEvent(new Event("resize"));
+        });
+      } else {
+        await page.setViewportSize({width,height});
+      }
+      await nav.waitFor();
+      assert.equal(await field.evaluate(node=>document.activeElement===node),true);
+      assert.equal(await field.inputValue(),draft);
+      assert.equal(await nav.getByRole("button").count(),4);
+    }
     const tab=name=>nav.getByRole("button",{name,exact:true});
     const showSettings=()=>tab("设置").click();
     const settings=app.locator(".mobile-settings");
@@ -211,7 +240,7 @@ async function phone(browser, width, height) {
 
     const composer=app.locator("#group-chat .chat-composer");
     const field=composer.locator("#group-chat-input");
-    await field.focus();
+    await checkKeyboard(field,"visual");
     await composer.getByRole("button",{name:"选择收件人",exact:true}).click();
     const picker=app.getByRole("dialog",{name:"选择收件人"});
     await picker.waitFor();
@@ -399,6 +428,7 @@ async function phone(browser, width, height) {
     assert(layout[1]>=layout[0],"Model and view tabs should occupy different rows");
     await app.locator(".platform-rich-view").getByText("终端视图与富文本对话共用当前 Agent 和输入框。").waitFor();
     const paneComposer=app.locator("#primary-panes .pane-composer");
+    await checkKeyboard(paneComposer.getByRole("textbox"),"layout");
     await paneComposer.getByRole("button",{name:"引用成员",exact:true}).click();
     const paneRefs=app.getByRole("dialog",{name:"引用成员"});
     await paneRefs.getByRole("option",{name:/离线组长/}).click();

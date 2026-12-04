@@ -246,7 +246,7 @@ button:disabled { cursor: default; opacity: .42; }
 
 .nav-dot { flex: none; width: 8px; height: 8px; }
 [data-activity] { --activity-color: var(--done-text); }
-[data-activity="starting"] { --activity-color: color-mix(in srgb, var(--status-working) 58%, var(--muted)); }
+[data-activity="starting"], [data-activity="waking"] { --activity-color: color-mix(in srgb, var(--status-working) 58%, var(--muted)); }
 [data-activity="reading"] { --activity-color: color-mix(in srgb, var(--accent) 76%, var(--status-working)); }
 [data-activity="working"] { --activity-color: var(--status-working); }
 [data-activity="waiting"] { --activity-color: var(--amber); }

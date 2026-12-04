@@ -34,6 +34,7 @@ internal sealed partial class Workbench : BackgroundService
     private string Root => startup.Root;
     private readonly ConcurrentDictionary<string, TerminalSession> terminals = new();
     private readonly ConcurrentDictionary<string, string> wakeErrors = new();
+    private readonly ConcurrentDictionary<string, byte> wakeupsInProgress = new();
     private readonly ConcurrentDictionary<string, string> waking = new();
     private readonly ConcurrentDictionary<string, byte> updatingEngines = new();
     private readonly SemaphoreSlim lifecycle = new(1);
@@ -48,6 +49,7 @@ internal sealed partial class Workbench : BackgroundService
         {
             terminals.TryGetValue(agent.Id, out var terminal);
             var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
+            activity=WakeActivity(agent.Id,activity);
             var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
             return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
                 inputReady, activity, state.Inbox(agent.Id), wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
@@ -87,10 +89,13 @@ internal sealed partial class Workbench : BackgroundService
         var agent=state.Window(id);
         terminals.TryGetValue(id,out var terminal);
         var (online,ready,activity)=terminal?.ViewState() ?? (false,false,"offline");
+        activity=WakeActivity(id,activity);
         string channel=terminal?.ControlName!=null ? "平台协议" : terminal?.Enqueue!=null ? "原生队列"
             : terminal?.NativeInbox==true ? "MCP 通知 / PTY" : "PTY";
-        string status=!online ? "终端离线" : activity switch
+        string status=activity switch
         {
+            "waking" => "正在唤醒",
+            "offline" => "终端离线",
             "waiting" => "等待审批或交互",
             "starting" => "终端启动中",
             "working" when !ready => "会话工作中",
@@ -235,6 +240,7 @@ internal sealed partial class Workbench : BackgroundService
     internal async Task Start(string id, CancellationToken ct, bool fromInbox = false, bool startupRecovery = false)
     {
         await lifecycle.WaitAsync(ct);
+        bool wakingFromInbox=false;
         try
         {
             using var state = new WorkbenchStore(Root);
@@ -242,6 +248,12 @@ internal sealed partial class Workbench : BackgroundService
             var window = state.Window(id);
             if (terminals.TryGetValue(id, out var existing) && existing.Online) return;
             wakeErrors.TryRemove(id, out _);
+            if (fromInbox)
+            {
+                wakeupsInProgress[id]=0;
+                wakingFromInbox=true;
+                events.RefreshPages();
+            }
             if (startupRecovery)
             {
                 if (state.Topic(window.TopicId).Status != "active" || state.DedicatedReader(id)) return;
@@ -277,7 +289,15 @@ internal sealed partial class Workbench : BackgroundService
                 ? "自动启动失败，请先登录引擎。消息已保留。"
                 : "自动启动失败，请检查引擎安装与登录状态，再点击电源键。消息已保留。";
         }
-        finally { lifecycle.Release(); }
+        finally
+        {
+            if (wakingFromInbox)
+            {
+                wakeupsInProgress.TryRemove(id,out _);
+                events.RefreshPages();
+            }
+            lifecycle.Release();
+        }
     }
 
     internal async Task ConfigureAgent(string id, AgentConfiguration input, CancellationToken ct)
@@ -735,7 +755,9 @@ internal sealed partial class Workbench : BackgroundService
         try
         {
             using var state = new WorkbenchStore(Root);
-            state.Window(id);
+            var window=state.Window(id);
+            if (request.Mode=="immediate" && !window.SupportsImmediateReceive)
+                throw new WorkbenchError("CodeBuddy 仅支持自动排队接收。立即发送会打断会话并可能导致断联。");
             state.AutoReceive(id, request.Enabled, request.Mode);
             if (request.Enabled == false) state.ClearWake(id);
             events.Changed();
@@ -1037,9 +1059,12 @@ internal sealed partial class Workbench : BackgroundService
         }
     }
 
+    private string WakeActivity(string id,string activity) =>
+        activity is "offline" or "starting" && (wakeupsInProgress.ContainsKey(id) || waking.ContainsKey(id)) ? "waking" : activity;
+
     private async Task TrySteer(AgentWindow recipient,TerminalSession terminal,InboxItem item,CancellationToken ct)
     {
-        if ((!recipient.AutoReceive && item.Source!=InboxItem.PaneUser) || recipient.ReceiveMode!="immediate" ||
+        if (!recipient.SupportsImmediateReceive || (!recipient.AutoReceive && item.Source!=InboxItem.PaneUser) || recipient.ReceiveMode!="immediate" ||
             item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
             terminal.ControlName is not { } control ||
             terminal.ProtocolActivity!="working" || terminal.PlatformStatus?.PendingApproval!=null) return;

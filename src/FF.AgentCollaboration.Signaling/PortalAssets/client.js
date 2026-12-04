@@ -4,6 +4,7 @@ const name = document.getElementById("name");
 const file = document.getElementById("file");
 const result = document.getElementById("result");
 const gate = document.getElementById("gate");
+const loading = document.getElementById("loading");
 const forget = document.getElementById("forget");
 const storageKey = "ff-portal-credential-v1";
 const chunks = 32 * 1024;
@@ -37,10 +38,12 @@ class Tunnel {
     this.waiting=new Map();
     this.incoming=Promise.resolve();
     this.outgoing=Promise.resolve();
+    this.closed=new AbortController();
     socket.binaryType="arraybuffer";
     socket.onopen=()=>socket.send(this.peer);
     socket.onmessage=event=>this.onPacket(event);
     socket.onclose=()=>{
+      this.closed.abort();
       this.accept?.(false);
       this.rtcPeer?.close();
       for(const finish of this.waiting.values())finish(null);
@@ -221,6 +224,85 @@ function showWorkbench(credential) {
   }
   iframe.hidden=false;
   gate.hidden=true;
+  return iframe;
+}
+
+function bindPortalWorker(signal) {
+  return new Promise((resolve,reject)=>{
+    let installing, reply, finished=false;
+    const deadline=setTimeout(()=>finish(new Error("浏览器初始化超时，请重新连接。")),30_000);
+    const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
+    function finish(error) {
+      if (finished) return;
+      finished=true;
+      clearTimeout(deadline);
+      signal.removeEventListener("abort",disconnect);
+      installing?.removeEventListener("statechange",activated);
+      reply?.close();
+      if (error) reject(error);
+      else resolve();
+    }
+    function bind(worker) {
+      const {port1,port2}=new MessageChannel();
+      reply=port1;
+      port1.onmessage=()=>finish();
+      try { worker.postMessage({type:"portal-tab",tab},[port2]); }
+      catch (error) { port2.close(); finish(error); }
+    }
+    function activated() {
+      if (installing.state==="activated") {
+        installing.removeEventListener("statechange",activated);
+        bind(installing);
+      }
+      if (installing.state==="redundant") finish(new Error("浏览器初始化失败，请重新连接。"));
+    }
+    if (signal.aborted) { disconnect(); return; }
+    signal.addEventListener("abort",disconnect,{once:true});
+    navigator.serviceWorker.register("/portal/worker.js",{scope:"/portal"}).then(registration=>{
+      if (finished) return;
+      if (registration.active) { bind(registration.active); return; }
+      installing=registration.installing ?? registration.waiting;
+      if (!installing) { finish(new Error("浏览器初始化失败，请重新连接。")); return; }
+      installing.addEventListener("statechange",activated);
+      activated();
+    }).catch(finish);
+  });
+}
+
+function waitForWorkbench(frame,signal) {
+  return new Promise((resolve,reject)=>{
+    let observer;
+    const deadline=setTimeout(()=>{
+      frame.remove();
+      iframe=undefined;
+      frameCredential=undefined;
+      finish(new Error("工作台加载超时，请重新连接。"));
+    },30_000);
+    const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
+    function finish(error) {
+      clearTimeout(deadline);
+      observer?.disconnect();
+      signal.removeEventListener("abort",disconnect);
+      frame.removeEventListener("load",inspect);
+      if (error) reject(error);
+      else resolve();
+    }
+    function inspect() {
+      observer?.disconnect();
+      const doc=frame.contentDocument;
+      if (!doc?.body) return;
+      if (doc.getElementById("root")?.firstElementChild && !doc.body.hasAttribute("data-starting")) {
+        finish();
+        return;
+      }
+      observer=new MutationObserver(inspect);
+      observer.observe(doc.body,{attributes:true,attributeFilter:["data-starting"],childList:true,subtree:true});
+    }
+    if (signal.aborted) { disconnect(); return; }
+    signal.addEventListener("abort",disconnect,{once:true});
+    frame.addEventListener("load",inspect);
+    inspect();
+  });
 }
 
 async function open(ticket) {
@@ -228,7 +310,8 @@ async function open(ticket) {
   opening = true;
   const button=form.querySelector("button");
   button.disabled=true;
-  result.textContent="正在连接工作台…";
+  gate.hidden=true;
+  loading.hidden=false;
   try {
     const {tunnel,credential}=await connect(ticket);
     if (iframe && frameCredential!==credential) {
@@ -243,19 +326,18 @@ async function open(ticket) {
     code.value="";
     code.required=false;
     code.placeholder="已绑定此浏览器";
-    const registration=await navigator.serviceWorker.register("/portal/worker.js",{scope:"/portal"});
-    const worker=registration.active ?? await new Promise(resolve=>{
-      const installing=registration.installing ?? registration.waiting;
-      installing.addEventListener("statechange",()=>{ if(installing.state==="activated")resolve(installing); });
-      if(installing.state==="activated")resolve(installing);
-    });
-    const {port1,port2}=new MessageChannel();
-    await new Promise(resolve=>{ port1.onmessage=resolve; worker.postMessage({type:"portal-tab",tab},[port2]); });
-    if (active===tunnel) showWorkbench(credential);
+    await bindPortalWorker(tunnel.closed.signal);
+    if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
+    await waitForWorkbench(showWorkbench(credential),tunnel.closed.signal);
   } catch(error) {
-    active?.socket.close();
+    const failed=active;
+    active=null;
+    failed?.socket.close();
+    if (iframe) iframe.hidden=true;
+    gate.hidden=false;
     result.textContent=error.message;
   } finally {
+    loading.hidden=true;
     opening = false;
     button.disabled = false;
     openFromHash();

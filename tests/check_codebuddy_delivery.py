@@ -84,8 +84,10 @@ def verify(executable, node_entry, case):
                 assert status == 200, topic
                 window, grant = agent(db, topic["id"], case, "CodeBuddy fixture")
                 db.execute("""UPDATE windows SET engine='codebuddy',terminal_mode='platform',
-                              active_terminal_mode='platform',receive_mode='immediate' WHERE id=?""", (window,))
+                              active_terminal_mode='platform',receive_mode='queued' WHERE id=?""", (window,))
                 db.commit()
+                status, rejection=http(base,f"/api/windows/{window}/auto-receive",{"mode":"immediate"},"PUT")
+                assert status==400 and "断联" in rejection["error"], (status,rejection)
                 control = "ff-test-codebuddy-" + uuid4().hex
                 env.update(FF_PLATFORM_CONTROL=control, FF_DSH_WORKBENCH_ROOT=str(root),
                            FF_AGENT_PORT=str(urlsplit(base).port), FF_P0_WINDOW_GRANT=grant)

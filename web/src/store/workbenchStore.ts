@@ -4,9 +4,9 @@ import type { Federation } from "../components/federation/Federation";
 import type { KnowledgeMode } from "../services/knowledge";
 import type { TeamProposal } from "../services/teamProposals";
 
-export type Activity = "offline" | "idle" | "starting" | "reading" | "working" | "waiting" | "finished";
+export type Activity = "offline" | "idle" | "starting" | "waking" | "reading" | "working" | "waiting" | "finished";
 export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null }
-export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; sessionModel?:string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; isLeader?: boolean; dedicatedReadOnly?: boolean }
+export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; sessionModel?:string|null; online: boolean; project: string; autoReceive: boolean; receiveMode?: "queued" | "immediate"; supportsImmediateReceive?:boolean; isLeader?: boolean; dedicatedReadOnly?: boolean }
 type AgentModel = Pick<Agent,"sessionModel"|"model"|"online">;
 export function modelLabel(agent?: AgentModel) {
   if (agent?.online && agent.sessionModel) return agent.sessionModel;
@@ -93,7 +93,7 @@ function buildFrame() {
     if (unread && total.activity === "idle") total.activity = "waiting";
     if (view.activity === "idle") total.idle++;
     else if (view.activity === "offline") total.offline++;
-    else if (view.activity === "starting") total.starting++;
+    else if (view.activity === "starting" || view.activity === "waking") total.starting++;
     else total.working++;
   }
   const activeTile = layout?.activeWindowId && layout.openedIds.includes(layout.activeWindowId) ? layout.activeWindowId : null;

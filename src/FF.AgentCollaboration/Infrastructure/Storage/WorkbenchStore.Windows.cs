@@ -69,8 +69,9 @@ internal sealed partial class WorkbenchStore
         Exec("""
             UPDATE windows SET name=$p1,role=$p2,engine=$p3,model=$p4,effort=$p5,mode=$p6,approval=$p7,
                 session_model=CASE WHEN session IS $p8 AND engine=$p3 THEN session_model END,
-                session=$p8,session_title=$p9,new_session_pending=$p10,launch_model_pending=$p11,auto_start=$p12,allow_platform_update=$p13,terminal_mode=$p14 WHERE id=$p0 AND closed=0
-            """, w.Id,w.Name,w.Role,w.Engine,w.Model,w.Effort,w.Mode,w.Approval,w.Session,w.SessionTitle,w.NewSessionPending,w.LaunchModelPending,w.AutoStart,w.AllowPlatformUpdate,w.TerminalMode);
+                session=$p8,session_title=$p9,new_session_pending=$p10,launch_model_pending=$p11,auto_start=$p12,allow_platform_update=$p13,terminal_mode=$p14,
+                receive_mode=CASE WHEN $p15=0 THEN 'queued' ELSE receive_mode END WHERE id=$p0 AND closed=0
+            """, w.Id,w.Name,w.Role,w.Engine,w.Model,w.Effort,w.Mode,w.Approval,w.Session,w.SessionTitle,w.NewSessionPending,w.LaunchModelPending,w.AutoStart,w.AllowPlatformUpdate,w.TerminalMode,w.SupportsImmediateReceive);
 
     internal void RequestNative(string grant,string session)
     {

@@ -5,4 +5,9 @@ h1{margin:0 0 20px;font-size:22px}
 form,label{display:grid;gap:8px}form{gap:14px}
 input,button{min-width:0;padding:9px;font:inherit;border:1px solid #414653;border-radius:6px}button{cursor:pointer}
 iframe{position:fixed;inset:0;width:100%;height:100dvh;border:0;background:#111318}
+.portal-loading{position:fixed;inset:0;z-index:1;display:grid;place-content:center;justify-items:center;gap:14px;background:#111318}
+.portal-loading img{margin-bottom:4px}
+.portal-spinner{width:18px;height:18px;border:2px solid #414653;border-top-color:#68d9ed;border-radius:50%;animation:portal-spin .8s linear infinite}
+@keyframes portal-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.portal-spinner{animation:none}}
 [hidden]{display:none!important}

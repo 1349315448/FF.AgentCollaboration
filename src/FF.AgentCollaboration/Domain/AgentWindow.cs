@@ -17,4 +17,5 @@ internal sealed record AgentWindow(string Id, string Name, string Engine, string
     public string? SessionModel { get; init; }
     public string? Approval { get; init; }
     public string ReceiveMode { get; init; } = "queued";
+    public bool SupportsImmediateReceive => EngineNames.SupportsImmediateReceive(Engine);
 }

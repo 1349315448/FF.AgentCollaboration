@@ -59,6 +59,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
                 Exec("ALTER TABLE windows ADD COLUMN approval TEXT");
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("receive_mode"))
                 Exec("ALTER TABLE windows ADD COLUMN receive_mode TEXT NOT NULL DEFAULT 'queued'");
+            Exec("UPDATE windows SET receive_mode='queued' WHERE engine=$p0 AND receive_mode='immediate'",EngineNames.CodeBuddy);
             // 这三种引擎在旧版无法勾选自动接收。只升级一次，之后尊重每个窗口的开关。
             if (Exec("INSERT OR IGNORE INTO settings VALUES('native_inbox_v2','1')") == 1)
                 Exec("UPDATE windows SET auto_receive=1 WHERE closed=0 AND engine IN ('qwen','codebuddy','zcode')");

@@ -83,6 +83,75 @@ function loadPageEvents() {
   };
 }
 
+test("portal waits for mounted workbench content before leaving the loading screen", async () => {
+  const gate=loadGate("parent");
+  let starting=true, child=null, observer;
+  const root={get firstElementChild(){return child;}};
+  const frame=Object.assign(new EventTarget(),{contentDocument:{
+    body:{hasAttribute:()=>starting},getElementById:()=>root,
+  }});
+  const controller=new AbortController();
+  Object.assign(gate.context,{frame,signal:controller.signal,setTimeout,clearTimeout,
+    MutationObserver:class {
+      constructor(callback){observer=callback;}
+      observe(){}
+      disconnect(){}
+    },
+  });
+  let ready=false;
+  const completion=runInContext("waitForWorkbench(frame,signal)",gate.context).then(()=>{ready=true;});
+  try {
+    frame.dispatchEvent(new Event("load"));
+    child={};
+    observer();
+    await Promise.resolve();
+    assert.equal(ready,false);
+    starting=false;
+    observer();
+    await completion;
+    assert.equal(ready,true);
+  } finally {controller.abort();}
+});
+
+test("portal can reconnect while a cancelled connection is still registering its worker", async () => {
+  const gate=loadGate("parent");
+  const first=new AbortController();
+  const next=new AbortController();
+  let registrations=0, finishRegistration, startRegistration, lateBindings=0;
+  const oldRegistration=new Promise(resolve=>{finishRegistration=resolve;});
+  const registering=new Promise(resolve=>{startRegistration=resolve;});
+  const serviceWorker=gate.context.navigator.serviceWorker;
+  serviceWorker.register=()=>{
+    if (++registrations===1) {startRegistration();return oldRegistration;}
+    return Promise.resolve({active:{postMessage(_message,[port]) {port.postMessage(true);port.close();}}});
+  };
+  let attempts=0;
+  Object.assign(gate.context,{setTimeout,clearTimeout,MessageChannel,
+    fixtureConnect:async()=>({
+      credential:"saved",
+      tunnel:{closed:++attempts===1 ? first : next,socket:{close(){}}},
+    }),
+  });
+  gate.context.localStorage.setItem=()=>{};
+  runInContext("connect = fixtureConnect; iframe = undefined; showWorkbench = () => { gate.hidden=true; }; waitForWorkbench = async () => {};",gate.context);
+  const opening=runInContext('open("saved")',gate.context);
+  await registering;
+  assert.equal(registrations,1);
+  first.abort();
+  await opening;
+  assert.equal(gate.nodes.get("loading").hidden,true);
+  assert.equal(gate.nodes.get("gate").hidden,false);
+  assert.match(gate.nodes.get("result").textContent,/已断开/);
+
+  await runInContext('open("saved")',gate.context);
+  finishRegistration({active:{postMessage() {lateBindings++;}}});
+  await Promise.resolve();
+  assert.equal(attempts,2);
+  assert.equal(lateBindings,0);
+  assert.equal(gate.nodes.get("gate").hidden,true);
+  assert.equal(gate.nodes.get("loading").hidden,true);
+});
+
 function loadWorker(clients) {
   const handlers = new Map();
   const upstream = [];
@@ -296,7 +365,8 @@ test("a saved credential shows the reconnect hint before the tunnel opens", () =
   assert.equal(code.value, "");
   assert.equal(code.required, false);
   assert.equal(gate.nodes.get("forget").hidden, false);
-  assert.equal(gate.nodes.get("result").textContent, "正在连接工作台…");
+  assert.equal(gate.nodes.get("gate").hidden,true);
+  assert.equal(gate.nodes.get("loading").hidden,false);
 });
 
 test("empty HTTP responses ignore terminal frames and canceling a stream propagates once", async () => {

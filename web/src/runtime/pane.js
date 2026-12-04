@@ -291,8 +291,13 @@ function updatePane(pane, view) {
   const autoReceive = pane.element.querySelector(".auto-receive input");
   autoReceive.checked = agent.autoReceive;
   const receiveMode = pane.element.querySelector(".receive-mode");
+  const immediateOption = receiveMode.querySelector('option[value="immediate"]');
+  const canReceiveImmediately = agent.supportsImmediateReceive !== false;
+  immediateOption.disabled = !canReceiveImmediately;
+  immediateOption.textContent = canReceiveImmediately ? "立即发送" : "立即发送（可能断联）";
   receiveMode.value = agent.receiveMode ?? "queued";
-  receiveMode.title = receiveMode.value === "queued" ? "等待 Agent 空闲后投递。"
+  receiveMode.title = !canReceiveImmediately ? "CodeBuddy 仅自动排队接收。立即发送会打断会话并可能导致断联，仍可手动发送。"
+    : receiveMode.value === "queued" ? "等待 Agent 空闲后投递。"
     : agent.engine === "codex" && view.nativeInbox ? "工作中可追加时直接发送；正在输入或等待审批时交给 Codex 队列。"
     : view.nativeInbox && view.effectiveTerminalMode === "platform" ? "支持忙时追加时直接追加；不支持追加的引擎将自动打断当前输出并立即发送（审批中不打断）。"
     : view.nativeInbox ? "立即通知原生会话，处理时机由 CLI 决定。"
@@ -316,7 +321,7 @@ function updatePane(pane, view) {
     } : undefined,
     powerAction: pane.presentation?.powerAction,
     ...supervisionStatus(view,snapshot),
-    exitText: !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
+    exitText: activity==="waking" ? "正在唤醒…" : !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
     continuation: view.continuation,
     workingMs: view.workingMs ?? null,
     workingSince: view.workingSince ?? null,
