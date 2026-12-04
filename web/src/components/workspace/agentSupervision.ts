@@ -12,6 +12,8 @@ export interface AgentSupervision {
 export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupervision {
   const {agent,inbox,activity}=view;
   const federation=snapshot?.federation;
+  if (inbox.some(item=>!item.acknowledged && item.stalledReason))
+    return {supervision:"danger",status:"滞留待重推",statusDetail:"窗格内可重推或撤回滞留消息"};
   if (inbox.some(item=>!item.acknowledged && item.state==="delivery_uncertain" && !["cli-queued","pty-pointer"].includes(item.nativeOffer ?? "")))
     return {supervision:"danger",status:"待核对",statusDetail:"有消息送达待核对"};
   if (activity==="waiting")
@@ -30,5 +32,5 @@ export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupe
   if (!agent.online) return {supervision:"offline",status:"离线"};
   if (activity==="starting") return {supervision:"starting",status:"开机中",statusDetail:"正在启动终端与加载会话"};
   if (activity==="reading") return {supervision:"reading",status:"正在查看信息",statusDetail:"消息已投递，等待 Agent 开始处理"};
-  return activity==="working" ? {supervision:"working",status:"工作中"} : {supervision:"idle",status:"空闲"};
+  return activity==="working" ? {supervision:"working",status:"工作中"} : {supervision:"idle",status:"空闲",statusDetail:view.deliveryWait??undefined};
 }

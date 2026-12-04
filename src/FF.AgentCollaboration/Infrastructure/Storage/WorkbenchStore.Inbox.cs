@@ -11,7 +11,8 @@ internal sealed partial class WorkbenchStore
     private const string InboxColumns = """
         id,target,sender,text,files,document,return_hint,state,document_ref,
         (SELECT t.name FROM windows s JOIN topics t ON t.id=s.topic_id
-         WHERE s.id=inbox.source AND s.topic_id<>inbox.topic_id),source,acknowledged,reply_to,final_reply,native_offer,reply_policy
+         WHERE s.id=inbox.source AND s.topic_id<>inbox.topic_id),source,acknowledged,reply_to,final_reply,native_offer,reply_policy,
+        retry_count,stalled_reason
         """;
 
     private Func<SqliteDataReader, InboxItem> ReadInboxItem()
@@ -24,7 +25,8 @@ internal sealed partial class WorkbenchStore
             string? path = managed ? DocumentPath(directory, reference ?? row.GetString(0)) : reference;
             return new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3),
                 JsonSerializer.Deserialize<string[]>(row.GetString(4))!, path, Optional(row, 6), row.GetString(7))
-            { ProjectDocument = !managed && reference != null, FromTopic = Optional(row, 9), Source = row.GetString(10), Acknowledged = row.GetBoolean(11), ReplyTo = Optional(row, 12), FinalReply = row.IsDBNull(13) ? null : row.GetBoolean(13), NativeOffer = Optional(row,14), ExplicitReplyPolicy = Optional(row,15) };
+            { ProjectDocument = !managed && reference != null, FromTopic = Optional(row, 9), Source = row.GetString(10), Acknowledged = row.GetBoolean(11), ReplyTo = Optional(row, 12), FinalReply = row.IsDBNull(13) ? null : row.GetBoolean(13), NativeOffer = Optional(row,14), ExplicitReplyPolicy = Optional(row,15),
+                RetryCount=row.GetInt32(16),StalledReason=Optional(row,17) };
         };
     }
 
@@ -192,7 +194,11 @@ internal sealed partial class WorkbenchStore
     private const string Revocable = "acknowledged=0 AND state IN ('pending','delivery_uncertain')";
 
     private void Supersede(string source, string target) =>
-        Exec($"UPDATE inbox SET acknowledged=1 WHERE source=$p0 AND target=$p1 AND {Revocable}", source, target);
+        Exec($"""
+            UPDATE inbox SET acknowledged=1,wake_requested=0,
+                state=CASE WHEN stalled_reason IS NOT NULL THEN 'cancelled' ELSE state END
+            WHERE source=$p0 AND target=$p1 AND {Revocable}
+            """, source, target);
 
     internal string Cancel(string grant, string? id, string? target)
     {
@@ -265,8 +271,9 @@ internal sealed partial class WorkbenchStore
     }
 
     internal object? LatestDelivery(string target) => Read("""
-        SELECT id,state,native_offer,acknowledged FROM inbox WHERE target=$p0 ORDER BY rowid DESC LIMIT 1
-    """,row=>(object)new {id=row.GetString(0),state=row.GetString(1),channel=Optional(row,2),ignored=row.GetBoolean(3)&&row.GetString(1)!="cancelled"},target).SingleOrDefault();
+        SELECT id,state,native_offer,acknowledged,retry_count,stalled_reason,delivered_by FROM inbox WHERE target=$p0 ORDER BY rowid DESC LIMIT 1
+    """,row=>(object)new {id=row.GetString(0),state=row.GetString(1),channel=Optional(row,2),ignored=row.GetBoolean(3)&&row.GetString(1)!="cancelled",
+        retryCount=row.GetInt32(4),stalledReason=Optional(row,5),deliveredBy=Optional(row,6)},target).SingleOrDefault();
 
     internal List<InboxItem> Inbox(string target) => Read($"""
         SELECT {InboxColumns} FROM inbox
@@ -336,13 +343,16 @@ internal sealed partial class WorkbenchStore
 
     internal List<InboxItem> Automatic() => Read($"""
         SELECT {InboxColumns} FROM inbox WHERE rowid IN (
-            SELECT min(i.rowid) FROM inbox AS i JOIN windows AS w ON w.id=i.target JOIN topics t ON t.id=i.topic_id AND t.status='active'
-            WHERE i.state='pending' AND i.acknowledged=0 AND w.closed=0 AND w.online=1
+            SELECT seq FROM (
+            SELECT i.rowid AS seq,row_number() OVER (PARTITION BY i.target
+                ORDER BY CASE WHEN i.native_offer='priority' THEN 0 WHEN i.source=$p0 THEN 1 ELSE 2 END,i.rowid) AS position
+            FROM inbox AS i JOIN windows AS w ON w.id=i.target JOIN topics t ON t.id=i.topic_id AND t.status='active'
+            WHERE i.state='pending' AND i.acknowledged=0 AND i.stalled_reason IS NULL AND w.closed=0 AND w.online=1
             AND (w.auto_receive=1 OR i.source=$p0 OR i.native_offer='manual' OR EXISTS(SELECT 1 FROM session_continuation j WHERE j.id=i.id AND j.stage='handoff'))
             AND NOT EXISTS(SELECT 1 FROM session_continuation j WHERE j.window_id=w.id AND j.id!=i.id
                 AND (j.stage='starting' OR j.stage='handoff' AND NOT EXISTS(
                     SELECT 1 FROM inbox handoff WHERE handoff.id=j.id AND handoff.state='delivered')))
-            GROUP BY i.target
+            ) WHERE position=1
         ) ORDER BY rowid
         """, ReadInboxItem(), InboxItem.PaneUser);
     // 授权领取与送达分开。发给 CLI 的通知只包含编号，已撤回、停用或跨窗的消息始终不可领取。
@@ -353,22 +363,24 @@ internal sealed partial class WorkbenchStore
             AND w.online=1 AND w.closed=0 AND ($p2='manual' OR (w.auto_receive=1 AND t.status='active' AND w.receive_mode=$p2)))
         """,item.Id,item.Target,mode)>0;
 
-    private string? NativeOffer(string window, string? messageId, bool includePtyPointer = false)
+    private string? NativeOffer(string window, string? messageId, bool includePtyPointer = false, bool activePull = false)
     {
         string? active=DedicatedReader(window) ? CurrentPeerRequest(window) : null;
         return Read("""
         SELECT i.id FROM inbox i JOIN windows w ON w.id=i.target JOIN topics t ON w.topic_id=t.id
         WHERE i.target=$p0 AND ($p1 IS NULL OR i.id=$p1) AND i.acknowledged=0 AND w.online=1 AND w.closed=0
+        AND (i.stalled_reason IS NULL OR $p4=1 AND i.native_offer='pty-pointer')
         AND (($p2=1 AND i.native_offer='pty-pointer' AND i.state IN ('writing','delivery_uncertain') AND ($p3 IS NULL OR i.id=$p3))
             OR ($p3 IS NULL AND i.state='pending' AND (i.native_offer IN ('manual','deferred','priority') OR
-                ((i.native_offer=w.receive_mode OR i.native_offer='deferred-automatic') AND w.auto_receive=1 AND t.status='active'))))
-        ORDER BY (i.native_offer IS 'priority') DESC,i.rowid LIMIT 1
-        """,row=>row.GetString(0),window,messageId,includePtyPointer,active).SingleOrDefault();
+                ((i.native_offer=w.receive_mode OR i.native_offer='deferred-automatic' OR $p4=1 AND i.native_offer IS NULL)
+                 AND w.auto_receive=1 AND t.status='active'))))
+        ORDER BY CASE WHEN i.native_offer='priority' THEN 0 WHEN i.source=$p5 THEN 1 ELSE 2 END,i.rowid LIMIT 1
+        """,row=>row.GetString(0),window,messageId,includePtyPointer,active,activePull,InboxItem.PaneUser).SingleOrDefault();
     }
 
     internal string? NextNativeOffer(string grant) => NativeOffer(Caller(grant).Id,null);
 
-    internal InboxItem? TakeNativeMessage(string grant, string? messageId, bool fromChannel)
+    internal InboxItem? TakeNativeMessage(string grant, string? messageId, bool fromChannel, bool activePull = false)
     {
         InboxItem? item = null;
         Atomic(() =>
@@ -387,7 +399,7 @@ internal sealed partial class WorkbenchStore
                 messageId=matches.SingleOrDefault();
                 if (messageId==null) return;
             }
-            while (NativeOffer(window.Id,messageId,includePtyPointer:true) is string id)
+            while (NativeOffer(window.Id,messageId,includePtyPointer:true,activePull) is string id)
             {
                 var offered=Preview(id);
                 bool pointer=offered.NativeOffer=="pty-pointer";
@@ -397,7 +409,7 @@ internal sealed partial class WorkbenchStore
                     continue;
                 }
                 if (!pointer && !ClaimPending(offered)) return;
-                Exec("UPDATE inbox SET state='writing',native_offer='claimed',native_offered_at=unixepoch() WHERE id=$p0",id);
+                Exec("UPDATE inbox SET state='writing',native_offer='claimed',native_offered_at=unixepoch(),stalled_reason=NULL WHERE id=$p0",id);
                 if (fromChannel && !pointer) Exec("UPDATE windows SET channel_confirmed=1 WHERE id=$p0",window.Id);
                 item=offered;
                 return;
@@ -419,12 +431,12 @@ internal sealed partial class WorkbenchStore
         Atomic(() =>
         {
             var pending = Read($"""
-                SELECT {InboxColumns} FROM inbox WHERE id=$p0 AND state='pending' AND acknowledged=0
+                SELECT {InboxColumns} FROM inbox WHERE id=$p0 AND state='pending' AND acknowledged=0 AND stalled_reason IS NULL
                 AND EXISTS(SELECT 1 FROM windows w JOIN topics t ON t.id=w.topic_id
                     WHERE w.id=inbox.target AND w.online=1 AND w.closed=0
                     AND ($p1=0 OR (w.auto_receive=1 AND t.status='active' AND ($p2=0 OR w.receive_mode='immediate'))))
                 """,ReadInboxItem(),id,automatic,immediate).SingleOrDefault();
-            if (pending != null && (pending.NativeOffer == null || AwaitingCompatibility(id)))
+            if (pending != null && (pending.NativeOffer == null || !automatic && pending.NativeOffer=="manual" || AwaitingCompatibility(id)))
             {
                 claimed = ClaimPending(pending);
                 if (claimed && pointer) Exec("UPDATE inbox SET native_offer='pty-pointer' WHERE id=$p0",id);
@@ -447,7 +459,7 @@ internal sealed partial class WorkbenchStore
         }
         bool reader = item.Source == "peer-mailbox" && DedicatedReader(item.Target);
         if (reader && CurrentPeerRequest(item.Target) != null) return false;
-        Exec("UPDATE inbox SET state='writing',wake_requested=0 WHERE id=$p0",item.Id);
+        Exec("UPDATE inbox SET state='writing',wake_requested=0,last_attempt_at=unixepoch() WHERE id=$p0",item.Id);
         if (reader) Exec("UPDATE fed_incoming SET active=1 WHERE local=$p0",item.Id);
         return true;
     }
@@ -464,7 +476,8 @@ internal sealed partial class WorkbenchStore
         {
             if (Exec("""
                 UPDATE inbox SET state='cancelled',acknowledged=1,wake_requested=0 WHERE id=$p0 AND target=$p1
-                AND state='pending' AND acknowledged=0 AND ($p2=0 OR source=$p3)
+                AND acknowledged=0 AND (state='pending' OR state='delivery_uncertain' AND stalled_reason IS NOT NULL)
+                AND ($p2=0 OR source=$p3 AND state='pending')
                 """,id,window,edit,InboxItem.PaneUser)!=1)
                 throw new WorkbenchError("消息已领取、已撤回或不属于当前窗格",WorkbenchFailure.Conflict);
             item=Preview(id);
@@ -472,13 +485,14 @@ internal sealed partial class WorkbenchStore
         return item!;
     }
 
-    internal void PrioritizeNativeMessage(string grant,string id) => Atomic(() =>
+    internal void PrioritizeNativeMessage(string grant,string id,bool automatic=false) => Atomic(() =>
     {
         var window=Caller(grant);
-        if (!window.PlatformInbox || Exec("""
+        if (!window.PlatformInbox || automatic && (!window.SupportsImmediateReceive || window.ReceiveMode!="immediate") || Exec("""
             UPDATE inbox SET native_offer='priority',native_offered_at=unixepoch()
-            WHERE id=$p0 AND target=$p1 AND state='pending' AND acknowledged=0
-            """,id,window.Id)!=1)
+            WHERE id=$p0 AND target=$p1 AND state='pending' AND acknowledged=0 AND stalled_reason IS NULL
+              AND ($p2=0 OR $p3=1 OR source=$p4)
+            """,id,window.Id,automatic,window.AutoReceive,InboxItem.PaneUser)!=1)
             throw new WorkbenchError("消息已领取、已撤回或不属于当前窗格",WorkbenchFailure.Conflict);
         Exec("UPDATE inbox SET native_offer='manual' WHERE target=$p0 AND id<>$p1 AND native_offer='priority'",window.Id,id);
     });
@@ -509,15 +523,17 @@ internal sealed partial class WorkbenchStore
     });
 
     internal void FinishNativeMessage(string id, bool written) => Exec("""
-        UPDATE inbox SET state=$p1 WHERE id=$p0 AND native_offer='claimed' AND state IN ('writing','delivery_uncertain')
+        UPDATE inbox SET state=$p1,stalled_reason=CASE WHEN $p1='delivered' THEN NULL ELSE stalled_reason END
+        WHERE id=$p0 AND native_offer='claimed' AND state IN ('writing','delivery_uncertain')
         """,id,written ? "delivered" : "delivery_uncertain");
-    internal void ConfirmNativeRead(string grant,string id) => Atomic(() =>
+    internal void ConfirmNativeRead(string grant,string id,bool steered=false) => Atomic(() =>
     {
         var caller=Caller(grant);
         if (Exec("""
-            UPDATE inbox SET state='delivered' WHERE id=$p0 AND target=$p1 AND native_offer='claimed'
+            UPDATE inbox SET state='delivered',delivered_by=CASE WHEN $p2=1 THEN 'steer' ELSE delivered_by END,stalled_reason=NULL
+            WHERE id=$p0 AND target=$p1 AND native_offer='claimed'
             AND state IN ('writing','delivery_uncertain','delivered')
-            """,id,caller.Id)==0) throw new WorkbenchError("没有本窗口已领取的消息",WorkbenchFailure.Conflict);
+            """,id,caller.Id,steered)==0) throw new WorkbenchError("没有本窗口已领取的消息",WorkbenchFailure.Conflict);
     });
     internal void FinishMessage(string id, string state) =>
         Exec("UPDATE inbox SET state=$p1 WHERE id=$p0 AND state='writing'", id, state);
@@ -529,7 +545,7 @@ internal sealed partial class WorkbenchStore
         Exec("UPDATE inbox SET state='delivery_uncertain',native_offer='cli-queued' WHERE id=$p0 AND state='writing'", id);
 
     internal bool ConfirmLateReceipt(string id) =>
-        Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0 AND native_offer IS NOT 'pty-pointer' AND native_offer IS NOT 'claimed'", id) == 1;
+        Exec("UPDATE inbox SET state='delivered',stalled_reason=NULL WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0 AND native_offer IS NOT 'pty-pointer' AND native_offer IS NOT 'claimed'", id) == 1;
 
     internal bool NeedsDeliveryReview(string id) =>
         Read("SELECT 1 FROM inbox WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0", _=>true,id).Any();

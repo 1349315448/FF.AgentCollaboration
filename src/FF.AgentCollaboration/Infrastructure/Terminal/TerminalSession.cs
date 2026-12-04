@@ -535,7 +535,7 @@ internal sealed partial class TerminalSession : IDisposable
             if (composingViewers.Count != 0) return "输入法正在组字";
             if (draftMayContainText) return "终端有待发送草稿";
             if (KeyboardWait > TimeSpan.Zero) return "刚有键盘输入";
-            return viewers.Count == 0 ? "PTY 等待浏览器观察输入状态" : "等待可写输入提示";
+            return viewers.Count == 0 ? "原生终端需展开窗格" : "等待可写输入提示";
         }
     }
 

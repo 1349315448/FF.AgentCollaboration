@@ -578,6 +578,7 @@ button:disabled { cursor: default; opacity: .42; }
 .pane-send-queue li { display:flex; align-items:center; gap:7px; min-width:0; padding:4px 8px; font-size:var(--font-control); }
 .pane-send-queue span { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .pane-send-queue svg, .pane-send-queue small { flex:none; color:var(--muted); }
+.pane-send-queue li[data-stalled=true] > small:first-of-type { color:var(--attention-text); }
 .pane-attachments,.pane-attachments > span { display:flex; align-items:center; gap:4px; min-width:0; }
 .pane-attachments button,.pane-image-preview button { display:inline-grid; place-items:center; padding:3px; min-width:24px; min-height:24px; background:transparent; color:var(--muted); border:0; border-radius:4px; }
 .pane-attachments button:hover,.pane-image-preview button:hover { background:var(--wash); color:var(--text); }

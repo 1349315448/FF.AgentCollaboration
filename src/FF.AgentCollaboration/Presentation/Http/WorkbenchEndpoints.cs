@@ -36,6 +36,13 @@ internal static class WorkbenchEndpoints
         app.MapGet("/api/state", (string? topic, int? recent, Workbench workbench) =>
             workbench.Snapshot(topic == null ? null : WorkbenchInput.Id(topic), Math.Clamp(recent ?? 6, 1, 30)));
         app.MapGet("/api/windows/{id}/delivery", (string id, Workbench workbench) => workbench.DeliveryStatus(WorkbenchInput.Id(id)));
+        app.MapPost("/api/windows/{id}/inbox/{messageId}/retry", (string id,string messageId,WorkbenchEvents events)=>
+        {
+            using var state=new WorkbenchStore(startup.Root);
+            state.RetryStalledDelivery(WorkbenchInput.Id(id),WorkbenchInput.Id(messageId));
+            events.Changed();
+            return Results.NoContent();
+        });
         app.MapGet("/api/messages/{id}", (string id) =>
         {
             using var state = new WorkbenchStore(startup.Root);

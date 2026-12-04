@@ -4,7 +4,7 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed record PlatformChange(string Action,string? Value=null,string? Model=null,string? Effort=null,string? Id=null);
+internal sealed record PlatformChange(string Action,string? Value=null,string? Model=null,string? Effort=null,string? Id=null,bool Automatic=false);
 internal sealed record PlatformReply(bool Ok,string? Error=null);
 
 internal static class PlatformTerminalControl

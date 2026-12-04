@@ -232,10 +232,16 @@ internal static class AgentOperations
         return window.IsLeader && state.DedicatedReader(window.Id) ? window with { IsLeader = false } : window;
     }
 
-    internal static string Call(string root, string grant, string name, JsonNode input, int? port)
+    internal static AgentReply Call(string root, string grant, string name, JsonNode input, int? port)
     {
         using var state = new WorkbenchStore(root);
         var caller = Caller(state, grant);
+        string body=CallCore(state,caller,grant,name,input,port);
+        return DeliveryInbox.Describe(state,caller.Id,body,DeliveryInbox.IsTextCommand(name));
+    }
+
+    private static string CallCore(WorkbenchStore state, AgentWindow caller, string grant, string name, JsonNode input, int? port)
+    {
         if (name==CollaborationTools.FinishTopic || name==CollaborationTools.Send && (input["cancel"]!=null || input["resend"]!=null))
             if(state.DedicatedReader(caller.Id)) throw new WorkbenchError("专用审阅会话不支持该操作",WorkbenchFailure.Forbidden);
         switch (name)

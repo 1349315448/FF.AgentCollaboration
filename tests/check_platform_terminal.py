@@ -18,7 +18,7 @@ import tempfile
 import time
 from unittest.mock import patch
 from uuid import uuid4
-from check_workbench import host, http
+from check_workbench import host, http, prepare_windows_test_process
 
 
 def send_keys(base, route, data, delay=0, cols=None, dwell=1, through=None):
@@ -61,6 +61,7 @@ def send_keys(base, route, data, delay=0, cols=None, dwell=1, through=None):
 
 
 def verify(exe, case, fixture_dir=None):
+    prepare_windows_test_process()
     project, root = case / "project", case / "state"
     project.mkdir()
     fixture_dir=fixture_dir or case
@@ -267,7 +268,8 @@ def verify(exe, case, fixture_dir=None):
                     db.execute("UPDATE windows SET auto_receive=0 WHERE id=?",(wid,))
                     db.commit()
                     def command(*args,check=True):
-                        return subprocess.run([exe,"agent","send-to-agent",*args], text=True,encoding="utf-8",capture_output=True,
+                        entry = ["dotnet", exe] if exe.suffix==".dll" else [exe]
+                        return subprocess.run([*entry,"agent","send-to-agent",*args], text=True,encoding="utf-8",capture_output=True,
                             env=dict(os.environ,FF_P0_WINDOW_GRANT=grant,FF_AGENT_PORT=str(urlsplit(base).port)),check=check,timeout=20)
                     for prefix in (8,32):
                         pending=json.loads(command("--target",wid,"--message",f"cancel fixture {prefix}").stdout)["id"]

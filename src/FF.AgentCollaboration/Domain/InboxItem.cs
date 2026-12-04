@@ -18,6 +18,8 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     public string ReplyPolicy => ResolveReplyPolicy(Source, ExplicitReplyPolicy, ReplyTo, ReturnHint);
     public bool Acknowledged { get; init; }
     public string? NativeOffer { get; init; }
+    public int RetryCount { get; init; }
+    public string? StalledReason { get; init; }
     internal string? QueueHint { get; init; }
     internal bool IsPaneInput => Source == PaneUser;
 

@@ -26,8 +26,18 @@ def new_id():
     return uuid4().hex
 
 
+def prepare_windows_test_process():
+    if os.name != "nt":
+        return
+    import ctypes
+    kernel=ctypes.windll.kernel32
+    # Keep launch errors in the test process instead of an interactive desktop prompt.
+    kernel.SetErrorMode(kernel.GetErrorMode() | 0x0001)
+
+
 @contextmanager
 def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=True, graceful=False, initialize=True, use_defaults=False, lan_http_port=None, federation=False, startup_timeout=15):
+    prepare_windows_test_process()
     entry = ["dotnet", executable] if Path(executable).suffix == ".dll" else [executable]
     command = [*entry, "workbench", "--port", "0"] if use_defaults else [
         *entry, "workbench", root, "--port", "0", "--handoffs", handoffs or Path(root) / "handoffs"]
@@ -113,7 +123,8 @@ def http(base, route, body=None, method=None, *, timeout=10, **headers):
 def mcp(executable, root, grant, name, *, notify_port=None, **arguments):
     # Existing business assertions consume text blocks; exercise the supported CLI underneath.
     port = notify_port or _agent_ports.get(Path(root).resolve())
-    call = subprocess.run([executable, "agent", name.replace("_","-"), "--stdin"],
+    entry = ["dotnet", executable] if Path(executable).suffix == ".dll" else [executable]
+    call = subprocess.run([*entry, "agent", name.replace("_","-"), "--stdin"],
                           input=json.dumps(arguments), capture_output=True, text=True, encoding="utf-8",
                           env=dict(os.environ, FF_P0_WINDOW_GRANT=grant, FF_AGENT_PORT=str(port or "")), timeout=35)
     if call.returncode:

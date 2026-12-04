@@ -14,7 +14,7 @@ import threading
 import time
 from unittest.mock import patch
 
-from check_workbench import host, http, mcp, new_id
+from check_workbench import host, http, mcp, new_id, prepare_windows_test_process
 
 
 def verify(exe, case):
@@ -104,7 +104,8 @@ def verify_channel(exe, case):
                    (sender,sender,"codex",str(project),digest(sender),topic))
         db.execute("UPDATE windows SET grant_hash=? WHERE id=?", (digest(grant),agent["id"]))
         db.commit()
-        with subprocess.Popen([exe,"workbench-mcp",root],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+        entry = ["dotnet", exe] if exe.suffix==".dll" else [exe]
+        with subprocess.Popen([*entry,"workbench-mcp",root],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                               text=True,encoding="utf8",env=dict(os.environ,FF_P0_WINDOW_GRANT=grant)) as child:
             packets = queue.Queue()
             def reader():
@@ -186,6 +187,7 @@ def verify_session_queue(exe, case):
 
 
 if __name__ == "__main__":
+    prepare_windows_test_process()
     with tempfile.TemporaryDirectory(prefix="ff-native-inbox-") as case:
         verify(Path(sys.argv[1]).resolve(), Path(case))
         verify_channel_capabilities(Path(sys.argv[1]).resolve(), Path(case))

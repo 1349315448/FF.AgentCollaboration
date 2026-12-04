@@ -186,7 +186,10 @@ function makePane(agent) {
   element.querySelector(".pane-delivery-status").onclick=async()=>{
     try {
       const {channel,status,autoReceive,latest}=await request(windowRoute(pane)+"/delivery");
-      const receipt=latest?.state==="cancelled" ? "已撤回" : latest?.ignored ? "已忽略" : latest?.channel==="pty-pointer" ? "等待领取正文" :
+      const receipt=latest?.state==="cancelled" ? "已撤回" : latest?.ignored ? "已忽略" : latest?.stalledReason ? "滞留待重推" :
+        latest?.deliveredBy==="steer" ? "已追加到当前轮次" :
+        latest?.retryCount && latest?.state!=="delivered" ? "自动重试中（"+latest.retryCount+"/3）" :
+        latest?.channel==="pty-pointer" ? "等待领取正文" :
         latest?.channel==="cli-queued" && latest?.state==="delivery_uncertain" ? "CLI 已入队" :
         ({pending:"排队中",writing:"投递中",delivered:"已接收",delivery_uncertain:"待核对"})[latest?.state];
       toast([channel,status,autoReceive?"自动接收已开启":"自动接收已关闭",
@@ -294,10 +297,10 @@ function updatePane(pane, view) {
   const immediateOption = receiveMode.querySelector('option[value="immediate"]');
   const canReceiveImmediately = agent.supportsImmediateReceive !== false;
   immediateOption.disabled = !canReceiveImmediately;
-  immediateOption.textContent = canReceiveImmediately ? "立即发送" : "立即发送（可能断联）";
+  immediateOption.textContent = canReceiveImmediately ? "允许强制打断" : "强制打断（可能断联）";
   receiveMode.value = agent.receiveMode ?? "queued";
-  receiveMode.title = !canReceiveImmediately ? "CodeBuddy 仅自动排队接收。立即发送会打断会话并可能导致断联，仍可手动发送。"
-    : receiveMode.value === "queued" ? "等待 Agent 空闲后投递。"
+  receiveMode.title = !canReceiveImmediately ? "CodeBuddy 自动排队接收。强制打断可能导致断联，仍可手动发送。"
+    : receiveMode.value === "queued" ? "支持无损追加时发到当前轮次，其余消息等 Agent 空闲后投递。"
     : agent.engine === "codex" && view.nativeInbox ? "工作中可追加时直接发送；正在输入或等待审批时交给 Codex 队列。"
     : view.nativeInbox && view.effectiveTerminalMode === "platform" ? "支持忙时追加时直接追加；不支持追加的引擎将自动打断当前输出并立即发送（审批中不打断）。"
     : view.nativeInbox ? "立即通知原生会话，处理时机由 CLI 决定。"
@@ -310,10 +313,11 @@ function updatePane(pane, view) {
   const prefix = message?.fromTopic ? "跨话题 · " + message.fromTopic + " · " : "";
   const cliQueued = message?.state === "delivery_uncertain" && message.nativeOffer === "cli-queued";
   const pointerSent = message?.state === "delivery_uncertain" && message.nativeOffer === "pty-pointer";
-  const label = pointerSent ? "消息 · 等待领取正文" : cliQueued ? "消息 · CLI 已入队，待接收"
+  const label = message?.stalledReason ? "滞留待重推" : message?.retryCount ? "自动重试中（"+message.retryCount+"/3）"
+    : pointerSent ? "消息 · 等待领取正文" : cliQueued ? "消息 · CLI 已入队，待接收"
     : message?.state === "delivery_uncertain" ? "送达待核对" : "消息";
   const receipt = message?.state !== "pending" || !agent.online ? "" : message.nativeOffer ? " · 等待会话领取" :
-    !agent.autoReceive ? " · 自动接收已关闭" : !view.nativeInbox && !view.inputReady ? " · 等待终端可接收" : "";
+    !agent.autoReceive ? " · 自动接收已关闭" : view.deliveryWait ? " · " + view.deliveryWait : "";
   presentPane(pane, {
     id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: modelLabel(agent), modelTitle: modelTitle(agent), online: agent.online, isLeader: agent.isLeader,
     platform: agent.online && view.effectiveTerminalMode==="platform" ? {

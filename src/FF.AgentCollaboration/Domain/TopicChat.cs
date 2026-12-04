@@ -6,7 +6,8 @@ internal sealed record ChatLink(string Id,string Name,string? LeaderId,string? L
 internal sealed record ChatLinkInput(string Group);
 internal sealed record ChatLinkSelection(string Group,bool Enabled,string[]? Members,string[]? PeerMembers,string? MemberMode=null,string? PeerMode=null);
 internal sealed record GroupPair(string First,string Second,string[] FirstMembers,string[] SecondMembers,string FirstMode,string SecondMode);
-internal sealed record ChatReceipt(string Id, string Target, string Name, string Delivery, string? Work, bool Acknowledged);
+internal sealed record ChatReceipt(string Id, string Target, string Name, string Delivery, string? Work, bool Acknowledged,
+    int RetryCount=0,string? StalledReason=null,string? DeliveredBy=null);
 internal sealed record ChatAttachment(string Name, string Key, string? Project = null, string? Path = null, long? ExpiresAt=null);
 internal sealed record ChatPost(string Id, string Topic, string Source, string Sender, string Text, string CreatedAt,
     string? ReplyTo, ChatAttachment[] Attachments, ChatReceipt[] Receipts, long? PeerSeq = null, string? Kind = null,

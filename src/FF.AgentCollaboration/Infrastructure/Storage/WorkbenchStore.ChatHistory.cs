@@ -9,7 +9,8 @@ internal sealed partial class WorkbenchStore
     private const string ChatRows = """
         SELECT p.id,p.topic,p.source,p.sender,p.project,p.body,p.created_at,p.reply_to,p.files,
                'post' AS kind,NULL AS peer,NULL AS application,NULL AS target,NULL AS recipient,NULL AS state,NULL AS work,
-               0 AS acknowledged,original.topic AS reply_topic,group_mail.id IS NOT NULL AS group_incoming
+               0 AS acknowledged,original.topic AS reply_topic,group_mail.id IS NOT NULL AS group_incoming,
+               0 AS retry_count,NULL AS stalled_reason,NULL AS delivered_by
         FROM chat_post p LEFT JOIN chat_post original ON original.id=p.reply_to AND original.topic<>p.topic
         LEFT JOIN fed_group_mail group_mail ON group_mail.id=p.id AND group_mail.incoming=1
         WHERE p.topic=$p0 OR EXISTS(SELECT 1 FROM chat_delivery d WHERE d.post=p.id AND d.topic=$p0)
@@ -20,7 +21,7 @@ internal sealed partial class WorkbenchStore
                CASE WHEN i.native_offer='cli-queued' AND i.state='delivery_uncertain' THEN 'cli_queued'
                WHEN i.native_offer='pty-pointer' AND i.state='delivery_uncertain' THEN 'pointer_sent'
                     WHEN i.native_offer IN ('queued','immediate','manual') AND i.state='pending' THEN 'offered' ELSE i.state END,
-               i.work_state,i.acknowledged,NULL,0
+               i.work_state,i.acknowledged,NULL,0,i.retry_count,i.stalled_reason,i.delivered_by
         FROM inbox i JOIN windows t ON t.id=i.target LEFT JOIN windows s ON s.id=i.source
         WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5)
           AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
@@ -30,7 +31,7 @@ internal sealed partial class WorkbenchStore
                m.reply_to,'[]',m.kind,m.seq,CASE WHEN m.kind IN ('application','group-application') THEN m.source END,m.target,
                CASE WHEN m.kind IN ('outgoing','reply-out') THEN m.label
                     WHEN m.kind='human-in' OR (m.kind='reply-in' AND m.target='peer-mailbox') THEN '工作台用户'
-                    ELSE recipient.name END,NULL,NULL,0,NULL,0
+                    ELSE recipient.name END,NULL,NULL,0,NULL,0,0,NULL,NULL
         FROM fed_mail m LEFT JOIN windows sender ON m.kind IN ('reply-out','outgoing') AND sender.id=m.source
         LEFT JOIN windows recipient ON recipient.id=m.target
         WHERE m.topic=$p0 AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=m.task_id AND d.remote=1)
@@ -53,7 +54,7 @@ internal sealed partial class WorkbenchStore
                 r.GetString(5),r.GetString(6),Optional(r,7),JsonSerializer.Deserialize<string[]>(r.GetString(8))!,
                 r.GetString(9),r.IsDBNull(10) ? null : r.GetInt64(10),Optional(r,11),
                 r.IsDBNull(14) ? null : new(r.GetString(0),r.GetString(12),r.GetString(13),r.GetString(14),
-                    Optional(r,15),r.GetBoolean(16)), Optional(r,17),r.GetBoolean(18),Optional(r,13)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
+                    Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
     }
 
     internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null, bool canDecide = false)
@@ -106,14 +107,15 @@ internal sealed partial class WorkbenchStore
             CASE WHEN g.id IS NOT NULL THEN g.work WHEN d.remote=1 THEN (
                 SELECT substr(e.body,6) FROM fed_received e WHERE e.remote=d.target AND e.request_id=d.id
                 AND e.kind='receipt' AND e.body LIKE 'work:%' ORDER BY e.seq DESC LIMIT 1)
-                ELSE i.work_state END,coalesce(i.acknowledged,0)
+                ELSE i.work_state END,coalesce(i.acknowledged,0),coalesce(i.retry_count,0),i.stalled_reason,i.delivered_by
         FROM chat_delivery d LEFT JOIN inbox i ON i.id=d.id AND d.remote=0 LEFT JOIN windows w ON w.id=d.target
         LEFT JOIN fed_group_mail g ON g.id=d.id AND g.incoming=0
         LEFT JOIN fed_outbox o ON o.id=d.id AND d.remote=1
         LEFT JOIN fed_chat_outbox h ON h.id=d.id AND d.remote=1
         WHERE d.post=$p0 AND (d.topic=$p1 OR $p1=$p2) AND (i.id IS NOT NULL OR d.remote=1)
         ORDER BY d.rowid
-        """,r=>new ChatReceipt(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),r.GetBoolean(5)),
+        """,r=>new ChatReceipt(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),r.GetBoolean(5),
+            r.GetInt32(6),Optional(r,7),Optional(r,8)),
         message,topic,origin).ToArray();
 
     private sealed record ChatFileEntry(string Key,string Name,string? FullPath,long? ExpiresAt=null);

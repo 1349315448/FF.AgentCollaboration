@@ -4,7 +4,7 @@ import { engineNames } from "../../services/engines";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
 import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenchStore";
 
-export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean }
+export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean; retryCount?:number; stalledReason?:string|null; deliveredBy?:string|null }
 export interface Attachment { name:string; key:string; project?:string; path?:string; expiresAt?:number|null }
 export interface UpdateAuthorization { id:string; name:string; status:string; action:"apply"|"restart"; version:string; mode:"now"|"idle"; remembered?:boolean }
 export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
@@ -39,12 +39,17 @@ export const workLabels:Record<string,string> = {working:"处理中",replying:"�
 export function deliveryLabel(receipt:Receipt, activity?:Activity) {
   if (receipt.delivery==="cancelled") return deliveryLabels.cancelled;
   if (receipt.acknowledged) return deliveryLabels.ignored;
+  if (receipt.delivery==="delivered" && receipt.deliveredBy==="steer") return "已追加到当前轮次";
+  if (receipt.stalledReason) return "滞留待重推";
   if (receipt.delivery==="pending" && !receipt.acknowledged) {
     if (activity==="waking") return "正在唤醒";
     if (activity==="starting") return "等待开机";
     if (activity==="offline") return "等待上线";
+    if (receipt.retryCount) return `自动重试中（${receipt.retryCount}/3）`;
     if (activity==="working" || activity==="reading") return "平台排队中";
   }
+  if (receipt.retryCount && ["offered","writing","pointer_sent"].includes(receipt.delivery))
+    return `自动重试中（${receipt.retryCount}/3）`;
   return deliveryLabels[receipt.delivery] ?? "投递失败";
 }
 export const position = (item:ChatPost) => item.createdAt + "/" + item.id;

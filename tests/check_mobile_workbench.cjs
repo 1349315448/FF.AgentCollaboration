@@ -12,14 +12,14 @@ const remoteDevices = [
 ];
 const portalSource=readFileSync(path.join(__dirname,"../src/FF.AgentCollaboration.Signaling/PortalAssets/client.js"),"utf8");
 const tunnelSource=portalSource.slice(portalSource.indexOf("class Tunnel {"),portalSource.indexOf("  onPacket("))+"}";
-const frameSource=portalSource.slice(portalSource.indexOf("function showWorkbench("),portalSource.indexOf("async function open(ticket)"));
+const frameSource=portalSource.slice(portalSource.indexOf("function showWorkbench("),portalSource.indexOf("async function open("));
 const master = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
   <style>html,body,iframe{width:100%;height:100%;border:0;margin:0;display:block}</style>
   <style>[hidden]{display:none!important}</style>
   <form id="reconnect" hidden><button type="button">重连</button><output></output></form>
   <script>
   const gate=document.getElementById("reconnect"),form=gate,result=gate.querySelector("output"),tab="fixture";
-  let iframe,active,frameCredential;
+  let iframe,active,frameCredential,opening=false;
   ${tunnelSource}
   ${frameSource}
   showWorkbench("fixture");

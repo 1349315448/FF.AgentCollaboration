@@ -25,19 +25,13 @@ internal static partial class PlatformTerminalHost
             {
                 if (pane.control==null || string.IsNullOrEmpty(pane.grant) || !Path.IsPathFullyQualified(pane.root ?? "") ||
                     pane.permissions.Pending || !pane.rpc.Connected || pane.reconnecting.CurrentCount==0) return false;
-                try
-                {
-                    using var db=pane.Database();
-                    var window=db.Caller(pane.grant);
-                    if (!window.AutoReceive || window.ReceiveMode!="immediate") return false;
-                }
-                catch (Exception error) when (error is IOException or Microsoft.Data.Sqlite.SqliteException or WorkbenchError) { return false; }
                 if (pane.rpc.CanSteer)
                 {
                     _=Task.Run(async ()=>{
                         if (!pane.steering.Wait(0)) { enqueue(); return; }
                         try
                         {
+                            if (pane.permissions.Pending || !pane.rpc.CanSteer) { enqueue(); return; }
                             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(pane.stop.Token);
                             deadline.CancelAfter(TimeSpan.FromSeconds(4));
                             long activeTurn=pane.display.TranscriptTurn;
@@ -52,10 +46,25 @@ internal static partial class PlatformTerminalHost
                     },pane.stop.Token);
                     return true;
                 }
-                if (pane.engine is "codex" or "traecli") return false;
+                if (pane.engine is "codex" or "traecli" || !AllowsKeyboardInterrupt()) return false;
                 enqueue();
                 pane.interrupt.Escape();
                 return true;
+            }
+
+            private bool AllowsKeyboardInterrupt()
+            {
+                try
+                {
+                    using var db=pane.Database();
+                    var window=db.Caller(pane.grant);
+                    return window.SupportsImmediateReceive && window.ReceiveMode=="immediate";
+                }
+                catch (Exception error) when (error is IOException or Microsoft.Data.Sqlite.SqliteException or WorkbenchError)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Keyboard interruption setting unavailable: {0}",error.GetType().Name);
+                    return false;
+                }
             }
 
             private async Task ReconnectFromKeyboard()
@@ -122,7 +131,7 @@ internal static partial class PlatformTerminalHost
                     throw new WorkbenchError("当前有追加正在确认",WorkbenchFailure.Conflict);
                 try
                 {
-                    if (!pane.rpc.CanSteer || !pane.tui.IsWorking || pane.reconnecting.CurrentCount==0)
+                    if (!pane.rpc.CanSteer || !pane.tui.IsWorking || pane.permissions.Pending || pane.reconnecting.CurrentCount==0)
                         throw new WorkbenchError("当前轮次不可追加",WorkbenchFailure.Conflict);
                     using var db=pane.Database();
                     var item=db.TakeNativeMessage(pane.grant,id,fromChannel:false)
@@ -133,7 +142,7 @@ internal static partial class PlatformTerminalHost
                     try
                     {
                         await pane.rpc.Request("session/steer",new {sessionId=pane.session,prompt=new[]{new {type="text",text=item.AsText()}}},deadline.Token);
-                        db.ConfirmNativeRead(pane.grant,item.Id);
+                        db.ConfirmNativeRead(pane.grant,item.Id,steered:true);
                         pane.display.Pause(()=>ShowInput(item.Id,item.From,item.Text,item.Files.Length,item.Document!=null));
                         pane.display.InputDuringTurn(activeTurn,new(pane.Safe(Printable(item.Text)),item.From,item.Id,item.Files.Length,item.Document!=null));
                         pane.watch.Touch();
@@ -226,10 +235,11 @@ internal static partial class PlatformTerminalHost
                 if (change.Action=="interrupt") { pane.interrupt.Escape(); return; }
                 if (change.Action=="interrupt-send")
                 {
-                    if (change.Id==null || !pane.rpc.Connected || pane.reconnecting.CurrentCount==0)
+                    if (change.Id==null || !pane.rpc.Connected || pane.reconnecting.CurrentCount==0 ||
+                        change.Automatic && pane.permissions.Pending)
                         throw new WorkbenchError("当前会话不可投递",WorkbenchFailure.Conflict);
                     using var db=pane.Database();
-                    pane.interrupt.Prioritize(()=>db.PrioritizeNativeMessage(pane.grant,change.Id));
+                    pane.interrupt.Prioritize(()=>db.PrioritizeNativeMessage(pane.grant,change.Id,change.Automatic));
                     pane.inbox.Writer.TryWrite(true);
                     return;
                 }

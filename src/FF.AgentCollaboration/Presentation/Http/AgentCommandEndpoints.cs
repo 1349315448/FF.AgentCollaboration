@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using FF.AgentCollaboration.Application;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Storage;
-using FF.AgentCollaboration.Presentation.McpServer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 
@@ -22,29 +21,36 @@ internal static class AgentCommandEndpoints
             var caller=AgentOperations.Caller(state,grant);
             if (!AgentOperations.Commands.TryGetValue(name,out var definition)) throw new WorkbenchError("未知命令", WorkbenchFailure.NotFound);
             AgentOperations.Validate(definition["inputSchema"]!,input);
+            IResult Respond(AgentReply reply,bool text=false)
+            {
+                if (reply.Hint is { } hint) context.Response.Headers[DeliveryInbox.HintHeader]=DeliveryInbox.EncodeHint(hint);
+                return text ? Results.Json(new {text=reply.Body}) : Results.Text(reply.Body,"application/json");
+            }
             if (name == CollaborationTools.NotifyUserEmail)
             {
                 if (state.DedicatedReader(caller.Id))
                     throw new WorkbenchError("专用审阅终端不能发送用户邮件",WorkbenchFailure.Forbidden);
-                return Results.Json(await notifications.Notify(caller.TopicId,new((string?)input["kind"],(string?)input["title"],
-                    (string?)input["summary"],(string?)input["dedupeKey"]),context.RequestAborted));
+                var result=await notifications.Notify(caller.TopicId,new((string?)input["kind"],(string?)input["title"],
+                    (string?)input["summary"],(string?)input["dedupeKey"]),context.RequestAborted);
+                return Respond(DeliveryInbox.Describe(state,caller.Id,System.Text.Json.JsonSerializer.Serialize(result,
+                    System.Text.Json.JsonSerializerOptions.Web)));
             }
             if (name==CollaborationTools.FinishTopic)
             {
                 var topic=await workbench.ArchiveTopic(caller.TopicId,grant,WorkbenchInput.Text((string?)input["summary"],"完成摘要",2000),context.RequestAborted);
-                return Results.Json(new {topic.Id,topic.Status,summary=topic.FinishSummary,released=true});
+                return Respond(DeliveryInbox.Describe(state,caller.Id,System.Text.Json.JsonSerializer.Serialize(
+                    new {id=topic.Id,status=topic.Status,summary=topic.FinishSummary,released=true})));
             }
             if (name==CollaborationTools.Receive)
             {
-                var item=WorkbenchMcp.Receive(state,grant,input);
-                return item==null ? Results.Text("null","application/json") : Results.Json(WorkbenchMcp.Message(item));
+                bool activePull=!context.Request.Headers.ContainsKey("X-FF-Platform-Terminal");
+                string body=DeliveryInbox.Message(DeliveryInbox.Receive(state,grant,input,activePull));
+                return Respond(activePull ? DeliveryInbox.Describe(state,caller.Id,body) : new(body));
             }
-            string result=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);
-            if (name == CollaborationTools.RequestUserConfirmation && (string?)JsonNode.Parse(result)?["id"] is string card)
+            var reply=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);
+            if (name == CollaborationTools.RequestUserConfirmation && (string?)JsonNode.Parse(reply.Body)?["id"] is string card)
                 notifications.QueueConfirmation(caller.TopicId,card,(string)input["title"]!);
-            return name is CollaborationTools.ReadSkill or CollaborationTools.ReadKnowledgeSkill or CollaborationTools.ReadTeamSkill
-                or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadDocument
-                ? Results.Json(new {text=result}) : Results.Text(result,"application/json");
+            return Respond(reply,DeliveryInbox.IsTextCommand(name));
         });
         group.MapPost("/platform-terminal/activity",(string value,HttpContext context,Workbench host)=>{
             using var state=new WorkbenchStore(startup.Root);

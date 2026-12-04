@@ -213,9 +213,11 @@ export function PaneComposer() {
   }
   if (!pane || agent?.dedicatedReadOnly) return null;
   const queued = view?.inbox.filter(message=>!(pane.platform && message.state==="writing" && message.nativeOffer==="claimed")) ?? [];
-  if (pane.platform) queued.sort((a,b)=>Number(b.state==="pending")-Number(a.state==="pending"));
+  const queueRank=(message:Message)=>message.state!=="pending" ? 3
+    : message.nativeOffer==="priority" ? 0 : message.source==="workbench-pane-user" ? 1 : 2;
+  queued.sort((first,second)=>queueRank(first)-queueRank(second));
   const approval=pane.platform?.status?.pendingApproval;
-  async function adjustQueue(message:Message,action:"edit"|"withdraw"|"interrupt-send") {
+  async function adjustQueue(message:Message,action:"edit"|"withdraw"|"interrupt-send"|"retry") {
     if (queuePending.current || pending.current || !pane) return;
     queuePending.current=true;
     setQueueAction(message.id+action);
@@ -223,6 +225,9 @@ export function PaneComposer() {
     try {
       if (action==="interrupt-send") {
         await request(`/windows/${pane.id}/platform-control`,{method:"POST",body:{action,terminal:pane.platform?.terminal,id:message.id}});
+      } else if (action==="retry") {
+        await request(`/windows/${pane.id}/inbox/${message.id}/retry`,{method:"POST"});
+        toast("已重新排队");
       } else if (action==="edit") {
         if (attachments.length+message.files.length>20) throw new Error("请先移除部分草稿附件，再撤回编辑");
         const files=await Promise.all(message.files.map(async (path,index)=>{
@@ -260,16 +265,22 @@ export function PaneComposer() {
   return <>{queued.length > 0 && <ul className="pane-send-queue" aria-label="当前终端的待发消息">
     {queued.map(message=>{
       const body = message.text.trim() || (message.files[0] ?? message.document)?.split(/[\\/]/).pop() || "附件";
-      const label = message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? "CLI 已入队，待接收" : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
-        : message.state==="writing" ? "发送中" : pane.platform && message.state==="pending" ? (message.nativeOffer==="priority" ? "正在打断 · 立即发送" : `排队 #${++order}`) : message.nativeOffer ? "待领取" : "待发送";
-      const own=message.source==="workbench-pane-user", canWithdraw=message.state==="pending" && (own || pane.platform);
+      const ahead=message.state==="pending" ? order++ : 0;
+      const label = message.stalledReason ? "滞留待重推" : message.retryCount ? `自动重试中（${message.retryCount}/3）`
+        : message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? "CLI 已入队，待接收" : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
+        : message.state==="writing" ? "发送中" : message.nativeOffer==="priority" ? "正在打断 · 立即发送"
+        : ahead ? `排队中（前有 ${ahead} 条）` : view?.deliveryWait ?? "排队中";
+      const own=message.source==="workbench-pane-user", canWithdraw=!!message.stalledReason || message.state==="pending" && (own || pane.platform);
       const busy=view?.activity==="working" || view?.activity==="waiting";
-      return <li key={message.id} title={body}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small>
+      return <li key={message.id} title={body} data-stalled={!!message.stalledReason}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small>
         {!own && <small title={message.from}>@{message.from}</small>}
         {canWithdraw && <div className="platform-controls">
-          {pane.platform && busy && message.nativeOffer!=="priority" && <button type="button" className="text-button" disabled={!!queueAction || sending}
+          {message.stalledReason && <button type="button" className="text-button" disabled={!!queueAction || sending || !pane.online}
+            title={message.stalledReason==="receipt-unconfirmed" ? "请核对原会话是否已收到，再重推" : undefined}
+            onClick={()=>void adjustQueue(message,"retry")}>{queueAction===message.id+"retry"?"重推中…":"重推"}</button>}
+          {message.state==="pending" && pane.platform && busy && message.nativeOffer!=="priority" && <button type="button" className="text-button" disabled={!!queueAction || sending}
             onClick={()=>void adjustQueue(message,"interrupt-send")}>{queueAction===message.id+"interrupt-send"?"正在中断…":"打断并立即发"}</button>}
-          {own && <button type="button" className="text-button" disabled={!!queueAction || sending}
+          {own && message.state==="pending" && <button type="button" className="text-button" disabled={!!queueAction || sending}
             onClick={()=>void adjustQueue(message,"edit")}>{queueAction===message.id+"edit"?"正在撤回…":"撤回编辑"}</button>}
           <button type="button" className="text-button" disabled={!!queueAction || sending}
             onClick={()=>void adjustQueue(message,"withdraw")}>{queueAction===message.id+"withdraw"?"撤回中…":"撤回"}</button>

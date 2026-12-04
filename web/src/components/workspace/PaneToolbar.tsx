@@ -17,8 +17,8 @@ export function PaneToolbar() {
           <div className="receive-controls">
             <label className="auto-receive"><input type="checkbox" role="switch" />自动接收</label>
             <select className="receive-mode" aria-label="收件方式">
-              <option value="queued">排队接收</option>
-              <option value="immediate">立即发送</option>
+              <option value="queued">安全追加 / 排队</option>
+              <option value="immediate">允许强制打断</option>
             </select>
           </div>
         </div>

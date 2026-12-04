@@ -29,8 +29,10 @@ internal static class WorkbenchMcp
         string grant = Mcp.WindowGrant();
         bool channel=false;
         string? receipt = null;
+        string? inboxHint = null;
         return Mcp.Serve(Tools, (name, input) =>
         {
+            inboxHint=null;
             if (name == "collab_help")
             {
                 var command = (string?)input["command"];
@@ -45,17 +47,21 @@ internal static class WorkbenchMcp
             else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
             AgentOperations.Validate(Definition(name)["inputSchema"]!,input);
+            AgentReply reply;
             if (name == CollaborationTools.Receive)
             {
                 using var store = new WorkbenchStore(root);
-                var item = Receive(store,grant,input);
+                var caller=AgentOperations.Caller(store,grant);
+                var item=DeliveryInbox.Receive(store,grant,input,activePull:true);
                 receipt = item?.Id;
-                return JsonSerializer.Serialize(Message(item));
+                reply=DeliveryInbox.Describe(store,caller.Id,DeliveryInbox.Message(item));
             }
-            if (name is CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail ||
+            else if (name is CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail ||
                 name == CollaborationTools.RequestUserConfirmation && port is > 0)
-                return CallHost(port,grant,name,input);
-            return AgentOperations.Call(root,grant,name,input,port);
+                reply=CallHost(port,grant,name,input);
+            else reply=AgentOperations.Call(root,grant,name,input,port);
+            inboxHint=reply.Hint;
+            return reply.Body;
         }, () =>
         {
             using var state=new WorkbenchStore(root);
@@ -69,7 +75,7 @@ internal static class WorkbenchMcp
                 + "协作优先使用 ff_collab 工具，其他操作用 collab_call，查参数用 collab_help。MCP 不可用时使用 FF.AgentCollaboration agent --help。"
                 + "收到推送时按通知领取，无需轮询。组长和组员职责见 read-team-skill。";
         },
-            channelEnabled: () => channel, channel: ct => NotifyInbox(root,grant,ct), responseWritten: written =>
+        contextUpdate: () => inboxHint, channelEnabled: () => channel, channel: ct => NotifyInbox(root,grant,ct), responseWritten: written =>
         {
             if (receipt == null) return;
             using var store = new WorkbenchStore(root);
@@ -81,20 +87,7 @@ internal static class WorkbenchMcp
     private static JsonObject Definition(string name) =>
         AgentOperations.Commands.TryGetValue(name,out var definition) ? definition : throw new WorkbenchError("未知协作命令");
 
-    internal static InboxItem? Receive(WorkbenchStore store,string grant,JsonNode input)
-    {
-        string? id=(string?)input["messageId"];
-        return store.TakeNativeMessage(grant,id,
-            id is {Length:32} && (string?)input["channelReceipt"]==ChannelReceipt(grant,id));
-    }
-
-    internal static object? Message(InboxItem? item) => item == null ? null : new
-    {
-        id=item.Id, message=item.AsText(), text=item.Text, from=item.From,
-        replyPolicy=item.ReplyPolicy, document=item.Document!=null, attachments=item.Files.Length, manual=item.NativeOffer is "manual" or "deferred" or "priority"
-    };
-
-    private static string CallHost(int? port,string grant,string command,JsonNode input)
+    private static AgentReply CallHost(int? port,string grant,string command,JsonNode input)
     {
         if (port is not >0) throw new WorkbenchError("当前窗口缺少工作台地址");
         using var request=new HttpRequestMessage(HttpMethod.Post,$"http://127.0.0.1:{port}/api/agent/commands/{command}");
@@ -104,14 +97,12 @@ internal static class WorkbenchMcp
         var body=response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         if (!response.IsSuccessStatusCode)
             throw new WorkbenchError((string?)JsonNode.Parse(body)?["error"] ?? "工作台拒绝协作命令");
-        return body;
+        return new(body,response.Headers.TryGetValues(DeliveryInbox.HintHeader,out var hints)
+            ? DeliveryInbox.DecodeHint(hints.Single()) : null);
     }
 
     private static string Notice(string id) =>
         $"收到工作台消息。使用 ff_collab receive_message 领取，或运行 FF.AgentCollaboration agent receive-message --messageId {id}";
-
-    internal static string ChannelReceipt(string grant,string id) => Convert.ToHexString(
-        System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(grant),System.Text.Encoding.UTF8.GetBytes(id)))[..24];
 
     private static async Task NotifyInbox(string root, string grant, CancellationToken ct)
     {
@@ -124,16 +115,17 @@ internal static class WorkbenchMcp
             var current = state.DataVersion;
             if (current == version) continue;
             version = current;
-            string? id;
-            try { id = state.NextNativeOffer(grant); }
+            var offer=(Id:(string?)null,Attempt:0);
+            try { offer = state.NextChannelNotice(grant); }
             catch (WorkbenchError e) when (e.Failure == WorkbenchFailure.Forbidden) { return; }
-            if (id != null && id != notified)
+            string? notification=offer.Id == null ? null : offer.Id+":"+offer.Attempt;
+            if (offer.Id is { } id && notification != notified)
             {
                 Console.WriteLine(JsonSerializer.Serialize(new {jsonrpc="2.0", method="notifications/claude/channel",
-                    @params=new {content=Notice(id) + " --channelReceipt " + ChannelReceipt(grant,id),meta=new {message_id=id}}}));
+                    @params=new {content=Notice(id) + " --channelReceipt " + DeliveryInbox.Receipt(grant,id),meta=new {message_id=id}}}));
                 Console.Out.Flush();
             }
-            notified = id;
+            notified = notification;
         } while (await timer.WaitForNextTickAsync(ct));
     }
 

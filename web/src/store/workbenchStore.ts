@@ -16,14 +16,14 @@ export function modelTitle(agent?: AgentModel) {
   const model = modelLabel(agent);
   return model ? (agent?.online && agent.sessionModel ? "当前会话模型 · " : "已保存模型 · ") + model : undefined;
 }
-export interface Message { id: string; state: string; from: string; source?:string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null; replyTo?: string|null; finalReply?: boolean|null }
+export interface Message { id: string; state: string; from: string; source?:string; fromTopic?: string; acknowledged?: boolean; text: string; files: string[]; document?: string|null; nativeOffer?: string|null; replyTo?: string|null; finalReply?: boolean|null; retryCount?:number; stalledReason?:string|null }
 export interface PlatformApproval { id:string; tool:string; detail:string; canAllowAlways:boolean; requiresExplicitConsent:boolean }
 export interface PlatformTerminalStatus {
   phase?: "requesting" | "thinking" | "tool" | "working" | "stalled" | "reconnecting" | "disconnected" | null;
   detail?: string | null; toolCount: number; used: number; size: number;
   pendingApproval?: PlatformApproval | null; canSteer?: boolean; hasModelOptions?: boolean; hasEffortOptions?: boolean;
 }
-export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null; platformStatus?: PlatformTerminalStatus | null }
+export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null; platformStatus?: PlatformTerminalStatus | null; deliveryWait?:string|null }
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }
 export interface HandoffRoute { id: string; source: string; target: string; state: string; acknowledged: boolean; sourceTopic?:string|null; targetTopic?:string|null; post?:string|null }
 export interface GroupPair { first:string; second:string; firstMembers?:string[]; secondMembers?:string[]; firstMode?:string; secondMode?:string }

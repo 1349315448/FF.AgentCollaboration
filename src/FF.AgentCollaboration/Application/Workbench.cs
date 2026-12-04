@@ -19,6 +19,8 @@ internal sealed partial class Workbench : BackgroundService
     private readonly ILogger<Workbench> logger;
     private readonly WorkbenchEvents events;
     private readonly RtcTransport rtc;
+    private readonly DeliveryPolicy deliveryPolicy;
+    private readonly DeliveryWatchdog deliveryWatchdog;
     internal PlatformTerminalCoordinator PlatformTerminals { get; }
 
     internal Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events, RtcTransport rtc)
@@ -28,6 +30,8 @@ internal sealed partial class Workbench : BackgroundService
         this.logger=logger;
         this.events=events;
         this.rtc=rtc;
+        deliveryPolicy=new(events,logger);
+        deliveryWatchdog=new(events,logger);
         PlatformTerminals=new(startup,events,id=>terminals.GetValueOrDefault(id),Terminal,OfferNative);
     }
 
@@ -51,12 +55,15 @@ internal sealed partial class Workbench : BackgroundService
             var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
             activity=WakeActivity(agent.Id,activity);
             var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
+            var inbox=state.Inbox(agent.Id);
+            string? deliveryWait=online && !inputReady && terminal is {NativeInbox:false,Enqueue:null}
+                && inbox.Any(item=>item.State=="pending") ? terminal.DeliveryWaitReason() : null;
             return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
-                inputReady, activity, state.Inbox(agent.Id), wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
+                inputReady, activity, inbox, wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
                 terminal?.NativeInbox == true || terminal?.Enqueue != null,
                 backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
                 workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
-                terminal?.FallbackReason, online ? terminal?.PlatformStatus : null);
+                terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait);
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var topics = state.Topics().Select(topic =>
@@ -750,14 +757,14 @@ internal sealed partial class Workbench : BackgroundService
     internal async Task Toggle(string id, ChangeAutoReceive request, CancellationToken ct)
     {
         if ((request.Enabled is null && request.Mode is null) || request.Mode is not (null or "queued" or "immediate"))
-            throw new WorkbenchError("请选择排队接收或立即发送");
+            throw new WorkbenchError("请选择安全追加 / 排队或允许强制打断");
         await lifecycle.WaitAsync(ct);
         try
         {
             using var state = new WorkbenchStore(Root);
             var window=state.Window(id);
             if (request.Mode=="immediate" && !window.SupportsImmediateReceive)
-                throw new WorkbenchError("CodeBuddy 仅支持自动排队接收。立即发送会打断会话并可能导致断联。");
+                throw new WorkbenchError("CodeBuddy 仅支持自动排队接收。强制打断可能导致断联。");
             state.AutoReceive(id, request.Enabled, request.Mode);
             if (request.Enabled == false) state.ClearWake(id);
             events.Changed();
@@ -959,7 +966,7 @@ internal sealed partial class Workbench : BackgroundService
         using var fallback = new Timer(_ => events.Wake(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         using var reviewStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var deliveries = new Dictionary<string, Task>();
-        var reviewing = ReviewUncertainDeliveries(reviewStop.Token);
+        var reviewing = deliveryWatchdog.ReviewReceipts(Root,()=>terminals.Values,reviewStop.Token);
         var tracking = MonitorCopilotSessions(reviewStop.Token);
         events.Wake();
         try
@@ -987,6 +994,7 @@ internal sealed partial class Workbench : BackgroundService
                     deliveries.Remove(target);
                     await delivery;
                 }
+                deliveryWatchdog.Tick(state,id=>DeliveryReadiness.From(terminals.GetValueOrDefault(id)),deliveries);
                 foreach (var entry in state.Automatic())
                 {
                     if (!windows.TryGetValue(entry.Target, out var recipient) || !terminals.TryGetValue(entry.Target, out var terminal)) continue;
@@ -1020,15 +1028,15 @@ internal sealed partial class Workbench : BackgroundService
             }
             else if (terminal.Enqueue != null)
             {
-                bool paneInput = entry.Source == InboxItem.PaneUser;
-                bool immediate = paneInput || recipient.ReceiveMode == "immediate";
+                bool paneInput = entry.IsPaneInput || entry.NativeOffer=="manual";
+                bool immediate = entry.IsPaneInput || recipient.ReceiveMode == "immediate";
                 // Codex queue schedules a follow-up. Enter in a confirmed busy editor can steer this turn.
                 if (immediate && !terminal.CanDeliver(true) &&
                     await DeliverCompatible(state, terminal, entry, !paneInput, true, ct)) return;
                 if (terminal.CanQueueNative(immediate))
                     await EnqueueNative(state, terminal, entry, !paneInput, immediate, ct);
             }
-            else if (entry.Source == InboxItem.PaneUser)
+            else if (entry.IsPaneInput || entry.NativeOffer=="manual")
             {
                 // Clicking Send in this pane explicitly requests delivery even when automatic inbox polling is off.
                 if (terminal.NativeInbox && entry.NativeOffer == null)
@@ -1037,7 +1045,7 @@ internal sealed partial class Workbench : BackgroundService
                 }
                 else if (!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id))
                     await DeliverCompatible(state,terminal,entry,false,true,ct);
-                await TrySteer(recipient,terminal,entry,ct);
+                await deliveryPolicy.AppendWhileBusy(recipient,terminal,entry,ct);
             }
             else if (terminal.NativeInbox)
             {
@@ -1048,7 +1056,7 @@ internal sealed partial class Workbench : BackgroundService
                     terminal.ViewState().Activity is "idle" or "starting")
                 {
                     await OfferNative(state, terminal, entry, recipient.ReceiveMode, ct);
-                    await TrySteer(recipient,terminal,entry,ct);
+                    await deliveryPolicy.AppendWhileBusy(recipient,terminal,entry,ct);
                 }
             }
             else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", ct);
@@ -1061,22 +1069,6 @@ internal sealed partial class Workbench : BackgroundService
 
     private string WakeActivity(string id,string activity) =>
         activity is "offline" or "starting" && (wakeupsInProgress.ContainsKey(id) || waking.ContainsKey(id)) ? "waking" : activity;
-
-    private async Task TrySteer(AgentWindow recipient,TerminalSession terminal,InboxItem item,CancellationToken ct)
-    {
-        if (!recipient.SupportsImmediateReceive || (!recipient.AutoReceive && item.Source!=InboxItem.PaneUser) || recipient.ReceiveMode!="immediate" ||
-            item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
-            terminal.ControlName is not { } control ||
-            terminal.ProtocolActivity!="working" || terminal.PlatformStatus?.PendingApproval!=null) return;
-        bool canSteer=terminal.PlatformStatus?.CanSteer==true;
-        // Codex-style RPC reports working before turn/start returns the ID required to steer.
-        // Keep the offer pending until the driver publishes readiness or the pane becomes idle.
-        if (!canSteer && recipient.Engine is "codex" or "traecli") return;
-        string action=canSteer ? "steer" : "interrupt-send";
-        try { await PlatformTerminalControl.Send(control,new(action,Id:item.Id),ct); events.Changed(); }
-        catch (WorkbenchError error) when (error.Failure is WorkbenchFailure.Conflict or WorkbenchFailure.Unavailable)
-        { logger.LogDebug("Busy delivery was deferred for {Message}",item.Id); }
-    }
 
     private async Task MonitorCopilotSessions(CancellationToken ct)
     {
@@ -1117,27 +1109,6 @@ internal sealed partial class Workbench : BackgroundService
         }
         catch (SqliteException error) { logger.LogDebug(error, "Copilot session observation deferred"); }
         finally { lifecycle.Release(); }
-    }
-
-    private async Task ReviewUncertainDeliveries(CancellationToken ct)
-    {
-        // 独立于投递循环，其他窗格的长粘贴不会拖住待核对消息。
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-        using var state = new WorkbenchStore(Root);
-        while (await timer.WaitForNextTickAsync(ct))
-            foreach (var terminal in terminals.Values)
-                try
-                {
-                    foreach (string message in await terminal.ReconcileReceipts(state.NeedsDeliveryReview, ct))
-                    {
-                        if (state.ConfirmLateReceipt(message)) events.RefreshPages();
-                        terminal.RemoveReceipt(message);
-                    }
-                }
-                catch (Exception error) when (error is IOException or ObjectDisposedException or SqliteException)
-                {
-                    logger.LogDebug("Delivery review deferred: {Type}", error.GetType().Name);
-                }
     }
 
     private async Task ReleaseExited(WorkbenchStore state, string id, TerminalSession expected, CancellationToken ct)

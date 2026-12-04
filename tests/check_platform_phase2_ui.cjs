@@ -99,8 +99,8 @@ async function verify() {
       await send("queue second "+theme);
       const first=queue.locator("li").filter({hasText:"queue first "+theme});
       const second=queue.locator("li").filter({hasText:"queue second "+theme});
-      await first.getByText("排队 #1").waitFor();
-      await second.getByText("排队 #2").waitFor();
+      await first.getByText("排队中",{exact:true}).waitFor();
+      await second.getByText("排队中（前有 1 条）").waitFor();
       const peerResponse=await page.request.post(base+"/api/agent/commands/send_to_agent",{
         data:{target:id,message:"peer pending "+theme,supersedePrevious:false},
         headers:{"X-FF-Window-Grant":process.env.FF_PHASE2_PEER_GRANT}
@@ -119,7 +119,7 @@ async function verify() {
       await pane.locator(".pane-attachments").getByText(theme+"-draft.txt",{exact:true}).waitFor();
       await pane.getByRole("button",{name:"移除 "+theme+"-draft.txt",exact:true}).click();
       await composer.fill("");
-      await second.getByText("排队 #1").waitFor();
+      await second.getByText("排队中",{exact:true}).waitFor();
       await second.getByRole("button",{name:"撤回",exact:true}).click();
       await second.waitFor({state:"hidden"});
       await peer.getByRole("button",{name:"撤回",exact:true}).click();
@@ -157,8 +157,8 @@ async function verify() {
       await send("priority-selected "+theme);
       const selection=queue.locator("li").filter({hasText:"priority-selected "+theme});
       const primary=queue.locator("li").filter({hasText:"priority-older "+theme});
-      await primary.getByText("排队 #1").waitFor();
-      await selection.getByText("排队 #2").waitFor();
+      await primary.getByText("排队中",{exact:true}).waitFor();
+      await selection.getByText("排队中（前有 1 条）").waitFor();
       await selection.getByRole("button",{name:"打断并立即发",exact:true}).click();
       await expectEventually(async()=>{
         const output=await readTerminal();

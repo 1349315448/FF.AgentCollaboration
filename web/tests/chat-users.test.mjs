@@ -10,6 +10,10 @@ test("member picker groups native, direct and partner agents by the owning topic
     assert.equal(deliveryLabel({delivery:"pending"},"waking"),"正在唤醒");
     assert.equal(deliveryLabel({delivery:"pending"},"offline"),"等待上线");
     assert.equal(deliveryLabel({delivery:"delivered"},"waking"),"已接收");
+    assert.equal(deliveryLabel({delivery:"delivered",deliveredBy:"steer"},"working"),"已追加到当前轮次");
+    assert.equal(deliveryLabel({delivery:"offered",retryCount:2},"idle"),"自动重试中（2/3）");
+    assert.equal(deliveryLabel({delivery:"pointer_sent",retryCount:3,stalledReason:"retry-limit"},"idle"),"滞留待重推");
+    assert.equal(deliveryLabel({delivery:"cancelled",stalledReason:"retry-limit"},"idle"),"已撤回");
     const topic=(id,project)=>({id,name:id,status:"active",project,leaderWindowId:id+"-lead"});
     const home=topic("开发","/one"), other=topic("运维","/two"), partner=topic("联调","/one");
     const window=(group,id=group.leaderWindowId)=>({activity:"offline",agent:{id,name:id,topicId:group.id,engine:"codex"}});

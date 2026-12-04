@@ -52,6 +52,8 @@ internal static class AgentCli
                 using var receipt=await client.PostAsync("receipts/"+id,null);
                 if (!receipt.IsSuccessStatusCode) return Error(75,"消息已输出，送达回执待核对");
             }
+            if (response.Headers.TryGetValues(DeliveryInbox.HintHeader,out var hints))
+                Console.Error.WriteLine(DeliveryInbox.DecodeHint(hints.Single()));
             return 0;
         }
         catch (Exception ex) when (ex is ArgumentException or JsonException or FormatException or InvalidOperationException or WorkbenchError)

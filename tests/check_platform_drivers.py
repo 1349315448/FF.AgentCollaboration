@@ -251,6 +251,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
      assert.equal(p.sessionId,sid);
      if(receipts){
        const text=p.prompt[0].text;
+       fs.appendFileSync(path.join(receipts,"received-prompt.log"),JSON.stringify(text)+"\n");
        if(text.includes("reject-before-ack")) send({id,error:{code:-32000,message:"fixture rejected"}});
        else{
          const kind=text.includes("fixture-info-receipt")?"session_info_update":"user_message_chunk";
@@ -411,7 +412,7 @@ def verify_steer(executable,case,engine):
             case_project.mkdir(parents=True)
             (case_project/(session+".jsonl")).write_text(json.dumps({"type":"user","sessionId":session,"cwd":str(case),"message":{"content":"old prompt"}})+"\n")
         db.execute("""INSERT INTO windows(id,name,engine,project,session,session_title,topic_id,receive_mode,auto_receive)
-                      VALUES(?,?,?,?,?,'Steer',?,'immediate',1)""",(wid,engine+" steer",engine,str(case),session,topic))
+                      VALUES(?,?,?,?,?,'Steer',?,'queued',1)""",(wid,engine+" steer",engine,str(case),session,topic))
         db.commit()
         route="windows/"+wid
         api(route+"/start",{})
@@ -423,17 +424,18 @@ def verify_steer(executable,case,engine):
             assert view()["activity"]=="working" and not (view().get("platformStatus") or {}).get("canSteer"),view()
             api("topics/"+topic+"/chat",{"text":"steer-follow-up-early","targets":[wid]})
             until(lambda:db.execute("""SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up-early'
-                                      AND native_offer='immediate' AND state='pending'""",(wid,)).fetchone())
+                                      AND native_offer='queued' AND state='pending'""",(wid,)).fetchone())
             # While the driver has no turn ID yet, eligibility must not be rewritten to priority (interrupt).
             time.sleep(1)
             assert db.execute("""SELECT state,native_offer FROM inbox WHERE target=? AND text='steer-follow-up-early'""",
-                              (wid,)).fetchone()==("pending","immediate")
+                              (wid,)).fetchone()==("pending","queued")
             proof.with_suffix(".release").touch()
             until(lambda:db.execute("""SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up-early'
                                       AND state='delivered'""",(wid,)).fetchone())
         until(lambda:(view().get("platformStatus") or {}).get("canSteer"))
         api("topics/"+topic+"/chat",{"text":"steer-follow-up","targets":[wid]})
-        until(lambda:db.execute("SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up' AND state='delivered'",(wid,)).fetchone())
+        until(lambda:db.execute("""SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up'
+                                    AND state='delivered' AND delivered_by='steer'""",(wid,)).fetchone())
         marks="steer-follow-up-early\nsteer-follow-up\n" if engine in ("codex","traecli") else "accepted"
         until(lambda:proof.is_file() and proof.read_text()==marks,"fixture did not record the accepted follow-up")
         assert not proof.with_suffix(".interrupted").exists()
