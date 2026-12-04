@@ -5,7 +5,7 @@
     <_WorkbenchPackageDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../output', '$(_WorkbenchPackagePlatform)'))</_WorkbenchPackageDir>
     <PublishDir Condition="'$(PublishDir)' == ''">$(_WorkbenchPackageDir)</PublishDir>
     <AssemblyName>FF.AgentCollaboration</AssemblyName>
-    <Version>1.0.23</Version>
+    <Version>1.0.24</Version>
     <RootNamespace>FF.AgentCollaboration</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -44,8 +44,8 @@
     <None Include="Plugins/DeepSeek/**/*" TargetPath="plugins/dsh/%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="wwwroot/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-      <None Include="../../AGENTS.md" Link="AGENTS.md" CopyToPublishDirectory="PreserveNewest" />
-      <None Include="../../docs/architecture.md" Link="docs/architecture.md" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../../AGENTS.md" Link="AGENTS.md" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../../docs/architecture.md" Link="docs/architecture.md" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup Condition="'$(PkgMicrosoft_Windows_Console_ConPTY)' != ''">
     <!-- Keep the native DLL and its matching console host together in build and publish output. -->

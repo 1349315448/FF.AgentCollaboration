@@ -4,6 +4,7 @@ import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
 import type { DeskMember } from "./WorkstationCard";
 import { useWorkDuration } from "./workDuration";
+import { deskMemberGroups } from "./deskMemberOrder";
 
 function WorkstationStripChip({
   member,
@@ -60,10 +61,7 @@ export function WorkstationStrip({
 }) {
   const selected=useRef<HTMLDivElement>(null);
   const switches=useRef<HTMLDivElement>(null);
-  const leader=members.find(member=>member.leader && !member.external);
-  const online=members.filter(member=>member!==leader && member.supervision!=="offline");
-  const offline=members.filter(member=>member!==leader && member.supervision==="offline");
-  const firstGroup=leader ? [leader,...online] : online;
+  const {first:firstGroup,offline,leader}=deskMemberGroups(members);
   const ordered=[...firstGroup,...offline];
   const selectedPosition=ordered.findIndex(member=>member.id===focused);
   const openedSet=openedIds ? new Set(openedIds) : null;

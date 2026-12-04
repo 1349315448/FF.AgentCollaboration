@@ -1,4 +1,5 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useState } from "react";
+import { useMobileViewport } from "./services/mobileViewport";
 import { TopBar } from "./components/layout/TopBar";
 import { MobileNavigation,MobileTopics,type MobileSurface } from "./components/layout/MobileNavigation";
 import { WorkspaceLayout } from "./components/workspace/WorkspaceLayout";
@@ -22,14 +23,9 @@ import { GroupCollaborationDialog } from "./components/federation/GroupCollabora
 import { ConfirmDialog, Toast } from "./components/common/ConfirmDialog";
 import { navigation } from "./services/navigation";
 
-const mobileViewport = window.matchMedia("(width < 768px)");
-function subscribeViewport(change:()=>void) {
-  mobileViewport.addEventListener("change",change);
-  return ()=>mobileViewport.removeEventListener("change",change);
-}
 export function App() {
   const [mobileSurface,setMobileSurface]=useState<MobileSurface>("chat");
-  const mobile=useSyncExternalStore(subscribeViewport,()=>mobileViewport.matches);
+  const mobile=useMobileViewport();
   const openMobileSettings = useCallback(()=>setMobileSurface("settings"),[]);
   function toggleInspector() {
     if (mobile && (mobileSurface==="topics" || mobileSurface==="settings")) {
@@ -60,7 +56,7 @@ export function App() {
                 <GroupChat />
                 <div id="chat-divider" className="pane-divider" role="separator" tabIndex={0} aria-orientation="vertical"
                   aria-label="调整群聊宽度" aria-controls="group-chat workspace-layout" aria-valuemin={0} aria-valuemax={100} hidden />
-                <WorkspaceLayout />
+                <WorkspaceLayout mobile={mobile}/>
               </div>
               <EmptyWorkspace />
             </section>

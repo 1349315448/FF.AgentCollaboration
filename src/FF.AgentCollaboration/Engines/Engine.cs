@@ -47,11 +47,7 @@ internal abstract class Engine : IDisposable
     {
         var args = NativeArguments(window, mcp, newTitle, forkSource);
         bool channels = false;
-        if (window.Engine == "codebuddy")
-        {
-            var (code, help) = await EngineAuthentication.Command(window.Engine, window.Project, ["--help"], ct);
-            channels = code == 0 && help.Contains("--channels ",StringComparison.Ordinal);
-        }
+        // CodeBuddy 的 --channels 存在于帮助中，但自定义服务器仍受厂商白名单限制。
         if (window.Engine == "claude")
         {
             // Claude 从 2.1.80 支持频道；部分版本的 --help 隐藏此预览参数。

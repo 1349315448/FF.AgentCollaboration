@@ -70,7 +70,7 @@ class TopicTerminalFixture
             return;
         }
         if (args.Length > 0 && (args[0] == "login" || args[0] == "auth" || args[0] == "status")) { Environment.ExitCode = WorkbenchEngineFixture.Main(args); return; }
-        if (args.Contains("--version")) { Console.WriteLine("fixture 2.1"); return; }
+        if (args.Contains("--version")) { Console.WriteLine(File.Exists("channel.fixture") ? "2.1.80 (Claude Code)" : "fixture 2.1"); return; }
         if (args.Contains("--help") && File.Exists("queue.fixture")) { Console.WriteLine("  queue   Queue a message"); return; }
         if (args.Contains("--help") && File.Exists("channel.fixture")) { Console.WriteLine("--channels <value>"); return; }
         if (args.Contains("--help") || args.Contains("--stdio")) { WorkbenchEngineFixture.Main(args); return; }

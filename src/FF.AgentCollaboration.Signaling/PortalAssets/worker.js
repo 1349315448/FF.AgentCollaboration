@@ -85,12 +85,60 @@ async function locateParent(tab) {
   });
 }
 
-function proxy(request, parent, tab, path) {
+async function nextChunk(reader) {
+  while (true) {
+    const {done,value}=await reader.read();
+    if (done) return undefined;
+    if (value.length) return value;
+  }
+}
+
+function needsBoundary(headers) {
+  const type=headers["content-type"];
+  return !type || /^multipart\/form-data(?:\s*;|$)/i.test(type) && !/;\s*boundary\s*=/i.test(type);
+}
+
+function restoreBoundary(headers, prefix) {
+  const text=new TextDecoder().decode(prefix);
+  const end=text.indexOf("\r\n\r\n");
+  const partHeaders=end<0 ? text : text.slice(0,end);
+  const boundary=/^--([A-Za-z0-9_-]{1,70})\r\n/.exec(partHeaders)?.[1];
+  if (boundary && /\r\nContent-Disposition:[ \t]*form-data\b/i.test(partHeaders))
+    headers["content-type"]="multipart/form-data; boundary="+boundary;
+}
+
+async function proxy(request, parent, tab, path) {
+  const canUpload=request.method!=="GET" && request.method!=="HEAD";
+  const reader=canUpload ? request.body?.getReader() : null;
+  const headers=Object.fromEntries(request.headers);
+  const initial=[];
+  try {
+    // Workers without an exposed body stream can still read the serialized request.
+    const first=reader ? await nextChunk(reader) : canUpload ? new Uint8Array(await request.arrayBuffer()) : undefined;
+    if (first?.length) initial.push(first);
+    if (initial.length && needsBoundary(headers)) {
+      // A stream can split the first part's headers between chunks.
+      const prefix=new Uint8Array(8192);
+      let length=0;
+      for (let chunk=first;chunk;) {
+        const slice=chunk.subarray(0,prefix.length-length);
+        prefix.set(slice,length);
+        length+=slice.length;
+        if (!reader || length===prefix.length || !prefix.subarray(0,Math.min(length,2)).every(byte=>byte===45) ||
+            new TextDecoder().decode(prefix.subarray(0,length)).includes("\r\n\r\n")) break;
+        chunk=await nextChunk(reader);
+        if (chunk) initial.push(chunk);
+      }
+      restoreBoundary(headers,prefix.subarray(0,length));
+    }
+  } catch {
+    void reader?.cancel().catch(()=>{});
+    return new Response(null,{status:502});
+  }
   const {port1, port2} = new MessageChannel();
   let listener;
   let uploadDone;
   let responded = false, stopped = false, streamOpen = true;
-  const reader=request.body?.getReader();
   const response = new Promise(resolve => { listener = resolve; });
   let controller;
   const body = new ReadableStream({
@@ -100,7 +148,7 @@ function proxy(request, parent, tab, path) {
   const timeout = setTimeout(() => {
     respond(new Response(null,{status:504}));
     stop();
-  },reader ? 600_000 : 30_000);
+  },initial.length ? 600_000 : 30_000);
   port1.onmessage = ({data}) => {
     if (stopped) return;
     if(data.type === "upload-ack") {
@@ -148,19 +196,21 @@ function proxy(request, parent, tab, path) {
   }
   function abort() { stop(); }
   request.signal.addEventListener("abort",abort,{once:true});
-  parent.postMessage({type:"portal-fetch",tab,path,method:request.method,headers:Object.fromEntries(request.headers),body:!!reader},[port2]);
-  if(reader)void (async()=>{
-    while(true) {
-      const {done,value}=await reader.read();
-      if(stopped)return;
-      if(done)break;
+  if(request.signal.aborted) {
+    port2.close();
+    stop(false);
+    return response;
+  }
+  parent.postMessage({type:"portal-fetch",tab,path,method:request.method,headers,body:initial.length>0},[port2]);
+  if(initial.length)void (async()=>{
+    for (let value=initial.shift();value && !stopped;value=initial.shift() ?? (reader && await nextChunk(reader))) {
       for(let i=0;i<value.length;i+=32768) {
         const accepted=new Promise(resolve=>{uploadDone=resolve;});
         port1.postMessage({type:"upload",data:value.slice(i,i+32768)});
         if(!await accepted)return;
       }
     }
-    port1.postMessage({type:"upload-end"});
+    if (!stopped) port1.postMessage({type:"upload-end"});
   })().catch(()=>stop());
   return response;
 }

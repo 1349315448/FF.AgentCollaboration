@@ -105,13 +105,14 @@ internal static partial class PlatformTerminalHost
                 return;
             }
             if (id==null) ShowInput(null,null,text,0,false);
+            turn=interrupt.Begin();
             await Activity("working");
             display.Begin();
             display.Input(turnInput??new(Safe(Printable(text))));
-            turn=interrupt.Begin();
             if (id!=null) receipt=new(TaskCreationOptions.RunContinuationsAsynchronously);
             var reporting=id==null ? Task.CompletedTask : channel.ReportClaim(id,receipt!.Task);
             string? failure=null;
+            bool restoreCodeBuddy=false;
             try
             {
                 if (engine=="qwen" && !introduced && Path.IsPathFullyQualified(root ?? ""))
@@ -122,8 +123,10 @@ internal static partial class PlatformTerminalHost
                 string prompt=introduced ? text : CollaborationIntroduction+
                     (engine=="dsh" ? DshIntroduction : "")+"\n"+text;
                 watch.Start();
-                var outcome=await rpc.Request("session/prompt",new {sessionId=session,prompt=new[]{new {type="text",text=prompt}}},request.Token);
+                var outcome=await interrupt.Submit(()=>rpc.Request("session/prompt",
+                    new {sessionId=session,prompt=new[]{new {type="text",text=prompt}}},request.Token));
                 string? stopReason=(string?)outcome["stopReason"];
+                restoreCodeBuddy=engine=="codebuddy" && turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
                 bool completed=stopReason is "end_turn" or "max_tokens" or "max_turn_requests" or "refusal"
                     || turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
                 receipt?.TrySetResult(completed);
@@ -161,7 +164,8 @@ internal static partial class PlatformTerminalHost
                 await reporting;
                 receipt=null;
                 Console.WriteLine();
-                interaction.Release();
+                try { if (restoreCodeBuddy) await controls.ReconnectCancelledCodeBuddy(); }
+                finally { interaction.Release(); }
             }
             inbox.Writer.TryWrite(true);
         }

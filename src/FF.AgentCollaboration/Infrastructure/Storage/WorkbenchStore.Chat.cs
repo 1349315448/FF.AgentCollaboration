@@ -30,6 +30,9 @@ internal sealed partial class WorkbenchStore
             first TEXT NOT NULL,second TEXT NOT NULL,PRIMARY KEY(first,second),CHECK(first<second)
         );
         """);
+        if (!Read("PRAGMA table_info(chat_post)",row=>row.GetString(1)).Contains("request_id"))
+            Exec("ALTER TABLE chat_post ADD COLUMN request_id TEXT");
+        Exec("CREATE UNIQUE INDEX IF NOT EXISTS chat_post_request ON chat_post(topic,source,request_id) WHERE request_id IS NOT NULL");
         InitializeChatLinkMembers();
         InitializePeerChat();
     }
@@ -121,9 +124,9 @@ internal sealed partial class WorkbenchStore
         });
     }
 
-    private void SaveChat(string id, ChatOrigin source, string body, string[] attachments, string? replyTo = null) =>
-        Exec("INSERT INTO chat_post(id,topic,source,sender,project,body,files,reply_to) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)",
-            id,source.Topic,source.Id,source.Name,source.Project,body,JsonSerializer.Serialize(attachments),replyTo);
+    private void SaveChat(string id, ChatOrigin source, string body, string[] attachments, string? replyTo = null, string? requestId = null) =>
+        Exec("INSERT INTO chat_post(id,topic,source,sender,project,body,files,reply_to,request_id) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8)",
+            id,source.Topic,source.Id,source.Name,source.Project,body,JsonSerializer.Serialize(attachments),replyTo,requestId);
 
     private void LinkChat(string id, string post, string topic, string target, string name, bool remote = false) =>
         Exec("INSERT INTO chat_delivery(id,post,topic,target,name,remote) VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
@@ -141,14 +144,23 @@ internal sealed partial class WorkbenchStore
         long uploadedBytes=uploads.Sum(file=>file.Content.Length);
         if (uploadedBytes > (input.Temporary?TemporaryChatLimit:ChatUploadLimit))
             throw new WorkbenchError("普通附件上限 200 MiB。请确认使用临时传输，单条临时附件上限 1 GiB。");
+        string? requestId=input.RequestId==null ? null : WorkbenchInput.Id(input.RequestId);
+        string? AlreadySent() => requestId==null ? null : Read(
+            "SELECT id FROM chat_post WHERE topic=$p0 AND source=$p1 AND request_id=$p2",
+            row=>row.GetString(0),topicId,InboxItem.ChatUser,requestId).SingleOrDefault();
+        if (AlreadySent() is { } existing) return existing;
         string post = Guid.NewGuid().ToString("N");
+        string? duplicate=null;
         var created = new List<string>();
+        bool retained=false;
         try
         {
             if (Topic(topicId).Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
             string[] uploaded = uploads.Select((file,index) => WriteChatUpload(post,file,index,created)).ToArray();
             Atomic(() =>
             {
+                duplicate=AlreadySent();
+                if (duplicate!=null) return;
                 var topic = Topic(topicId);
                 if (topic.Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
                 var source = new ChatOrigin(InboxItem.ChatUser,"工作台用户",topic.Id,RegisteredProject(topic.Project));
@@ -161,7 +173,7 @@ internal sealed partial class WorkbenchStore
                         throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
                 if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploads.Length != 0 || body.Length > 8000))
                     throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
-                SaveChat(post,source,body,[..attachments,..uploaded]);
+                SaveChat(post,source,body,[..attachments,..uploaded],requestId:requestId);
                 if (input.Temporary && uploads.Length>0)
                     SetSetting("chat_temp."+post,DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? hint = input.RequestReply
@@ -178,14 +190,17 @@ internal sealed partial class WorkbenchStore
                     QueueGroupMessage(groups[id],source,post,body,[..attachments,..uploaded],expectsReply:input.RequestReply,temporary:input.Temporary);
                 if (input.HumanPeer != null) QueueHumanChat(post,topic,input.HumanPeer,body);
             });
-            return post;
+            retained=duplicate==null;
+            return duplicate??post;
         }
-        catch
+        finally
         {
-            foreach (string path in created) File.Delete(path);
-            string folder = ChatUploadDirectory(post);
-            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
-            throw;
+            if (!retained)
+            {
+                foreach (string path in created) File.Delete(path);
+                string folder = ChatUploadDirectory(post);
+                if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+            }
         }
     }
 

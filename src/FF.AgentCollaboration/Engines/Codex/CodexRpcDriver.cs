@@ -10,6 +10,8 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
     private bool cancelling;
     private volatile bool steerAvailable;
     private volatile bool steerUnsupported;
+    private readonly object steerGate=new();
+    private Task<JsonNode>? pendingSteer;
     public bool CanSteer => supportsSteer && steerAvailable && !steerUnsupported;
     private List<(string Method,JsonNode? Data)>? beforeTurnAck;
     private string? approvalPolicy;
@@ -176,10 +178,17 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
                 return await pipe.Request("thread/name/set",new {threadId=session,name=(string?)p["title"]},ct);
             case "session/close": return new JsonObject();
             case "session/steer":
-                if (!CanSteer || turn is not { } expected)
-                    throw new EngineRpcError("turn/steer",null,"当前轮次已无法追加");
+                string expected;
+                Task<JsonNode> response;
+                lock (steerGate)
+                {
+                    if (!CanSteer || turn is not { } active || pendingSteer is {IsCompleted:false})
+                        throw new EngineRpcError("turn/steer",null,"当前轮次已无法追加");
+                    expected=active;
+                    pendingSteer=response=pipe.RequestDuringRead("turn/steer",new {threadId=session,expectedTurnId=expected,input=p["prompt"]},ct);
+                }
                 JsonNode accepted;
-                try { accepted=await pipe.RequestDuringRead("turn/steer",new {threadId=session,expectedTurnId=expected,input=p["prompt"]},ct); }
+                try { accepted=await response; }
                 catch (EngineRpcError error) when (error.Code==-32601) { steerUnsupported=true; throw; }
                 if ((string?)accepted["turnId"]!=expected) throw new IOException("追加回执轮次不匹配");
                 return accepted;
@@ -201,10 +210,30 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
                     foreach (var notice in pending) OnNotice(notice.Method,notice.Data);
                     if (cancelling) await Notify("session/cancel",new {},ct);
                     while (finished==null) await pipe.Read(ct);
+                    await DrainSteerResponse(ct);
                     return new JsonObject {["stopReason"]=finished=="completed"?"end_turn":finished};
                 }
-                finally { steerAvailable=false; }
+                finally { lock (steerGate) { steerAvailable=false; pendingSteer=null; } }
             default: throw new EngineRpcError(method,-32601,"未提供该操作");
+        }
+    }
+    private async Task DrainSteerResponse(CancellationToken ct)
+    {
+        Task<JsonNode>? response;
+        lock (steerGate)
+        {
+            steerAvailable=false;
+            response=pendingSteer;
+        }
+        if (response is not {IsCompleted:false}) return;
+        // turn/completed can precede the response to a concurrent turn/steer.
+        using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        while (!response.IsCompleted)
+        {
+            var read=pipe.Read(deadline.Token);
+            if (await Task.WhenAny(read,response)==response) await deadline.CancelAsync();
+            try { await read; }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && response.IsCompleted) { }
         }
     }
     public Task Notify(string method,object parameters,CancellationToken ct)

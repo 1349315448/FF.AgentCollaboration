@@ -25,6 +25,7 @@ import {crc32} from "node:zlib";
 const engine=process.env.TEST_DRIVER, sid=process.env.TEST_SESSION;
 const receipts=process.env.TEST_RPC_RECEIPTS;
 const steering=process.env.TEST_PLATFORM_STEER;
+const lateSteer=process.env.TEST_LATE_CODEX_STEER==="1";
 const send=message=>console.log(JSON.stringify(message));
 const reply=(id,result)=>send({id,result});
 const notice=(method,params)=>send({method,params});
@@ -96,6 +97,8 @@ for await(const line of readline.createInterface({input:process.stdin})){
      assert.equal(p.threadId,sid);
      if(steering){
        assert.equal(++turns,1,"a follow-up must use turn/steer");
+       fs.writeFileSync(steering+".starting","turn/start");
+       while(!fs.existsSync(steering+".release")) await new Promise(resolve=>setTimeout(resolve,10));
        reply(id,{turn:{id:"steering-turn"}});
        continue;
      }
@@ -128,12 +131,18 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(method==="turn/steer"){
      assert(steering);assert.equal(p.threadId,sid);assert.equal(p.expectedTurnId,"steering-turn");
-     assert.match(p.input[0].text,/steer-follow-up/);
-     fs.writeFileSync(steering,"accepted");
+     const followup=p.input[0].text.match(/steer-follow-up(?:-early)?/)?.[0];
+     assert(followup);
+     fs.appendFileSync(steering,followup+"\n");
+     if(lateSteer){
+       notice("turn/completed",{threadId:sid,turn:{id:"steering-turn",status:"completed"}});
+       await new Promise(resolve=>setTimeout(resolve,150));
+     }
      reply(id,{turnId:"steering-turn"});
      continue;
    }
    if(method==="turn/interrupt"){
+     if(steering) fs.writeFileSync(steering+".interrupted","turn/interrupt");
      assert.equal(p.threadId,sid);assert.equal(p.turnId,"cancel-turn");reply(id,{});
      notice("turn/completed",{threadId:sid,turn:{id:"cancel-turn",status:"interrupted"}});
    }
@@ -409,10 +418,25 @@ def verify_steer(executable,case,engine):
         until(lambda:view()["activity"]=="idle")
         assert view()["effectiveTerminalMode"]=="platform" and view()["agent"]["terminalMode"] is None
         api("topics/"+topic+"/chat",{"text":"start fixture turn","targets":[wid]})
+        if engine in ("codex","traecli"):
+            until(proof.with_suffix(".starting").is_file)
+            assert view()["activity"]=="working" and not (view().get("platformStatus") or {}).get("canSteer"),view()
+            api("topics/"+topic+"/chat",{"text":"steer-follow-up-early","targets":[wid]})
+            until(lambda:db.execute("""SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up-early'
+                                      AND native_offer='immediate' AND state='pending'""",(wid,)).fetchone())
+            # While the driver has no turn ID yet, eligibility must not be rewritten to priority (interrupt).
+            time.sleep(1)
+            assert db.execute("""SELECT state,native_offer FROM inbox WHERE target=? AND text='steer-follow-up-early'""",
+                              (wid,)).fetchone()==("pending","immediate")
+            proof.with_suffix(".release").touch()
+            until(lambda:db.execute("""SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up-early'
+                                      AND state='delivered'""",(wid,)).fetchone())
         until(lambda:(view().get("platformStatus") or {}).get("canSteer"))
         api("topics/"+topic+"/chat",{"text":"steer-follow-up","targets":[wid]})
         until(lambda:db.execute("SELECT 1 FROM inbox WHERE target=? AND text='steer-follow-up' AND state='delivered'",(wid,)).fetchone())
-        until(lambda:proof.is_file() and proof.read_text()=="accepted","fixture did not record the accepted follow-up")
+        marks="steer-follow-up-early\nsteer-follow-up\n" if engine in ("codex","traecli") else "accepted"
+        until(lambda:proof.is_file() and proof.read_text()==marks,"fixture did not record the accepted follow-up")
+        assert not proof.with_suffix(".interrupted").exists()
         assert view()["activity"]=="working",view()
         def appended():
             entries=api(route+"/platform-transcript")["entries"]
@@ -437,6 +461,69 @@ def verify_steer(executable,case,engine):
     print(f"PASS default platform {engine}: busy protocol ACK and delivered before model output")
 
 
+def verify_codex_late_ack(executable,case):
+    """Use the real platform host and durable inbox, independently of ConPTY."""
+    from urllib.parse import urlencode, urlsplit
+    from urllib.request import Request, urlopen
+    from check_group_chat import agent
+    import json
+
+    case.mkdir()
+    proof=case/"steer-ack"
+    proof.with_suffix(".release").touch()
+    (case/"fixture.mjs").write_text(FIXTURE,encoding="utf-8")
+    launcher=case/"fixture.cmd"
+    launcher.write_text('@echo off\nnode "%~dp0fixture.mjs" %*\n',encoding="ascii")
+    sid=str(uuid4())
+    root=case/"state"
+    with host(executable,root,case) as base, closing(sqlite3.connect(root/"workbench.sqlite")) as db:
+        status,topic=http(base,"/api/topics",{"project":str(case),"name":"Codex late acknowledgement"})
+        assert status==200,topic
+        wid,grant=agent(db,topic["id"],case,"Codex")
+        db.execute("UPDATE windows SET active_terminal_mode='platform', terminal_mode='platform', session=? WHERE id=?",(sid,wid))
+        db.commit()
+        control="ff-test-steer-"+uuid4().hex
+        env=dict(os.environ,FF_CODEX_EXE=str(launcher),FF_DSH_WORKBENCH_ROOT=str(root),FF_PLATFORM_CONTROL=control,
+                 FF_AGENT_PORT=str(urlsplit(base).port),FF_P0_WINDOW_GRANT=grant,TEST_DRIVER="codex",
+                 TEST_SESSION=sid,TEST_PLATFORM_STEER=str(proof),TEST_LATE_CODEX_STEER="1")
+        for key in ("FF_PLATFORM_RPC_ARGS","FF_DSH_MODEL","FF_DSH_EFFORT","FF_DSH_MCP_SERVERS"):
+            env.pop(key,None)
+        entry=["dotnet",executable] if executable.suffix==".dll" else [executable]
+        def until(check):
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline:
+                if check(): return
+                time.sleep(.05)
+            raise AssertionError("Codex did not reach the expected test state")
+
+        with (case/"terminal.log").open("w+b") as log, subprocess.Popen(
+            [*entry,"platform-terminal","codex",sid],cwd=case,env=env,stdin=subprocess.PIPE,
+            stdout=log,stderr=subprocess.STDOUT,text=True,encoding="utf-8",
+        ) as pane:
+            try:
+                pane.stdin.write("Start the fixture turn\n")
+                pane.stdin.flush()
+                until(proof.with_suffix(".starting").is_file)
+                message=uuid4().hex
+                form=urlencode({"id":message,"text":"steer-follow-up"}).encode()
+                with urlopen(Request(f"{base}/api/windows/{wid}/messages",data=form),timeout=5) as response:
+                    assert json.load(response)["id"]==message
+                db.execute("UPDATE inbox SET native_offer='manual' WHERE id=?",(message,))
+                db.commit()
+                with open("\\\\.\\pipe\\"+control,"r+b",buffering=0) as pipe:
+                    pipe.write((json.dumps({"Action":"steer","Id":message})+"\n").encode())
+                    reply=json.loads(pipe.readline())
+                    assert reply["Ok"],reply
+                assert db.execute("SELECT state FROM inbox WHERE id=?",(message,)).fetchone()==("delivered",)
+                assert proof.read_text()=="steer-follow-up\n"
+                print("PASS Codex: a steer acknowledgement after turn completion confirms delivery once")
+            finally:
+                pane.stdin.close()
+                try: pane.wait(6)
+                except subprocess.TimeoutExpired:
+                    pane.terminate()
+
+
 if __name__=="__main__":
     dll=Path(sys.argv[1]).resolve()
     engines=["copilot","antigravity","opencode","qwen","codebuddy","qoder","codex","traecli","zcode"]
@@ -446,6 +533,7 @@ if __name__=="__main__":
             with ThreadPoolExecutor(max_workers=3) as pool:
                 print("PASS",", ".join(pool.map(lambda engine:verify(dll,Path(tmp),server.server_port,engine),engines)))
             verify_claude(dll,Path(tmp)/"claude")
+            if os.name=="nt": verify_codex_late_ack(dll,Path(tmp)/"codex-late-ack")
             for engine in ("codex","traecli","zcode","claude"):
                 verify_steer(dll,Path(tmp)/("steer-"+engine),engine)
         finally:

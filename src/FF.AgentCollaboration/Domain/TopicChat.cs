@@ -1,6 +1,6 @@
 namespace FF.AgentCollaboration.Domain;
 
-internal sealed record ChatInput(string? Text, string[]? Targets, string[]? Files, bool RequestReply = false, string? HumanPeer = null, bool Temporary = false);
+internal sealed record ChatInput(string? Text, string[]? Targets, string[]? Files, bool RequestReply = false, string? HumanPeer = null, bool Temporary = false, string? RequestId = null);
 internal sealed record TeamRoleEdit(string AgentId, string? Role);
 internal sealed record ChatLink(string Id,string Name,string? LeaderId,string? LeaderName);
 internal sealed record ChatLinkInput(string Group);

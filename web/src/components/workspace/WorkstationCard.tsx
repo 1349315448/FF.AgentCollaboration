@@ -23,6 +23,7 @@ export interface DeskMember extends AgentSupervision {
   external?:boolean;
   workingMs?:number|null;
   workingSince?:string|null;
+  inboxCount?:number;
   open:()=>void;
 }
 

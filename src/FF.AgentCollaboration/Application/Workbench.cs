@@ -1039,10 +1039,15 @@ internal sealed partial class Workbench : BackgroundService
 
     private async Task TrySteer(AgentWindow recipient,TerminalSession terminal,InboxItem item,CancellationToken ct)
     {
-        if (!recipient.AutoReceive || recipient.ReceiveMode!="immediate" || item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
+        if ((!recipient.AutoReceive && item.Source!=InboxItem.PaneUser) || recipient.ReceiveMode!="immediate" ||
+            item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
             terminal.ControlName is not { } control ||
             terminal.ProtocolActivity!="working" || terminal.PlatformStatus?.PendingApproval!=null) return;
-        string action=terminal.PlatformStatus?.CanSteer==true ? "steer" : "interrupt-send";
+        bool canSteer=terminal.PlatformStatus?.CanSteer==true;
+        // Codex-style RPC reports working before turn/start returns the ID required to steer.
+        // Keep the offer pending until the driver publishes readiness or the pane becomes idle.
+        if (!canSteer && recipient.Engine is "codex" or "traecli") return;
+        string action=canSteer ? "steer" : "interrupt-send";
         try { await PlatformTerminalControl.Send(control,new(action,Id:item.Id),ct); events.Changed(); }
         catch (WorkbenchError error) when (error.Failure is WorkbenchFailure.Conflict or WorkbenchFailure.Unavailable)
         { logger.LogDebug("Busy delivery was deferred for {Message}",item.Id); }

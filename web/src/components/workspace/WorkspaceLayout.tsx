@@ -2,16 +2,19 @@ import { useWorkbench } from "../../store/workbenchStore";
 import { navigation } from "../../services/navigation";
 import { WorkstationGrid, localDesks, externalDesks } from "./WorkstationGrid";
 import { WorkstationStrip } from "./WorkstationStrip";
+import { MobileAgentList } from "./MobileAgentList";
 
-export function WorkspaceLayout() {
-  const {topic,rosters,snapshot,workstationFocusedId,selectedAgentId,openedIds}=useWorkbench();
+export function WorkspaceLayout({mobile}:{mobile:boolean}) {
+  const {topic,rosters,snapshot,workstationFocusedId,selectedAgentId,openedIds,workspaceMode}=useWorkbench();
   const members=localDesks(topic ? rosters.get(topic.id)?.members??[] : [],snapshot);
   const external=topic && snapshot ? externalDesks(topic,snapshot,members) : [];
   const allMembers=[...members,...external];
   const canAdd=topic?.status==="active";
+  const overviewHidden=workspaceMode==="tiles" || !!workstationFocusedId;
   return (
     <div id="workspace-layout" className="workspace-layout" hidden={!topic}>
-      <WorkstationGrid key={topic?.id} topic={topic} members={members} external={external}/>
+      {mobile ? <MobileAgentList key={topic?.id} topic={topic} members={members} external={external} hidden={overviewHidden}/>
+        : <WorkstationGrid key={topic?.id} topic={topic} members={members} external={external} hidden={overviewHidden}/>}
       <div id="workstation-focus" className="workstation-focus" hidden>
         <WorkstationStrip members={allMembers} focused={workstationFocusedId} topicId={topic?.id} canAdd={canAdd}/>
         <section id="primary-panes" className="primary-panes" aria-label="聚焦终端"></section>

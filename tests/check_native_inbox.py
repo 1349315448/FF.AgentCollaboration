@@ -62,18 +62,39 @@ def verify(exe, case):
         assert json.loads(receive(receiver, messageId=mid)["content"][0]["text"]) is None
         print("PASS interrupted native receipt is reconciled without delivering its body again")
 
+def verify_channel_capabilities(exe, case):
+    root, project = case / "capability-state", case / "capability-project"
+    project.mkdir()
+    entry = ["dotnet", exe] if exe.suffix==".dll" else [exe]
+    with host(exe,root,project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
+        topic=http(url,"/api/topics",{"name":"频道能力","project":str(project)})[1]["id"]
+        for engine,mode,expected in (("codebuddy","native",False),("codebuddy","platform",False),
+                                     ("claude","platform",False),("claude","native",True)):
+            grant=new_id()
+            db.execute("""INSERT INTO windows(id,name,engine,project,grant_hash,online,topic_id,active_terminal_mode)
+                VALUES(?,?,?,?,?,1,?,?)""",
+                (new_id(),engine+"-"+mode,engine,str(project),hashlib.sha256(grant.encode()).hexdigest().upper(),topic,mode))
+            db.commit()
+            result=subprocess.run([*entry,"workbench-mcp",root], input=json.dumps(
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05"}})+"\n",
+                env=dict(os.environ,FF_P0_WINDOW_GRANT=grant),capture_output=True,text=True,encoding="utf-8",check=True,timeout=10)
+            caps=json.loads(result.stdout)["result"]["capabilities"]
+            assert ("claude/channel" in caps.get("experimental",{}))==expected,(engine,mode,caps)
+    print("PASS only the native Claude bridge advertises channels")
+
+
 def verify_channel(exe, case):
     project, root = case / "channel-project", case / "channel-state"
     project.mkdir()
     (project / "channel.fixture").touch()
-    (project / "native-prompt.fixture").write_text("codebuddy")
+    (project / "native-prompt.fixture").write_text("claude")
     fixture = case / "channel-cli.exe"
     compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework/v4.0.30319/csc.exe"
     subprocess.run([compiler, "/nologo", "/main:TopicTerminalFixture", "/out:" + str(fixture),
                     Path(__file__).with_name("TopicTerminalFixture.cs"), Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
-    with patch.dict(os.environ, FF_CODEBUDDY_EXE=str(fixture), CODEBUDDY_CONFIG_DIR=str(case / "profile")), host(exe,root,project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
+    with patch.dict(os.environ, FF_CLAUDE_EXE=str(fixture), CLAUDE_CONFIG_DIR=str(case / "profile")), host(exe,root,project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
         topic = http(url,"/api/topics",{"name":"频道", "project":str(project)})[1]["id"]
-        status, agent = http(url,"/api/windows",{"name":"Buddy","engine":"codebuddy","topic":topic,"newSession":True,"terminalMode":"native"})
+        status, agent = http(url,"/api/windows",{"name":"Claude","engine":"claude","topic":topic,"newSession":True,"terminalMode":"native"})
         assert status == 200, agent
         route = "/api/windows/" + agent["id"]
         assert http(url,route+"/input",{"text":"我正在写的草稿"})[0] == 204
@@ -167,5 +188,6 @@ def verify_session_queue(exe, case):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ff-native-inbox-") as case:
         verify(Path(sys.argv[1]).resolve(), Path(case))
+        verify_channel_capabilities(Path(sys.argv[1]).resolve(), Path(case))
         verify_channel(Path(sys.argv[1]).resolve(), Path(case))
         verify_session_queue(Path(sys.argv[1]).resolve(), Path(case))

@@ -28,9 +28,12 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         if (status.PendingApproval is { } approval && (approval.Id.Length!=32 ||
             !Guid.TryParseExact(approval.Id,"N",out _) || approval.Tool.Length>240 || approval.Detail.Length>1024))
             throw new WorkbenchError("审批请求格式不正确");
-        if (terminal.PlatformStatus==status) return;
+        var previous=terminal.PlatformStatus;
+        if (previous==status) return;
         terminal.PlatformStatus=status;
-        events.RefreshPages();
+        if (status is {CanSteer:true,PendingApproval:null} && previous is not {CanSteer:true,PendingApproval:null})
+            events.Changed();
+        else events.RefreshPages();
     }
 
     private TerminalSession PlatformTerminal(string id,string control) =>

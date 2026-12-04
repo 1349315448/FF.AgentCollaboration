@@ -305,9 +305,10 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
         view = {"X-FF-View": page}
         assert http(base,"/api/access/privacy/code",{"code":"4411"},"PUT",**view)[0] == 204
         topic = http(base,"/api/topics",{"name":"Portal fixture", "project":str(project)})[1]["id"]
+        window = new_id()
         with closing(sqlite3.connect(state / "workbench.sqlite")) as db:
             db.execute("INSERT INTO windows(id,name,engine,project,topic_id,grant_hash,online,active_terminal_mode) VALUES(?,?,'codex',?,?,?,1,'platform')",
-                       (new_id(), "approval agent", str(project), topic, sha256(b"synthetic grant").hexdigest().upper()))
+                       (window, "approval agent", str(project), topic, sha256(b"synthetic grant").hexdigest().upper()))
             db.commit()
         def confirmation(kind,**options):
             status,card=http(base,"/api/agent/commands/request_user_confirmation",
@@ -327,7 +328,7 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
         script = Path(__file__).with_name("check_remote_portal.cjs")
         entry=["dotnet",workbench] if Path(workbench).suffix==".dll" else [workbench]
         config={"base":base,"origin":origin,"spki":b64encode(bytes.fromhex(pin)).decode("ascii"),
-                "first":first,"second":str(root / "second.ffkey"),"topic":topic,
+                "first":first,"second":str(root / "second.ffkey"),"topic":topic,"window":window,
                 "card":card,"command":command,"signing":signing}
         config["unlock"]=[*entry,"access","unlock","--port",str(urlsplit(base).port)]
         if native_fixture:

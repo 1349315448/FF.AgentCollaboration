@@ -60,7 +60,7 @@ internal static class WorkbenchMcp
         {
             using var state=new WorkbenchStore(root);
             var caller=AgentOperations.Caller(state,grant);
-            channel=caller.Engine is "claude" or "codebuddy";
+            channel=!caller.PlatformInbox && caller.Engine=="claude";
             string identity = caller.Role == null ? "" : $"当前窗口身份：{caller.Role}。";
             if (state.DedicatedReader(caller.Id)) identity += "当前是专用审阅会话。按来信授权审阅并回信。";
             if (caller.DedicatedReadOnly && caller.Engine=="copilot") identity += "使用 ff_agent_command 执行本机 CLI；扩展启用与首次运行由用户在原生界面确认。";

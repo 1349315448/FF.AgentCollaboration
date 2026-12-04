@@ -545,7 +545,8 @@ function attachLayoutControls() {
     if (!id || layout.workspaceMode!=="workstation" || layout.workspaceSurface==="chat" && narrow.matches) return;
     change({workstationFocusedId:null});
     const overview=byId("workstation-overview");
-    overview.querySelector('[data-workstation="'+CSS.escape(id)+'"] .desk-bubble-open')?.focus({preventScroll:true});
+    const target=CSS.escape(id);
+    overview.querySelector(`[data-workstation="${target}"] .desk-bubble-open, [data-mobile-agent="${target}"] .mobile-agent-open`)?.focus({preventScroll:true});
     transitionFocus(overview,"overview");
   };
   const handleWorkstationEscape=e=>{

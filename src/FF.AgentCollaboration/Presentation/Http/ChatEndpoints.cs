@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Net.Http.Headers;
 using FF.AgentCollaboration.Application;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
@@ -133,7 +134,10 @@ internal static class ChatEndpoints
             if (view == "text") return Results.Ok(ProjectFileBrowser.ReadDocument(path,name));
             if (view == "inline")
                 return WorkspaceFileEndpoints.Preview(context,ProjectFileBrowser.OpenDocumentPreview(path,name));
-            return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",name,enableRangeProcessing:true);
+            // Some WebKit ports use the ASCII fallback even when filename* is present.
+            var disposition=new ContentDispositionHeaderValue("attachment") { FileNameStar=name };
+            context.Response.Headers.ContentDisposition=disposition.ToString();
+            return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",enableRangeProcessing:true);
         });
     }
 }

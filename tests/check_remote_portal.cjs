@@ -54,6 +54,7 @@ async function stopPortalWorker(page, origin) {
     await phone.goto(origin+"/portal");
     assert.equal((await phone.request.get(origin+"/portal/app")).status(),401);
     assert.equal((await phone.request.get(origin+"/api/state")).status(),401);
+    const phoneView=phone.waitForResponse(response=>response.url()===origin+"/api/page" && response.request().method()==="POST");
     await phone.goto(origin+"/portal#"+first.code);
     let phoneApp;
     try { phoneApp=await openWorkbench(phone); }
@@ -61,6 +62,23 @@ async function stopPortalWorker(page, origin) {
     await phoneApp.getByRole("navigation",{name:"手机工作区"}).waitFor();
     await stopPortalWorker(phone,origin);
     assert.equal(await phoneApp.locator("#topic-shell").evaluate(()=>fetch("/api/state").then(response=>response.status)),200);
+    const upload=await phoneApp.locator("#topic-shell").evaluate(async(_,{windowId,view})=>{
+      const form=new FormData();
+      const id=crypto.randomUUID().replaceAll("-","");
+      form.set("id",id);
+      form.set("text","来自手机的中文附件");
+      form.append("files",new File([new Uint8Array(75_000).fill(157)],"手机附件.png",{type:"image/png"}));
+      const encoded=new Response(form);
+      const path=`/api/windows/${windowId}/messages`;
+      const headers={"X-FF-View":view,"Content-Type":encoded.headers.get("Content-Type")};
+      const response=await fetch(path,{method:"POST",headers,body:await encoded.arrayBuffer()});
+      const reply=await response.json();
+      if (!response.ok) return {status:response.status,reply};
+      const original=await fetch(`${path}/${id}/files/0`,{headers:{"X-FF-View":view}});
+      const bytes=new Uint8Array(await original.arrayBuffer());
+      return {status:response.status,received:reply.id===id,matching:original.ok && bytes.length===75_000 && bytes.every(byte=>byte===157)};
+    },{windowId:config.window,view:await (await phoneView).json()});
+    assert.deepEqual(upload,{status:200,received:true,matching:true});
     await local.getByRole("heading",{name:"本机界面已锁定"}).waitFor();
     assert.equal(await local.locator("#topic-shell").count(),0);
     assert.equal((await local.request.get(base+"/api/state")).status(),423);

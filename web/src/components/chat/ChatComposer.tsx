@@ -7,12 +7,10 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { type ChatTarget } from "./chatModel";
 import { ChatMarkedText } from "./ChatMarkedText";
 import { EmojiPicker, MemberPicker } from "./ComposerPicker";
+import { applyInput, emptyDraft, mentionText, replaceText, type BeforeEdit, type ChatDraft, type Marker } from "./chatDraft";
+import { useMobileViewport } from "../../services/mobileViewport";
 
-type Marker = "@"|"#";
-interface Mention { start:number; target:ChatTarget; marker:Marker }
-const mentionText=(mention:Mention)=>mention.marker+mention.target.name.slice(1);
-export interface ChatDraft { text:string; mentions:Mention[]; files:File[] }
-export const emptyDraft = ():ChatDraft => ({text:"",mentions:[],files:[]});
+export { emptyDraft, type ChatDraft } from "./chatDraft";
 const limitBytes = 200 * 1024 * 1024;
 const temporaryLimit = 1024 * 1024 * 1024;
 
@@ -21,26 +19,18 @@ function mentionQuery(text:string,cursor:number) {
   return match&&{marker:match[1] as Marker,term:match[2],start:cursor-match[2].length-1};
 }
 
-function replaceText(draft:ChatDraft,start:number,end:number,value:string):ChatDraft {
-  const shift=value.length-(end-start);
-  const mentions=draft.mentions.flatMap(mention=>{
-    if (mention.start+mentionText(mention).length<=start) return [mention];
-    if (mention.start>=end) return [{...mention,start:mention.start+shift}];
-    return [];
-  });
-  return {...draft,text:draft.text.slice(0,start)+value+draft.text.slice(end),mentions};
-}
-
 export function ChatComposer({topic, targets, draft, update, sent, archived, switching}:{
   topic:Topic; targets:ChatTarget[]; draft:ChatDraft;
   update:(d:ChatDraft)=>void; sent:()=>void; archived:boolean; switching:boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
-  const edit = useRef<{text:string; start:number} | null>(null);
+  const edit = useRef<BeforeEdit|null>(null);
   const compositionStart = useRef<number|null>(null);
   const caret = useRef<number|null>(null);
   const [mode,setMode] = useState<Marker|"emoji"|null>(null);
+  const [sheet,setSheet] = useState(false);
+  const mobile=useMobileViewport();
   const [composing,setComposing]=useState(false);
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
   const [busy,setBusy] = useState(false), [error,setError] = useState("");
@@ -82,7 +72,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
   function write(value:ChatDraft,position:number) {
     caret.current=position;
     edit.current=null;
-    setCursor(position);setMode(null);setError("");
+    setCursor(position);setMode(null);setSheet(false);setError("");
     update(value);
   }
 
@@ -98,6 +88,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     const next=replaceText(draft,start,field.selectionEnd,value);
     if (next.text.length>field.maxLength) return;
     next.mentions.push(mention);
+    if (mobile) field.focus({preventScroll:true});
     write(next,start+value.length);
   }
 
@@ -122,23 +113,27 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     const previous=edit.current;
     edit.current=null;
     const text=field.value, position=field.selectionStart;
-    // 一次原生编辑保留选区两边的内容。无法定位时清掉收件绑定，草稿文字仍保留。
-    const start=Math.min(previous?.start??0,position);
-    const end=draft.text.length-(text.length-position);
-    const next=previous?.text===draft.text && end>=start && end<=draft.text.length &&
-      draft.text.slice(0,start)===text.slice(0,start) && draft.text.slice(end)===text.slice(position)
-      ? replaceText(draft,start,end,text.slice(start,position))
-      : {...draft,text,mentions:[]};
-    update(next);setCursor(position);setActive(0);
+    const next=applyInput(draft,text,position,previous);
+    update(next);setCursor(position);setActive(0);setSheet(false);
     const query=mentionQuery(text,position);
     setMode(query && !next.mentions.some(mention=>position>mention.start && position<=mention.start+mentionText(mention).length)?query.marker:null);
+  }
+  function openMembers(marker:Marker) {
+    setActive(0);
+    if (mode===marker && (!mobile || sheet)) {
+      setMode(null);setSheet(false);
+      return;
+    }
+    setMode(marker);setSheet(mobile);
+    if (mobile) input.current?.blur();
+    else input.current?.focus();
   }
   function addFiles(files:FileList | File[]) {
     const combined = [...draft.files,...Array.from(files)];
     if (combined.length>20 || combined.reduce((size,file)=>size+file.size,0)>temporaryLimit) {
       setError("每条消息最多 20 个附件，临时传输总大小不超过 1 GiB。");return;
     }
-    update({...draft,files:combined});setError("");
+    update({...draft,files:combined,requestId:undefined});setError("");
   }
   function put(value:string) {
     const start=input.current?.selectionStart??draft.text.length, end=input.current?.selectionEnd??start;
@@ -152,7 +147,8 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     }
     if (human && draft.files.length) {setError("跨端用户聊天支持文本。项目附件可在本群发送。");return;}
     const temporary=draft.files.reduce((size,file)=>size+file.size,0)>limitBytes;
-    const payload = {temporary,text:draft.text,targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),humanPeer:human?.key};
+    const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+    const payload = {requestId,temporary,text:draft.text,targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),humanPeer:human?.key};
     let body:typeof payload | FormData = payload;
     if (draft.files.length) {
       const form = new FormData();
@@ -164,6 +160,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     try {
       if (temporary && !await confirmAction("附件超过 200 MiB。使用临时传输，文件在上传完成后 24 小时有效。继续发送？", {confirmLabel:"发送"})) return;
       if (!input.current?.isConnected || !canSendChat(topic.id)) return;
+      if (!draft.requestId) update({...draft,requestId});
       await request("/topics/"+topic.id+"/chat",{method:"POST",body});
       update(emptyDraft());setMode(null);sent();input.current?.focus();
     } catch(e) {setError((e as Error).message);}
@@ -191,7 +188,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
   }}>
     {draft.files.length>0 && <div className="chat-chips" aria-label="待发送的附件">{draft.files.map((file,index)=>
       <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
-        update({...draft,files:draft.files.filter((_,i)=>i!==index)})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}</div>}
+        update({...draft,files:draft.files.filter((_,i)=>i!==index),requestId:undefined})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}</div>}
     <div className="chat-compose-box">
       <div className="chat-editor" data-highlight={draft.mentions.length>0&&!composing}>
         <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
@@ -208,7 +205,9 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
           onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
       </div>
       {pickerMarker && <MemberPicker key={pickerMarker+search} id="chat-recipients" marker={pickerMarker}
-        choices={matches} active={active} setActive={setActive} choose={member=>choose(member,pickerMarker)}/>}
+        choices={matches} active={active} setActive={setActive} choose={member=>choose(member,pickerMarker)}
+        presentation={mobile ? sheet ? "sheet" : "keyboard" : "inline"} anchor={input}
+        close={()=>{setMode(null);setSheet(false);}} hideKeyboard={()=>{input.current?.blur();setSheet(true);}}/>}
       {mode==="emoji" && <EmojiPicker choose={put}/>}
       <div className="chat-composer-tools" role="group" aria-label="消息工具">
         <button type="button" className="text-button" title="表情" aria-label="表情" aria-expanded={mode==="emoji"} disabled={disabled || busy}
@@ -217,10 +216,10 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
           onClick={()=>picker.current?.click()}><WorkspaceIcon name="attachment"/></button>
         <button type="button" className="text-button" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
           aria-expanded={pickerMarker==="@"}
-          onClick={()=>{setActive(0);setMode(mode==="@"?null:"@");input.current?.focus();}}>@</button>
+          onClick={()=>openMembers("@")}>@</button>
         <button type="button" className="text-button" title="引用用户或 Agent（只写入正文）" aria-label="引用成员" disabled={disabled || busy}
           aria-expanded={pickerMarker==="#"}
-          onClick={()=>{setActive(0);setMode(mode==="#"?null:"#");input.current?.focus();}}>#</button>
+          onClick={()=>openMembers("#")}>#</button>
         <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
         <button type="submit" className="button compact chat-send" disabled={disabled || busy || (!draft.text.trim() && !draft.files.length)}
           title="回车发送 · Shift+回车换行">{busy?"发送中…":"发送"}</button>

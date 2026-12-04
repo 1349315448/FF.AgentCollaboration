@@ -75,6 +75,16 @@
   .mobile-topic-title small,.mobile-topic-meta small,.mobile-topics-empty { color:var(--muted); }
   .mobile-topic-title small { flex:none; font-variant-numeric:tabular-nums; }
   .mobile-topic-meta .topic-tab-archived { flex:none; }
+  .mobile-agents { height:100%; min-width:0; }
+  .mobile-agents h1 small { margin-inline-start:var(--space-1);color:var(--muted);font:var(--font-control) var(--font-sans);font-variant-numeric:tabular-nums; }
+  .mobile-agent-card {grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--space-2);padding:0 var(--space-2) 0 0}
+  .mobile-agent-open {display:grid;gap:var(--space-1);min-width:0;padding:var(--space-3);border:0;background:none;color:inherit;text-align:start}
+  .mobile-agent-state {color:var(--muted);font-size:var(--font-caption)}
+  .mobile-agent-duration {font-variant-numeric:tabular-nums}
+  .mobile-agent-actions {display:flex;align-items:center}
+  .mobile-agent-actions button:is(.mobile-agent-power,.workstation-more) {min-width:40px;min-height:40px;justify-content:center}
+  .mobile-agent-power[aria-pressed=true] {color:var(--status-success)}
+  .mobile-agent-external h2 {font-size:var(--font-control)}
 
   #settings-dialog.ui-dialog { max-width:none; }
   .mobile-settings { display:flex; flex:1; min-width:0; min-height:0; flex-direction:column; background:var(--surface); }

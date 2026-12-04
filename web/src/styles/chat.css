@@ -146,6 +146,18 @@
 .chat-popover small,.chat-popover p {color:var(--muted);font-size:var(--font-caption);margin:4px}
 .chat-member-picker {max-height:none;overflow:visible;padding:6px;border-radius:9px;background:var(--elevated);border-color:var(--line-hover)}
 .chat-member-options {max-height:min(300px,44vh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--scroll-thumb) transparent}
+.chat-member-dialog {position:fixed;top:auto;bottom:8px;width:min(calc(100% - 16px),480px);max-width:none;max-height:calc(100dvh - 16px);margin:0 auto;
+  padding:0;border:0;border-radius:var(--radius-medium);color:var(--text);background:var(--elevated)}
+.chat-member-dialog::backdrop {background:var(--modal-backdrop)}
+.chat-member-picker:is([data-presentation="sheet"],[data-presentation="keyboard"]) {display:flex;flex-direction:column;gap:5px;min-height:0}
+.chat-member-picker[data-presentation="sheet"] {position:static;max-height:min(62dvh,480px)}
+.chat-member-picker[data-presentation="keyboard"] {position:fixed;z-index:12;right:auto;overflow:hidden}
+.chat-member-picker:not([data-presentation="inline"]) .chat-member-options {max-height:none;min-height:0}
+.chat-member-picker:not([data-presentation="inline"]) .chat-recipient {min-height:38px}
+.chat-member-picker-header {display:flex;align-items:center;gap:4px;padding-inline:7px;flex:none}
+.chat-member-picker-header strong {flex:1;min-width:0}
+.chat-member-picker-header button {width:auto;min-height:32px;white-space:nowrap}
+.chat-member-search {width:100%;min-height:36px;padding:4px 8px;font-size:16px}
 .chat-member-project {
   display:flex;align-items:center;gap:6px;padding:6px 8px 3px;margin-top:6px;
   border-top:1px solid var(--line-soft);color:var(--text);font-size:12px;font-weight:650;overflow-wrap:anywhere;

@@ -9,6 +9,10 @@ const workerSource = readFileSync(new URL("worker.js", assets), "utf8");
 const clientSource = readFileSync(new URL("client.js", assets), "utf8");
 const pageSource = readFileSync(new URL("../src/services/workbenchPage.ts", import.meta.url), "utf8");
 const pageModule = ts.transpileModule(pageSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+const apiSource = readFileSync(new URL("../src/services/api.ts", import.meta.url), "utf8");
+const apiModule = ts.transpileModule(apiSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const uploadModule = ts.transpileModule(readFileSync(new URL("../src/services/portalUpload.ts", import.meta.url),"utf8"),
+  { compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022} }).outputText;
 const origin = "https://signal.example.test";
 
 function loadGate(id, onRequest, saved = null) {
@@ -17,7 +21,8 @@ function loadGate(id, onRequest, saved = null) {
   const button = {};
   const nodes = new Map();
   const node = { addEventListener() {}, querySelector: () => button, value: "" };
-  const location = { hash: "", pathname: "/portal", search: "?source=qr" };
+  const location = { hash: "", pathname: "/portal", search: "?source=qr", origin };
+  const child={};
   const replaced = [];
   const context = createContext({
     document: { getElementById(id) {
@@ -29,12 +34,16 @@ function loadGate(id, onRequest, saved = null) {
     crypto, TextEncoder, TextDecoder, btoa, atob,
     location, history: { replaceState: (_, __, url) => { location.hash = ""; replaced.push(url); } },
     localStorage: { getItem: () => saved },
-    matchMedia: () => ({ matches: false }), fixtureRoute: onRequest
+    matchMedia: () => ({ matches: false }), fixtureRoute: onRequest, child
   });
   runInContext(clientSource, context);
   if (onRequest) runInContext("active = { route: fixtureRoute }", context);
+  runInContext("iframe = { contentWindow:child }",context);
   return {
     id, url: origin + "/portal", context, tab: runInContext("tab", context), replaced, nodes,
+    fromChild(data,ports,source=child,sourceOrigin=origin) {
+      window.dispatchEvent(Object.assign(new Event("message"),{data,ports,source,origin:sourceOrigin}));
+    },
     setHash(hash) { location.hash = hash; window.dispatchEvent(new Event("hashchange")); },
     postMessage(data, ports) { listeners.get("message")({ data, ports }); }
   };
@@ -85,20 +94,160 @@ function loadWorker(clients) {
       addEventListener: (type, handle) => handlers.set(type, handle)
     },
     fetch: async request => { upstream.push(request.url); return new Response(null, { status: 404 }); },
-    URL, Response, Headers, MessageChannel, ReadableStream, clearTimeout, setTimeout
+    URL, Response, Headers, MessageChannel, ReadableStream, TextDecoder, clearTimeout, setTimeout
   }));
   return {
     upstream,
     register(parent) { handlers.get("message")({ data: { type: "portal-tab", tab: parent.tab }, source: parent, ports: [] }); },
-    request(path, { clientId = "", resultingClientId = "", navigate = false, ...init } = {}) {
+    request(path, { clientId = "", resultingClientId = "", navigate = false, hideBodyStream = false, ...init } = {}) {
       const request = new Request(origin + path, init);
       if (navigate) Object.defineProperty(request, "mode", { value: "navigate" });
+      if (hideBodyStream) Object.defineProperty(request, "body", { value: null });
       let response;
       handlers.get("fetch")({ request, clientId, resultingClientId, respondWith: value => { response = value; } });
       return response;
     }
   };
 }
+
+test("portal forwards multipart bytes when WebKit does not expose the body stream or boundary", async () => {
+  const uploads=[];
+  const parent=loadGate("parent",(request,port)=>{
+    assert.equal(request.body,true);
+    const chunks=[];
+    port.onmessage=({data})=>{
+      if (data.type==="upload") {
+        assert.ok(data.data.byteLength<=32768);
+        chunks.push(Buffer.from(data.data));
+        port.postMessage({type:"upload-ack"});
+      } else if (data.type==="upload-end") {
+        uploads.push({headers:request.headers,body:Buffer.concat(chunks)});
+        port.postMessage({type:"response",status:204});
+        port.postMessage({type:"end"});
+        port.close();
+      }
+    };
+  });
+  const child={id:"child",url:`${origin}/portal/app?tab=${parent.tab}`};
+  const worker=loadWorker([parent,child]);
+  const boundary="----fixture-body";
+  const prefix=Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n`);
+  const encoded=Buffer.concat([prefix,Buffer.alloc(75000,137),Buffer.from(`\r\n--${boundary}--\r\n`)]);
+  for (const options of [
+    {hideBodyStream:true,body:encoded},
+    {body:new ReadableStream({start(stream){
+      stream.enqueue(encoded.subarray(0,1));
+      stream.enqueue(encoded.subarray(1,35));
+      stream.enqueue(encoded.subarray(35));
+      stream.close();
+    }}),duplex:"half",headers:{"Content-Type":"multipart/form-data"}},
+    {body:encoded,headers:{"Content-Type":`multipart/form-data; boundary=${boundary}`}}
+  ]) {
+    const result=await worker.request("/api/windows/test/messages",{clientId:child.id,method:"POST",...options});
+    assert.equal(result.status,204);
+  }
+  for (const {headers,body} of uploads) {
+    assert.equal(headers["content-type"],`multipart/form-data; boundary=${boundary}`);
+    assert.deepEqual(body,encoded);
+  }
+});
+
+test("legacy remote and PWA small forms buffer before fetch, other local and large forms stay streamed", async () => {
+  function basedOn(remoteWorkbench,controller) {
+    const options=[];
+    const exports={};
+    runInContext(apiModule,createContext({exports,FormData,Headers,Response,Blob,navigator:{serviceWorker:{controller}},
+      require:()=>({pageId:"view",remoteWorkbench,portalAttachmentRoute:()=>false}),
+      fetch:async (_url,init)=>{options.push(init);return new Response(null,{status:204});}
+    }));
+    return {request:exports.request,options};
+  }
+  const form=new FormData();
+  form.append("text","中文");
+  form.append("files",new Blob([new Uint8Array([1,2,3])],{type:"image/png"}),"测试.png");
+  const remote=basedOn(true);
+  await remote.request("/windows/test/messages",{method:"POST",body:form});
+  const sent=remote.options[0];
+  assert.equal(sent.headers.get("X-FF-View"),"view");
+  assert.match(sent.headers.get("Content-Type"),/^multipart\/form-data; boundary=/);
+  assert.ok(sent.body instanceof ArrayBuffer);
+  const decoded=await new Response(sent.body,{headers:sent.headers}).formData();
+  assert.equal(decoded.get("text"),"中文");
+  assert.equal(decoded.get("files").name,"测试.png");
+  assert.deepEqual(new Uint8Array(await decoded.get("files").arrayBuffer()),Uint8Array.of(1,2,3));
+  const local=basedOn(false);
+  await local.request("/windows/test/messages",{method:"POST",body:form});
+  assert.equal(local.options[0].body,form);
+  const pwa=basedOn(false,{});
+  await pwa.request("/windows/test/messages",{method:"POST",body:form});
+  const buffered=pwa.options[0];
+  assert.deepEqual(new Uint8Array(await (await new Response(buffered.body,{headers:buffered.headers})
+    .formData()).get("files").arrayBuffer()),Uint8Array.of(1,2,3));
+  class LargeForm extends FormData {
+    *[Symbol.iterator]() { yield ["files",{name:"large.bin",size:51*1024*1024}]; }
+  }
+  const large=new LargeForm();
+  await remote.request("/windows/test/messages",{method:"POST",body:large});
+  assert.equal(remote.options[1].body,large);
+});
+
+test("remote chat and pane attachments use page-read chunks, independent of fetch and the Worker",async()=>{
+  const forwarded=[];
+  const gate=loadGate("gate",(request,port,socket)=>{
+    assert.equal(socket,false);
+    const buffers=[];
+    port.onmessage=({data})=>{
+      if (data.type==="upload") {
+        assert.ok(data.data.length<=32768);
+        buffers.push(Buffer.from(data.data));
+        port.postMessage({type:"upload-ack"});
+      } else if (data.type==="upload-end") {
+        forwarded.push({request,bytes:Buffer.concat(buffers)});
+        port.postMessage({type:"response",status:200});
+        port.postMessage({type:"data",data:new TextEncoder().encode('{"id":"submitted"}')});
+        port.postMessage({type:"end"});
+        port.close();
+      }
+    };
+  });
+  const window={location:{origin,search:"?tab=bound&upload=1"},parent:{
+    postMessage:(data,target,ports)=>gate.fromChild(data,ports,undefined,target),
+  }};
+  const upload={};
+  runInContext(uploadModule,createContext({exports:upload,window,crypto,TextEncoder,MessageChannel,Blob,Response,
+    setTimeout,clearTimeout}));
+  const api={};
+  runInContext(apiModule,createContext({exports:api,window,FormData,Headers,URLSearchParams,
+    require:key=>key==="./portalUpload"?upload:{pageId:"current-view",remoteWorkbench:true},
+    fetch:()=>assert.fail("an attachment entered fetch"),
+  }));
+  const id="abcd".repeat(8);
+  const content=Buffer.alloc(75_000,157);
+  for (const [path,field,text] of [
+    ["/topics/"+id+"/chat","message",'{"text":"群聊附件"}'],
+    ["/windows/"+id+"/messages","text","终端图片"],
+  ]) {
+    const form=new FormData();
+    form.append(field,text);
+    form.append("files",new Blob([content],{type:"image/png"}),"手机附件.png");
+    assert.equal((await api.request(path,{method:"POST",body:form})).id,"submitted");
+    const {request,bytes}=forwarded.at(-1);
+    assert.equal(request.path,"/api"+path);
+    assert.equal(request.headers["x-ff-view"],"current-view");
+    assert.equal(request.method,"POST");
+    assert.equal(request.body,true);
+    const decoded=await new Response(bytes,{headers:request.headers}).formData();
+    assert.equal(decoded.get(field),text);
+    assert.equal(decoded.get("files").name,"手机附件.png");
+    assert.deepEqual(Buffer.from(await decoded.get("files").arrayBuffer()),content);
+  }
+  assert.equal(forwarded.length,2);
+  const {port1,port2}=new MessageChannel();
+  const rejected=new Promise(resolve=>{port1.onmessage=event=>{port1.close();resolve(event.data.type);};});
+  gate.fromChild({type:"portal-attachment",path:"/api/access/privacy"},[port2]);
+  assert.equal(await rejected,"error");
+  port2.close();
+});
 
 test("the portal finds the original gate after a worker restart, even with another gate open", async () => {
   const forwarded = [];

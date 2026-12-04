@@ -52,6 +52,7 @@ internal static partial class PlatformTerminalHost
                     },pane.stop.Token);
                     return true;
                 }
+                if (pane.engine is "codex" or "traecli") return false;
                 enqueue();
                 pane.interrupt.Escape();
                 return true;
@@ -64,7 +65,18 @@ internal static partial class PlatformTerminalHost
                 { Console.WriteLine(error.Message); }
             }
 
-            private async Task Reconnect(CancellationToken ct)
+            internal async Task ReconnectCancelledCodeBuddy()
+            {
+                // The old CodeBuddy process can cancel the next prompt even after acknowledging cancellation.
+                if (pane.stop.IsCancellationRequested || !pane.reconnecting.Wait(0)) return;
+                using var timeout=CancellationTokenSource.CreateLinkedTokenSource(pane.stop.Token);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                try { await Reconnect(timeout.Token,keepIntroduction:true); }
+                catch (WorkbenchError) { /* Reconnect reported the failure and left the next message queued. */ }
+                finally { pane.reconnecting.Release(); }
+            }
+
+            private async Task Reconnect(CancellationToken ct,bool keepIntroduction=false)
             {
                 pane.watch.Stop();
                 pane.tui.ConnectionStatus("reconnecting","正在重连会话…");
@@ -79,7 +91,7 @@ internal static partial class PlatformTerminalHost
                 {
                     bool createdFresh=await pane.sessions.Reopen(pane.rpc,ct);
                     pane.tui.ConnectionStatus(null);
-                    pane.introduced=false;
+                    if (!keepIntroduction || createdFresh) pane.introduced=false;
                     string markerText=createdFresh ? "已新建会话" : "已原位重连会话";
                     Console.WriteLine($"\x1b[2m── {markerText} ──\x1b[0m");
                     pane.display.Marker("divider",markerText);

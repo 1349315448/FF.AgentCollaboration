@@ -28,6 +28,7 @@ internal static partial class PlatformTerminalHost
         private PlatformTurnWatch watch=null!;
         private PlatformInterrupt interrupt=null!;
         private PlatformKeyboard editor=null!;
+        private PaneControls controls=null!;
         private Task<string?>? keyboard;
         private TaskCompletionSource<bool> connectionReady=new(TaskCreationOptions.RunContinuationsAsynchronously);
         private TaskCompletionSource<bool>? receipt;
@@ -93,7 +94,8 @@ internal static partial class PlatformTerminalHost
             rpc.Notice=ReceiveNotice;
             permissions=new PanePermissions(this);
             rpc.Permission=permissions.AskPermission;
-            new PaneControls(this).Bind();
+            controls=new PaneControls(this);
+            controls.Bind();
             tui.Welcome();
             history.Render(session,display,RenderUpdate);
             await RunInput();

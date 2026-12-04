@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
+import { useMobileViewport } from "../../services/mobileViewport";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
 import { mentionShortcut, useWorkbench } from "../../store/workbenchStore";
 import { ChatMarkedText, findChatTextMarks } from "../chat/ChatMarkedText";
@@ -32,6 +33,8 @@ export function PaneComposer() {
   const [caret,setCaret] = useState(0);
   const [choice,setChoice] = useState(0);
   const [dismissed,setDismissed] = useState(false);
+  const [memberSheet,setMemberSheet] = useState(false);
+  const mobile=useMobileViewport();
   const [emojiOpen,setEmojiOpen] = useState(false);
   const [composing,setComposing] = useState(false);
   const [insertedMentions,setInsertedMentions] = useState<string[]>([]);
@@ -57,8 +60,9 @@ export function PaneComposer() {
   const agent = view?.agent;
   const topic = snapshot?.topics.find(item=>item.id===agent?.topicId);
   const token = !dismissed && !emojiOpen && /(?:^|\s)#([^#\s]*)$/u.exec(text.slice(0,caret));
-  const suggestions = topic && token ? chatTargets(snapshot,topic,groupLinks(snapshot,topic))
-    .filter(item=>item.kind==="agent" && [item.name,item.engine,item.project,item.detail,item.groupName].join(" ").toLocaleLowerCase().includes(token[1].toLocaleLowerCase())) : [];
+  const memberOpen=!!token || mobile && memberSheet;
+  const suggestions = topic && memberOpen ? chatTargets(snapshot,topic,groupLinks(snapshot,topic))
+    .filter(item=>item.kind==="agent" && [item.name,item.engine,item.project,item.detail,item.groupName].join(" ").toLocaleLowerCase().includes((token ? token[1] : "").toLocaleLowerCase())) : [];
 
   const topicNames = new Map((snapshot?.topics ?? []).map(item=>[item.id,item.name]));
   const addresses = new Set<string>(["@全部", ...insertedMentions]);
@@ -149,7 +153,7 @@ export function PaneComposer() {
 
   function changed() {
     requestId.current="";
-    setError(""); setChoice(0); setDismissed(false); setEmojiOpen(false);
+    setError(""); setChoice(0); setDismissed(false); setEmojiOpen(false); setMemberSheet(false);
   }
   function makeAttachment(file:File):Attachment {
     if (!file.type.startsWith("image/")) return {file};
@@ -178,11 +182,17 @@ export function PaneComposer() {
     requestAnimationFrame(()=>{ editor.current?.focus(); editor.current?.setSelectionRange(position,position); });
   }
   function select(member:ChatTarget) {
-    if (token) insert("#"+member.name.slice(1)+" ",caret-token[1].length-1,caret);
+    const start=token ? caret-token[1].length-1 : selection.current.start;
+    const end=token ? caret : selection.current.end;
+    const prefix=!token && start>0 && !/\s/.test(text[start-1]) ? " " : "";
+    if (mobile) editor.current?.focus({preventScroll:true});
+    insert(prefix+"#"+member.name.slice(1)+" ",start,end);
+    setDismissed(true);
   }
+  function closeMembers() {setDismissed(true);setMemberSheet(false);}
   async function send() {
     if (!pane?.online || pending.current || queuePending.current || (!text.trim() && !attachments.length)) return;
-    pending.current=true; setSending(true); setError(""); setDismissed(true); setEmojiOpen(false);
+    pending.current=true; setSending(true); setError(""); setDismissed(true); setEmojiOpen(false); setMemberSheet(false);
     try {
       const command=text.trim();
       if (platformView?.conversation && !attachments.length && /^\/(?:model|effort|approval|reconnect)(?: |$)/i.test(command)) {
@@ -283,7 +293,7 @@ export function PaneComposer() {
           {text.endsWith("\n")&&"\u200b"}
         </div>
         <textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"}
-        aria-expanded={!!token} aria-controls={token?"pane-members-"+pane.id:undefined}
+        aria-expanded={memberOpen} aria-controls={memberOpen?"pane-members-"+pane.id:undefined}
         onCompositionStart={()=>setComposing(true)}
         onCompositionEnd={()=>setComposing(false)}
         onScroll={e=>{if(highlight.current)highlight.current.scrollTop=e.currentTarget.scrollTop;}}
@@ -304,22 +314,25 @@ export function PaneComposer() {
             e.currentTarget.closest(".pane")?.dispatchEvent(new Event("ff:pane-open-files"));
             return;
           }
-          if(e.key==="Escape" && (emojiOpen || token)){e.preventDefault();setDismissed(true);setEmojiOpen(false);return;}
+          if(e.key==="Escape" && (emojiOpen || memberOpen)){e.preventDefault();closeMembers();setEmojiOpen(false);return;}
           if(suggestions.length){
             if(e.key==="ArrowDown" || e.key==="ArrowUp"){e.preventDefault(); setChoice((choice+(e.key==="ArrowDown"?1:-1)+suggestions.length)%suggestions.length); return;}
             if(e.key==="Tab" || (e.key==="Enter" && !e.shiftKey)){e.preventDefault(); select(suggestions[Math.min(choice,suggestions.length-1)]); return;}
           }
           if(e.key==="Enter" && !e.shiftKey){e.preventDefault(); void send();}
         }}/></div>
-      {token && <MemberPicker key={token[1]} id={"pane-members-"+pane.id} marker="#" choices={suggestions} active={choice} setActive={setChoice} choose={select}/>}
+      {memberOpen && <MemberPicker key={token ? token[1] : ""} id={"pane-members-"+pane.id} marker="#" choices={suggestions}
+        active={choice} setActive={setChoice} choose={select} presentation={mobile ? memberSheet ? "sheet" : "keyboard" : "inline"}
+        anchor={editor} close={closeMembers} hideKeyboard={()=>{editor.current?.blur();setMemberSheet(true);}}/>}
       {emojiOpen && <EmojiPicker choose={emoji=>insert(emoji,editor.current?.selectionStart??caret,editor.current?.selectionEnd??caret)}/>}
       <div className="chat-composer-tools" role="group" aria-label="终端消息工具">
         <button className="text-button" type="button" disabled={sending} title="表情" aria-label="表情" aria-expanded={emojiOpen}
-          onClick={()=>{setEmojiOpen(!emojiOpen);setDismissed(true);editor.current?.focus();}}><WorkspaceIcon name="smile"/></button>
+          onClick={()=>{setEmojiOpen(!emojiOpen);closeMembers();editor.current?.focus();}}><WorkspaceIcon name="smile"/></button>
         <button className="text-button" type="button" disabled={sending} title="添加文件或图片（每个最多 20 MiB）" aria-label="添加终端附件"
           onClick={()=>picker.current?.click()}><WorkspaceIcon name="attachment"/></button>
-        <button className="text-button" type="button" disabled={sending} title="引用成员" aria-label="引用成员" aria-expanded={!!token}
+        <button className="text-button" type="button" disabled={sending} title="引用成员" aria-label="引用成员" aria-expanded={memberOpen}
           onClick={()=>{
+            if(mobile){editor.current?.blur();setEmojiOpen(false);setChoice(0);setMemberSheet(true);return;}
             if(token){setDismissed(true);editor.current?.focus();return;}
             const start=editor.current?.selectionStart??caret;
             insert(start>0 && !/\s/.test(text[start-1])?" #":"#",start,editor.current?.selectionEnd??caret);

@@ -9,8 +9,8 @@ const storageKey = "ff-portal-credential-v1";
 const chunks = 32 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const tab = crypto.randomUUID();
-let active, iframe;
+let tab = crypto.randomUUID();
+let active, iframe, frameCredential;
 let opening = false;
 
 function fromHex(text) { return Uint8Array.from(text.match(/../g), value=>parseInt(value,16)); }
@@ -48,7 +48,7 @@ class Tunnel {
       this.entries.clear();
       if (active===this) {
         active=null;
-        iframe?.remove();
+        if (iframe) iframe.hidden=true;
         gate.hidden=false;
         result.textContent="远程连接已断开，可重新连接。";
         form.querySelector("button").disabled=false;
@@ -208,6 +208,21 @@ async function connect(ticket) {
   throw new Error("工作台未连接，或者配对码已过期或使用过。");
 }
 
+function showWorkbench(credential) {
+  // Keep the same document and its in-memory File objects when the bound device reconnects.
+  if (!iframe || frameCredential!==credential) {
+    iframe?.remove();
+    iframe=document.createElement("iframe");
+    iframe.title="FF 工作台";
+    iframe.src=`/portal/app?tab=${encodeURIComponent(tab)}&upload=1`;
+    iframe.referrerPolicy="no-referrer";
+    document.body.append(iframe);
+    frameCredential=credential;
+  }
+  iframe.hidden=false;
+  gate.hidden=true;
+}
+
 async function open(ticket) {
   if (active || opening) return;
   opening = true;
@@ -216,6 +231,12 @@ async function open(ticket) {
   result.textContent="正在连接工作台…";
   try {
     const {tunnel,credential}=await connect(ticket);
+    if (iframe && frameCredential!==credential) {
+      iframe.remove();
+      iframe=undefined;
+      frameCredential=undefined;
+      tab=crypto.randomUUID();
+    }
     active=tunnel;
     localStorage.setItem(storageKey,credential);
     forget.hidden=false;
@@ -230,12 +251,7 @@ async function open(ticket) {
     });
     const {port1,port2}=new MessageChannel();
     await new Promise(resolve=>{ port1.onmessage=resolve; worker.postMessage({type:"portal-tab",tab},[port2]); });
-    iframe=document.createElement("iframe");
-    iframe.title="FF 工作台";
-    iframe.src=`/portal/app?tab=${encodeURIComponent(tab)}`;
-    iframe.referrerPolicy="no-referrer";
-    document.body.append(iframe);
-    gate.hidden=true;
+    if (active===tunnel) showWorkbench(credential);
   } catch(error) {
     active?.socket.close();
     result.textContent=error.message;
@@ -258,9 +274,18 @@ if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("messa
   }
 });
 window.addEventListener("message",event=>{
-  if(event.origin!==location.origin || event.source!==iframe?.contentWindow || event.data?.type!=="portal-socket" || !event.ports[0]) return;
-  if(active) active.route(event.data,event.ports[0],true);
-  else event.ports[0].postMessage({type:"error"});
+  const port=event.ports[0];
+  if(event.origin!==location.origin || event.source!==iframe?.contentWindow || !port) return;
+  const data=event.data;
+  if(data?.type==="portal-socket") {
+    if(active) active.route(data,port,true);
+    else port.postMessage({type:"error"});
+  } else if(data?.type==="portal-attachment") {
+    if(active && typeof data.path==="string" &&
+      /^\/api\/(?:topics\/[a-f0-9]{32}\/chat|windows\/[a-f0-9]{32}\/messages)$/i.test(data.path))
+      active.route({path:data.path,method:"POST",headers:data.headers,body:true},port,false);
+    else port.postMessage({type:"error"});
+  }
 });
 
 async function loadKey(key) {

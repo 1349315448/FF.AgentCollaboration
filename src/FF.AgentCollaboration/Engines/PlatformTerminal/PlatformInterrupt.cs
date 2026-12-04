@@ -5,7 +5,7 @@ internal sealed class PlatformInterrupt(IPlatformTerminalDriver rpc,Func<string>
 {
     private readonly object gate=new();
     private CancellationTokenSource? turn;
-    private bool armed;
+    private bool armed, submitted;
     private Task cancelWrite=Task.CompletedTask;
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -19,7 +19,18 @@ internal sealed class PlatformInterrupt(IPlatformTerminalDriver rpc,Func<string>
     internal void InputReceived() { lock (gate) armed=false; }
     internal CancellationToken Begin()
     {
-        lock (gate) { armed=false; turn=new(); return turn.Token; }
+        lock (gate) { armed=false; submitted=false; turn=new(); return turn.Token; }
+    }
+    internal Task<T> Submit<T>(Func<Task<T>> send)
+    {
+        lock (gate)
+        {
+            var response=send();
+            submitted=true;
+            // A priority message can beat the prompt to the wire after the host sees "working".
+            if (turn?.IsCancellationRequested==true) cancelWrite=SendCancel();
+            return response;
+        }
     }
     internal async Task Finish()
     {
@@ -44,7 +55,7 @@ internal sealed class PlatformInterrupt(IPlatformTerminalDriver rpc,Func<string>
         if (turn==null || turn.IsCancellationRequested) return;
         pauseDisplay();
         Console.WriteLine("\x1b[33m已请求中断当前生成…\x1b[0m");
-        cancelWrite=SendCancel();
+        if (submitted) cancelWrite=SendCancel();
         turn.Cancel();
     }
     private async Task SendCancel()

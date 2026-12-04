@@ -31,6 +31,7 @@ export function localDesks(members:WindowView[],snapshot?:Snapshot):DeskMember[]
     engine:engineLabel(view.agent.engine), engineId:view.agent.engine, project:view.agent.project, online:view.agent.online,
     leader:view.agent.isLeader,
     workingMs:view.workingMs ?? null, workingSince:view.workingSince ?? null,
+    inboxCount:view.inbox.filter(item=>!item.acknowledged && (item.state==="pending" || item.state==="delivery_uncertain")).length,
     open:()=>navigation.focusWorkstation(view.agent.id)
   }));
 }
@@ -84,7 +85,7 @@ const dragHandleInset = 48;
 const minimumZoom = .55;
 const maximumZoom = 2.2;
 
-export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:DeskMember[];external:DeskMember[]}) {
+export function WorkstationGrid({topic,members,external,hidden}:{topic?:Topic;members:DeskMember[];external:DeskMember[];hidden:boolean}) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const roomRef = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState({ width: 0, height: 0, roomWidth: 0, roomHeight: 0 });
@@ -178,7 +179,7 @@ export function WorkstationGrid({topic,members,external}:{topic?:Topic;members:D
     setPanning(false);
   }
 
-  return <section id="workstation-overview" className="workstation-stage" aria-label="工位总览"
+  return <section id="workstation-overview" className="workstation-stage" aria-label="工位总览" hidden={hidden}
     data-office-style={officeStyle}
     data-panning={panning || undefined} data-details={scale >= 1.2 || undefined}
     style={{

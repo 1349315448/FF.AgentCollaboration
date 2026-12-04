@@ -10,13 +10,46 @@ const remoteDevices = [
   {id:"phone",name:"正在使用的跨端手机 · 工作台测试",kind:"phone",online:true,transport:"webrtc"},
   {id:"desktop",name:"研发部门备用电脑与长设备名称".repeat(3),kind:"desktop",online:false,lastActive:"2026-12-04T08:10:00Z"},
 ];
+const portalSource=readFileSync(path.join(__dirname,"../src/FF.AgentCollaboration.Signaling/PortalAssets/client.js"),"utf8");
+const tunnelSource=portalSource.slice(portalSource.indexOf("class Tunnel {"),portalSource.indexOf("  onPacket("))+"}";
+const frameSource=portalSource.slice(portalSource.indexOf("function showWorkbench("),portalSource.indexOf("async function open(ticket)"));
 const master = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
   <style>html,body,iframe{width:100%;height:100%;border:0;margin:0;display:block}</style>
-  <iframe name="workbench" src="/portal/app"></iframe>
+  <style>[hidden]{display:none!important}</style>
+  <form id="reconnect" hidden><button type="button">重连</button><output></output></form>
   <script>
+  const gate=document.getElementById("reconnect"),form=gate,result=gate.querySelector("output"),tab="fixture";
+  let iframe,active,frameCredential;
+  ${tunnelSource}
+  ${frameSource}
+  showWorkbench("fixture");
+  iframe.name="workbench";
+  window.dropPortalFixture=()=>{
+    const socket={};
+    active=new Tunnel(socket,new Uint8Array(32),"test");
+    socket.onclose();
+  };
+  form.querySelector("button").onclick=()=>showWorkbench("fixture");
   addEventListener("message",event=>{
-    if(event.origin!==location.origin||event.data.type!=="portal-socket")return;
+    if(event.origin!==location.origin||event.source!==document.querySelector("iframe").contentWindow)return;
     const port=event.ports[0];
+    if(event.data.type==="portal-attachment"){
+      const {path,headers}=event.data;
+      const parts=[];
+      port.onmessage=async({data})=>{
+        if(data.type==="upload"){parts.push(data.data);port.postMessage({type:"upload-ack"});}
+        if(data.type!=="upload-end")return;
+        try {
+          const reply=await fetch(path,{method:"POST",headers,body:new Blob(parts)});
+          port.postMessage({type:"response",status:reply.status});
+          port.postMessage({type:"data",data:new Uint8Array(await reply.arrayBuffer())});
+          port.postMessage({type:"end"});
+        } catch {port.postMessage({type:"error"});}
+        finally {port.close();}
+      };
+      return;
+    }
+    if(event.data.type!=="portal-socket")return;
     port.postMessage({type:"open"});
     port.postMessage({type:"socket-data",binary:false,data:JSON.stringify({cols:80,rows:24,replayThrough:1})});
     const text=new TextEncoder().encode("Win-x64 / Codex platform terminal\\r\\n\\r\\nWorkspace ready.\\r\\n\\r\\n> ");
@@ -77,7 +110,7 @@ async function installFixtures(page, remote) {
   ]}));
   if (remote) {
     await page.route("**/mobile-portal-fixture",route=>route.fulfill({contentType:"text/html; charset=utf-8",body:master}));
-    await page.route("**/portal/app",async route=>{
+    await page.route(url=>url.pathname==="/portal/app",async route=>{
       const response = await route.fetch({url:base+"/"});
       const headers = response.headers();
       headers["content-security-policy"] = headers["content-security-policy"].replace("frame-ancestors 'none'","frame-ancestors 'self'");
@@ -139,6 +172,19 @@ async function phone(browser, width, height) {
     await page.goto(base+"/mobile-portal-fixture");
     const app=page.frameLocator("iframe");
     const shell=app.locator("#topic-shell");
+    async function reconnectWithDraft(composer,text) {
+      const field=composer.getByRole("textbox");
+      const picture=composer.getByText(/群聊图片\.png|手机测试\.png/);
+      await picture.waitFor();
+      const frame=await page.locator("iframe").elementHandle();
+      await page.evaluate(()=>window.dropPortalFixture());
+      await page.getByRole("button",{name:"重连",exact:true}).waitFor();
+      await page.locator("iframe").waitFor({state:"hidden"});
+      await page.getByRole("button",{name:"重连",exact:true}).click();
+      assert.ok(await frame.evaluate(node=>node===document.querySelector("iframe")));
+      assert.equal(await field.inputValue(),text);
+      await picture.waitFor();
+    }
     const nav=app.getByRole("navigation",{name:"手机工作区"});
     const tab=name=>nav.getByRole("button",{name,exact:true});
     const showSettings=()=>tab("设置").click();
@@ -162,6 +208,100 @@ async function phone(browser, width, height) {
     });
     assert(copyOrder);
     await save("群聊与锁屏横幅");
+
+    const composer=app.locator("#group-chat .chat-composer");
+    const field=composer.locator("#group-chat-input");
+    await field.focus();
+    await composer.getByRole("button",{name:"选择收件人",exact:true}).click();
+    const picker=app.getByRole("dialog",{name:"选择收件人"});
+    await picker.waitFor();
+    assert.equal(await picker.evaluate(node=>node.matches(":modal") && document.activeElement.id!=="group-chat-input"),true);
+    await save("群聊-收件人列表");
+    await picker.getByRole("option",{name:/负责平台适配/}).click();
+    assert.equal(await field.evaluate(node=>node===document.activeElement),true);
+    assert.match(await field.inputValue(),/^@负责平台适配/);
+    const chosen=await field.inputValue();
+    await field.evaluate((node,prefix)=>{
+      const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set;
+      node.dispatchEvent(new CompositionEvent("compositionstart",{bubbles:true}));
+      for (const text of ["n","ni","你","你好","你","你好"]) {
+        set.call(node,prefix+text);
+        node.setSelectionRange(node.value.length,node.value.length);
+        node.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertCompositionText",data:text,isComposing:true}));
+      }
+      node.dispatchEvent(new CompositionEvent("compositionend",{bubbles:true,data:"你好"}));
+    },chosen);
+    assert.equal(await field.inputValue(),chosen+"你好");
+    await composer.locator('.chat-editor[data-highlight="true"]').waitFor();
+    await save("群聊-中文输入保留收件人");
+    await field.evaluate(node=>{
+      Object.defineProperty(window,"visualViewport",{configurable:true,value:Object.assign(new EventTarget(),{
+        width:innerWidth,height:430,offsetTop:0,offsetLeft:0
+      })});
+      node.setSelectionRange(node.value.length,node.value.length);
+    });
+    await field.press("End");
+    await field.press("Space");
+    await field.press("#");
+    const inline=app.locator('.chat-member-picker[data-presentation="keyboard"]');
+    await inline.waitFor();
+    assert.ok(await inline.evaluate(node=>node.getBoundingClientRect().bottom<=window.visualViewport.height));
+    await inline.getByRole("button",{name:"收起键盘"}).click();
+    const refs=app.getByRole("dialog",{name:"引用成员"});
+    await refs.waitFor();
+    await refs.getByRole("button",{name:"关闭成员选择"}).click();
+    await field.fill("");
+    await field.evaluate(()=>delete window.visualViewport);
+    // Simulate a WebKit-controlled frame that cannot pass a file attachment through fetch.
+    await shell.evaluate(()=>{
+      const send=window.fetch;
+      window.fetch=(input,init)=>{
+        if (init?.method==="POST" && init.body &&
+          (String(input).endsWith("/chat") || String(input).endsWith("/messages"))) {
+          throw new Error("attachment POST escaped the portal bridge");
+        }
+        return send(input,init);
+      };
+    });
+    const image=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2m0AAAAASUVORK5CYII=","base64");
+    const pdf=Buffer.alloc(75_000,129);
+    await composer.locator('input[type="file"]').setInputFiles([
+      {name:"群聊图片.png",mimeType:"image/png",buffer:image},
+      {name:"群聊文件.pdf",mimeType:"application/pdf",buffer:pdf},
+    ]);
+    const outgoing=`群聊断线草稿 ${width}×${height}`;
+    await field.fill(outgoing);
+    await reconnectWithDraft(composer,outgoing);
+    const groupRoute=url=>url.pathname===`/api/topics/${topic}/chat`;
+    let previousId;
+    const loseReceipt=async route=>{
+      if (route.request().method()!=="POST") return route.fallback();
+      const reply=await route.fetch();
+      assert.equal(reply.status(),200);
+      previousId=(await reply.json()).id;
+      await route.abort("connectionreset");
+    };
+    await page.route(groupRoute,loseReceipt);
+    await composer.getByRole("button",{name:"发送",exact:true}).click();
+    await composer.getByRole("alert").filter({hasText:/远程上传中断/}).waitFor();
+    await reconnectWithDraft(composer,outgoing);
+    await page.unroute(groupRoute,loseReceipt);
+    const groupSent=page.waitForResponse(response=>new URL(response.url()).pathname===`/api/topics/${topic}/chat`&&response.request().method()==="POST");
+    await composer.getByRole("button",{name:"发送",exact:true}).click();
+    const groupResponse=await groupSent;
+    assert.equal(groupResponse.status(),200);
+    const {id:post}=await groupResponse.json();
+    assert.equal(post,previousId);
+    const history=await (await page.request.get(`${base}/api/topics/${topic}/chat`)).json();
+    const attachments=history.find(row=>row.id===post).attachments;
+    assert.equal(history.filter(row=>row.text===outgoing).length,1);
+    assert.deepEqual(attachments.map(item=>item.name),["群聊图片.png","群聊文件.pdf"]);
+    for(const [index,bytes] of [image,pdf].entries()) {
+      const saved=await page.request.get(`${base}/api/topics/${topic}/chat/${post}/attachments/${attachments[index].key}`);
+      assert.equal(saved.status(),200);
+      assert.deepEqual(await saved.body(),bytes);
+    }
+    await save("群聊-文件与图片提交");
 
     await app.getByRole("button",{name:"另有 2 台设备"}).click();
     await settings.locator(".settings-page-header h1").getByText("远程与设备").waitFor();
@@ -208,7 +348,7 @@ async function phone(browser, width, height) {
     }
 
     await tab("小组").click();
-    const groups=app.locator(".mobile-topics");
+    const groups=app.locator(".mobile-topics:not(.mobile-agents)");
     await groups.getByText("小组",{exact:true}).waitFor();
     assert.equal(await groups.getByText("已归档",{exact:true}).count(),1);
     const group=groups.locator(".mobile-topic-card[aria-current=page]");
@@ -229,7 +369,16 @@ async function phone(browser, width, height) {
     await app.getByText(message,{exact:true}).waitFor();
 
     await tab("成员与终端").click();
-    await app.locator(`[data-workstation="${windowId}"] .desk-bubble-open`).click();
+    const mobileList=app.locator(".mobile-agents");
+    await mobileList.getByRole("heading",{name:/成员/}).waitFor();
+    assert.equal(await app.locator(".office-room").count(),0);
+    assert.match(await mobileList.locator(".mobile-agent-open").first().textContent(),/离线组长/);
+    assert.equal(await mobileList.locator(".mobile-agent-card").first().getByRole("img",{name:"本话题组长"}).count(),1);
+    assert.equal(await mobileList.locator(".mobile-agent-power").count(),2);
+    await noOverflow(shell,".mobile-agents,.mobile-agent-card");
+    await noDuplicateIds(shell);
+    await save("成员卡片列表");
+    await mobileList.locator(`[data-mobile-agent="${windowId}"] .mobile-agent-open`).click();
     const header=app.locator("#primary-panes .pane-header");
     await header.getByRole("button",{name:"对话",exact:true}).waitFor();
     assert.equal(await app.locator("#workstation-strip kbd").isVisible(),false);
@@ -249,6 +398,23 @@ async function phone(browser, width, height) {
     ]);
     assert(layout[1]>=layout[0],"Model and view tabs should occupy different rows");
     await app.locator(".platform-rich-view").getByText("终端视图与富文本对话共用当前 Agent 和输入框。").waitFor();
+    const paneComposer=app.locator("#primary-panes .pane-composer");
+    await paneComposer.getByRole("button",{name:"引用成员",exact:true}).click();
+    const paneRefs=app.getByRole("dialog",{name:"引用成员"});
+    await paneRefs.getByRole("option",{name:/离线组长/}).click();
+    assert.match(await paneComposer.getByRole("textbox").inputValue(),/^#离线组长 /);
+    const panePosts=url=>url.pathname===`/api/windows/${windowId}/messages`;
+    await paneComposer.locator('input[type="file"]').setInputFiles({name:"手机测试.png",mimeType:"image/png",buffer:image});
+    await reconnectWithDraft(paneComposer,await paneComposer.getByRole("textbox").inputValue());
+    await save("窗格-手机附件");
+    const posted=page.waitForResponse(response=>panePosts(new URL(response.url()))&&response.request().method()==="POST");
+    await paneComposer.getByRole("button",{name:"发送给此终端"}).click();
+    const uploaded=await posted;
+    assert.equal(uploaded.status(),200);
+    const {id}=await uploaded.json();
+    const saved=await page.request.get(`${base}/api/windows/${windowId}/messages/${id}/files/0`);
+    assert.equal(saved.status(),200);
+    assert.deepEqual(await saved.body(),image);
     await save("成员与终端-对话");
     await header.getByRole("button",{name:"终端",exact:true}).click();
     await app.locator("#primary-panes .xterm").waitFor();
@@ -276,6 +442,8 @@ async function desktop(browser) {
     await page.goto(base);
     const shell=page.locator("#topic-shell");
     await page.getByText(message,{exact:true}).waitFor();
+    await page.locator(".office-room").waitFor();
+    assert.equal(await page.locator(".mobile-agents").count(),0);
     const card=page.getByRole("region",{name:"确认试用范围"});
     await card.getByText("stage-two",{exact:true}).waitFor();
     await page.screenshot({path:path.join(screenshots,"1280x800-通用授权卡.png")});
