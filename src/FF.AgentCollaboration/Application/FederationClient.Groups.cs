@@ -203,7 +203,7 @@ internal sealed partial class FederationClient
             if (temporary) request.Headers.Add("X-FF-Temporary","1");
             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromMinutes(10));
-            if (temporary && remote.Endpoint.StartsWith("rtc://",StringComparison.Ordinal))
+            if (temporary && remote.Endpoint.StartsWith("rtc://",StringComparison.Ordinal) && !rtc.DirectLan(remote.Endpoint))
             {
                 await using var content=db.OpenGroupFile(file.Id,file.LegacyContent);
                 await rtc.UploadFileRelay(remote.Id,true,file.Id,content,deadline.Token);

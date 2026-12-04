@@ -96,7 +96,7 @@ internal sealed partial class TerminalSession : IDisposable
         this.submissionReceipts = submissionReceipts;
         copilotSession = engine == "copilot";
         codexEditor = engine is "codex" or "traecli";
-        unsubmittedNewSession = engine is "claude" or "qoder" && arguments.Contains("--session-id") && !arguments.Contains("--fork-session");
+        unsubmittedNewSession = engine is "claude" or "qoder" or "qwen" && arguments.Contains("--session-id") && !arguments.Contains("--fork-session");
         workingWithoutPrompt = engine is "codex" or "copilot";
         columns = cols;
         lines = rows;
@@ -118,6 +118,21 @@ internal sealed partial class TerminalSession : IDisposable
         }
     }
     internal string? ControlName { get; init; }
+    internal bool TracksUnusedQwen { get; init; }
+    internal volatile bool PlatformReady;
+    internal string? PlatformStartupError(string engine)
+    {
+        lock (outputLock)
+        {
+            if (ControlName == null || PlatformReady || exitCode is null or 0) return null;
+            var output = Encoding.UTF8.GetString(replay.SelectMany(frame => frame.Data).ToArray());
+            // 只显示宿主固定格式的阶段、异常类型和 RPC 数字码。
+            string match = Regex.Match(output,
+                $@"{Regex.Escape(engine)} 在「(?:连接 ACP|恢复会话(?:并连接托管 MCP)?|创建会话|设置运行模式|应用启动模型设置|收发消息)」阶段中断（(?:EngineRpcError(?: -?[0-9]{{1,10}})?|WorkbenchError|IOException|EndOfStreamException|HttpRequestException|TaskCanceledException|OperationCanceledException|JsonException|JsonReaderException)）").Value;
+            return match.Length > 0 ? match + "，请核对引擎与会话后重试。" :
+                $"平台终端启动失败（退出码 {exitCode}），请核对引擎与会话后重试。";
+        }
+    }
     internal PlatformTranscriptLog Transcript { get; } = new();
     internal volatile string ProtocolActivity="starting";
     internal volatile PlatformTerminalStatus? PlatformStatus;

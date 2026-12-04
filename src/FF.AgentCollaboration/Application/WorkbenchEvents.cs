@@ -10,38 +10,90 @@ internal sealed class WorkbenchEvents
     private readonly Channel<bool> delivery = Channel.CreateBounded<bool>(1);
     private readonly ConcurrentDictionary<Channel<bool>, byte> pages = new();
     private readonly object ownerLock = new();
-    private Guid? owner;
-    private CancellationTokenSource? lifetime;
+    private sealed class View(Guid id)
+    {
+        internal Guid Id { get; } = id;
+        internal CancellationTokenSource Lifetime { get; } = new();
+        internal int Streams { get; set; }
+    }
+    internal const string LocalDevice = "local";
+    private readonly Dictionary<string, View> owners = new(StringComparer.Ordinal);
+    private bool localLocked;
+    private CancellationTokenSource localExposure = new();
     internal int? NotifyPort { get; set; }
 
-    internal Guid OpenPage()
+    internal bool LocalLocked { get { lock (ownerLock) return localLocked; } }
+    internal CancellationToken LocalExposure { get { lock (ownerLock) return localExposure.Token; } }
+
+    internal bool HasUnlockedPage
     {
-        var id = Guid.NewGuid();
-        CancellationTokenSource? previous;
+        get { lock (ownerLock) return owners.Any(entry => entry.Value.Streams > 0 && (entry.Key != LocalDevice || !localLocked)); }
+    }
+
+    internal void SetLocalLock(bool value)
+    {
+        CancellationTokenSource? previous = null;
         lock (ownerLock)
         {
-            previous = lifetime;
-            owner = id;
-            lifetime = new CancellationTokenSource();
+            if (localLocked == value) return;
+            localLocked = value;
+            if (value) previous = localExposure;
+            else localExposure = new CancellationTokenSource();
         }
         previous?.Cancel();
-        previous?.Dispose();
+        Changed();
+    }
+
+    internal Guid OpenPage(string device = LocalDevice)
+    {
+        var id = Guid.NewGuid();
+        View? previous;
+        lock (ownerLock)
+        {
+            owners.TryGetValue(device, out previous);
+            owners[device] = new View(id);
+        }
+        previous?.Lifetime.Cancel();
         RefreshPages();
         return id;
     }
 
-    internal CancellationToken PageClosed(Guid id, bool resumeAfterRestart = false)
+    private View? CurrentView(string device, Guid id, bool resumeAfterRestart)
     {
+        if (!owners.TryGetValue(device, out var view) && resumeAfterRestart)
+        {
+            view = new View(id);
+            owners.Add(device, view);
+        }
+        return view?.Id == id ? view : null;
+    }
+
+    internal CancellationToken PageClosed(Guid id, string device = LocalDevice)
+    {
+        lock (ownerLock) return CurrentView(device,id,false)?.Lifetime.Token ?? new CancellationToken(true);
+    }
+
+    internal bool DeviceOnline(string device)
+    {
+        lock (ownerLock) return owners.TryGetValue(device, out var view) && view.Streams > 0;
+    }
+
+    internal int OtherRemoteDevicesOnline(string device)
+    {
+        lock(ownerLock) return owners.Count(entry=>entry.Key!=device && entry.Key.StartsWith("device:",StringComparison.Ordinal) && entry.Value.Streams>0);
+    }
+
+    internal void DisconnectDevice(string device)
+    {
+        View? view;
         lock (ownerLock)
         {
-            // 宿主重启后，仍打开的页面可以恢复订阅；旧连接永远不能替换一个现有页面。
-            if (owner is null && resumeAfterRestart)
-            {
-                owner = id;
-                lifetime = new CancellationTokenSource();
-            }
-            return owner == id ? lifetime!.Token : new CancellationToken(true);
+            if (!owners.TryGetValue(device, out view)) return;
+            // 留下新的页面编号，断开的旧页不能自行恢复认领。
+            owners[device] = new View(Guid.NewGuid());
         }
+        view.Lifetime.Cancel();
+        RefreshPages();
     }
 
     internal void Wake() => delivery.Writer.TryWrite(true);
@@ -58,21 +110,37 @@ internal sealed class WorkbenchEvents
         foreach (var page in pages.Keys) page.Writer.TryWrite(true);
     }
 
-    internal async IAsyncEnumerable<string> Subscribe([EnumeratorCancellation] CancellationToken ct, Guid? pageId = null)
+    internal async IAsyncEnumerable<string> Subscribe([EnumeratorCancellation] CancellationToken ct, Guid? pageId = null,
+        string device = LocalDevice)
     {
         var page = Channel.CreateBounded<bool>(1);
+        View? view = null;
+        if (pageId is Guid id)
+        {
+            lock (ownerLock)
+            {
+                view = CurrentView(device, id, resumeAfterRestart:device==LocalDevice);
+                if (view != null) view.Streams++;
+            }
+            if (view == null) { yield return "replaced"; yield break; }
+        }
         pages.TryAdd(page, 0);
+        if(device.StartsWith("device:",StringComparison.Ordinal))RefreshPages();
         try
         {
-            // 先订阅再请求快照，首次连接与断线重连走同一条路径。
-            var closed = pageId is Guid id ? PageClosed(id, resumeAfterRestart:true) : CancellationToken.None;
+            var closed = view?.Lifetime.Token ?? CancellationToken.None;
             while (!closed.IsCancellationRequested)
             {
-                yield return "state";
+                yield return device == LocalDevice && LocalLocked ? "locked" : "state";
                 await page.Reader.ReadAsync(ct);
             }
             yield return "replaced";
         }
-        finally { pages.TryRemove(page, out _); }
+        finally
+        {
+            if (view != null) lock (ownerLock) view.Streams--;
+            pages.TryRemove(page, out _);
+            if(device.StartsWith("device:",StringComparison.Ordinal))RefreshPages();
+        }
     }
 }

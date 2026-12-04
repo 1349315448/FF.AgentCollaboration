@@ -14,6 +14,7 @@ internal static class WorkbenchMcp
     [
         AgentOperations.Commands[CollaborationTools.Send],
         AgentOperations.Commands[CollaborationTools.RequestUserConfirmation],
+        AgentOperations.Commands[CollaborationTools.NotifyUserEmail],
         AgentOperations.Commands[CollaborationTools.ReportTask],
         AgentOperations.Commands[CollaborationTools.Receive],
         new { name="collab_call", description="Run a workbench command as this window. Use collab_help for its arguments.",
@@ -41,7 +42,7 @@ internal static class WorkbenchMcp
                 name = ((string?)input["command"] ?? "").Replace('-', '_');
                 input = input["args"] ?? new JsonObject();
             }
-            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation))
+            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
             AgentOperations.Validate(Definition(name)["inputSchema"]!,input);
             if (name == CollaborationTools.Receive)
@@ -51,11 +52,10 @@ internal static class WorkbenchMcp
                 receipt = item?.Id;
                 return JsonSerializer.Serialize(Message(item));
             }
-            if (name == CollaborationTools.FinishTopic)
-                return FinishTopic(port,grant,input);
-            string result = AgentOperations.Call(root,grant,name,input,port);
-            if (name == CollaborationTools.RequestUserConfirmation) AgentOperations.NotifyWorkbench(port);
-            return result;
+            if (name is CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail ||
+                name == CollaborationTools.RequestUserConfirmation && port is > 0)
+                return CallHost(port,grant,name,input);
+            return AgentOperations.Call(root,grant,name,input,port);
         }, () =>
         {
             using var state=new WorkbenchStore(root);
@@ -94,16 +94,16 @@ internal static class WorkbenchMcp
         replyPolicy=item.ReplyPolicy, document=item.Document!=null, attachments=item.Files.Length, manual=item.NativeOffer is "manual" or "deferred" or "priority"
     };
 
-    private static string FinishTopic(int? port,string grant,JsonNode input)
+    private static string CallHost(int? port,string grant,string command,JsonNode input)
     {
         if (port is not >0) throw new WorkbenchError("当前窗口缺少工作台地址");
-        using var request=new HttpRequestMessage(HttpMethod.Post,$"http://127.0.0.1:{port}/api/agent/commands/{CollaborationTools.FinishTopic}");
+        using var request=new HttpRequestMessage(HttpMethod.Post,$"http://127.0.0.1:{port}/api/agent/commands/{command}");
         request.Headers.Add("X-FF-Window-Grant",grant);
         request.Content=JsonContent.Create(input);
         using var response=Host.Send(request);
         var body=response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
         if (!response.IsSuccessStatusCode)
-            throw new WorkbenchError((string?)JsonNode.Parse(body)?["error"] ?? "工作台拒绝归档");
+            throw new WorkbenchError((string?)JsonNode.Parse(body)?["error"] ?? "工作台拒绝协作命令");
         return body;
     }
 

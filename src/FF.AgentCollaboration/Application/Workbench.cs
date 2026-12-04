@@ -20,6 +20,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
         if (activity is not ("working" or "idle" or "reading" or "waiting" or "starting"))
             throw new WorkbenchError("未知终端状态");
         terminal.ProtocolActivity=activity;
+        if (activity != "starting") terminal.PlatformReady = true;
         events.Changed();
     }
 
@@ -631,8 +632,13 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 state.Offline(window.Id);
                 await Task.Run(previous.Dispose);
             }
+            RememberUnusedQwen(state, state.Window(window.Id), previous);
         }
         var previousBinding = state.Window(window.Id);
+        bool nativeQwen = mode == "native" && window.Engine == "qwen";
+        bool trackUnusedQwen = nativeQwen && forkSource == null && window.Session is { } qwenSession &&
+            (previousBinding.Session == null || state.IsUnusedQwenSession(window.Id, qwenSession));
+        if (nativeQwen) state.SetUnusedQwenSession(window.Id, null);
         // 撤销旧进程的窗口凭据后，才能发布与新进程启动参数相符的共享权限。
         if (shareOnRestart != null) state.SetShare(window.Id, shareOnRestart);
         if (applyConfiguration) state.StartConfigured(window, grant);
@@ -643,7 +649,8 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 ProjectFolders.Resolve(window.Project) : state.WorkspacePath(window.Project);
             terminals[window.Id] = new TerminalSession(window.Engine, executable, launch.Arguments,
                 cwd, grant, 100, 30, events.Changed, launch.Environment, engine.SubmissionReceipts(window))
-                { ControlName = controlName, FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue, AppliedLaunchModel = applyModel };
+                { ControlName = controlName, FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue,
+                    AppliedLaunchModel = applyModel, TracksUnusedQwen = trackUnusedQwen };
             state.AppliedMcps(window.Id, revision);
             return window with { Online = true };
         }
@@ -766,6 +773,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
             if (terminals.TryGetValue(id, out var terminal)) TrackCopilotSession(state, window, terminal);
             state.StopWindow(id);
             await DisposeTerminal(id);
+            if (terminal != null && !removeWindow) RememberUnusedQwen(state, window, terminal);
             if (removeWindow)
             {
                 state.Close(id);
@@ -1220,6 +1228,7 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                 }
                 else state.Offline(id);
                 await Task.Run(() => ReleaseInBackground(id, terminal));
+                RememberUnusedQwen(state, window, terminal);
                 if (retryNative && window.Engine!="dsh")
                 {
                     if (terminal.ExitCode==78) PlatformTerminalHost.InvalidateProbe(window.Engine);
@@ -1260,10 +1269,18 @@ internal sealed partial class Workbench(WorkbenchStartup startup, SessionCatalog
                     }
                     wakeErrors[id]="Codex 读取账户时连接工作区路由超时。请检查本机网络或代理，再点击电源键重试原会话。";
                 }
+                else if (terminal.PlatformStartupError(window.Engine) is { } reason)
+                    wakeErrors[id] = reason;
                 events.RefreshPages();
             }
         }
         finally { lifecycle.Release(); }
+    }
+
+    private static void RememberUnusedQwen(WorkbenchStore state, AgentWindow window, TerminalSession terminal)
+    {
+        if (terminal.TracksUnusedQwen && terminal.CanReopenEmpty && !terminal.HasKeyboardInput && window.Session is { } session)
+            state.SetUnusedQwenSession(window.Id, session);
     }
 
     // 后台清理一个已离线的窗格失败时，其余原生会话仍应继续工作。手动关闭或启动可重试。

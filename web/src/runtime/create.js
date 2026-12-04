@@ -106,17 +106,6 @@ byId("new-workspace").onclick=async ()=>{
   finally {button.disabled=false;}
 };
 
-// 仅用于静态文件先更新、宿主仍是上一版本的过渡阶段。
-function previousHostOptions(engine, installed) {
-  const modes = {
-    codex:[["on-request","按需请求审批"],["never","不发起审批请求"]],
-    copilot:[["agent","Agent"],["autopilot","Autopilot"]],
-    claude:[["default","默认审批"],["acceptEdits","自动接受编辑"],["plan","计划"],["bypassPermissions","跳过权限确认"]]
-  };
-  return {modeLabel:"初始模式", modes:(modes[engine] || []).map(([id,label]) => ({id,label})),
-    sessionActions:["new","resume", ...(engine === "copilot" ? ["latest"] : []), ...(Object.hasOwn(installed,"claude") ? ["fork"] : [])]};
-}
-
 function setSessionSource() {
   const sources = byId("session-source");
   sources.dataset.chooseDefault = "true";
@@ -206,7 +195,8 @@ async function loadCatalogs() {
       button.disabled = installingEngines.has(id);
       button.textContent = button.disabled ? "安装中…" : installGuides[id] ? "安装指南" : "一键安装";
     }
-    profile = capabilities[engine] || previousHostOptions(engine, installed);
+    profile = capabilities[engine];
+    if (!profile) throw new Error("宿主未返回当前引擎的选项，请刷新后重试。");
     terminalModes(byId("agent-terminal-mode"),profile,engine);
     const actions = profile.sessionActions;
     const latest = sources.querySelector('[value="latest"]');

@@ -1,0 +1,295 @@
+const form = document.getElementById("pair");
+const code = document.getElementById("code");
+const name = document.getElementById("name");
+const file = document.getElementById("file");
+const result = document.getElementById("result");
+const gate = document.getElementById("gate");
+const forget = document.getElementById("forget");
+const storageKey = "ff-portal-credential-v1";
+const chunks = 32 * 1024;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const tab = crypto.randomUUID();
+let active, iframe;
+let opening = false;
+
+function fromHex(text) { return Uint8Array.from(text.match(/../g), value=>parseInt(value,16)); }
+function hex(bytes) { return Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("").toUpperCase(); }
+function base64(bytes) {
+  let binary = "";
+  for (let offset=0;offset<bytes.length;offset+=8192)
+    binary += String.fromCharCode(...bytes.subarray(offset,offset+8192));
+  return btoa(binary);
+}
+function fromBase64(text) { return Uint8Array.from(atob(text),value=>value.charCodeAt(0)); }
+function nonce(counter) { const iv=new Uint8Array(12); new DataView(iv.buffer).setBigUint64(4,counter); return iv; }
+
+class Tunnel {
+  constructor(socket, secret, room) {
+    this.socket=socket;
+    this.secret=secret;
+    this.room=room;
+    this.peer=crypto.getRandomValues(new Uint8Array(32));
+    this.readCounter=0n;
+    this.writeCounter=0n;
+    this.seq=0;
+    this.entries=new Map();
+    this.waiting=new Map();
+    this.incoming=Promise.resolve();
+    this.outgoing=Promise.resolve();
+    socket.binaryType="arraybuffer";
+    socket.onopen=()=>socket.send(this.peer);
+    socket.onmessage=event=>this.onPacket(event);
+    socket.onclose=()=>{
+      this.accept?.(false);
+      this.rtcPeer?.close();
+      for(const finish of this.waiting.values())finish(null);
+      for (const deliver of this.entries.values()) deliver({type:"error"});
+      this.entries.clear();
+      if (active===this) {
+        active=null;
+        iframe?.remove();
+        gate.hidden=false;
+        result.textContent="远程连接已断开，可重新连接。";
+        form.querySelector("button").disabled=false;
+      }
+    };
+  }
+
+  onPacket({data}) { this.incoming=this.incoming.then(()=>this.receive(data)).catch(()=>this.socket.close()); }
+
+  async receive(data) {
+    if (!this.decrypt) {
+      if(data.byteLength!==32) throw new Error("握手无效");
+      const salt=new Uint8Array(64);
+      salt.set(this.peer); salt.set(new Uint8Array(data),32);
+      const key=await crypto.subtle.importKey("raw",this.secret,"HKDF",false,["deriveKey"]);
+      const derive=(side,usage)=>crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt,
+        info:encoder.encode(`ff-portal-v1/${this.room}/${side}`)},key,{name:"AES-GCM",length:256},false,[usage]);
+      [this.decrypt,this.encrypt]=await Promise.all([derive("host","decrypt"),derive("guest","encrypt")]);
+      await this.send({type:"connect",name:name.value.trim(),kind:matchMedia("(max-width: 767px)").matches?"phone":"computer"});
+      return;
+    }
+    const plaintext=await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce(++this.readCounter)},this.decrypt,data);
+    const message=JSON.parse(decoder.decode(plaintext));
+    if (message.type==="connected") { this.accept?.(message); return; }
+    if(message.type.startsWith("transport-")) { this.waiting.get(message.type)?.(message); return; }
+    this.entries.get(message.id)?.(message);
+    if (message.type==="end" || message.type==="error") this.entries.delete(message.id);
+  }
+
+  send(message) {
+    this.outgoing=this.outgoing.then(async()=>{
+      const channel=this.rtcChannel?.readyState==="open" ? this.rtcChannel : this.socket;
+      while (this.socket.readyState===WebSocket.OPEN && channel.bufferedAmount>128*1024)
+        await new Promise(resolve=>setTimeout(resolve,12));
+      if (this.socket.readyState!==WebSocket.OPEN) throw new Error("连接已断开");
+      const bytes=encoder.encode(JSON.stringify(message));
+      channel.send(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce(++this.writeCounter)},this.encrypt,bytes));
+    });
+    return this.outgoing;
+  }
+
+  waitFor(type,ms) {
+    return new Promise(resolve=>{
+      const finish=value=>{clearTimeout(timer);this.waiting.delete(type);resolve(value);};
+      const timer=setTimeout(()=>finish(null),ms);
+      this.waiting.set(type,finish);
+    });
+  }
+
+  async negotiate(iceServers) {
+    const ready=this.waitFor("transport-ready",19000);
+    let peer,channel,offered=false,opened=false;
+    try {
+      if(!globalThis.RTCPeerConnection) throw new Error("WebRTC unavailable");
+      peer=new RTCPeerConnection({iceServers});
+      channel=peer.createDataChannel("ff-portal-v1",{ordered:true});
+      channel.binaryType="arraybuffer";
+      channel.onmessage=event=>this.onPacket(event);
+      await peer.setLocalDescription(await peer.createOffer());
+      await new Promise(resolve=>{
+        const finish=()=>{clearTimeout(timer);peer.removeEventListener("icegatheringstatechange",changed);resolve();};
+        const changed=()=>{if(peer.iceGatheringState==="complete")finish();};
+        const timer=setTimeout(finish,2000);
+        peer.addEventListener("icegatheringstatechange",changed);
+        changed();
+      });
+      const answer=this.waitFor("transport-answer",6500);
+      await this.send({type:"transport",offer:peer.localDescription.sdp});
+      offered=true;
+      const response=await Promise.race([answer,ready.then(()=>null)]);
+      if(response?.sdp) {
+        await peer.setRemoteDescription({type:"answer",sdp:response.sdp});
+        opened=await new Promise(resolve=>{
+          const timer=setTimeout(()=>resolve(false),6500);
+          if(channel.readyState==="open") {clearTimeout(timer);resolve(true);}
+          else channel.onopen=()=>{clearTimeout(timer);resolve(true);};
+        });
+      }
+    } catch { /* 继续使用已加密的信令连接。 */ }
+    await this.send({type:"transport",switch:offered && opened});
+    const selected=await ready;
+    if(selected?.rtc && opened) {
+      this.rtcPeer=peer;
+      this.rtcChannel=channel;
+      channel.onclose=()=>this.socket.close();
+    } else peer?.close();
+  }
+
+  route(data,port,socket) {
+    const id=++this.seq;
+    const end=()=>{ this.entries.delete(id); port.close(); };
+    this.entries.set(id,message=>{
+      if (message.data) {
+        message.data=fromBase64(message.data);
+        if(socket && !message.binary) message.data=decoder.decode(message.data);
+      }
+      port.postMessage(message);
+      if (message.type==="end" || message.type==="error") end();
+    });
+    port.onmessage=({data:message})=>{
+      if(message.type==="cancel") { void this.send({type:"cancel",id}).catch(()=>{}); end(); }
+      else if(!socket && message.type==="upload") {
+        const bytes=message.data;
+        if(!(bytes instanceof Uint8Array) || bytes.length>chunks) { this.entries.get(id)?.({type:"error"}); return; }
+        void this.send({type:"data",id,data:base64(bytes)}).then(()=>port.postMessage({type:"upload-ack"}))
+          .catch(()=>this.entries.get(id)?.({type:"error"}));
+      } else if(!socket && message.type==="upload-end") {
+        void this.send({type:"end",id}).catch(()=>this.entries.get(id)?.({type:"error"}));
+      }
+      else if(socket && message.type==="data") {
+        const bytes=message.binary?new Uint8Array(message.data):encoder.encode(message.data);
+        if (bytes.length>chunks) { this.entries.get(id)?.({type:"error"}); return; }
+        void this.send({type:"data",id,binary:message.binary,data:base64(bytes)}).catch(()=>end());
+      }
+    };
+    void this.send({type:socket?"socket":"request",id,path:data.path,method:data.method,headers:data.headers,body:!!data.body})
+      .catch(()=>this.entries.get(id)?.({type:"error"}));
+  }
+}
+
+async function connect(ticket) {
+  if (!window.isSecureContext || !("serviceWorker" in navigator)) throw new Error("远程访问需要支持安全 HTTPS 的浏览器。");
+  let room,secret;
+  if (/^[a-f\d]{32}\.[a-f\d]{64}$/i.test(ticket)) {
+    const [id,key]=ticket.toLowerCase().split(".");
+    room=id;
+    secret=fromHex(key);
+  } else {
+    const pair=ticket.toUpperCase().replace(/[\s-]/g,"");
+    if(!/^[0-9A-HJKMNP-TV-Z]{20}$/.test(pair))throw new Error("配对码格式不正确。");
+    const digest=label=>crypto.subtle.digest("SHA-256",encoder.encode(`${label}/${pair}`));
+    room=hex(new Uint8Array(await digest("ff-portal-room-v1")).subarray(0,16)).toLowerCase();
+    secret=new Uint8Array(await digest("ff-portal-bind-v1"));
+  }
+  const mac=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  const token=hex(new Uint8Array(await crypto.subtle.sign("HMAC",mac,encoder.encode("ff-portal-guest-v1"))));
+  for(let attempt=0;attempt<5;attempt++) {
+    const address=new URL(`/api/portal/${room}/guest`,location.href);
+    address.protocol="wss:";
+    const socket=new WebSocket(address,["ff-portal-v1",token]);
+    const tunnel=new Tunnel(socket,secret,room);
+    const response=await new Promise(resolve=>{
+      const deadline=setTimeout(()=>socket.close(),6000);
+      tunnel.accept=value=>{ clearTimeout(deadline); resolve(value); };
+    });
+    if (response?.credential) {
+      localStorage.setItem(storageKey,response.credential);
+      socket.close();
+      return connect(response.credential);
+    }
+    if (response) {
+      if(response.rtc) await tunnel.negotiate(response.iceServers || []);
+      return {tunnel,credential:ticket};
+    }
+    await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  throw new Error("工作台未连接，或者配对码已过期或使用过。");
+}
+
+async function open(ticket) {
+  if (active || opening) return;
+  opening = true;
+  const button=form.querySelector("button");
+  button.disabled=true;
+  result.textContent="正在连接工作台…";
+  try {
+    const {tunnel,credential}=await connect(ticket);
+    active=tunnel;
+    localStorage.setItem(storageKey,credential);
+    forget.hidden=false;
+    code.value="";
+    code.required=false;
+    code.placeholder="已绑定此浏览器";
+    const registration=await navigator.serviceWorker.register("/portal/worker.js",{scope:"/portal"});
+    const worker=registration.active ?? await new Promise(resolve=>{
+      const installing=registration.installing ?? registration.waiting;
+      installing.addEventListener("statechange",()=>{ if(installing.state==="activated")resolve(installing); });
+      if(installing.state==="activated")resolve(installing);
+    });
+    const {port1,port2}=new MessageChannel();
+    await new Promise(resolve=>{ port1.onmessage=resolve; worker.postMessage({type:"portal-tab",tab},[port2]); });
+    iframe=document.createElement("iframe");
+    iframe.title="FF 工作台";
+    iframe.src=`/portal/app?tab=${encodeURIComponent(tab)}`;
+    iframe.referrerPolicy="no-referrer";
+    document.body.append(iframe);
+    gate.hidden=true;
+  } catch(error) {
+    active?.socket.close();
+    result.textContent=error.message;
+  } finally {
+    opening = false;
+    button.disabled = false;
+    openFromHash();
+  }
+}
+
+if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message",event=>{
+  const port = event.ports[0];
+  if (!port || event.data?.tab !== tab) return;
+  if (event.data.type === "portal-locate") {
+    port.postMessage(!!active);
+    port.close();
+  } else if (event.data.type === "portal-fetch") {
+    if(active) active.route(event.data,port,false);
+    else port.postMessage({type:"error"});
+  }
+});
+window.addEventListener("message",event=>{
+  if(event.origin!==location.origin || event.source!==iframe?.contentWindow || event.data?.type!=="portal-socket" || !event.ports[0]) return;
+  if(active) active.route(event.data,event.ports[0],true);
+  else event.ports[0].postMessage({type:"error"});
+});
+
+async function loadKey(key) {
+  if (key.size>4096) throw new Error("钥匙文件格式无效。");
+  const saved=JSON.parse(await key.text());
+  if(saved.format!=="ffkey-v1" || new URL(saved.portal).origin!==location.origin) throw new Error("钥匙不属于当前信令服务。");
+  code.value=saved.code;
+}
+file.addEventListener("change",()=>{ if(file.files[0]) void loadKey(file.files[0]).catch(error=>{result.textContent=error.message;}); });
+gate.addEventListener("dragover",event=>event.preventDefault());
+gate.addEventListener("drop",event=>{
+  event.preventDefault();
+  if(event.dataTransfer.files[0]) void loadKey(event.dataTransfer.files[0]).catch(error=>{result.textContent=error.message;});
+});
+form.addEventListener("submit",event=>{event.preventDefault(); void open(code.value.trim()||localStorage.getItem(storageKey)||"");});
+forget.addEventListener("click",()=>{localStorage.removeItem(storageKey);location.reload();});
+name.value=matchMedia("(max-width: 767px)").matches?"手机":"副电脑";
+function openFromHash() {
+  const fragment = location.hash.slice(1);
+  if (opening || !fragment) return false;
+  history.replaceState(null,"",location.pathname+location.search);
+  if (!active) {
+    code.value = fragment;
+    void open(fragment);
+  }
+  return true;
+}
+window.addEventListener("hashchange",openFromHash);
+if (!openFromHash()) {
+  const saved = localStorage.getItem(storageKey);
+  if (saved) {code.required=false; forget.hidden=false; void open(saved);}
+}

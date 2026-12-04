@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Storage;
 using Microsoft.AspNetCore.DataProtection;
@@ -21,16 +19,14 @@ internal sealed class SignalingSettings(WorkbenchStartup startup, IDataProtectio
 
     internal sealed record State(Configuration Values, bool ReadError = false);
 
-    private readonly IDataProtector protector = protection.CreateProtector("FF.AgentCollaboration.Signaling.Settings.v1");
+    private readonly ProtectedJsonSetting<Configuration> setting =
+        new(protection,"FF.AgentCollaboration.Signaling.Settings.v1","rtc_signaling_settings");
     private readonly Lock gate = new();
-    private const string StorageKey = "rtc_signaling_settings";
 
     private State Read(WorkbenchStore db)
     {
-        var encrypted = db.FedSetting(StorageKey);
-        if (encrypted == null) return new(new(null, null, null));
-        try { return new(JsonSerializer.Deserialize<Configuration>(protector.Unprotect(encrypted))!); }
-        catch (CryptographicException) { return new(new(null, null, null), ReadError: true); }
+        var (values,readError) = setting.Read(db);
+        return new(values ?? new(null,null,null),readError);
     }
 
     internal State Read()
@@ -59,7 +55,7 @@ internal sealed class SignalingSettings(WorkbenchStartup startup, IDataProtectio
             if (servers.GroupBy(entry => entry.Url).Any(group => group.Count() > 1))
                 throw new WorkbenchError("STUN/TURN 地址不能重复");
             var saved = new Configuration(origin, trust?.Fingerprint, string.IsNullOrEmpty(key) ? null : key, servers);
-            db.SetFedSetting(StorageKey, protector.Protect(JsonSerializer.Serialize(saved)));
+            setting.Save(db,saved);
             return new(saved);
         }
     }

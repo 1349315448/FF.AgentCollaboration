@@ -130,7 +130,7 @@ internal sealed partial class WorkbenchStore
             """,r=>new ChatFileEntry(r.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture),r.GetString(1),
                 r.IsDBNull(2)?null:PeerPath(r.GetString(2)),r.IsDBNull(3)?(r.GetBoolean(4)?0:null):r.GetInt64(3)),row.Id)
             .Where(file=>file.FullPath!=null || file.ExpiresAt!=null).ToArray();
-        long? expires=long.TryParse(FedSetting("chat_temp."+row.Id),out long until)?until:null;
+        long? expires=long.TryParse(Setting("chat_temp."+row.Id),out long until)?until:null;
         string[] files = row.Files;
         if (row.Kind != "post")
         {

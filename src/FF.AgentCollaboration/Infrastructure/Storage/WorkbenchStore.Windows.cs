@@ -99,7 +99,16 @@ internal sealed partial class WorkbenchStore
               AND NOT EXISTS(SELECT 1 FROM windows other WHERE other.id<>$p0 AND other.closed=0
                 AND other.engine='copilot' AND other.session=$p1 COLLATE NOCASE)
             """, window.Id, session, title, window.Session) != 0;
-    internal void PlatformSession(string grant,string? expected,string session,string? title)
+    internal bool IsUnusedQwenSession(string window,string session) => Setting("qwen_unused." + window) == session;
+
+    internal void SetUnusedQwenSession(string window,string? session)
+    {
+        string key = "qwen_unused." + window;
+        if (session == null) Exec("DELETE FROM settings WHERE key=$p0", key);
+        else SetSetting(key, session);
+    }
+
+    internal void PlatformSession(string grant,string? expected,string session,string? title,bool newQwenSession=false) => Atomic(() =>
     {
         if (Exec("""
             UPDATE windows SET session=$p2,session_title=$p3,new_session_pending=0,session_model=NULL
@@ -108,7 +117,12 @@ internal sealed partial class WorkbenchStore
                AND other.engine=windows.engine AND other.session=$p2 COLLATE NOCASE)
             """,Hash(grant),expected,session,title)!=1)
             throw new WorkbenchError("会话已被其他窗口占用或当前绑定已变更",WorkbenchFailure.Conflict);
-    }
+        if (expected != session)
+        {
+            var window = Caller(grant);
+            if (window.Engine == "qwen") SetUnusedQwenSession(window.Id, newQwenSession ? session : null);
+        }
+    });
 
     internal void PlatformOptions(string grant,string session,string? model,string? effort,string? display,string? approval,bool updateEffort=false) =>
         Exec("""

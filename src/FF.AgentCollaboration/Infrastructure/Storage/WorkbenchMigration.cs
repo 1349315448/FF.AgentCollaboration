@@ -188,8 +188,12 @@ internal static class WorkbenchMigration
             if(!source.StartsWith(from+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase) ||
                 !destination.StartsWith(to+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
                 throw new WorkbenchError("跨端文件的登记路径无效");
-            if(!File.Exists(source) && file.Bound==null) continue;
-            CopyFile(source,destination);
+            if (!TryCopyExistingFile(source,destination))
+            {
+                if (file.Bound!=null)
+                    Console.Error.WriteLine($"跨端历史交接文档缺失（消息 {file.Bound}），保留原引用并继续。");
+                continue;
+            }
             if(file.Bound!=null)
             {
                 using var rebind=snapshot.CreateCommand();
@@ -199,6 +203,15 @@ internal static class WorkbenchMigration
                 rebind.ExecuteNonQuery();
             }
         }
+    }
+
+    internal static bool TryCopyExistingFile(string source,string target)
+    {
+        try { File.GetAttributes(source); }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        CopyFile(source,target);
+        return true;
     }
 
     internal static void CopyFile(string source, string target)

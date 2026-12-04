@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useEngineQuota } from "../../services/engineQuota";
+import { fullControlWorkbench } from "../../services/workbenchPage";
 import { accountReady, checkAccount, engineCapabilities, engineNames, type EngineCapabilities, type EngineModel } from "../../services/engines";
 import type { CreatedTeam, TeamProposal } from "../../services/teamProposals";
 import { isDialogOpen, useWorkbench } from "../../store/workbenchStore";
@@ -254,7 +255,6 @@ export function TeamProposalControl() {
   const previouslyShown = useRef<string | undefined>(undefined);
   const busy = useRef(false);
   const [opened,setOpened] = useState<{proposal:TeamProposal; project:string}>();
-  const local = location.hostname==="127.0.0.1";
   const pending = snapshot?.teamProposals?.filter(item=>item.status==="pending")??[];
   const proposal = pending.find(item=>item.topicId===topic?.id);
   const nextProposal = proposal??pending[0];
@@ -262,15 +262,15 @@ export function TeamProposalControl() {
   const active = snapshot?.teamProposals?.some(item=>item.status==="pending" && item.id===opened?.proposal.id) ?? false;
 
   useEffect(()=>{
-    if (!local || !topic || !proposal || opened || previouslyShown.current===proposal.id || isDialogOpen()) return;
+    if (!fullControlWorkbench || !topic || !proposal || opened || previouslyShown.current===proposal.id || isDialogOpen()) return;
     previouslyShown.current = proposal.id;
     setOpened({proposal,project:topic.project});
-  },[local, topic, proposal, opened]);
+  },[topic, proposal, opened]);
   useEffect(()=>{
     if (opened && !dialog.current?.open) dialog.current?.showModal();
   },[opened]);
   useEffect(()=>{
-    if (!local) return;
+    if (!fullControlWorkbench) return;
     const show=(event:Event)=>{
       const id=(event as CustomEvent<string>).detail;
       const target=snapshot?.topics.find(item=>item.id===id);
@@ -282,8 +282,8 @@ export function TeamProposalControl() {
     };
     window.addEventListener("ff:team-proposal",show);
     return ()=>window.removeEventListener("ff:team-proposal",show);
-  },[local,snapshot]);
-  if (!local) return null;
+  },[snapshot]);
+  if (!fullControlWorkbench) return null;
 
   const close = ()=>dialog.current?.close();
   return <>

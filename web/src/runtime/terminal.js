@@ -8,7 +8,7 @@ import { readProviderPrompt } from "./providerPrompt.js";
 import { readCursorPrompt } from "./cursorPrompt.js";
 import { forgetTraeSuggestion, invalidateTraeDraft, readTraePrompt } from "./traePrompt.js";
 import { request } from "../services/api";
-import { pageSocketUrl } from "../services/workbenchPage";
+import { openWorkbenchSocket } from "../services/workbenchPage";
 import { showPeers } from "./mentions.js";
 import { clearSubmitError, windowRoute } from "./pane.js";
 import { panes } from "../services/terminalRegistry";
@@ -62,7 +62,7 @@ function connect(pane) {
   if (pane.agent.engine === "traecli") forgetTraeSuggestion(pane.term);
   if (!pane.generation) return;
   const address = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api" + windowRoute(pane) + "/terminal";
-  const socket = new WebSocket(pageSocketUrl(address));
+  const socket = openWorkbenchSocket(address);
   pane.socket = socket;
   socket.binaryType = "arraybuffer";
   socket.addEventListener("close", () => {

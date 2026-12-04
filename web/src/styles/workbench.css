@@ -1131,3 +1131,4 @@ dialog.mention-picker {
 .inspector-header [role=tablist] {flex:1}
 .inspector-preview-heading {display:flex;align-items:center;gap:var(--space-2);flex:1}
 .inspector-preview-heading button {margin-inline-start:auto}
+.settings-email {display:grid;gap:var(--space-2);max-width:420px}

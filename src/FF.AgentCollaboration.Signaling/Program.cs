@@ -63,6 +63,7 @@ app.UseWebSockets(new WebSocketOptions
     KeepAliveInterval = TimeSpan.FromSeconds(25),
     KeepAliveTimeout = TimeSpan.FromSeconds(12)
 });
+new Portal(issuerHash,origin,app.Lifetime.ApplicationStopping).Map(app);
 
 var api = app.MapGroup("/api/signaling/v1");
 api.MapGet("/status", () => Results.NoContent());
@@ -129,9 +130,10 @@ api.MapPost("/rooms/{id:guid}/files/{file:guid}",(Guid id,Guid file,HttpContext 
 api.MapGet("/rooms/{id:guid}/files/{file:guid}",fileRelay.Download);
 api.MapDelete("/rooms/{id:guid}/pair", (Guid id,HttpRequest request) =>
     rooms.Unpair(id,SignalingSocket.Bearer(request)) ? Results.NoContent() : Results.Unauthorized());
-api.MapGet("/rooms/{id:guid}/connect", (Guid id, HttpContext context) =>
+api.MapMethods("/rooms/{id:guid}/connect", [HttpMethods.Get, HttpMethods.Connect], (Guid id, HttpContext context) =>
     SignalingSocket.Handle(context, rooms, id, app.Lifetime.ApplicationStopping));
-api.MapGet("/rooms/{id:guid}/relay", (Guid id, HttpContext context) => TurnRoom.Handle(context, rooms, id));
+api.MapMethods("/rooms/{id:guid}/relay", [HttpMethods.Get, HttpMethods.Connect], (Guid id, HttpContext context) =>
+    TurnRoom.Handle(context, rooms, id));
 
 await app.StartAsync();
 UpdateSupervisor.Ready(version);

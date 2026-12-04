@@ -56,129 +56,84 @@ internal sealed class QwenEngine(string cwd) : ConfiguredTerminalEngine
     }
     internal override string ApprovalKeys => "\t"; // Windows 原生空输入行用 Tab 切换审批模式。
 
-    // 仅当千问实际运行数据根下当前工作目录的 chats 目录存在同名 0 字节会话文件时，才确认该会话从未产生首轮记录；
-    // 无法确认运行数据根或存在非空/归档记录时一律保守返回 false，保留原会话绑定。
-    internal static bool IsConfirmedEmptySession(string cwd, string sessionId)
+    // 缺失的文件只允许由工作台创建且尚未输入的会话恢复。旧绑定必须有零字节文件作证。
+    internal static bool IsConfirmedEmptySession(string cwd, string sessionId, bool unused)
     {
-        if (string.IsNullOrWhiteSpace(cwd) || !Guid.TryParse(sessionId, out _)) return false;
+        if (!Guid.TryParseExact(sessionId, "D", out _)) return false;
         try
         {
-            string full = Path.GetFullPath(cwd);
-            string? runtimeBase = ResolveRuntimeBaseDir(full);
-            if (string.IsNullOrEmpty(runtimeBase)) return false;
-            string normalized = OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
-            var slug = new StringBuilder(normalized.Length);
-            foreach (char c in normalized)
-                slug.Append((c is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9') ? c : '-');
-            string projectDir = Path.Combine(runtimeBase, "projects", slug.ToString());
-            string expected = sessionId + ".jsonl";
-            string archivedDir = Path.Combine(projectDir, "archived");
-            if (Directory.Exists(archivedDir) && Directory.EnumerateFiles(archivedDir, "*.jsonl")
-                .Any(path => Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase)))
-                return false;
-            string chatsDir = Path.Combine(projectDir, "chats");
-            if (!Directory.Exists(chatsDir)) return false;
-            string? match = Directory.EnumerateFiles(chatsDir, "*.jsonl")
-                .FirstOrDefault(path => Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase));
-            if (match == null) return false;
-            var info = new FileInfo(match);
-            return info.Exists && info.Length == 0;
+            var full = Path.GetFullPath(cwd);
+            if (LikelyRuntimeRoot(full) is not { } root) return false;
+            var spelling = OperatingSystem.IsWindows() ? full.ToLowerInvariant() : full;
+            var slug = new string(spelling.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
+            var project = Path.Combine(root, "projects", slug);
+            long? Length(string folder)
+            {
+                try { return new FileInfo(Path.Combine(project, folder, sessionId + ".jsonl")).Length; }
+                catch (FileNotFoundException) { return null; }
+                catch (DirectoryNotFoundException) { return null; }
+            }
+            return Length("archived") == null && (Length("chats") switch { 0 => true, null => unused, _ => false });
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            System.Diagnostics.Trace.TraceInformation("Qwen history check unavailable: {0}", error.GetType().Name);
             return false;
         }
     }
 
-    private static string? ResolveRuntimeBaseDir(string cwd)
+    private static string? LikelyRuntimeRoot(string cwd)
     {
-        string home = Environment.GetEnvironmentVariable("USERPROFILE")
+        string home = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME")
             ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (string.IsNullOrWhiteSpace(home)) return null;
-
-        string? ExpandConfiguredPath(string? raw, string baseDir)
-        {
-            if (string.IsNullOrWhiteSpace(raw)) return null;
-            string trimmed = raw.Trim();
-            if (trimmed == "~") return home;
-            if (trimmed.StartsWith("~/", StringComparison.Ordinal) || trimmed.StartsWith("~\\", StringComparison.Ordinal))
-                return Path.GetFullPath(Path.Combine(home, trimmed[2..].TrimStart('/', '\\')));
-            return Path.GetFullPath(trimmed, baseDir);
-        }
-
-        // 1. QWEN_RUNTIME_DIR 环境变量优先级最高
-        if (Environment.GetEnvironmentVariable("QWEN_RUNTIME_DIR") is { Length: > 0 } envRuntime)
-            return ExpandConfiguredPath(envRuntime, cwd);
-
-        // 2. 解析 QWEN_HOME，并检查所有可能被千问 loader 读取的 .env（含显式 QWEN_HOME/.env、用户目录与工作区向上链）
-        bool hasEnvHome = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("QWEN_HOME"));
-        string qwenHome = hasEnvHome
-            ? ExpandConfiguredPath(Environment.GetEnvironmentVariable("QWEN_HOME"), cwd) ?? ""
-            : Path.Combine(home, ".qwen");
-        if (qwenHome.Length == 0) return null;
-
-        var envCandidates = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)
-        {
-            Path.Combine(qwenHome, ".env"),
-            Path.Combine(home, ".qwen", ".env"),
-            Path.Combine(home, ".env")
-        };
-        for (string? dir = cwd; !string.IsNullOrEmpty(dir); dir = Path.GetDirectoryName(dir))
-        {
-            envCandidates.Add(Path.Combine(dir, ".qwen", ".env"));
-            envCandidates.Add(Path.Combine(dir, ".env"));
-        }
-        foreach (string envFile in envCandidates)
-        {
-            if (!File.Exists(envFile)) continue;
-            foreach (string rawLine in File.ReadLines(envFile))
-            {
-                string line = rawLine.TrimStart('﻿').Trim();
-                if (line.Length == 0 || line.StartsWith('#')) continue;
-                // 保守拦截：非注释行中凡以任意 dotenv 语法（大小写、=、: 等）提及 QWEN_RUNTIME_DIR（或未显式设 QWEN_HOME 时提及 QWEN_HOME）即保留原会话 ID。
-                if (line.Contains("QWEN_RUNTIME_DIR", StringComparison.OrdinalIgnoreCase) ||
-                    (!hasEnvHome && line.Contains("QWEN_HOME", StringComparison.OrdinalIgnoreCase)))
-                    return null;
-            }
-        }
-
-        // 3. 按 Qwen 0.28.7 真实四层合并顺序解析 advanced.runtimeOutputDir：
-        //    system-defaults -> user -> trusted workspace -> system settings（系统设置优先级最高）。
-        //    任一层解析失败或工作区设置了 runtimeOutputDir 且未被系统设置覆盖（无法确认工作区信任决定）时，保守返回 null。
-        string defaultSystemSettings = OperatingSystem.IsMacOS()
-            ? "/Library/Application Support/QwenCode/settings.json"
-            : OperatingSystem.IsWindows()
+        string Resolve(string path) => path == "~" ? home : path.StartsWith("~/") || path.StartsWith("~\\")
+            ? Path.GetFullPath(path[2..].Replace('\\',Path.DirectorySeparatorChar).TrimStart('/','\\'),home)
+            : Path.GetFullPath(path,cwd);
+        if (Environment.GetEnvironmentVariable("QWEN_RUNTIME_DIR") is { Length: > 0 } runtime) return Resolve(runtime);
+        string qwenHome = Environment.GetEnvironmentVariable("QWEN_HOME") is { Length: > 0 } configuredHome
+            ? Resolve(configuredHome) : Path.Combine(home,".qwen");
+        string system = Resolve(Environment.GetEnvironmentVariable("QWEN_CODE_SYSTEM_SETTINGS_PATH") ??
+            (OperatingSystem.IsMacOS() ? "/Library/Application Support/QwenCode/settings.json" : OperatingSystem.IsWindows()
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "qwen-code", "settings.json")
-                : "/etc/qwen-code/settings.json";
-        string systemSettingsPath = Path.GetFullPath(
-            Environment.GetEnvironmentVariable("QWEN_CODE_SYSTEM_SETTINGS_PATH") ?? defaultSystemSettings,
-            cwd);
-        string systemDefaultsPath = Path.GetFullPath(
-            Environment.GetEnvironmentVariable("QWEN_CODE_SYSTEM_DEFAULTS_PATH")
-                ?? Path.Combine(Path.GetDirectoryName(systemSettingsPath)!, "system-defaults.json"),
-            cwd);
-        string userSettingsPath = Path.Combine(qwenHome, "settings.json");
-        string workspaceSettingsPath = Path.Combine(cwd, ".qwen", "settings.json");
-
-        static string? ReadRuntimeOutputDir(string path)
-        {
-            if (!File.Exists(path)) return null;
-            var node = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-            return node?["advanced"]?["runtimeOutputDir"] is JsonValue val && val.TryGetValue<string>(out var dir) && !string.IsNullOrWhiteSpace(dir)
-                ? dir : null;
-        }
-
-        string? systemDefaultsDir = ReadRuntimeOutputDir(systemDefaultsPath);
-        string? userDir = ReadRuntimeOutputDir(userSettingsPath);
-        string? workspaceDir = ReadRuntimeOutputDir(workspaceSettingsPath);
-        string? systemDir = ReadRuntimeOutputDir(systemSettingsPath);
-
-        if (systemDir != null) return ExpandConfiguredPath(systemDir, cwd);
-        if (workspaceDir != null) return null; // 工作区是否受千问信任由千问内部决定，无法无歧义确认时保守保留原会话绑定。
-        string? effectiveDir = userDir ?? systemDefaultsDir;
-        if (effectiveDir != null) return ExpandConfiguredPath(effectiveDir, cwd);
+                : "/etc/qwen-code/settings.json"));
+        string defaults = Resolve(Environment.GetEnvironmentVariable("QWEN_CODE_SYSTEM_DEFAULTS_PATH") ??
+            Path.Combine(Path.GetDirectoryName(system)!, "system-defaults.json"));
+        // 只检查是否存在目录覆盖，由千问负责解释配置的格式、优先级与工作区信任。
+        if (new[] { system, defaults, Path.Combine(qwenHome, "settings.json"), Path.Combine(cwd, ".qwen", "settings.json") }
+            .Any(OverridesRuntimeRoot)) return null;
+        bool Redirects(string dir) => Mentions(Path.Combine(dir, ".env"), "QWEN_RUNTIME_DIR", "QWEN_HOME");
+        if (Redirects(home) || Redirects(Path.Combine(home, ".qwen")) || Redirects(qwenHome)) return null;
+        for (string? dir = cwd; dir != null; dir = Path.GetDirectoryName(dir))
+            if (Redirects(dir) || Redirects(Path.Combine(dir, ".qwen"))) return null;
         return qwenHome;
     }
+
+    private static bool OverridesRuntimeRoot(string path)
+    {
+        try
+        {
+            var settings = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions
+                { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+            return settings is not JsonObject obj ||
+                obj["advanced"] is JsonObject advanced && advanced.ContainsKey("runtimeOutputDir") ||
+                obj["worktree"] is JsonObject worktree && worktree.ContainsKey("root");
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (JsonException) { return true; }
+    }
+
+    private static bool Mentions(string path, params string[] names)
+    {
+        try
+        {
+            return File.ReadLines(path).Any(line => !line.TrimStart().StartsWith('#') &&
+                names.Any(name => line.Contains(name, StringComparison.OrdinalIgnoreCase)));
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
     protected override string QuotaGuide => "按登录方式查看百炼 Coding Plan 或 QwenCloud Token Plan 控制台。Token Plan 区分套餐与加购点数。终端 /stats（部分版本也支持 /usage）显示本机使用统计。";
     internal override async Task<EngineQuota> ReadQuota(CancellationToken ct)
     {

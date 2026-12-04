@@ -11,20 +11,25 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
     public Task Notify(string method,object parameters,CancellationToken ct) => pipe.Notify(method,parameters,ct);
     public void Dispose() => pipe.Dispose();
 
-    internal static async Task<IPlatformTerminalDriver> Open(string engine,string cwd,string? session,CancellationToken ct)
-    {
-        if (engine=="dsh") return new StandardAcpDriver(await DeepSeekEngine.Connect(cwd,ct,session),"session/resume");
-        string[] args=engine switch {
+    private static RpcPipe OpenPipe(string engine,string cwd) =>
+        new(EngineExecutable.FindExecutable(engine), engine switch {
             "copilot" => ["--acp","--no-auto-update","--log-level","none"],
             "antigravity" or "opencode" => ["acp"],
             "qwen" or "codebuddy" or "qoder" => ["--acp"],
             _ => throw new WorkbenchError("当前引擎不提供 ACP v1")
-        };
-        var pipe=new RpcPipe(EngineExecutable.FindExecutable(engine),args,cwd,null);
+        },cwd,null);
+
+    private static Task<JsonNode> Initialize(RpcPipe pipe,CancellationToken ct) =>
+        pipe.Request("initialize",new {protocolVersion=1,clientCapabilities=new {},
+            clientInfo=new {name="ff-workbench",version="1"}},ct);
+
+    internal static async Task<IPlatformTerminalDriver> Open(string engine,string cwd,string? session,CancellationToken ct)
+    {
+        if (engine=="dsh") return new StandardAcpDriver(await DeepSeekEngine.Connect(cwd,ct,session),"session/resume");
+        var pipe=OpenPipe(engine,cwd);
         try
         {
-            var hello=await pipe.Request("initialize",new {protocolVersion=1,clientCapabilities=new {},
-                clientInfo=new {name="ff-workbench",version="1"}},ct);
+            var hello=await Initialize(pipe,ct);
             var caps=hello["agentCapabilities"];
             if ((int?)hello["protocolVersion"]!=1) throw new WorkbenchError("引擎 ACP 版本不兼容");
             bool canLoad=(bool?)caps?["loadSession"]==true || caps?["sessionCapabilities"]?["load"] is JsonObject;
@@ -92,16 +97,9 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
 
     internal static async Task<IReadOnlyList<ModelChoice>> ListModels(string engine,string cwd,CancellationToken ct)
     {
-        string[] args=engine switch {
-            "copilot" => ["--acp","--no-auto-update","--log-level","none"],
-            "antigravity" or "opencode" => ["acp"],
-            "qwen" or "codebuddy" or "qoder" => ["--acp"],
-            _ => throw new WorkbenchError("当前引擎不提供 ACP v1")
-        };
-        using var pipe=new RpcPipe(EngineExecutable.FindExecutable(engine),args,cwd,null);
+        using var pipe=OpenPipe(engine,cwd);
         using var cancel=ct.Register(pipe.Abort);
-        var hello=await pipe.Request("initialize",new {protocolVersion=1,clientCapabilities=new {},
-            clientInfo=new {name="ff-workbench",version="1"}},ct);
+        var hello=await Initialize(pipe,ct);
         var created=await pipe.Request("session/new",new {cwd,mcpServers=Array.Empty<object>()},ct);
         try
         {

@@ -17,13 +17,26 @@ namespace FF.AgentCollaboration.Presentation.Http;
 
 internal static class WorkbenchHost
 {
-    // 中间件统一验证 X-FF-View 属于当前活动页面。维护操作还必须来自本机界面。
-    internal static bool IsLocalPage(HttpContext context) =>
+    // 中间件验证写请求的页面凭据，已绑定的远程页面也通过环回端口接入。
+    internal static bool IsFullControlPage(HttpContext context) =>
         IsLoopback(context) && context.Request.Headers.ContainsKey("X-FF-View");
+
+    internal static bool IsPhysicalLocalPage(HttpContext context) =>
+        IsFullControlPage(context) && !IsBoundRemote(context);
+
+    internal static bool IsLocalCliAction(HttpContext context,string action) =>
+        IsLoopback(context) && !IsBoundRemote(context) && !context.Request.Headers.ContainsKey("Origin") &&
+        context.Request.Headers["X-FF-Access"] == action;
 
     internal static bool IsLoopback(HttpContext context) =>
         context.Connection.LocalIpAddress is { } local && IPAddress.IsLoopback(local) &&
         context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
+
+    internal static string DeviceScope(HttpContext context) =>
+        (string?)context.Items["workbench-device"] ?? WorkbenchEvents.LocalDevice;
+
+    internal static bool IsBoundRemote(HttpContext context) =>
+        DeviceScope(context).StartsWith("device:",StringComparison.Ordinal);
 
     internal static async Task Run(string root, string[] options, bool defaultCache = false)
     {
@@ -84,9 +97,11 @@ internal static class WorkbenchHost
         if(UpdateSupervisor.InstallHome is string home)
             builder.Configuration.AddJsonFile(Path.Combine(home,"appsettings.json"),optional:true).AddEnvironmentVariables();
         bool rtcListener = RtcTransport.Executable(builder.Configuration) != null;
+        Microsoft.AspNetCore.Server.Kestrel.Core.ListenOptions? remoteListener=null;
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.Listen(IPAddress.Loopback, network.Port);
+            server.Listen(IPAddress.Loopback,0,listener=>remoteListener=listener);
             if (rtcListener)
                 server.Listen(IPAddress.Loopback, 0, listener => listener.UseHttps(tls =>
                     tls.ServerCertificateSelector = (_, _) => network.Certificate()));
@@ -103,8 +118,16 @@ internal static class WorkbenchHost
         if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
         var events = new WorkbenchEvents();
         builder.Services.AddSingleton(events);
+        builder.Services.AddSingleton(new PrivacyLock(startup,events));
+        builder.Services.AddSingleton<EmailNotifications>(services => new(startup,events,
+            services.GetRequiredService<IDataProtectionProvider>(),services.GetRequiredService<ILogger<EmailNotifications>>()));
+        builder.Services.AddHostedService(services => services.GetRequiredService<EmailNotifications>());
         builder.Services.AddSingleton(services => new SignalingSettings(startup,
             services.GetRequiredService<IDataProtectionProvider>()));
+        builder.Services.AddSingleton(services=>new RemoteDevices(startup,services.GetRequiredService<SignalingSettings>(),
+            services.GetRequiredService<PrivacyLock>(),events,services.GetRequiredService<IDataProtectionProvider>(),builder.Configuration,
+            services.GetRequiredService<ILogger<RemoteDevices>>()));
+        builder.Services.AddHostedService(services=>services.GetRequiredService<RemoteDevices>());
         builder.Services.AddSingleton(services => new RtcTransport(startup, network, builder.Configuration,
             services.GetRequiredService<SignalingSettings>(),
             services.GetRequiredService<IHostApplicationLifetime>(),events));
@@ -115,9 +138,11 @@ internal static class WorkbenchHost
         builder.Services.AddHostedService(services => services.GetRequiredService<Workbench>());
         await using var app = builder.Build();
         var rtc = app.Services.GetRequiredService<RtcTransport>();
+        var devices=app.Services.GetRequiredService<RemoteDevices>();
         using var federation = new FederationEndpoints(startup, network, events, rtc, app.Services.GetRequiredService<SignalingSettings>());
         app.UseRouting();
         app.Use(lanAccess.Invoke);
+        app.UseWebSockets();
 
         app.Use(async (context, next) =>
         {
@@ -128,6 +153,15 @@ internal static class WorkbenchHost
             string expectedOrigin = $"http://{uiHost}";
             try
             {
+                if(context.Connection.LocalPort==remoteListener?.IPEndPoint?.Port)
+                {
+                    if(!IsLoopback(context) || request.Path.StartsWithSegments("/api/agent") ||
+                        request.Headers.ContainsKey("X-FF-Window-Grant") ||
+                        !Guid.TryParse(request.Headers["X-FF-Remote-Device"],out var device) ||
+                        !devices.AuthenticateBridge(request.Headers["X-FF-Remote-Token"],device))
+                    { context.Response.StatusCode=403; return; }
+                    context.Items["workbench-device"]="device:"+device.ToString("N");
+                }
                 if (federation.Admit(context))
                 {
                     context.Response.Headers.CacheControl = "no-store";
@@ -149,15 +183,26 @@ internal static class WorkbenchHost
                     $"default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://{uiHost}; img-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'";
                 if (request.Path.StartsWithSegments("/api")) context.Response.Headers.CacheControl = "no-store";
                 bool mutation = request.Path.StartsWithSegments("/api") && request.Method is "POST" or "PUT" or "DELETE";
+                if(IsBoundRemote(context) && mutation && request.Path!="/api/page" && !request.Headers.ContainsKey("X-FF-View"))
+                { context.Response.StatusCode=403; return; }
                 if (request.Headers.ContainsKey("X-FF-Window-Grant") && !request.Path.StartsWithSegments("/api/agent"))
                 {
                     await Results.Json(new { error = "窗口身份仅可使用 Agent 命令" },statusCode:403).ExecuteAsync(context);
                     return;
                 }
                 if (mutation && request.Headers.TryGetValue("X-FF-View", out var view) &&
-                    (!Guid.TryParse(view, out var owner) || events.PageClosed(owner).IsCancellationRequested))
+                    (!Guid.TryParse(view, out var owner) || events.PageClosed(owner,DeviceScope(context)).IsCancellationRequested))
                 {
                     await Results.Json(new { error = "工作台已在新页面打开" }, statusCode: 409).ExecuteAsync(context);
+                    return;
+                }
+                bool sensitiveLocal = DeviceScope(context) == WorkbenchEvents.LocalDevice &&
+                    (request.Path.StartsWithSegments("/ws") || context.WebSockets.IsWebSocketRequest ||
+                        request.Path.StartsWithSegments("/api") && !AccessEndpoints.AllowedWhileLocked(request.Path));
+                var exposure = sensitiveLocal ? events.LocalExposure : CancellationToken.None;
+                if (sensitiveLocal && (events.LocalLocked || exposure.IsCancellationRequested))
+                {
+                    await Results.Json(new { error = "本机工作台已锁定" },statusCode:423).ExecuteAsync(context);
                     return;
                 }
                 if (!startup.Ready.IsCompletedSuccessfully && request.Path.StartsWithSegments("/api") &&
@@ -167,6 +212,7 @@ internal static class WorkbenchHost
                     await Results.Json(new { error = "请先完成工作台初始化" }, statusCode: 409).ExecuteAsync(context);
                     return;
                 }
+                using var hide = exposure.Register(context.Abort);
                 await next(context);
                 if (mutation && request.Path != "/api/page" && context.Response.StatusCode is >= 200 and < 300) events.Changed();
             }
@@ -189,12 +235,13 @@ internal static class WorkbenchHost
                 await Results.Json(new { error = HttpErrors.Error(error) }, statusCode: 503).ExecuteAsync(context);
             }
         });
-        app.UseWebSockets();
         app.Use(async (context, next) =>
         {
+            if(IsBoundRemote(context) && context.WebSockets.IsWebSocketRequest && !context.Request.Query.ContainsKey("page"))
+            { context.Response.StatusCode=403; return; }
             if (context.WebSockets.IsWebSocketRequest && context.Request.Query.TryGetValue("page", out var value))
             {
-                var closed = Guid.TryParse(value, out var id) ? events.PageClosed(id) : new CancellationToken(true);
+                var closed = Guid.TryParse(value, out var id) ? events.PageClosed(id,DeviceScope(context)) : new CancellationToken(true);
                 if (closed.IsCancellationRequested)
                 {
                     context.Response.StatusCode = StatusCodes.Status409Conflict;
@@ -210,14 +257,21 @@ internal static class WorkbenchHost
         app.UseDefaultFiles();
         app.UseStaticFiles();
 
-        app.MapPost("/api/page", (HttpRequest request) =>
-            request.Headers["X-FF-Page"] == "open" ? Results.Json(events.OpenPage()) : Results.StatusCode(403));
-        app.MapGet("/api/events", (Guid? page) => TypedResults.ServerSentEvents(events.Subscribe(app.Lifetime.ApplicationStopping, page)));
+        app.MapPost("/api/page", (HttpRequest request,PrivacyLock privacy) =>
+        {
+            if (request.Headers["X-FF-Page"] != "open") return Results.StatusCode(403);
+            if (IsBoundRemote(request.HttpContext)) privacy.LockForRemote();
+            return Results.Json(events.OpenPage(DeviceScope(request.HttpContext)));
+        });
+        app.MapGet("/api/events", (Guid? page,HttpContext context) => TypedResults.ServerSentEvents(
+            events.Subscribe(context.RequestAborted,page,DeviceScope(context))));
         // MCP 只提示重新读取已提交数据。该入口没有消息正文、Grant 或直接写终端的能力。
         app.MapPost("/api/events/wake", (HttpRequest request) =>
             request.Headers["X-FF-Notify"] == "1" ? Results.NoContent() : Results.StatusCode(403));
         WorkbenchEndpoints.Map(app, startup, location);
         UpdateEndpoints.Map(app,startup);
+        EmailEndpoints.Map(app);
+        AccessEndpoints.Map(app);
         lanAccess.Map(app);
         federation.Map(app);
         app.Lifetime.ApplicationStopping.Register(() =>
@@ -226,7 +280,8 @@ internal static class WorkbenchHost
             catch (Exception error) { app.Logger.LogWarning(error, "关闭时备份失败，下次启动将从原目录重新同步"); }
         });
         await app.StartAsync();
-        string address = app.Urls.Single(url => new Uri(url) is { Host: "127.0.0.1", Scheme: "http" });
+        int remotePort=remoteListener!.IPEndPoint!.Port;
+        string address = app.Urls.Single(url => new Uri(url) is { Host: "127.0.0.1", Scheme: "http" } local && local.Port!=remotePort);
         if (rtcListener)
         {
             network.RtcPort = new Uri(app.Urls.Single(url => new Uri(url) is { Host: "127.0.0.1", Scheme: "https" })).Port;
@@ -235,6 +290,7 @@ internal static class WorkbenchHost
         network.Port = new Uri(address).Port;
         events.NotifyPort = new Uri(address).Port;
         startup.MarkListening();
+        devices.Listening(remotePort);
         if(startup.Ready.IsCompletedSuccessfully) UpdateSupervisor.Ready(UpdateSupervisor.Version(typeof(WorkbenchHost).Assembly));
         Console.WriteLine($"FF_WORKBENCH {address}");
         if (openBrowser)

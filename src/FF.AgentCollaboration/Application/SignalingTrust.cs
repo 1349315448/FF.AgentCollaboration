@@ -84,4 +84,15 @@ internal sealed class SignalingTrust
         return leaf.NotBefore.ToUniversalTime() <= now && now < leaf.NotAfter.ToUniversalTime() &&
             CryptographicOperations.FixedTimeEquals(expected, SHA256.HashData(leaf.PublicKey.ExportSubjectPublicKeyInfo()));
     }
+
+    internal async Task<ClientWebSocket> OpenPortal(Guid room,string issuer,string guestHash,CancellationToken ct)
+    {
+        var socket=new ClientWebSocket();
+        socket.Options.RemoteCertificateValidationCallback=Validate;
+        socket.Options.SetRequestHeader("X-Lx-Service-Key",issuer);
+        socket.Options.SetRequestHeader("X-FF-Guest-Hash",guestHash);
+        var uri=new UriBuilder(Origin) {Scheme="wss",Port=Origin.Port,Path=$"/api/portal/{room:N}/host"}.Uri;
+        try { await socket.ConnectAsync(uri,ct); return socket; }
+        catch { socket.Dispose(); throw; }
+    }
 }

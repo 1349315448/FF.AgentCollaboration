@@ -1,4 +1,54 @@
-# 代码结构
+# 架构设计与代码结构
+
+本文档是 `FF.AgentCollaboration` 的架构蓝图与分层规范。所有新增功能、引擎适配、跨端能力、插件扩展与代码审核均以本文档为落位依据；存量稳定代码不搞推倒重写，按“新代码严格守规 + 触及即局部收敛 + 专期渐进拆解”演进。
+
+## 一、系统分层与依赖铁律
+
+### 1.1 后端六层架构（`src/FF.AgentCollaboration`）
+
+依赖严格保持单向：`Presentation → Application → Domain`；`Protocols` / `Storage` / `Engines` / `Platform` / `Plugins` 仅依赖 `Domain` 与 `Shared`，禁止反向依赖 `Application` 或 `Presentation`。
+
+| 层级 | 目录 | 唯一职责归属 | 禁止事项 |
+| --- | --- | --- | --- |
+| **Domain（领域核心）** | `Domain/` | 实体、值对象、输入校验（`WorkbenchInput`）、错误语义（`WorkbenchError`）、纯状态与业务规则 | SQL、HTTP、`Process`、文件系统、框架依赖 |
+| **Protocols（底层协议）** | 协议模块（独立于业务，后续逐步收口至 `Protocols/`） | 纯协议编解码与通道：ACP/JSON-RPC（`RpcPipe`）、远程 E2EE 帧与隧道代理（`RemoteFrames`/`RemoteWorkbenchProxy`）、`SmtpMail`、`RtcWorker` 边车协议 | SQLite 查询、业务权限判断、话题/窗格规则 |
+| **Storage（存储与文件）** | `Infrastructure/Storage/`、`Infrastructure/Files/` | SQLite 领域仓储、统一键值配置与泛型加密读写（取代把非联邦配置塞进 `FedSetting`）、版本化 Schema 迁移、安全文件访问与知识库索引 | 业务编排、HTTP 状态码、直接启停引擎或推 SSE |
+| **Engines（AI 引擎适配）** | `Engines/` | 引擎能力声明、统一注册与协议驱动（`IPlatformTerminalDriver`：ACP / Codex-RPC / Claude-Stream / ZCode-RPC）、平台终端运行器（拆分为连接恢复、TUI 交互、宿主上报） | 猜测第三方 CLI 私有 `.env`/多层内部配置；多处复制参数表 |
+| **Application（业务应用）** | `Application/` | 按业务子域组织的用例服务：窗口生命周期、投递与回执、跨 Agent 协作与确认、联邦协作、访问控制/锁屏/远程设备、离线通知编排 | 底层帧编解码、原生 SQL、Win32/POSIX 细节、HTTP Header 拼装 |
+| **Presentation（接入层）** | `Presentation/{Http,Mcp,Cli}/` | 薄路由、参数反序列化、声明式访问权限 Filter、MCP stdio 与 CLI 参数解析，调用 `Application` 返回结果 | 写跨表 SQL、手写分散权限 `if`、吞异常 |
+
+### 1.2 前端四层架构（`web/src/`）
+
+| 层级 | 目录 | 职责与边界 |
+| --- | --- | --- |
+| **Transport / API** | `web/src/services/` | 统一 HTTP 请求封装（自动带 `X-FF-View`、统一处理 423 锁屏 / 409 顶号）、页面会话与跨端 WebSocket 代理、领域 API |
+| **State / Store** | `web/src/store/` | 强类型领域状态唯一真相源；**禁止再新增 `ff:*` 全局 CustomEvent** |
+| **UI 组件与基础控件** | `web/src/components/` | React + TypeScript 实现全部新功能，复用通用弹窗/表单/确认/Toast 控件；**禁止再往无类型 `web/src/runtime/*.js` 加新业务** |
+| **Terminal Adapter** | `web/src/services/terminalRegistry.ts`（后续独立至 `terminal/`） | 隔离 xterm.js、ConPTY 字节流、重放与平台终端富视图适配，不直接操纵外部 DOM ID |
+
+### 1.3 跨平台与跨端边界
+
+- **跨 OS（Windows / macOS / Linux）**：伪终端通过 `ITerminalProcess` 隔离（Windows ConPTY + JobObject，macOS/Linux Go `FF.AgentCollaboration.Pty` 边车）；命令/路径解析统一走 `HostCommand` / `ProjectFolders`；本地凭据加密统一走 `IDataProtectionProvider`；发布布局统一走 `Shared/PluginLayout.cs`。
+- **跨终端（本机浏览器 / 远程电脑 / 远程手机 PWA / 局域网端）**：后端中间件与前端页面上下文统一派生会话能力（本机独占、全权工作台、配对受限端），业务路由与 UI **只检查能力语义，不散写 `location.hostname === "127.0.0.1"` 或拼装多个 Header 判断**。
+
+### 1.4 五大可扩展插槽
+
+新增同类能力时遵循“新增实现 + 集中注册，不改核心流程”：
+1. **新 AI 引擎**：实现引擎适配器并集中声明能力、协议类型、默认模式与 MCP 兼容矩阵。
+2. **新终端协议驱动**：实现 `IPlatformTerminalDriver`，平台终端宿主主循环零改动。
+3. **托管插件（Skill / MCP）**：遵循 `plugins/{skills,mcp,webrtc,copilot}/` 目录布局与 `global/project + engines[]` 作用域规范，复用前端 `ResourceCatalog`。
+4. **离线通知通道**：抽象统一通知事件与通道接口（邮箱及未来企微/飞书/钉钉/Webhook 共享在线抑制、60 秒冷却、脱敏与 MCP 入口）。
+5. **远程传输通道**：加密信令 WebSocket、WebRTC DataChannel 与内网直连统一向上层代理提供加密帧流。
+
+### 1.5 存量基础类渐进演进路线（不推倒重写）
+
+- **约束新代码**：禁止继续向已偏重的核心基础类（`Workbench.cs`、`TerminalSession.cs`、`PlatformTerminalHost.cs`、`WorkbenchStore`、`web/src/runtime/*.js`）堆砌新的独立业务域。
+- **Phase 1（后端底座收口）**：统一 HTTP 访问策略 Filter 与会话能力模型、统一配置与加密读写助手、拆解 `PlatformTerminalHost.RunPane` 与 `Workbench.cs` 平台终端协调部分、抽出离线通知通道接口。
+- **Phase 2（存储与前端收敛）**：将 `WorkbenchStore` 按领域拆为独立小仓储与版本化迁移、集中化引擎注册表、分批将 `web/src/runtime/*.js` 迁入 TypeScript + Store。
+
+---
+
+## 二、运行机制概览
 
 工作台是一个 .NET 10 控制台程序。浏览器连接本机 HTTP 和 WebSocket。每个窗格拥有一个 ConPTY 子进程，每个 CLI 通过独立的 stdio MCP 子进程收发交接。
 

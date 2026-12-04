@@ -220,7 +220,7 @@ internal static class ConfirmationExecution
         return result.ToString();
     }
 
-    private static string Redact(string text)
+    internal static string Redact(string text)
     {
         text = Regex.Replace(text,
             @"-----BEGIN (?<label>(?:[A-Z0-9_-]+ )*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?(?:-----END \k<label>-----|\z)",

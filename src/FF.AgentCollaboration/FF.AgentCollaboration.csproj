@@ -5,7 +5,7 @@
     <_WorkbenchPackageDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '../../output', '$(_WorkbenchPackagePlatform)'))</_WorkbenchPackageDir>
     <PublishDir Condition="'$(PublishDir)' == ''">$(_WorkbenchPackageDir)</PublishDir>
     <AssemblyName>FF.AgentCollaboration</AssemblyName>
-    <Version>1.0.21</Version>
+    <Version>1.0.22</Version>
     <RootNamespace>FF.AgentCollaboration</RootNamespace>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
@@ -25,6 +25,8 @@
     <PackageReference Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" GeneratePathProperty="true" ExcludeAssets="native" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="../../AGENTS.md" Link="AGENTS.md" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="../../docs/architecture.md" Link="docs/architecture.md" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../docs/update-public.pem" Link="update-public.pem" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="../../docs/licenses/YamlDotNet.txt" Link="licenses/YamlDotNet.txt" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Update="启动工作台.bat" Condition="'$(ConPtyWindowsRuntime)' == 'true'" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />

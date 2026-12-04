@@ -26,7 +26,7 @@ internal static class WorkspaceFileEndpoints
         });
         files.MapPost("/tasks", async (TaskWorkspaceRequest input,HttpContext context) =>
         {
-            if (!WorkbenchHost.IsLocalPage(context)) return Results.StatusCode(403);
+            if (!WorkbenchHost.IsFullControlPage(context)) return Results.StatusCode(403);
             using var store=new WorkbenchStore(startup.Root);
             return Results.Ok(await store.CreateTaskWorkspace(input.Topic,input.Name,context.RequestAborted));
         });

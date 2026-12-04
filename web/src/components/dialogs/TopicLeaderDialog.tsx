@@ -3,6 +3,7 @@ import { request } from "../../services/api";
 import { useWorkbench } from "../../store/workbenchStore";
 import { LeaderFlag } from "../layout/LeaderFlag";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
+import { fullControlWorkbench } from "../../services/workbenchPage";
 
 interface LeaderChange {
   topicId: string;
@@ -21,7 +22,6 @@ export function TopicLeaderButton({ agentId, inSettings = false }: { agentId: st
   const previousId = topic.leaderWindowId ?? "";
   const current = previousId === agent.id;
   const previous = snapshot?.windows.find(view => view.agent.id === previousId)?.agent;
-  const local = location.hostname === "127.0.0.1";
 
   function confirm() {
     if (!agent || !topic) return;
@@ -34,7 +34,7 @@ export function TopicLeaderButton({ agentId, inSettings = false }: { agentId: st
 
   const label = current ? "取消组长" : "设为组长";
   const button = <button type="button" className={inSettings ? "button" : "text-button pane-leader-action"}
-    disabled={!local} aria-label={label} title={local ? label : "请在工作台主机上设置组长"} onClick={confirm}>
+    disabled={!fullControlWorkbench} aria-label={label} title={fullControlWorkbench ? label : "请在主控工作台设置组长"} onClick={confirm}>
     {inSettings ? current && <LeaderFlag /> : <WorkspaceIcon name="flag" />}<span>{label}</span>
   </button>;
   return inSettings ? <div className="topic-leader-setting"><span>本话题组长</span>{button}</div> : button;

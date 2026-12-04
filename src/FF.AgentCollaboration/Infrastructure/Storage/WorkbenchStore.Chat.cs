@@ -163,7 +163,7 @@ internal sealed partial class WorkbenchStore
                     throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
                 SaveChat(post,source,body,[..attachments,..uploaded]);
                 if (input.Temporary && uploads.Length>0)
-                    SetFedSetting("chat_temp."+post,DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    SetSetting("chat_temp."+post,DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? hint = input.RequestReply
                     ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
                     : null;

@@ -262,7 +262,7 @@ internal static class WorkbenchEndpoints
         app.MapPut("/api/windows/{id}/config", async (string id, AgentConfiguration request, HttpContext context, Workbench workbench, CancellationToken ct) =>
         {
             string window=WorkbenchInput.Id(id);
-            if(request.AllowPlatformUpdate.HasValue && !WorkbenchHost.IsLocalPage(context))
+            if(request.AllowPlatformUpdate.HasValue && !WorkbenchHost.IsFullControlPage(context))
                 throw new WorkbenchError("请在本机工作台更改此 Agent 的更新与重启权限",WorkbenchFailure.Forbidden);
             await workbench.ConfigureAgent(window,request,ct);
             return Results.NoContent();

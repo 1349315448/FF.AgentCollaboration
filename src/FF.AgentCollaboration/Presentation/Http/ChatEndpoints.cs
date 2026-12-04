@@ -68,7 +68,7 @@ internal static class ChatEndpoints
         app.MapPost("/api/topics/{topic}/confirmations/{id}/decide", async (string topic, string id,
             UserConfirmationDecision input, HttpContext context, WorkbenchEvents events, Microsoft.Extensions.Logging.ILogger<Workbench> logger) =>
         {
-            if (!WorkbenchHost.IsLocalPage(context))
+            if (!WorkbenchHost.IsFullControlPage(context))
                 throw new WorkbenchError("请在本机工作台页面处理确认卡片", WorkbenchFailure.Forbidden);
             if (input.Decision is not ("confirm" or "reject"))
                 throw new WorkbenchError("请选择确认或拒绝");

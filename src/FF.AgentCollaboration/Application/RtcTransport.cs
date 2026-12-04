@@ -101,7 +101,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
             Query = $"node={node.NodeId}&window={window.Id}&topic={window.TopicId}&pin={pin}&agent={Uri.EscapeDataString(window.Name)}",
             Fragment = link.Fragment.TrimStart('#') + "." + share.Token
         };
-        db.SetFedSetting("rtc_room." + roomId, JsonSerializer.Serialize(room, Web));
+        db.SetSetting("rtc_room." + roomId, JsonSerializer.Serialize(room, Web));
         Activate(room, trust);
         return shared.Uri.AbsoluteUri;
     }
@@ -127,7 +127,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         if (db.FederationNode().NodeId == node) throw new WorkbenchError("不能添加本工作台的 Agent", WorkbenchFailure.Conflict);
         if (db.Topic(topic).Status != "active") throw new WorkbenchError("请先重新打开话题");
         if (input.ResumeRemoteId != null) db.RequireRemoteResume(input.ResumeRemoteId, topic, node, window, pin);
-        var room = db.FedSetting("rtc_room." + roomId) is { } saved ? JsonSerializer.Deserialize<Credential>(saved, Web) : null;
+        var room = db.Setting("rtc_room." + roomId) is { } saved ? JsonSerializer.Deserialize<Credential>(saved, Web) : null;
         if (room == null)
         {
             using var client = trust.CreateClient();
@@ -139,7 +139,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
             var receipt = await response.Content.ReadFromJsonAsync<Receipt>(ct) ?? throw new IOException("信令服务器未返回票据");
             if (!FederationPolicy.IsSecret(receipt.Ticket)) throw new IOException("信令票据无效");
             room = new(roomId, receipt.Ticket, receipt.ExpiresAt, false, window, trust.Identity,receipt.ResumeTicket);
-            db.SetFedSetting("rtc_room." + roomId, JsonSerializer.Serialize(room, Web));
+            db.SetSetting("rtc_room." + roomId, JsonSerializer.Serialize(room, Web));
         }
         if (room.Host || room.Window != window || room.ExpiresAt <= DateTimeOffset.UtcNow || room.ServerIdentity != trust.Identity)
             throw new WorkbenchError("跨内网邀请已失效，请重新获取");
@@ -158,6 +158,9 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         if (worker != null && worker.Port > 0 && worker.Online) return worker.Port;
         throw new HttpRequestException("跨内网协作通道尚未连通");
     }
+
+    internal bool DirectLan(string endpoint) => endpoint.StartsWith("rtc://",StringComparison.Ordinal) &&
+        sessions.GetValueOrDefault(endpoint[6..])?.Worker is { Online:true, DirectLan:true };
 
     internal async Task<bool> ApprovePair(string roomId,PairProof proof,string token,string node,CancellationToken ct)
     {
@@ -194,7 +197,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         { /* 配对失败只影响下次握手，当前协作仍可继续。 */ }
     }
 
-    private static Credential? LoadRoom(WorkbenchStore db,string id) => db.FedSetting("rtc_room."+id) is string raw
+    private static Credential? LoadRoom(WorkbenchStore db,string id) => db.Setting("rtc_room."+id) is string raw
         ? JsonSerializer.Deserialize<Credential>(raw,Web):null;
 
     private static bool Confirmed(Credential? room,Binding binding) =>
@@ -208,7 +211,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
             using var db=new WorkbenchStore(startup.Root);
             if(LoadRoom(db,id) is not { } current || Confirmed(current,binding)||current.Bindings?.Contains(binding)==true) return;
             var others=(current.Bindings??[]).Where(item=>item.Id!=binding.Id || item.Group!=binding.Group);
-            db.SetFedSetting("rtc_room."+id,JsonSerializer.Serialize(current with {Bindings=[..others,binding]},Web));
+            db.SetSetting("rtc_room."+id,JsonSerializer.Serialize(current with {Bindings=[..others,binding]},Web));
         }
     }
 
@@ -292,6 +295,9 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
             LoadRoom(db,session.Credential.Room)?.Bindings?.Any(binding=>binding.Group==group && binding.Id==id && binding.Confirmed)==true &&
             db.RtcBindingActive(session.Credential.Room,session.Credential.Host,group,id));
     }
+
+    internal bool DirectHostedGroup(string id) =>
+        FileRelay(id,true) is { Credential.Host:true, Worker: { Online:true, DirectLan:true } };
 
     internal async Task UploadFileRelay(string id,bool group,string file,Stream input,CancellationToken ct)
     {

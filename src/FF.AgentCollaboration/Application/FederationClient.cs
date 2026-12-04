@@ -247,7 +247,7 @@ internal sealed partial class FederationClient(WorkbenchStartup startup, Workben
                 using var fileClient=Connect(remote,TimeSpan.FromMinutes(10));
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(TimeSpan.FromMinutes(10));
-                if (item.Temporary && remote.Endpoint.StartsWith("rtc://",StringComparison.Ordinal))
+                if (item.Temporary && remote.Endpoint.StartsWith("rtc://",StringComparison.Ordinal) && !rtc.DirectLan(remote.Endpoint))
                 {
                     await using var content=db.OpenGroupFile(item.Id,item.Content);
                     await rtc.UploadFileRelay(remote.Id,false,item.Id,content,deadline.Token);

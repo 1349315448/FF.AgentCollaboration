@@ -124,35 +124,55 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         if (list==null) return false;
         var option=OptionIn(list,key);
         string? current=(string?)option?["currentValue"];
-        return current==value || Choices(option).Any(choice=>choice.Value==current &&
-            (choice.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
-            (key=="model" && choice.Group!=null && choice.Value==System.Text.Json.JsonSerializer.Serialize(new[]{choice.Group,value}))));
+        return current==value || Choices(option).Any(choice=>choice.Value==current && ChoiceMatches(choice,key,value));
     }
-    internal static async Task<(bool Confirmed,JsonNode? Config)> TrySelectOption(
-        IPlatformTerminalDriver rpc,string session,JsonNode? configNode,string key,string value,CancellationToken ct)
+
+    private static bool ChoiceMatches(Choice choice,string key,string value) =>
+        choice.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
+        (key=="model" && choice.Group!=null && choice.Value==System.Text.Json.JsonSerializer.Serialize(new[]{choice.Group,value}));
+
+    private sealed record Selection(bool Confirmed,JsonNode? Config,string? Notice=null);
+
+    private static async Task<Selection> SelectOption(
+        IPlatformTerminalDriver rpc,string session,JsonNode? configNode,string key,string value,CancellationToken ct,JsonArray? qwenModels=null)
     {
         var list=configNode as JsonArray;
         var option=list==null ? null : OptionIn(list,key);
         var choices=Choices(option).ToArray();
-        if (choices.Length==0) return (false,configNode);
+        if (choices.Length==0) return new(false,null,key=="model" ? "当前会话未提供模型菜单。" : "当前模型未提供思考强度选项。");
         var match=choices.FirstOrDefault(x=>x.Value==value);
         if (match==null && int.TryParse(value,out int n) && n>=1 && n<=choices.Length) match=choices[n-1];
         if (match==null)
         {
-            var candidates=choices.Where(x=>x.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
-                (key=="model" && x.Value==System.Text.Json.JsonSerializer.Serialize(new[]{x.Group,value}))).ToArray();
+            var candidates=choices.Where(x=>ChoiceMatches(x,key,value)).ToArray();
             if (candidates.Length==1) match=candidates[0];
         }
-        if (match==null) return (false,configNode);
-        if (match.Value==(string?)option?["currentValue"]) return (true,configNode);
+        if (match==null && key=="model" && qwenModels!=null)
+        {
+            static string BaseId(string id) => id.EndsWith("(openai)",StringComparison.OrdinalIgnoreCase) ? id[..^8] : id;
+            var routes=qwenModels.Where(model=>(string?)model?["_meta"]?["baseModelId"] is { } alias &&
+                    BaseId(alias).Equals(BaseId(value),StringComparison.OrdinalIgnoreCase))
+                .Select(model=>(string?)model?["modelId"]).ToHashSet(StringComparer.Ordinal);
+            var candidates=choices.Where(choice=>routes.Contains(choice.Value)).ToArray();
+            match=candidates.Length==1 ? candidates[0] : candidates.FirstOrDefault(choice=>choice.Value==(string?)option?["currentValue"]);
+        }
+        if (match==null) return new(false,null,"没有唯一匹配的选项，请按菜单编号选择。");
+        if (match.Value==(string?)option?["currentValue"]) return new(true,null);
         try
         {
             var result=await rpc.Request("session/set_config_option",new {sessionId=session,configId=(string?)option?["id"] ?? key,value=match.Value},ct);
             var nextConfig=result["configOptions"] as JsonArray;
             bool confirmed=MatchesIn(nextConfig,key,match.Value);
-            return (confirmed,nextConfig ?? configNode);
+            return new(confirmed,nextConfig,confirmed ? "✓ "+match.Name : "引擎未确认该选项。");
         }
-        catch (EngineRpcError) { return (false,configNode); }
+        catch (EngineRpcError) { return new(false,null,"Harness 未接受该选项，请重新打开菜单。"); }
+    }
+
+    internal static async Task<(bool Confirmed,JsonNode? Config)> TrySelectOption(
+        IPlatformTerminalDriver rpc,string session,JsonNode? configNode,string key,string value,CancellationToken ct,JsonArray? qwenModels=null)
+    {
+        var selection=await SelectOption(rpc,session,configNode,key,value,ct,qwenModels);
+        return (selection.Confirmed,selection.Confirmed ? selection.Config ?? configNode : configNode);
     }
     internal void ResetSession(JsonNode? options, JsonObject? modes=null)
     {
@@ -163,29 +183,10 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     }
     internal async Task<bool> Select(IPlatformTerminalDriver rpc,string session,string key,string value,CancellationToken ct)
     {
-        var option=Option(key);
-        var choices=Choices(option).ToArray();
-        if (choices.Length==0) { Console.WriteLine(key=="model" ? "当前会话未提供模型菜单。" : "当前模型未提供思考强度选项。"); return false; }
-        var match=choices.FirstOrDefault(x=>x.Value==value);
-        if (match==null && int.TryParse(value,out int n) && n>=1 && n<=choices.Length) match=choices[n-1];
-        if (match==null)
-        {
-            // ACP model values are opaque. Resolve the official catalog's short ID only against advertised values.
-            var candidates=choices.Where(x=>x.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
-                (key=="model" && x.Value==System.Text.Json.JsonSerializer.Serialize(new[]{x.Group,value}))).ToArray();
-            if (candidates.Length==1) match=candidates[0];
-        }
-        if (match==null) { Console.WriteLine("没有唯一匹配的选项，请按菜单编号选择。"); return false; }
-        if (match.Value==(string?)option?["currentValue"]) return true;
-        try
-        {
-            var result=await rpc.Request("session/set_config_option",new {sessionId=session,configId=(string?)option?["id"] ?? key,value=match.Value},ct);
-            Config(result["configOptions"]);
-            bool confirmed=Matches(key,match.Value);
-            Console.WriteLine(confirmed?"✓ "+Selected(key,match.Name):"引擎未确认该选项。");
-            return confirmed;
-        }
-        catch (EngineRpcError) { Console.WriteLine("Harness 未接受该选项，请重新打开菜单。"); return false; }
+        var selection=await SelectOption(rpc,session,config,key,value,ct);
+        Config(selection.Config);
+        if (selection.Notice!=null) Console.WriteLine(selection.Notice);
+        return selection.Confirmed;
     }
 
     internal async Task<bool> Command(string text,IPlatformTerminalDriver rpc,string session,CancellationToken ct)

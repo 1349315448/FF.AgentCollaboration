@@ -1,4 +1,5 @@
 import { projectKey } from "./navigation";
+import { fullControlWorkbench } from "./workbenchPage";
 
 export const knowledgeModes = {
   disabled: "暂不启用",
@@ -9,7 +10,7 @@ export const knowledgeModes = {
 export type KnowledgeMode = keyof typeof knowledgeModes;
 export const newProjectKnowledgeMode: KnowledgeMode = "local_only";
 
-export const knowledgeUiLocal = location.hostname === "127.0.0.1";
+export const knowledgeUiLocal = fullControlWorkbench;
 
 export function knowledgeModeFor(modes: Record<string, KnowledgeMode> | undefined, project?: string, fallback: KnowledgeMode = "disabled") {
   if (!project || !modes) return fallback;

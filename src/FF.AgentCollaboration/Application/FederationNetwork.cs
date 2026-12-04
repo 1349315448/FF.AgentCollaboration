@@ -96,7 +96,7 @@ internal sealed class FederationNetwork(WorkbenchStartup startup) : IDisposable
         {
             if (certificate != null) return certificate;
             using var store = new WorkbenchStore(startup.Root);
-            string? pfx = store.FedSetting("federation_tls");
+            string? pfx = store.Setting("federation_tls");
             if (pfx == null)
             {
                 using var key = RSA.Create(2048);
@@ -104,7 +104,7 @@ internal sealed class FederationNetwork(WorkbenchStartup startup) : IDisposable
                 request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, true));
                 using var created = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(10));
                 pfx = Convert.ToBase64String(created.Export(X509ContentType.Pfx));
-                store.SetFedSetting("federation_tls", pfx);
+                store.SetSetting("federation_tls", pfx);
             }
             return certificate = X509CertificateLoader.LoadPkcs12(Convert.FromBase64String(pfx), null);
         }

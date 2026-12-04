@@ -6,13 +6,16 @@
 
 - **交付顺序**：Boss 与 @产品总监兼任前端定稿，@全栈GPT 开发和自测，@产品总监兼任前端初审，@测试Agent 做功能测试，最后由 @运维GPT 按发布授权打包、发布和推送。需求或方案未获用户明确确认前，停留在讨论和只读分析。
 
-- **先读流程与工程规范**：开发或审核前，先读 [开发流程](src/FF.AgentCollaboration/Skills/ff-develop/SKILL.md) 和 [工程规范](src/FF.AgentCollaboration/Skills/ff-coding-discipline/SKILL.md)。在工作台内可用 `FF.AgentCollaboration agent read-development-skill --kind develop`，再按任务需要加载配套 Skill；在独立客户端中直接读仓库内的 `SKILL.md`。
+- **先读流程与工程规范**：开发或审核前，先读 [开发流程](src/FF.AgentCollaboration/Skills/ff-develop/SKILL.md)、[工程规范](src/FF.AgentCollaboration/Skills/ff-coding-discipline/SKILL.md) 和 [架构设计](docs/architecture.md)。在工作台内可用 `FF.AgentCollaboration agent read-development-skill --kind develop`，再按任务需要加载配套 Skill；在独立客户端中直接读仓库内的 `SKILL.md`。
+- **严守架构分层与复用**：新功能按 [架构设计](docs/architecture.md) 明确落位与单向依赖，严禁在表现层写 SQL/业务规则、严禁在领域层引入 IO/框架；不继续向偏重的核心基础类（`Workbench.cs`、`TerminalSession.cs`、`PlatformTerminalHost.cs`、`WorkbenchStore`、`web/src/runtime/*.js`）堆砌新的独立业务域。权限守卫、配置与密文读写、跨端能力判断必须复用统一底座；禁止猜测第三方私有内部实现、静默吞异常或堆砌无根据兜底，代码审核命中直接按 P1 阻断。
 - **先查源码再下结论**：已知路径或符号直接用 `rg` 定位，顺着真实入口和调用链查证。修改行为前先核对现有规则和实际代码；需要了解历史原因或类似故障时再去查旧记录。
 - **在授权范围内一次干完**：明确的需求直接在范围内完成修改与验证，不要每个文件或小步骤都停下来请示。只读/讨论任务不动代码、不改文档。只有会改变业务逻辑、权限、数据结构或验收标准的歧义，才先查源码再给出具体选项请用户拍板。
 - **单人负责到底**：每项任务由一名负责人完成实施、验证并交付。同一份代码在相同环境下已经跑过的有效验证直接复用，只对新改动或未覆盖项补验。只有用户明确要求时，才另派测试 Agent 或独立复核。
 - **保护他人改动**：动手前先看 `git status` 和 `git diff`，保留用户和其他 Agent 的未提交修改。Git 提交/推送、打包发布、重启服务、切换真实数据必须获得用户授权后再做。
 
 ## 2. 发布与用户授权
+
+- **离线邮件**：先在原话题留消息。仅在等待用户决策（`decision_needed`）、确认卡片（`confirmation_card`）、交付用户委托的整项结果（`task_completed`）或确需用户登录、授权或排除严重阻塞（`blocked`）时调用 `notify_user_email`。内部派单、审核与测试往来、一般进度一律禁止发邮件。服务端会根据邮件配置、页面在线和同类冷却期自动跳过。
 
 - **发布专人负责**：一次发布由一名 Agent 负责到底（默认运维 GPT），完成打包、必要校验、签署、发布与回报。需要用户授权、发布签名或本机执行时，在原群通过 `request_user_confirmation` 提交确认卡片，获准后继续。
 - **敏感授权由用户亲自完成**：登录、设备码、OAuth 等需要用户确认的步骤，把入口、操作方式和一次性验证码发到聊天框，由用户亲自操作，确认后再继续。密码、令牌、私钥严禁写入代码、日志或对话。

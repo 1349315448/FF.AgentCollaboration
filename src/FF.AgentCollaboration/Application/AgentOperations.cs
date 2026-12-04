@@ -48,6 +48,21 @@ internal static class AgentOperations
         },
         new
         {
+            name = CollaborationTools.NotifyUserEmail, description = "Notify the user only when email is configured and no unlocked workbench page is online.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    kind = new { type = "string", @enum = new[] { "decision_needed", "confirmation_card", "task_completed", "blocked" } },
+                    title = new { type = "string", maxLength = 120 }, summary = new { type = "string", maxLength = 1000 },
+                    dedupeKey = new { type = "string", maxLength = 120 }
+                },
+                required = new[] { "kind", "title", "summary" }, additionalProperties = false
+            }
+        },
+        new
+        {
             name = CollaborationTools.RequestUserConfirmation, description = "Ask the workbench user to confirm one action in the current group chat.",
             inputSchema = new
             {
@@ -194,20 +209,10 @@ internal static class AgentOperations
     private static readonly JsonSerializerOptions TeamInputJson = new(JsonSerializerDefaults.Web) { UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
 
-    private static readonly HttpClient Notifications = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false })
+    private static readonly HttpClient Notifications = new(new SocketsHttpHandler { AllowAutoRedirect=false, UseProxy=false })
         { Timeout = TimeSpan.FromMilliseconds(500) };
     private static readonly HttpClient Updates = new(new SocketsHttpHandler { AllowAutoRedirect=false, UseProxy=false })
         { Timeout=TimeSpan.FromSeconds(12) };
-
-    internal static void NotifyWorkbench(int? port)
-    {
-        if (port is not > 0) return;
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/api/events/wake");
-        request.Headers.Add("X-FF-Notify", "1");
-        try { using var response = Notifications.Send(request); }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
-        { /* SQLite 中已提交的变更仍可由宿主的 data_version 检查发现。 */ }
-    }
 
     internal static AgentWindow Caller(WorkbenchStore state, string grant)
     {

@@ -1,0 +1,111 @@
+const { chromium } = require("playwright");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+
+const config = JSON.parse(readFileSync(0,"utf8"));
+const {base,origin,spki,first,second,topic,card}=config;
+
+async function openWorkbench(page) {
+  const frame=page.frameLocator('iframe[title="FF 工作台"]');
+  await frame.locator("#topic-shell").waitFor({timeout:25000});
+  await frame.locator("#connection[data-state=online]").waitFor({state:"attached",timeout:10000});
+  return frame;
+}
+
+async function stopPortalWorker(page, origin) {
+  const session=await page.context().newCDPSession(page);
+  let timeout;
+  try {
+    const active=new Promise((resolve,reject)=>{
+      timeout=setTimeout(()=>reject(new Error("No active portal Service Worker")),5000);
+      session.on("ServiceWorker.workerVersionUpdated",({versions})=>{
+        const worker=versions.find(version=>version.scriptURL===origin+"/portal/worker.js" && version.status==="activated");
+        if(worker)resolve(worker.versionId);
+      });
+    });
+    await session.send("ServiceWorker.enable");
+    await session.send("ServiceWorker.stopWorker",{versionId:await active});
+  } finally {
+    clearTimeout(timeout);
+    await session.detach();
+  }
+}
+
+(async()=>{
+  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH,
+    args:[`--ignore-certificate-errors-spki-list=${spki}`]});
+  try {
+    const local=await browser.newPage({ignoreHTTPSErrors:true});
+    await local.goto(base);
+    await local.locator("#topic-shell").waitFor();
+    const localView=await local.evaluate(async()=>{
+      // Existing local tab stays mounted until a bound remote opens its own view.
+      const response=await fetch("/api/events",{method:"HEAD"});
+      return response.status;
+    });
+    assert.ok(localView>=200 && localView<=405);
+
+    const phoneContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,ignoreHTTPSErrors:true});
+    const phone=await phoneContext.newPage();
+    const errors=[];
+    phone.on("pageerror",error=>errors.push(error.message));
+    phone.on("console",message=>{if(message.type()==="error") errors.push(message.text());});
+    await phone.goto(origin+"/portal");
+    assert.equal((await phone.request.get(origin+"/portal/app")).status(),401);
+    assert.equal((await phone.request.get(origin+"/api/state")).status(),401);
+    await phone.goto(origin+"/portal#"+first.code);
+    let phoneApp;
+    try { phoneApp=await openWorkbench(phone); }
+    catch(error){ throw new Error(error.message+"\n"+await phone.locator("#result").textContent()+"\n"+errors.join("\n")); }
+    await phoneApp.getByRole("navigation",{name:"手机工作区"}).waitFor();
+    await stopPortalWorker(phone,origin);
+    assert.equal(await phoneApp.locator("#topic-shell").evaluate(()=>fetch("/api/state").then(response=>response.status)),200);
+    await local.getByRole("heading",{name:"本机界面已锁定"}).waitFor();
+    assert.equal(await local.locator("#topic-shell").count(),0);
+    assert.equal((await local.request.get(base+"/api/state")).status(),423);
+    await phoneApp.getByRole("button",{name:"解除主电脑锁屏"}).click();
+    await local.locator("#topic-shell").waitFor();
+
+    const computer=await browser.newPage({ignoreHTTPSErrors:true});
+    const remoteView=computer.waitForResponse(response=>response.url()===origin+"/api/page" && response.request().method()==="POST");
+    await computer.goto(origin+"/portal");
+    await computer.locator("#file").setInputFiles(second);
+    await computer.waitForFunction(()=>document.getElementById("code").value.length>20);
+    await computer.getByRole("button",{name:"连接工作台"}).click();
+    const computerApp=await openWorkbench(computer);
+    await computerApp.locator("#open-settings").click();
+    await computerApp.locator("#settings-category-connection").click();
+    await computerApp.getByText("信令服务器",{exact:true}).first().waitFor();
+    await computerApp.locator("#settings-category-devices").click();
+    await computerApp.getByRole("button",{name:"生成一次性钥匙"}).click();
+    await computerApp.getByRole("img",{name:"扫描二维码绑定远程设备"}).waitFor();
+    await computerApp.getByRole("button",{name:"导出 .ffkey"}).waitFor();
+    assert.equal(await computerApp.getByRole("button",{name:"保存锁屏码"}).count(),0);
+    await computerApp.getByRole("button",{name:"关闭配置"}).click();
+    await phoneApp.locator("#connection[data-state=online]").waitFor({state:"attached"});
+    await local.getByRole("heading",{name:"本机界面已锁定"}).waitFor();
+    await local.getByLabel("锁屏码",{exact:true}).fill("4411");
+    await local.getByRole("button",{name:"解锁",exact:true}).click();
+    await local.locator("#topic-shell").waitFor();
+
+    const decision=await computerApp.locator("#topic-shell").evaluate(async(_,args)=>{
+      const path=`/api/topics/${args.topic}/confirmations/${args.card}/decide`;
+      const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json","X-FF-View":args.view},
+        body:JSON.stringify({decision:"confirm"})});
+      return {status:response.status,value:await response.json()};
+    },{topic,card,view:await (await remoteView).json()});
+    assert.equal(decision.status,200);
+    assert.equal(decision.value.status,"completed");
+    await computer.reload();
+    await openWorkbench(computer);
+    await local.getByRole("heading",{name:"本机界面已锁定"}).waitFor();
+    execFileSync(config.unlock[0],config.unlock.slice(1),{stdio:"pipe",timeout:12000});
+    await local.locator("#topic-shell").waitFor();
+    const used=await browser.newPage({ignoreHTTPSErrors:true});
+    await used.goto(origin+"/portal#"+first.code);
+    await used.getByText(/配对码已过期或使用过/).waitFor({timeout:20000});
+    assert.equal(await used.locator("iframe").count(),0);
+    console.log("PASS static gate, key rotation, multi-device coexistence, remote approval, privacy DOM removal and three unlock paths");
+  } finally {await browser.close();}
+})().catch(error=>{console.error(error);process.exitCode=1;});

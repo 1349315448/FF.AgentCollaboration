@@ -26,6 +26,7 @@ internal sealed class RtcWorker : IDisposable
 
     internal bool Online => Volatile.Read(ref disposed) == 0 && !process.HasExited;
     internal int Port { get; private set; }
+    internal bool DirectLan { get; private set; }
 
     internal Task WaitForExit(CancellationToken ct) => process.WaitForExitAsync(ct);
 
@@ -35,10 +36,10 @@ internal sealed class RtcWorker : IDisposable
         await process.StandardInput.FlushAsync(ct);
     }
 
-    internal async Task<JsonElement> Read(CancellationToken ct)
+    internal async Task<JsonElement> Read(CancellationToken ct,int limit=40_000)
     {
         var line = await process.StandardOutput.ReadLineAsync(ct);
-        if (line is null || line.Length > 40_000) throw new IOException("WebRTC 传输进程没有返回有效结果");
+        if (line is null || line.Length > limit) throw new IOException("WebRTC 传输进程没有返回有效结果");
         using var json = JsonDocument.Parse(line);
         return json.RootElement.Clone();
     }
@@ -46,6 +47,7 @@ internal sealed class RtcWorker : IDisposable
     internal async Task Ready(CancellationToken ct)
     {
         var ready = await Read(ct);
+        DirectLan = ready.TryGetProperty("directLan",out var direct) && direct.ValueKind == JsonValueKind.True;
         if (ready.TryGetProperty("port", out var port) && port.TryGetInt32(out var value) && value is > 0 and <= 65535)
             Port = value;
         else if (!ready.TryGetProperty("ready", out var flag) || flag.ValueKind != JsonValueKind.True)

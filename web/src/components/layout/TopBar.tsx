@@ -202,6 +202,7 @@ export function TopBar() {
               </span>)}
           </div>
           <TeamProposalControl />
+          <RemoteUnlockButton />
           <PlatformUpdates version={version}/>
           <button id="open-settings" type="button" className="ui-button ui-button--ghost ui-button--compact" aria-haspopup="dialog"
             aria-label="设置" title="设置" onClick={()=>window.dispatchEvent(new Event("ff:open-settings"))}><WorkspaceIcon name="settings"/><span>设置</span></button>
@@ -214,3 +215,4 @@ export function TopBar() {
     {settingsPath && <ProjectKnowledgeDialog key={settingsPath} project={settingsPath} onClose={() => setSettingsPath(undefined)}/>}
   </>;
 }
+import { RemoteUnlockButton } from "../dialogs/RemoteDeviceSettings";

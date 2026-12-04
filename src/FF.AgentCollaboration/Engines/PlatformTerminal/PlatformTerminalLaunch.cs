@@ -38,7 +38,7 @@ internal static partial class PlatformTerminalHost
             return $"{window.Engine} 的 {window.Mode} 运行模式需要原生终端。";
         using var boot=CancellationTokenSource.CreateLinkedTokenSource(ct);
         // OpenCode initializes its local catalog on a cold profile before replying to initialize.
-        boot.CancelAfter(TimeSpan.FromSeconds(window.Engine=="opencode" ? 45 : 12));
+        boot.CancelAfter(TimeSpan.FromSeconds(window.Engine switch { "opencode" => 45, "qwen" => 25, _ => 12 }));
         try
         {
             var executable = new FileInfo(EngineExecutable.FindExecutable(window.Engine));

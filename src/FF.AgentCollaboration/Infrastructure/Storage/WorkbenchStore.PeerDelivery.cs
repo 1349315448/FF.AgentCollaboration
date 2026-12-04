@@ -56,7 +56,7 @@ internal sealed partial class WorkbenchStore
             r.GetString(6), r.GetString(7), r.GetBoolean(8), Optional(r,9), Optional(r,10), r.GetInt32(11)),topic,
             sequences == null ? null : JsonSerializer.Serialize(sequences));
 
-    internal bool DedicatedReader(string window) => FedSetting("peer_reader." + window) == "1";
+    internal bool DedicatedReader(string window) => Setting("peer_reader." + window) == "1";
     internal string? CurrentPeerRequest(string window) => Read("""
         SELECT f.local FROM inbox i JOIN fed_incoming f ON f.local=i.id JOIN fed_grant g ON g.id=f.grant_id
         WHERE i.target=$p0 AND i.acknowledged=0 AND f.active>0 AND g.status='approved' AND g.paused=0

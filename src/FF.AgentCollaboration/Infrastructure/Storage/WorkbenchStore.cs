@@ -66,6 +66,8 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeChat();
             InitializeTeamProposals();
             InitializeConfirmations();
+            InitializeEmailWindows();
+            InitializeDevices();
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("role"))
                 Exec("ALTER TABLE windows ADD COLUMN role TEXT; ALTER TABLE windows ADD COLUMN new_session_pending INTEGER NOT NULL DEFAULT 0");
             if (!columns.Contains("launch_model_pending"))
@@ -97,8 +99,8 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             Exec("CREATE INDEX IF NOT EXISTS inbox_wake_target ON inbox(target) WHERE wake_requested=1 AND state='pending' AND acknowledged=0");
             Exec("CREATE INDEX IF NOT EXISTS inbox_topic_recent ON inbox(topic_id); CREATE INDEX IF NOT EXISTS inbox_source_recent ON inbox(source)");
             if (ProjectArchives)
-                ConfigureHandoffs(LegacyHandoffs);
-            else if (!customPaths) ConfigureHandoffs(keepHandoffs ? CurrentHandoffs(handoffs) : handoffs);
+                RestoreHandoffsOnStartup(LegacyHandoffs);
+            else if (!customPaths) RestoreHandoffsOnStartup(keepHandoffs ? CurrentHandoffs(handoffs) : handoffs);
             Exec("DELETE FROM settings WHERE key='backup_source'");
             Exec("UPDATE windows SET grant_hash=NULL, online=0 WHERE online=1 OR grant_hash IS NOT NULL");
             Exec("UPDATE inbox SET state='delivery_uncertain' WHERE state='writing'");
@@ -134,7 +136,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
         string archiveRoot = StorageDirectories.PrepareDirectory(archive), handoffRoot = StorageDirectories.PrepareDirectory(handoffs);
         Atomic(() =>
         {
-            ConfigureHandoffs(handoffRoot, includeTopicDocuments: true);
+            ChangeHandoffDirectory(handoffRoot);
             SaveArchiveRoot(archiveRoot);
             Exec("INSERT OR IGNORE INTO settings VALUES('custom_paths','1')");
         });
@@ -142,31 +144,48 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
 
     internal (string Archive, string Handoffs) Directories => (ArchiveRoot, Handoffs);
 
-    private void ConfigureHandoffs(string directory, bool includeTopicDocuments = false)
+    private List<string> RegisteredHandoffs() =>
+        Read("SELECT DISTINCT coalesce(document_ref,id) FROM inbox WHERE document=1", row => row.GetString(0));
+
+    private void RestoreHandoffsOnStartup(string directory)
     {
-        string previous = Handoffs;
         Directory.CreateDirectory(directory);
-        bool sameRoot = ProjectFolders.Same(previous, directory);
-        if (sameRoot && !includeTopicDocuments) return;
-        // 主动切换时，旧话题中的已登记托管正文也要可从新目录读取；原位置仍有效。
-        foreach (string reference in Read("SELECT DISTINCT coalesce(document_ref,id) FROM inbox WHERE document=1", row => row.GetString(0)))
+        if (ProjectFolders.Same(Handoffs, directory)) return;
+        foreach (string reference in RegisteredHandoffs().Where(reference => !Path.IsPathFullyQualified(reference)))
+            CopyRegisteredHandoff(reference, directory);
+        SaveHandoffDirectory(directory);
+    }
+
+    private void ChangeHandoffDirectory(string directory)
+    {
+        // 用户主动改目录时一并归集旧话题的托管正文，校验目标文件内容。
+        bool changingRoot = !ProjectFolders.Same(Handoffs, directory);
+        foreach (string reference in RegisteredHandoffs().Where(reference => changingRoot || Path.IsPathFullyQualified(reference)))
+            CopyRegisteredHandoff(reference, directory);
+        SaveHandoffDirectory(directory);
+    }
+
+    private void CopyRegisteredHandoff(string reference, string directory)
+    {
+        bool absolute = Path.IsPathFullyQualified(reference);
+        string id = absolute ? Path.GetFileNameWithoutExtension(reference) : reference;
+        if (!Guid.TryParseExact(id, "N", out _)) throw new WorkbenchError("托管交接文档编号无效", WorkbenchFailure.Conflict);
+        string oldPath = DocumentPath(Handoffs, reference);
+        string newPath = DocumentPath(directory, id);
+        bool available = WorkbenchMigration.TryCopyExistingFile(oldPath, newPath) || File.Exists(newPath);
+        if (!available)
+            Console.Error.WriteLine($"历史交接文档 {id} 缺失，保留原引用并继续。");
+        if (absolute || !available)
         {
-            bool absolute = Path.IsPathFullyQualified(reference);
-            if (absolute && !includeTopicDocuments) continue;
-            if (!absolute && sameRoot) continue;
-            string id = absolute ? Path.GetFileNameWithoutExtension(reference) : reference;
-            if (!Guid.TryParseExact(id, "N", out _)) throw new WorkbenchError("托管交接文档编号无效", WorkbenchFailure.Conflict);
-            string oldPath = DocumentPath(previous, reference);
-            string newPath = DocumentPath(directory, id);
-            if (File.Exists(oldPath)) WorkbenchMigration.CopyFile(oldPath, newPath);
-            else if (!File.Exists(newPath)) throw new WorkbenchError("已登记的交接文档缺失，目录设置未更改：" + oldPath, WorkbenchFailure.Conflict);
-            if (absolute)
-            {
-                RememberHandoffs(Path.GetDirectoryName(oldPath)!);
-                Exec("UPDATE inbox SET document_ref=$p0 WHERE document=1 AND document_ref=$p1", id, reference);
-            }
+            RememberHandoffs(Path.GetDirectoryName(oldPath)!);
+            Exec("UPDATE inbox SET document_ref=$p0 WHERE document=1 AND coalesce(document_ref,id)=$p1",
+                available ? id : oldPath, reference);
         }
-        if (!sameRoot) RememberHandoffs(previous);
+    }
+
+    private void SaveHandoffDirectory(string directory)
+    {
+        if (!ProjectFolders.Same(Handoffs, directory)) RememberHandoffs(Handoffs);
         Exec("INSERT INTO settings VALUES('handoffs',$p0) ON CONFLICT(key) DO UPDATE SET value=excluded.value", directory);
         handoffDirectory = directory;
     }

@@ -48,6 +48,9 @@ func run(input io.Reader, output io.Writer, policy webrtc.ICETransportPolicy) er
 	if request.Role == "turn-server" {
 		return serveTurnRoom(request.Password, input, writer)
 	}
+	if request.Role == "portal" && request.Offer != "" {
+		return servePortal(decoder, writer, request)
+	}
 	provider := request.Role == "provider"
 	if (provider && (request.FederationPort < 1 || request.FederationPort > 65535)) ||
 		(!provider && (request.Role != "requester" || request.Offer == "")) {
@@ -136,13 +139,27 @@ func run(input io.Reader, output io.Writer, policy webrtc.ICETransportPolicy) er
 		return errors.New("WebRTC connection timed out")
 	}
 	if provider {
-		if err := writer.Encode(map[string]bool{"ready": true}); err != nil {
+		if err := writer.Encode(map[string]bool{"ready": true, "directLan": directLan(connection)}); err != nil {
 			return err
 		}
 		<-ctx.Done()
 		return nil
 	}
 	return serveRequester(ctx, connection, writer)
+}
+
+func directLan(connection *webrtc.PeerConnection) bool {
+	pair, err := connection.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	return err == nil && isDirectLanPair(pair)
+}
+
+func isDirectLanPair(pair *webrtc.ICECandidatePair) bool {
+	if pair == nil || pair.Local.Typ != webrtc.ICECandidateTypeHost ||
+		(pair.Remote.Typ != webrtc.ICECandidateTypeHost && pair.Remote.Typ != webrtc.ICECandidateTypePrflx) {
+		return false
+	}
+	local, remote := net.ParseIP(pair.Local.Address), net.ParseIP(pair.Remote.Address)
+	return local != nil && remote != nil && local.IsPrivate() && remote.IsPrivate()
 }
 
 func publishDescription(ctx context.Context, connection *webrtc.PeerConnection, description webrtc.SessionDescription, writer *json.Encoder) error {
@@ -200,7 +217,7 @@ func serveRequester(ctx context.Context, connection *webrtc.PeerConnection, writ
 		return err
 	}
 	defer listener.Close()
-	if err := writer.Encode(map[string]int{"port": listener.Addr().(*net.TCPAddr).Port}); err != nil {
+	if err := writer.Encode(map[string]any{"port": listener.Addr().(*net.TCPAddr).Port, "directLan": directLan(connection)}); err != nil {
 		return err
 	}
 	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })

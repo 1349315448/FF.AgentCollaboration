@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#111318">
+<title>FF 工作台 · 远程访问</title>
+<link rel="stylesheet" href="/portal/portal.css">
+<link rel="manifest" href="/portal/manifest.webmanifest">
+<link rel="icon" href="/portal/platform-mark.svg" type="image/svg+xml">
+<script type="module" src="/portal/client.js"></script>
+<main id="gate">
+  <h1>FF 工作台</h1>
+  <form id="pair">
+    <label>设备名称<input id="name" maxlength="80" required></label>
+    <label>配对码<input id="code" autocomplete="off" spellcheck="false" required></label>
+    <label>或选择 .ffkey 钥匙文件<input id="file" type="file" accept=".ffkey"></label>
+    <button type="submit">连接工作台</button>
+  </form>
+  <p id="result" role="status"></p>
+  <button id="forget" type="button" hidden>忘记此设备</button>
+</main>
+</html>

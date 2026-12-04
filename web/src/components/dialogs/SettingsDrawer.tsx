@@ -1,13 +1,16 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { NodePreferences } from "../federation/Federation";
 import { SignalingPreferences } from "../federation/SignalingPreferences";
 import { LanAccessSettings } from "./LanAccessSettings";
+import { EmailReminderSettings } from "./EmailReminderSettings";
+import { RemoteDeviceSettings } from "./RemoteDeviceSettings";
+import { fullControlWorkbench } from "../../services/workbenchPage";
 import { ResourceManager } from "./ResourceManager";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
 import { setOfficeStylePreference, useOfficeStyle, type OfficeStyle } from "../../services/officeStyle";
 
 const categories = [
-  ["general","常规"],["connection","协作连接"],["engines","CLI 引擎"],
+  ["general","常规"],["connection","协作连接"],["devices","远程与设备"],["email","邮件提醒"],["engines","CLI 引擎"],
   ["mcps","MCP 管理"],["skills","Skills 管理"],["shortcuts","快捷键"]
 ] as const;
 
@@ -15,6 +18,11 @@ export function SettingsDrawer() {
   const [category,select] = useState<(typeof categories)[number][0]>("general");
   const theme = useSyncExternalStore(subscribeTheme, themePreference);
   const officeStyle = useOfficeStyle();
+  useEffect(()=>{
+    const show=(event:Event)=>{if((event as CustomEvent).detail==="devices")select("devices");};
+    window.addEventListener("ff:open-settings",show);
+    return ()=>window.removeEventListener("ff:open-settings",show);
+  },[]);
   return (
     <dialog id="settings-dialog" className="ui-dialog ui-dialog--large" closedby="any" aria-labelledby="settings-title" onClose={()=>select("general")}>
       <header className="dialog-header"><h2 id="settings-title">工作台设置</h2><button type="button" className="icon-button" id="close-settings" aria-label="关闭配置">×</button></header>
@@ -57,8 +65,14 @@ export function SettingsDrawer() {
           </div>
           <div id="settings-section-connection" hidden={category!=="connection"}>
             <NodePreferences />
-            {location.hostname==="127.0.0.1" && <SignalingPreferences/>}
-            {location.hostname==="127.0.0.1" && <LanAccessSettings/>}
+            {fullControlWorkbench && <SignalingPreferences/>}
+            {fullControlWorkbench && <LanAccessSettings/>}
+          </div>
+          <div id="settings-section-email" hidden={category!=="email"}>
+            {category==="email" && <EmailReminderSettings />}
+          </div>
+          <div id="settings-section-devices" hidden={category!=="devices"}>
+            {category==="devices" && <RemoteDeviceSettings/>}
           </div>
           <div id="settings-section-engines" hidden={category!=="engines"}>
             <section><h3>CLI 引擎</h3><div id="settings-engines"></div></section>

@@ -1,4 +1,4 @@
-import { pageSocketUrl } from "../services/workbenchPage";
+import { openWorkbenchSocket } from "../services/workbenchPage";
 import { accountReady, checkAccount, checkDshCredentials, engineNames, saveDshCredentials } from "../services/engines";
 import { byId, feedback } from "./dom.js";
 import { subscribeTheme, terminalTheme } from "../services/theme";
@@ -136,7 +136,7 @@ export function openEngineLogin(engine, project) {
   verify.onclick = verifyAccount;
   function connect(provider) {
     if (provider) url.searchParams.set("provider", provider);
-    socket = new WebSocket(pageSocketUrl(url));
+    socket = openWorkbenchSocket(url);
     socket.binaryType = "arraybuffer";
     socket.onopen = () => { resize(); term.focus(); };
     socket.onmessage = event => { if (event.data instanceof ArrayBuffer) term.write(new Uint8Array(event.data, 8)); };

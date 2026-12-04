@@ -86,6 +86,26 @@ internal static partial class PlatformTerminalHost
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested) { }
             }
             Infrastructure.Storage.WorkbenchStore Database() => new(root!);
+            bool CanRecoverQwen()
+            {
+                using var db=Database();
+                var window=db.Caller(grant);
+                return window.Session==session && !db.ArchivedSessions("qwen").Contains(session) &&
+                    QwenEngine.IsConfirmedEmptySession(cwd,session,db.IsUnusedQwenSession(window.Id,session));
+            }
+            async Task<JsonNode?> ApplyOptions(IPlatformTerminalDriver driver,string id,JsonNode loaded,JsonNode? config,
+                string? model,string? effort,CancellationToken ct)
+            {
+                var models=engine=="qwen" ? loaded["models"]?["availableModels"] as JsonArray : null;
+                foreach (var (key,value,label) in new[] { ("model",model,"模型"), ("reasoning_effort",effort,"推理档位") })
+                {
+                    if (string.IsNullOrEmpty(value)) continue;
+                    var (selected,updated)=await PlatformTerminalTui.TrySelectOption(driver,id,config,key,value,ct,models);
+                    if (selected) config=updated;
+                    else Console.WriteLine($"引擎未确认保存的{label}，继续使用引擎当前设置。");
+                }
+                return config;
+            }
             var statusChanges=Channel.CreateBounded<bool>(1);
             var optionChanges=Channel.CreateBounded<bool>(1);
             var tui=new PlatformTerminalTui(engine,cwd,autoApprove,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null) {
@@ -112,8 +132,8 @@ internal static partial class PlatformTerminalHost
             using var watch=new PlatformTurnWatch(detail=>tui.ConnectionStatus(detail==null?null:"stalled",detail));
             if (control!=null)
             {
-                _=ReportStatus(client,statusChanges.Reader,tui.Status,stop.Token);
-                _=ReportOptions(client,optionChanges.Reader,tui.OptionMenu,stop.Token);
+                _=ReportSnapshot(client,"status",statusChanges.Reader,tui.Status,static status=>status,2000,160,stop.Token);
+                _=ReportSnapshot(client,"options",optionChanges.Reader,tui.OptionMenu,static options=>JsonSerializer.Serialize(options),3000,120,stop.Token);
             }
             string? secret=engine=="dsh" ? DeepSeekEngine.Credential(cwd).Key : null;
             string label=engine=="dsh" ? "DeepSeek" : engine;
@@ -163,7 +183,7 @@ internal static partial class PlatformTerminalHost
             {
                 using var db=Database();
                 var current=db.Caller(grant);
-                db.PlatformSession(grant,expectedSession,nextId,current.SessionTitle);
+                db.PlatformSession(grant,expectedSession,nextId,current.SessionTitle,newQwenSession:engine=="qwen");
                 session=nextId;
             }
             stage=mcpServers.Count==0 ? "恢复会话" : "恢复会话并连接托管 MCP";
@@ -181,9 +201,9 @@ internal static partial class PlatformTerminalHost
             else
             {
                 try { resumed=await rpc.Request("session/resume",new {sessionId=session,cwd,mcpServers},boot.Token); }
-                catch (EngineRpcError error) when (engine=="qwen" && error.Code==-32002 && QwenEngine.IsConfirmedEmptySession(cwd,session))
+                catch (EngineRpcError error) when (engine=="qwen" && error.Code==-32002 && CanRecoverQwen())
                 {
-                    // 仅当本工作目录存在同名 0 字节会话文件（确认为本窗未开启首轮的空会话）时才新建，且待全部初始化就绪后再写回绑定。
+                    // 初始化完成后再写回绑定。
                     stage="创建会话";
                     (boundSession, resumed)=await StartNewSession(rpc,boot.Token);
                     recoveredEmptyQwen=true;
@@ -191,16 +211,9 @@ internal static partial class PlatformTerminalHost
             }
             stage="设置运行模式";
             var configured=await ConfigureMode(rpc,boundSession,resumed,boot.Token);
-            JsonNode? bootConfig=configured.Config;
             stage="应用启动模型设置";
-            foreach (var (key,variable) in new[]{("model","FF_DSH_MODEL"),("reasoning_effort","FF_DSH_EFFORT")})
-                if (Environment.GetEnvironmentVariable(variable) is {Length:>0} option)
-                {
-                    var (selected, nextBootConfig)=await PlatformTerminalTui.TrySelectOption(rpc,boundSession,bootConfig,key,option,boot.Token);
-                    if (selected) bootConfig=nextBootConfig;
-                    else if (recoveredEmptyQwen)
-                        throw new WorkbenchError($"引擎未确认指定的{(key=="model"?"模型":"推理档位")} {option}");
-                }
+            var bootConfig=await ApplyOptions(rpc,boundSession,resumed,configured.Config,
+                Environment.GetEnvironmentVariable("FF_DSH_MODEL"),Environment.GetEnvironmentVariable("FF_DSH_EFFORT"),boot.Token);
             if (createdOnBoot) CommitSessionBinding(null,boundSession);
             else if (recoveredEmptyQwen)
             {
@@ -224,7 +237,6 @@ internal static partial class PlatformTerminalHost
             using var reconnecting=new SemaphoreSlim(1);
             using var steering=new SemaphoreSlim(1);
             bool introduced=false;
-            bool createdEmptyInThisRun=createdOnBoot || recoveredEmptyQwen;
             using var editor=new PlatformKeyboard(()=>tui.MenuSize,interrupt.Escape,()=>tui.IsIdle,stop.Token);
             Task<string?> ReadKeyboard() => keyboard ??= Task.Run(()=>editor.Read(stop.Token));
             async Task<string?> TakeKeyboard(CancellationToken ct)
@@ -371,25 +383,13 @@ internal static partial class PlatformTerminalHost
                     string targetSession=session;
                     bool createdFresh=false;
                     try { loaded=await next.Request("session/resume",new {sessionId=session,cwd,mcpServers},ct); }
-                    catch (EngineRpcError error) when (engine=="qwen" && error.Code==-32002 && !introduced && (createdEmptyInThisRun || QwenEngine.IsConfirmedEmptySession(cwd,session)))
+                    catch (EngineRpcError error) when (engine=="qwen" && error.Code==-32002 && CanRecoverQwen())
                     {
                         (targetSession, loaded)=await StartNewSession(next,ct);
                         createdFresh=true;
                     }
                     var nextConfigured=await ConfigureMode(next,targetSession,loaded,ct);
-                    JsonNode? candidateConfig=nextConfigured.Config;
-                    if (model!=null)
-                    {
-                        var (ok, updated)=await PlatformTerminalTui.TrySelectOption(next,targetSession,candidateConfig,"model",model,ct);
-                        if (ok) candidateConfig=updated;
-                        else if (createdFresh) throw new WorkbenchError($"引擎未确认指定的模型 {model}");
-                    }
-                    if (effort!=null)
-                    {
-                        var (ok, updated)=await PlatformTerminalTui.TrySelectOption(next,targetSession,candidateConfig,"reasoning_effort",effort,ct);
-                        if (ok) candidateConfig=updated;
-                        else if (createdFresh) throw new WorkbenchError($"引擎未确认指定的推理档位 {effort}");
-                    }
+                    var candidateConfig=await ApplyOptions(next,targetSession,loaded,nextConfigured.Config,model,effort,ct);
                     if (engine is "codex" or "traecli" or "claude")
                         await next.Request("session/set_approval",new {sessionId=targetSession,policy=tui.AutoApprove?"never":"on-request"},ct);
                     if (createdFresh) CommitSessionBinding(session,targetSession);
@@ -398,7 +398,6 @@ internal static partial class PlatformTerminalHost
                     next=null;
                     tui.ConnectionStatus(null);
                     introduced=false;
-                    createdEmptyInThisRun=createdFresh;
                     string markerText=createdFresh ? "已新建会话" : "已原位重连会话";
                     Console.WriteLine($"\x1b[2m── {markerText} ──\x1b[0m");
                     display.Marker("divider",markerText);
@@ -569,13 +568,12 @@ internal static partial class PlatformTerminalHost
                     }
                     else loaded=await next.Request("session/resume",new {sessionId=target,cwd,mcpServers},ct);
                     nextConfigured=await ConfigureMode(next,target,loaded,ct);
-                    db.PlatformSession(grant,session,target,nextTitle);
+                    db.PlatformSession(grant,session,target,nextTitle,newQwenSession:engine=="qwen" && change.Action=="new");
                 }
                 catch { next.Dispose(); throw; }
                 rpc.Replace(next);
                 session=target;
                 introduced=false;
-                createdEmptyInThisRun=change.Action=="new";
                 tui.ResetSession(nextConfigured.Config,nextConfigured.LegacyModes);
                 Console.WriteLine("已切换会话 "+Printable(nextTitle ?? session));
                 historyReplay.Render(session,display,RenderUpdate);
@@ -762,6 +760,11 @@ internal static partial class PlatformTerminalHost
                 string? failure=null;
                 try
                 {
+                    if (engine=="qwen" && !introduced && Path.IsPathFullyQualified(root ?? ""))
+                    {
+                        using var db=Database();
+                        db.SetUnusedQwenSession(db.Caller(grant).Id,null);
+                    }
                     string prompt=introduced ? text : CollaborationIntroduction+
                         (engine=="dsh" ? DshIntroduction : "")+"\n"+text;
                     watch.Start();
@@ -781,6 +784,11 @@ internal static partial class PlatformTerminalHost
                     Console.WriteLine("\n"+failure);
                 }
                 catch (OperationCanceledException) when (!stop.IsCancellationRequested && request.IsCancellationRequested) { }
+                catch (Microsoft.Data.Sqlite.SqliteException) when (engine=="qwen")
+                {
+                    failure="无法保存千问会话状态，消息未提交。";
+                    Console.WriteLine(failure);
+                }
                 catch (Exception error) when (!stop.IsCancellationRequested && error is IOException or JsonException)
                 {
                     Volatile.Write(ref connectionReady,new(TaskCreationOptions.RunContinuationsAsynchronously));
@@ -964,52 +972,28 @@ internal static partial class PlatformTerminalHost
         Console.WriteLine("\n平台终端收件回执未确认，请在工作台核对消息状态。");
     }
 
-    private static async Task ReportStatus(HttpClient client,ChannelReader<bool> changes,Func<PlatformTerminalStatus> snapshot,CancellationToken ct)
+    private static async Task ReportSnapshot<T,TKey>(HttpClient client,string route,ChannelReader<bool> changes,
+        Func<T> snapshot,Func<T,TKey> key,int timeoutMs,int intervalMs,CancellationToken ct) where TKey : class
     {
-        PlatformTerminalStatus? published=null;
+        TKey? published=null;
         try
         {
             await foreach (var _ in changes.ReadAllAsync(ct))
             {
-                var status=snapshot();
-                if (status==published) continue;
+                var value=snapshot();
+                var current=key(value);
+                if (EqualityComparer<TKey>.Default.Equals(current,published)) continue;
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                deadline.CancelAfter(timeoutMs);
                 try
                 {
-                    using var response=await client.PostAsJsonAsync("platform-terminal/status",status,deadline.Token);
+                    using var response=await client.PostAsJsonAsync("platform-terminal/"+route,value,deadline.Token);
                     if (response.StatusCode==System.Net.HttpStatusCode.Forbidden) return;
-                    if (response.IsSuccessStatusCode) published=status;
+                    if (response.IsSuccessStatusCode) published=current;
                 }
-                catch (HttpRequestException) { }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-                await Task.Delay(160,ct);
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-    }
-
-    private static async Task ReportOptions(HttpClient client,ChannelReader<bool> changes,Func<PlatformTerminalOptions> snapshot,CancellationToken ct)
-    {
-        string? published=null;
-        try
-        {
-            await foreach (var _ in changes.ReadAllAsync(ct))
-            {
-                var options=snapshot();
-                string encoded=JsonSerializer.Serialize(options);
-                if (encoded==published) continue;
-                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
-                deadline.CancelAfter(TimeSpan.FromSeconds(3));
-                try
-                {
-                    using var response=await client.PostAsJsonAsync("platform-terminal/options",options,deadline.Token);
-                    if (response.StatusCode==System.Net.HttpStatusCode.Forbidden) return;
-                    if (response.IsSuccessStatusCode) published=encoded;
-                }
-                catch (HttpRequestException) { }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
-                await Task.Delay(120,ct);
+                catch (Exception error) when (error is HttpRequestException || error is OperationCanceledException && !ct.IsCancellationRequested)
+                { System.Diagnostics.Trace.TraceInformation("Platform {0} update not sent: {1}",route,error.GetType().Name); }
+                await Task.Delay(intervalMs,ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

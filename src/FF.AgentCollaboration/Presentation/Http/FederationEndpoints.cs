@@ -300,7 +300,7 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         {
             using var db=Store();
             var item=db.GroupOutboundFile(id,Token(c),Node(c),file);
-            if (item.Temporary && RtcListener(c))
+            if (item.Temporary && RtcListener(c) && !rtc.DirectHostedGroup(id))
             {
                 await using var content=item.Content;
                 await rtc.UploadFileRelay(id,true,file,content,c.RequestAborted);

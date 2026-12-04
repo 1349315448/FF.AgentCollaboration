@@ -3,7 +3,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from hashlib import sha256
 from http.cookiejar import CookieJar
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -17,7 +16,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 
 from check_workbench import host, http, new_id
 
@@ -231,42 +229,33 @@ try {
             with client.open(address+f"/api/{route}/chat",timeout=10) as history:
                 remote_card=next(post for post in json.load(history) if post["id"]==cli_id)["confirmation"]
             assert not remote_card["canDecide"]
+            with client.open(Request(address+"/api/page",data=b"",headers={"X-FF-Page":"open","Origin":address}),timeout=10) as opened:
+                lan_view=json.load(opened)
+            assert lan_view!=view["X-FF-View"]
             try:
                 client.open(Request(address+f"/api/{route}/confirmations/{cli_id}/decide",
-                    data=b'{"decision":"confirm"}',headers={**view,"Origin":address,"Content-Type":"application/json"}),timeout=10)
+                    data=b'{"decision":"confirm"}',headers={"X-FF-View":lan_view,"Origin":address,"Content-Type":"application/json"}),timeout=10)
                 raise AssertionError("Paired LAN browser was allowed to approve")
             except HTTPError as error:
                 assert error.code==403,error.code
             print("PASS paired LAN clients can read cards but cannot approve")
         assert decide(cli_id,"reject")["status"]=="rejected"
         notified(cli_id,"rejected")
-        notifications=[]
-        class WakeHandler(BaseHTTPRequestHandler):
-            def do_POST(self):
-                with closing(sqlite3.connect(root/"workbench.sqlite")) as reader:
-                    committed=reader.execute("SELECT id FROM user_confirmations WHERE json_extract(request,'$.Title')='MCP fixture'").fetchone()
-                notifications.append((self.path,self.headers.get("X-FF-Notify"),committed))
-                self.send_response(204)
-                self.end_headers()
-            def log_message(self,*args):
-                pass
-        with ThreadingHTTPServer(("127.0.0.1",0),WakeHandler) as listener:
-            watcher=threading.Thread(target=listener.serve_forever,daemon=True)
-            watcher.start()
-            try:
-                request={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                    "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test"}
-                }}
-                mcp=subprocess.run([*command_line,"workbench-mcp",root,"--notify-port",str(listener.server_port)],
-                    input=json.dumps(request)+"\n",capture_output=True,encoding="utf-8",timeout=15,
-                    env=dict(os.environ,FF_P0_WINDOW_GRANT="sender"))
-                assert mcp.returncode==0,mcp.stderr
-                returned=json.loads(mcp.stdout)["result"]
-                assert not returned.get("isError"),returned
-                mcp_id=json.loads(returned["content"][0]["text"])["id"]
-                assert notifications==[("/api/events/wake","1",(mcp_id,))],notifications
-            finally:
-                listener.shutdown()
+        client=build_opener(ProxyHandler({}))
+        with client.open(base+"/api/events?page="+view["X-FF-View"],timeout=5) as events:
+            next_state(events)
+            request={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test"}
+            }}
+            mcp=subprocess.run([*command_line,"workbench-mcp",root,"--notify-port",str(urlsplit(base).port)],
+                input=json.dumps(request)+"\n",capture_output=True,encoding="utf-8",timeout=15,
+                env=dict(os.environ,FF_P0_WINDOW_GRANT="sender"))
+            assert mcp.returncode==0,mcp.stderr
+            returned=json.loads(mcp.stdout)["result"]
+            assert not returned.get("isError"),returned
+            mcp_id=json.loads(returned["content"][0]["text"])["id"]
+            next_state(events)
+            assert any(post["id"]==mcp_id for post in api(route+"/chat"))
         print("PASS MCP card creation notifies the host after commit, SSE reflects final decisions, native exit status is preserved")
         print("PASS envelope policies, confirmation permissions, CAS, local execution/redaction, signing path/digest, and automatic result")
 

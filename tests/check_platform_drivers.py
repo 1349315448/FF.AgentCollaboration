@@ -31,6 +31,15 @@ const notice=(method,params)=>send({method,params});
 let seq=0,turns=0,initialCommand,steerCommand;
 const autopilot="https://agentclientprotocol.com/protocol/session-modes#autopilot";
 let mode="agent",allowAll="off",approvalPolicy=null;
+const testRoutes=process.env.TEST_QWEN_ROUTES==="1";
+const oldRoute="qwen-route:v1:local-default", planRoute="qwen-route:v1:plan";
+let currentRoute=oldRoute;
+const qwenRoutes=()=>({
+ configOptions:[{id:"model",currentValue:currentRoute,options:[
+  {value:oldRoute,name:"Local default"}, {value:planRoute,name:"[ModelStudio Coding Plan] qwen3.5-plus"}
+ ]}],
+ models:{currentModelId:currentRoute,availableModels:[{modelId:planRoute,_meta:{baseModelId:"qwen3.5-plus"}}]}
+});
 let collaborationPrompt;
 const permissionChecks=[
  {command:["FF.AgentCollaboration","agent","receive-message"],allow:true},
@@ -203,6 +212,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(method==="session/load"){
      assert.equal(p.sessionId,sid);assert.ok(Array.isArray(p.mcpServers));
+     if(testRoutes) {reply(id,qwenRoutes());continue;}
      const target=process.env.FF_TEST_MODE;
      if(target && !process.env.TEST_NO_MODE && engine==="qoder")
        reply(id,{modes:{currentModeId:mode,availableModes:[{id:target}]}});
@@ -215,6 +225,10 @@ for await(const line of readline.createInterface({input:process.stdin})){
      mode=p.modeId;reply(id,{});
    }
    if(method==="session/set_config_option"){
+     if(testRoutes) {
+       assert.equal(p.configId,"model");assert.equal(p.value,planRoute);
+       currentRoute=planRoute;reply(id,qwenRoutes());continue;
+     }
      if(process.env.FF_TEST_MODE){
        assert.equal(p.sessionId,sid);assert.equal(p.configId,"session_mode");assert.equal(p.value,process.env.FF_TEST_MODE);
        mode=p.value;reply(id,{configOptions:[{id:p.configId,currentValue:mode}]});continue;
@@ -238,6 +252,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
        continue;
      }
      assert.equal(++turns,1);
+     if(testRoutes) assert.equal(currentRoute,planRoute);
      if(engine==="copilot"){assert.equal(mode,autopilot);assert.equal(allowAll,"off");}
      if(process.env.FF_TEST_MODE)assert.equal(mode,process.env.FF_TEST_MODE);
      if(process.env.TEST_CLI_PERMISSIONS){
@@ -330,6 +345,11 @@ def verify(dll, case, port, engine):
                                text=True,encoding="utf-8",capture_output=True,timeout=25)
             assert old.returncode==76 and "CONFIRMED_FIXTURE_OUTPUT" not in old.stdout,old.returncode
         if engine=="qwen":
+            for legacy in ("qwen3.5-plus","qwen3.5-plus(openai)"):
+                route_env={**env,"TEST_QWEN_ROUTES":"1","FF_TEST_MODE":"","FF_PLATFORM_ACP_MODE":"","FF_DSH_MODEL":legacy}
+                result=subprocess.run(entry,cwd=folder,env=route_env,input="hello\n/exit\n",
+                                      text=True,encoding="utf-8",capture_output=True,timeout=25)
+                assert result.returncode==0 and "CONFIRMED_FIXTURE_OUTPUT" in result.stdout, result.stderr
             trusted={**env,"TEST_CLI_PERMISSIONS":"1","PATH":str(dll.parent)+os.pathsep+env["PATH"]}
             for denied_count,extra in ((3,{}),(8,{"TEST_CLI_SHADOW":"1"})):
                 if extra and os.name=="nt":

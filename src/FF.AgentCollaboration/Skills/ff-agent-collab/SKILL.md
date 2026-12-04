@@ -10,6 +10,8 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 ## 回复与用户确认
 
+- 在原话题通知用户后，如需离线提醒，可调用 `notify_user_email` 或 `agent notify-user-email`。仅限等用户决策（`decision_needed`）、确认卡片（`confirmation_card`）、向用户交付整项任务（`task_completed`）、确需用户处理登录、授权或严重阻塞（`blocked`）。内部派单、审核、测试往来和普通进度禁止发邮件。`not_configured`、`ui_active` 和 `cooldown` 无需重试。
+
 - `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
 - `REPLY_POLICY: result_only` 仅回最终结果。派单时可显式指定此档，使用旧 `autoReturnHint` 的派单沿用这一默认。开始工作用 `report_task_status` 上报，不发送「收到」回信。
 - `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 简短确认，完成时使用 `finalReply: true`，两条都关联原来信。Agent 的明确提问直接答复。

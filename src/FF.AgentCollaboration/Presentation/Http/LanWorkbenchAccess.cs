@@ -14,6 +14,7 @@ internal sealed class LanWorkbenchAccess(IPAddress? address, int port) : IDispos
     private readonly string cookieName = $"ff-workbench-session-{port}";
     private readonly object gate = new();
     private string? code, cookie;
+    private string? device;
     private DateTimeOffset expires;
     private IPAddress? client;
     private CancellationTokenSource? session;
@@ -65,15 +66,20 @@ internal sealed class LanWorkbenchAccess(IPAddress? address, int port) : IDispos
             return;
         }
         CancellationToken lifetime;
+        string? deviceId;
         lock (gate)
+        {
             lifetime = Equals(source, client) && Equal(cookie, r.Cookies[cookieName]) && session != null ?
                 session.Token : new CancellationToken(true);
+            deviceId = device;
+        }
         if (lifetime.IsCancellationRequested)
         {
             if (r.Path == "/" && HttpMethods.IsGet(r.Method)) await SignIn(c, "");
             else c.Response.StatusCode = 401;
             return;
         }
+        c.Items["workbench-device"] = deviceId;
         using var stop = lifetime.Register(c.Abort);
         await next(c);
     }
@@ -92,6 +98,7 @@ internal sealed class LanWorkbenchAccess(IPAddress? address, int port) : IDispos
             session = new();
             client = source;
             cookie = RandomNumberGenerator.GetHexString(64);
+            device = "lan:" + Guid.NewGuid().ToString("N");
             c.Response.Cookies.Append(cookieName, cookie, new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Strict, Path = "/" });
         }
         previous?.Cancel();
@@ -105,6 +112,7 @@ internal sealed class LanWorkbenchAccess(IPAddress? address, int port) : IDispos
         lock (gate)
         {
             code = cookie = null;
+            device = null;
             client = null;
             previous = session;
             session = null;

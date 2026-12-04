@@ -139,7 +139,7 @@ internal sealed partial class WorkbenchStore
                 """);
     }
 
-    internal string? FedSetting(string key) => Read("SELECT value FROM settings WHERE key=$p0", r => r.GetString(0), key).SingleOrDefault();
+    internal string? Setting(string key) => Read("SELECT value FROM settings WHERE key=$p0", r => r.GetString(0), key).SingleOrDefault();
     internal List<string> RtcRooms() => Read("SELECT value FROM settings WHERE key GLOB 'rtc_room.*'", r => r.GetString(0));
     internal void DeleteRtcRoom(string id) => Exec("DELETE FROM settings WHERE key='rtc_room.'||$p0",id);
     internal void RevokeRtcRemote(string room,bool group,string id)
@@ -186,14 +186,14 @@ internal sealed partial class WorkbenchStore
                 SELECT 1 FROM fed_remote r WHERE r.id=$p0 AND r.endpoint=$p1 AND r.status='approved'
                 AND (r.contacts_published=1 OR EXISTS(SELECT 1 FROM fed_remote_topic t WHERE t.remote=r.id))
                 """,_=>true,id,"rtc://"+room).Any();
-    internal void SetFedSetting(string key, string value) =>
+    internal void SetSetting(string key, string value) =>
         Exec("INSERT INTO settings VALUES($p0,$p1) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value);
-    internal FederationNode FederationNode() => new(FedSetting("node_id")!, FedSetting("node_name"), FedSetting("node_ip"), FedSetting("node_public_endpoint"));
+    internal FederationNode FederationNode() => new(Setting("node_id")!, Setting("node_name"), Setting("node_ip"), Setting("node_public_endpoint"));
     internal void SetFederationNode(string name, string? ip, string? publicEndpoint = null) => Atomic(() =>
     {
-        SetFedSetting("node_name", FederationPolicy.Name(name));
-        if (ip != null) SetFedSetting("node_ip", ip);
-        if (publicEndpoint != null) SetFedSetting("node_public_endpoint", publicEndpoint);
+        SetSetting("node_name", FederationPolicy.Name(name));
+        if (ip != null) SetSetting("node_ip", ip);
+        if (publicEndpoint != null) SetSetting("node_public_endpoint", publicEndpoint);
     });
 
     internal (string Token, string Permission)? Share(string id) =>
@@ -207,7 +207,7 @@ internal sealed partial class WorkbenchStore
         if (restricted != current)
         {
             if (window.Online) throw new WorkbenchError("终端状态已变化，请重新确认重启", WorkbenchFailure.Conflict);
-            SetFedSetting("peer_reader." + id, restricted ? "1" : "0");
+            SetSetting("peer_reader." + id, restricted ? "1" : "0");
         }
         if (!input.Enabled)
         {
@@ -339,7 +339,7 @@ internal sealed partial class WorkbenchStore
                 SELECT s.window_id FROM fed_share s JOIN windows w ON w.id=s.window_id AND w.closed=0
                 JOIN topics t ON t.id=w.topic_id AND t.leader_window_id=w.id AND t.status='active' WHERE s.token=$p0
                 """, r => r.GetString(0), shareToken).SingleOrDefault() ?? throw new FederationException(403, "invalid_share");
-            if (node == FedSetting("node_id")) throw new FederationException(409, "self_pair");
+            if (node == Setting("node_id")) throw new FederationException(409, "self_pair");
             string claim = Hash(input.Claim);
             id = Read("SELECT id FROM fed_grant WHERE window_id=$p0 AND node=$p1 AND claim_hash=$p2", r => r.GetString(0), window, node, claim).SingleOrDefault() ?? "";
             if (id.Length != 0) return;

@@ -4,6 +4,7 @@ import { setAgentAvatar, useStoredAvatar } from "../../services/agentAvatars";
 import { AvatarPicker } from "../common/AvatarPicker";
 import { TopicLeaderButton, TopicLeaderDialog } from "./TopicLeaderDialog";
 import { openShareSettings } from "../federation/Federation";
+import { fullControlWorkbench } from "../../services/workbenchPage";
 
 export function AgentConfigDialog() {
   const [agentId, setAgentId] = useState<string>();
@@ -34,7 +35,7 @@ export function AgentConfigDialog() {
           <label><input id="config-auto-start" type="checkbox"/> 工作台启动时自动打开原会话</label>
           <label><input id="config-platform-update" type="checkbox"/> 允许此 Agent 更新或重启本机工作台</label>
           {agentId && <TopicLeaderButton agentId={agentId} inSettings />}
-          {agentId&&location.hostname==="127.0.0.1"&&<button type="button" className="ui-button ui-button--secondary"
+          {agentId&&fullControlWorkbench&&<button type="button" className="ui-button ui-button--secondary"
             onClick={event=>{event.currentTarget.closest("dialog")?.close();openShareSettings(agentId);}}>外部协作权限</button>}
           <label className="field">引擎<select id="config-engine">
             {Object.entries(engineNames).map(([id,name])=><option key={id} value={id}>{name}</option>)}

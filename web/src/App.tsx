@@ -1,4 +1,6 @@
+import { useState } from "react";
 import { TopBar } from "./components/layout/TopBar";
+import { MobileNavigation,MobileTopics,type MobileSurface } from "./components/layout/MobileNavigation";
 import { WorkspaceLayout } from "./components/workspace/WorkspaceLayout";
 import { InspectorShell } from "./components/inspector/InspectorShell";
 import { GitWorkspace } from "./components/inspector/gitWorkspace";
@@ -20,11 +22,13 @@ import { GroupCollaborationDialog } from "./components/federation/GroupCollabora
 import { ConfirmDialog, Toast } from "./components/common/ConfirmDialog";
 
 export function App() {
+  const [mobileSurface,setMobileSurface]=useState<MobileSurface>("chat");
   return (
     <GitWorkspace>
-      <div id="topic-shell" className="topic-shell">
+      <div id="topic-shell" className="topic-shell" data-mobile-surface={mobileSurface}>
         <TopBar />
         <main className="workspace" aria-label="终端工作区">
+          {mobileSurface==="topics" && <MobileTopics onSelect={()=>setMobileSurface("chat")}/>}
           <p id="mention-notice" className="banner" role="status" hidden></p>
           <p id="connection-error" className="banner" role="alert" hidden></p>
           <div id="navigation-loading" role="status" aria-atomic="true" hidden>
@@ -49,6 +53,7 @@ export function App() {
             <InspectorShell />
           </div>
         </main>
+        <MobileNavigation surface={mobileSurface} select={setMobileSurface}/>
       </div>
       <AgentConfigDialog />
       <TopicDialog />

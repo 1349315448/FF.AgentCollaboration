@@ -1,10 +1,67 @@
 export let pageId = "";
 export let pageRetired = false;
+export const remoteWorkbench = typeof window !== "undefined" && window.location.pathname === "/portal/app" && window.parent !== window;
+export const fullControlWorkbench = remoteWorkbench || (typeof window !== "undefined" && window.location.hostname === "127.0.0.1");
 
 export function pageSocketUrl(address: string | URL) {
   const url = new URL(address);
   url.searchParams.set("page", pageId);
   return url;
+}
+
+export function openWorkbenchSocket(address:string|URL) {
+  const url=pageSocketUrl(address);
+  return remoteWorkbench ? new PortalSocket(url) : new WebSocket(url);
+}
+
+class PortalSocket extends EventTarget {
+  readyState:number=WebSocket.CONNECTING;
+  binaryType:BinaryType="arraybuffer";
+  onopen:((event:Event)=>void)|null=null;
+  onmessage:((event:MessageEvent)=>void)|null=null;
+  onerror:((event:Event)=>void)|null=null;
+  onclose:((event:CloseEvent)=>void)|null=null;
+  private port:MessagePort;
+
+  constructor(address:URL) {
+    super();
+    const {port1,port2}=new MessageChannel();
+    this.port=port1;
+    port1.onmessage=({data})=>{
+      if(data.type==="open") {
+        this.readyState=WebSocket.OPEN;
+        const event=new Event("open");
+        this.dispatchEvent(event);this.onopen?.(event);
+      } else if(data.type==="socket-data") {
+        const payload=data.binary ? data.data.buffer : data.data;
+        const event=new MessageEvent("message",{data:payload});
+        this.dispatchEvent(event);this.onmessage?.(event);
+      } else if(data.type==="end" || data.type==="error") this.finish(data.type==="end");
+    };
+    window.parent.postMessage({type:"portal-socket",path:address.pathname+address.search},location.origin,[port2]);
+  }
+
+  send(data:string|ArrayBuffer|ArrayBufferView) {
+    if(this.readyState!==WebSocket.OPEN)return;
+    this.port.postMessage({type:"data",binary:typeof data!=="string",data});
+  }
+
+  close() {
+    if(this.readyState>=WebSocket.CLOSING)return;
+    this.port.postMessage({type:"cancel"});
+    this.finish(true);
+  }
+
+  private finish(clean:boolean) {
+    this.port.close();
+    this.readyState=WebSocket.CLOSED;
+    if(!clean) {
+      const error=new Event("error");
+      this.dispatchEvent(error);this.onerror?.(error);
+    }
+    const event=new CloseEvent("close",{wasClean:clean,code:clean?1000:1006});
+    this.dispatchEvent(event);this.onclose?.(event);
+  }
 }
 
 function retirePage() {
@@ -31,15 +88,32 @@ export async function openWorkbenchPage(start: () => void) {
   const response = await fetch("/api/page", { method:"POST", headers:{"X-FF-Page":"open"}, cache:"no-store" });
   if (!response.ok) throw new Error("无法连接工作台，请刷新页面重试。");
   pageId = await response.json();
+  const eventUrl = "/api/events?page=" + encodeURIComponent(pageId);
   let started = false;
-  let events: EventSource;
+  let events: EventSource | undefined;
+  let reconnectTimer: number | undefined;
+  function stopListening() {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    const source = events;
+    events = undefined;
+    source?.close();
+  }
   function listen() {
-    events = new EventSource("/api/events?page=" + encodeURIComponent(pageId));
-    events.onmessage = event => {
+    if (pageRetired) return;
+    stopListening();
+    const source = new EventSource(eventUrl);
+    events = source;
+    source.onmessage = event => {
+      if (events !== source) return;
       if (event.data === "replaced") {
-        events.close();
+        stopListening();
         retirePage();
+      } else if (event.data === "locked") {
+        document.documentElement.inert = false;
+        window.dispatchEvent(new Event("ff:privacy-locked"));
       } else if (event.data === "state") {
+        window.dispatchEvent(new Event("ff:privacy-unlocked"));
         document.documentElement.inert = false;
         if (started) window.dispatchEvent(new Event("ff:state-changed"));
         else {
@@ -48,7 +122,8 @@ export async function openWorkbenchPage(start: () => void) {
         }
       }
     };
-    events.onerror = () => {
+    source.onerror = () => {
+      if (events !== source || pageRetired) return;
       const dot = document.getElementById("connection");
       if (dot) {
         dot.dataset.state = "offline";
@@ -57,10 +132,14 @@ export async function openWorkbenchPage(start: () => void) {
       } else if (!started) {
         document.getElementById("root")!.textContent = "正在重新连接工作台…";
       }
-      // EventSource 会以原页面编号重连，不能在断线时重新认领。
+      // SW 停止可让浏览器永久关闭流。新建连接仍沿用原页面编号。
+      if (source.readyState === EventSource.CLOSED) {
+        stopListening();
+        reconnectTimer = window.setTimeout(listen, 1000);
+      }
     };
   }
-  window.addEventListener("pagehide", () => events.close());
+  window.addEventListener("pagehide", stopListening);
   window.addEventListener("pageshow", event => {
     if (event.persisted && !pageRetired) {
       document.documentElement.inert = true;
