@@ -489,10 +489,11 @@ async function run() {
         await until(()=>count("queued.txt",next)===1 && sql("SELECT state FROM inbox WHERE id=?",next)[0][0]==="delivery_uncertain","queue accepted, awaiting native session receipt");
         const chatReceipt = async () => (await (await page.request.get(base+"/api/topics/"+topic.id+"/chat")).json()).flatMap(p=>p.receipts).find(r=>r.id===next)?.delivery;
         assert.equal(await chatReceipt(),"cli_queued");
-        await pane.locator(".pane-send-queue small").filter({hasText:"CLI 已入队，待接收"}).waitFor({state:"attached"});
-        await pane.locator(".inbox-caption").filter({hasText:"CLI 已入队，待接收"}).waitFor({state:"attached"});
+        const queueLabel=/已入 CLI 队列(?:（工作中，空闲后执行）|，待执行)/;
+        await pane.locator(".pane-send-queue small").filter({hasText:queueLabel}).waitFor({state:"attached"});
+        await pane.locator(".inbox-caption").filter({hasText:queueLabel}).waitFor({state:"attached"});
         const badge=page.locator('[data-message="'+next+'"] .chat-receipt-count');
-        await badge.filter({hasText:"CLI 已入队，待接收"}).waitFor({state:"attached"});
+        await badge.filter({hasText:/已入 CLI 队列(?:（对方工作中）|，待执行)/}).waitFor({state:"attached"});
         await page.getByRole("button",{name:"工位模式",exact:true}).click();
         await page.waitForFunction(id=>{
           const scene=document.querySelector('[data-workstation="'+id+'"] .cubicle-scene');

@@ -26,7 +26,10 @@ internal sealed partial class WorkbenchStore
                 INSERT INTO fed_remote(id,window_id,endpoint,pin,provider,share,claim,purpose,name,agent,status)
                 VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,'',$p8,'applying')
                 """, id, window, endpoint, pin, provider, token, NewGrant(), purpose, agent);
-            Exec("INSERT OR IGNORE INTO fed_remote_topic VALUES($p0,$p1)", id, topic);
+            if (Exec("INSERT OR IGNORE INTO fed_remote_topic VALUES($p0,$p1)", id, topic)==1 &&
+                !Read("SELECT 1 FROM fed_mail WHERE topic=$p0 AND source=$p1 AND kind='agent-application-outgoing'",
+                    _=>true,topic,id).Any())
+                Mail(topic,"agent-application-outgoing",id,InboxItem.ChatUser,"我",$"向 @{agent} 发起协作申请。\n用途：{purpose}");
             if (binding != null) BindContact(id,binding);
         });
         return id;

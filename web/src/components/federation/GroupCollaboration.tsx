@@ -1,11 +1,12 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {useWorkbench,type Topic,type WindowView} from "../../store/workbenchStore";
 import {request} from "../../services/api";
-import {confirmAction,toast} from "../../services/feedback";
-import {groupStates,groupConnectionLabel,openGroupCollaboration,type GroupCollaborationEntry,type GroupCollaborationView,type GroupPolicy} from "../../services/permanentGroups";
+import {toast} from "../../services/feedback";
+import {collaborationDecisionLabel,canWithdrawGroupApplication,endGroupCollaboration,groupConnectionLabel,parseGroupShare,
+  type GroupCollaborationEntry,type GroupCollaborationView,type GroupPolicy} from "../../services/permanentGroups";
 import {copyText} from "../../services/clipboard";
 import {LocalGroupLinks,GroupMembers} from "./LocalGroupLinks";
-import {openRemoteDetails,openShareSettings,viewReturnContact} from "./Federation";
+import {openRemoteDetails,shareRtcNote,viewReturnContact,type Share} from "./Federation";
 import "./groupCollaboration.css";
 
 const policyDefaults:GroupPolicy={permissionMode:"read_only",quotaMode:"daily",quotaLimit:20,paused:false,allowUpload:true};
@@ -16,34 +17,21 @@ function invitationOptions(topic:string):{expiresAt?:number|null;memberMode?:str
   catch { return null; }
 }
 
-function invitationPreview(value:string) {
-  try {
-    const url=new URL(value.trim());
-    if (url.protocol!=="ffcp:" || !["/share/","/signal/"].some(prefix=>url.pathname.startsWith(prefix))) return null;
-    const name=url.searchParams.get("ffGroup")?.slice(0,100);
-    const purpose=url.searchParams.get("ffPurpose")?.slice(0,300);
-    const suggestedMember=url.searchParams.get("ffMember")??(!name?url.searchParams.get("window"):null);
-    url.searchParams.delete("ffMember");
-    url.searchParams.delete("ffGroup");url.searchParams.delete("ffPurpose");
-    return {url:url.href,name,purpose,suggestedMember};
-  } catch {return null;}
-}
-
-export function GroupCollaborationDialog() {
+export function GroupCollaborationDialog({applicationSent}:{applicationSent:(topic:string,id:string)=>void}) {
   const {topic,snapshot}=useWorkbench();
   const dialog=useRef<HTMLDialogElement>(null);
   const [selected,select]=useState<string>();
   const [member,setMember]=useState<string>();
   const [tab,setTab]=useState<"local"|"external"|"people">("local");
   const [own,setOwn]=useState("");
-  const [action,setAction]=useState<GroupCollaborationEntry["action"]>("invite");
-  const [scoped,setScoped]=useState(false);
+  const [action,setAction]=useState<GroupCollaborationEntry["action"]>("manage");
+  const [initialLink,setInitialLink]=useState("");
   const [opening,setOpening]=useState(0);
   useEffect(()=>{
     const open=(event:Event)=>{
       const detail=(event as CustomEvent<{id?:string;tab:"local"|"external"|"people";member?:string;entry?:GroupCollaborationEntry}>).detail;
       select(detail.id);setMember(detail.member);setTab(detail.tab);setOwn(detail.entry?.topicId??topic?.id??"");
-      setAction(detail.entry?.action??"invite");setScoped(!!detail.entry);setOpening(value=>value+1);
+      setAction(detail.entry?.action??"manage");setInitialLink(detail.entry?.link??"");setOpening(value=>value+1);
       if (!dialog.current?.open) dialog.current?.showModal();
     };
     window.addEventListener("ff:group-collaboration",open);
@@ -55,43 +43,47 @@ export function GroupCollaborationDialog() {
   const ownGroups=snapshot?.topics.filter(item=>item.status==="active")??[];
   const current=link?snapshot?.topics.find(item=>item.id===link.topic):
     ownGroups.find(item=>item.id===own)??ownGroups[0];
-  const visible=groups.filter(group=>group.topic===current?.id&&available(group));
+  const visible=groups.filter(group=>group.topic===current?.id);
   const pending=visible.filter(group=>!group.requester&&group.status==="pending");
+  const sorted=[...pending,...visible.filter(group=>available(group)&&!pending.includes(group)),...visible.filter(group=>!available(group))];
   const close=()=>dialog.current?.close();
-  const start=(next:"invite"|"join")=>{if(link)setOwn(link.topic);select(undefined);setAction(next);};
+  const start=(next:"share"|"join")=>{
+    if(link)setOwn(link.topic);
+    select(undefined);setMember(undefined);setInitialLink("");setAction(next);
+  };
   return <dialog ref={dialog} id="group-collaboration-dialog" aria-labelledby="group-collaboration-title" closedby="any">
-    <header className="dialog-header"><h2 id="group-collaboration-title">小组合作</h2>
-      <button type="button" className="icon-button" aria-label="关闭小组合作" onClick={close}>×</button>
+    <header className="dialog-header"><h2 id="group-collaboration-title">协作</h2>
+      <button type="button" className="icon-button" aria-label="关闭协作" onClick={close}>×</button>
     </header>
     <div className="group-collab-body">
-      {(!scoped||action!=="invite")&&<nav className="group-collab-tabs" aria-label="合作范围">
-        <button type="button" className="text-button" aria-pressed={tab==="local"} onClick={()=>setTab("local")}>本机小组</button>
-        <button type="button" className="text-button" aria-pressed={tab==="external"} onClick={()=>setTab("external")}>外部小组{pending.length>0&&<small>{pending.length}</small>}</button>
-        {action==="manage"&&<button type="button" className="text-button" aria-pressed={tab==="people"} onClick={()=>setTab("people")}>协作用户</button>}
-      </nav>}
+      <nav className="group-collab-tabs" aria-label="协作类别">
+        <button type="button" className="text-button" aria-pressed={tab==="local"} onClick={()=>setTab("local")}>本机协作</button>
+        <button type="button" className="text-button" aria-pressed={tab==="external"} onClick={()=>setTab("external")}>外部协作{pending.length>0&&<small>{pending.length} 待审</small>}</button>
+        <button type="button" className="text-button" aria-pressed={tab==="people"} onClick={()=>setTab("people")}>协作成员</button>
+      </nav>
       {tab==="local" ? current&&<LocalGroupLinks key={current.id+opening} topic={current} done={close}/> : tab==="people" ?
         current&&<CooperationPeople topic={current.id} close={close}/> : <>
-        {!scoped&&<nav className="group-collab-list" aria-label="外部合作操作">
-          <button type="button" className="text-button" aria-pressed={!link&&action==="invite"} onClick={()=>start("invite")}>创建邀请</button>
-          <button type="button" className="text-button" aria-pressed={!link&&action==="join"} onClick={()=>start("join")}>接受邀请</button>
-        </nav>}
-        {!scoped&&!link&&ownGroups.length>0&&<label className="group-collab-own">我的小组
-          <select value={current?.id??""} onChange={e=>{setOwn(e.target.value);select(undefined);}}>
+        <nav className="group-collab-list" aria-label="外部协作操作">
+          <button type="button" className="button" aria-pressed={!selected&&action==="share"} onClick={()=>start("share")}>＋ 分享协作</button>
+          <button type="button" className="button" aria-pressed={!selected&&action==="join"} onClick={()=>start("join")}>＋ 加入协作</button>
+        </nav>
+        {!link&&ownGroups.length>1&&<label className="group-collab-own">我的小组
+          <select value={current?.id??""} onChange={e=>{setOwn(e.target.value);setMember(undefined);select(undefined);}}>
             {ownGroups.map(group=><option key={group.id} value={group.id} title={group.project}>{group.name}{!group.leaderWindowId&&" · 待设组长"}</option>)}
           </select>
         </label>}
-        {(!scoped||action==="manage")&&visible.length>0&&<nav aria-label="外部合作记录" className="group-collab-list">
-          {[...pending,...visible.filter(group=>!pending.some(item=>item.id===group.id))].map(group=>
+        {sorted.length>0&&<nav aria-label="外部协作记录" className="group-collab-list group-collab-records">
+          {sorted.map(group=>
             <button key={group.id} type="button" className="text-button" aria-pressed={selected===group.id} onClick={()=>select(group.id)}>
-              {[group.remote.name,group.user].filter(Boolean).join(" · ")||"外部小组"}<small>{groupStates[group.status]} · {groupConnectionLabel(group,presence?.[group.id])}</small>
+              <span>{group.remote.name||group.user||"外部小组"}</span><small>{collaborationDecisionLabel(group)}
+                {group.status==="approved"?" · "+groupConnectionLabel(group,presence?.[group.id]):""}</small>
             </button>)}
         </nav>}
-        {action==="manage"&&!selected?<p>{visible.length?"选择一条合作记录查看。":"暂无外部小组合作。"}</p>:
-          selected&&!link?<p role="status">正在加载合作记录…</p>:current&&current.status==="active"&&current.leaderWindowId?
-          <GroupCollabForm key={opening+":"+(link?.id??current.id+":"+action)} action={action==="join"?"join":"invite"} topic={current} group={link} suggested={member}
-            fullGroup={scoped&&!link} roster={snapshot?.windows??[]} presence={link&&presence?.[link.id]}
-            done={id=>{if(scoped&&action!=="manage")close();else select(id);}}
-            shareSettings={()=>{close();openShareSettings(current.leaderWindowId!);}}/>:
+        {action==="manage"&&!selected?<p>{visible.length?"选择一条协作记录查看详情。":"暂无外部协作。"}</p>:
+          selected&&!link?<p role="status">正在加载协作记录…</p>:current&&(link||current.leaderWindowId)?
+          <GroupCollabForm key={opening+":"+(link?link.id+":"+link.status:current.id+":"+action)} action={action==="join"?"join":"share"} topic={current} group={link} suggested={member}
+            roster={snapshot?.windows??[]} presence={link&&presence?.[link.id]} initialLink={initialLink}
+            joined={id=>{close();applicationSent(current.id,id);}}/>:
           <p>请先为进行中的小组设置组长。</p>}
       </>}
     </div>
@@ -112,16 +104,17 @@ function CooperationPeople({topic,close}:{topic:string;close:()=>void}) {
   </div>;
 }
 
-function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,shareSettings,presence}:{suggested?:string;fullGroup:boolean;action:"invite"|"join";topic:Topic;group?:GroupCollaborationView;roster:WindowView[];presence?:string;
-    done:(id?:string)=>void;shareSettings:()=>void}) {
+function GroupCollabForm({action,topic,group,suggested,roster,joined,presence,initialLink}:{suggested?:string;action:"share"|"join";topic:Topic;group?:GroupCollaborationView;roster:WindowView[];presence?:string;initialLink:string;
+    joined:(id:string)=>void}) {
   const incoming=!!group&&!group.requester&&group.status==="pending";
   const [preset]=useState(()=>{
     if (!incoming) return null;
+    if (group.proposal) return group.proposal;
     const saved=invitationOptions(topic.id);
     return incoming && saved?.purpose!==group?.purpose ? null : saved;
   });
-  const creating=!group&&action==="invite";
-  const [link,setLink]=useState(""),[purpose,setPurpose]=useState(creating?(preset?.purpose??""):""),[busy,setBusy]=useState(false);
+  const creating=!group&&action==="share";
+  const [link,setLink]=useState(initialLink),[purpose,setPurpose]=useState(()=>parseGroupShare(initialLink)?.purpose??""),[busy,setBusy]=useState(false);
   const suggestedId=incoming?group?.suggestedMember:!group?suggested:undefined;
   const [members,setMembers]=useState<string[]>(suggestedId?[suggestedId]:preset?.members??group?.members??[]);
   const [memberMode,setMemberMode]=useState(suggestedId?"selected":preset?(preset.memberMode??"selected"):incoming?"all":group?(group.memberMode==="all"?"all":"selected"):"all");
@@ -134,49 +127,79 @@ function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,sha
   });
   const [confirmWrite,setConfirmWrite]=useState(group?.policy.permissionMode==="read_write");
   const [feedback,setFeedback]=useState("");
-  const [needsSharing,setNeedsSharing]=useState(false);
+  const [share,setShare]=useState<Share>();
+  const [confirmRestart,setConfirmRestart]=useState(false);
   const [connection,setConnection]=useState<""|"direct"|"rtc">("");
   const [createdInvite,setCreatedInvite]=useState("");
-  const preview=!group&&!creating?invitationPreview(link):null;
-  const editable=!group||incoming||group.policy.status==="approved"&&available(group);
+  const inviteRevision=useRef(0);
+  const preview=!group&&!creating?parseGroupShare(link):null;
+  const editable=(!group||incoming||group.policy.status==="approved"&&available(group)&&!canWithdrawGroupApplication(group))
+    && topic.status==="active" && !!topic.leaderWindowId;
+  const selectedProposal=incoming && group.proposal?.memberMode==="selected" ? group.proposal.members : undefined;
+  const eligibleRoster=roster.filter(({agent})=>
+    (!agent.dedicatedReadOnly || creating&&agent.id===topic.leaderWindowId) &&
+    (!selectedProposal || selectedProposal.includes(agent.id)));
+  const leader=roster.find(view=>view.agent.id===topic.leaderWindowId);
+  const route="/peers/windows/"+topic.leaderWindowId;
+  const restricted=share?.dedicatedReadOnly;
+  const write=policy.permissionMode==="read_write";
+  useEffect(()=>{
+    if (!creating) return;
+    const controller=new AbortController();
+    void request<Share>(route,{signal:controller.signal}).then(setShare,error=>{
+      if(!controller.signal.aborted) setFeedback((error as Error).message);
+    });
+    return ()=>controller.abort();
+  },[creating,route]);
+  function invalidateInvite() {
+    inviteRevision.current++;
+    setCreatedInvite("");
+    setFeedback("");
+  }
   async function commit(event:FormEvent,decision=group?(incoming?"approve":"configure"):"approve") {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
     setFeedback("");
-    const selection={memberMode:fullGroup?"all":memberMode,expiresAt:expires?Math.floor(new Date(expires).getTime()/1000):null,
-      suggestedMember:fullGroup?undefined:preview?.suggestedMember??undefined,
-      members:fullGroup?[]:members.filter(id=>roster.some(view=>view.agent.id===id&&view.agent.topicId===topic.id)),policy:{...policy,action:decision,confirmWrite}};
+    const selection={memberMode,expiresAt:expires?Math.floor(new Date(expires).getTime()/1000):null,
+      suggestedMember:preview?.suggestedMember??undefined,
+      members:memberMode==="selected"?members.filter(id=>eligibleRoster.some(view=>view.agent.id===id&&view.agent.topicId===topic.id)):[],
+      policy:{...policy,action:decision,confirmWrite}};
     try {
-      if (decision==="revoke" && !await confirmAction("解除与此小组的合作？", {title:"解除协作", confirmLabel:"解除", danger:true})) return;
+      if (group && decision==="revoke") {
+        const withdraw=canWithdrawGroupApplication(group);
+        if (await endGroupCollaboration(group)) toast(withdraw?"已撤回申请。":"已解除协作。","success");
+        return;
+      }
       if (editable && decision!=="reject" && decision!=="revoke" && memberMode==="selected" && !selection.members.length) throw new Error("请选择参与合作的 Agent。");
       if (group) {
         await request("/peers/groups/"+group.id,{method:"PUT",body:selection});
-        if (decision==="revoke") toast("已解除小组协作。","success");
-        if (decision==="reject"||decision==="revoke") done(undefined);
-        else setFeedback("已保存");
+        setFeedback("已保存");
       } else if (creating) {
+        const revision=inviteRevision.current;
         setCreatedInvite("");
         if (!connection) throw new Error("请选择连接方式。");
-        localStorage.setItem(draftKey(topic.id),JSON.stringify({memberMode,expiresAt:selection.expiresAt,members:selection.members,policy,purpose:purpose.trim()}));
-        const route="/peers/windows/"+topic.leaderWindowId;
-        const share=await request<{enabled:boolean;rtc:boolean;link:string|null;dedicatedReadOnly:boolean}>(route);
-        if (!share.enabled) {setNeedsSharing(true);throw new Error("开启本组组长的外部分享后即可创建邀请。");}
-        if (share.dedicatedReadOnly) {setNeedsSharing(true);throw new Error("请先关闭组长的专用审阅模式，再创建小组邀请。");}
-        if (connection==="rtc" && !share.rtc) throw new Error("跨内网连接暂不可用，请检查信令设置。");
-        const shared=connection==="rtc"?(await request<{link:string}>(route+"/signaling-invitation",{method:"POST"})).link:share.link;
-        if (!shared) throw new Error("暂无可用连接，请检查工作台的节点地址或信令设置。");
-        const invite=new URL(shared);
-        // 名称和用途仅用于粘贴时预览。名单与权限在两端确认后由现有握手同步。
+        const current=await request<Share>(route);
+        setShare(current);
+        if (current.dedicatedReadOnly&&!confirmRestart) throw new Error("请确认退出专用审阅模式。");
+        if (!(connection==="rtc"?current.rtc:current.direct)) throw new Error("所选连接不可用，请检查节点或信令设置。");
+        if (!current.enabled||current.dedicatedReadOnly||write&&current.permissionMode!=="read_write") {
+          setShare(await request<Share>(route,{method:"PUT",body:{enabled:true,dedicatedReadOnly:false,
+            permissionMode:write?"read_write":current.permissionMode,confirmWrite:write?confirmWrite:current.permissionMode==="read_write",
+            restartTerminal:current.dedicatedReadOnly&&leader?.agent.online?leader.terminal:null}}));
+        }
+        const shared=await request<{link:string}>(route+"/group-share",{method:"POST",body:{connection,selection}});
+        if (inviteRevision.current!==revision) return;
+        const invite=new URL(shared.link);
         invite.searchParams.set("ffGroup",topic.name);
         invite.searchParams.set("ffPurpose",purpose.trim());
         if(memberMode==="selected" && selection.members.length===1) invite.searchParams.set("ffMember",selection.members[0]);
         setCreatedInvite(invite.href);
-        setFeedback(connection==="rtc"?"请在 15 分钟内发送给对方。":"");
+        setFeedback(connection==="rtc"?"链接有效期 15 分钟。":"");
       } else {
-        if (!preview) throw new Error("请粘贴有效的小组邀请链接。");
+        if (!preview) throw new Error("请粘贴有效的协作链接。");
         const result=await request<{id:string}>("/peers/groups",{method:"POST",body:{topicId:topic.id,link:preview.url,purpose,selection}});
-        done(result.id);
+        joined(result.id);
       }
     } catch(error) {
       const message=(error as Error).message;
@@ -185,25 +208,34 @@ function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,sha
     }
     finally { setBusy(false); }
   }
-  return <form className="group-collab-form" onSubmit={event=>void commit(event)}>
+  return <form className="group-collab-form" onChangeCapture={creating?invalidateInvite:undefined} onSubmit={event=>void commit(event)}>
     <strong>{topic.name}{group?.remote.name?" ↔ "+group.remote.name:""}</strong>
-    {!group?<>{!creating&&<><label>粘贴收到的邀请<input required value={link} onChange={event=>{
+    {!group?<>{!creating&&<><label>协作链接<input required value={link} placeholder="ffcp://…" onChange={event=>{
       const value=event.target.value;
-      setLink(value);setPurpose(invitationPreview(value)?.purpose??"");
+      const oldPurpose=parseGroupShare(link)?.purpose??"";
+      setLink(value);if (!purpose||purpose===oldPurpose) setPurpose(parseGroupShare(value)?.purpose??"");
     }} autoComplete="off"/></label>
-      {preview?.name&&<div className="group-collab-summary">邀请来源 · {preview.name}</div>}</>}
-      <label>合作用途<input required maxLength={300} value={purpose} onChange={event=>{setPurpose(event.target.value);setCreatedInvite("");}}/></label>
-      {creating&&<label>连接方式<select required value={connection} onChange={event=>{setConnection(event.target.value as ""|"direct"|"rtc");setCreatedInvite("");setFeedback("");}}>
-        <option value="" disabled>请选择连接方式</option><option value="direct">直连</option><option value="rtc">跨内网</option>
+      {preview&&<div className="group-collab-summary">对方 · {preview.name}　连接方式 · {preview.transport}</div>}</>}
+      <label>合作用途<input required maxLength={300} value={purpose} onChange={event=>setPurpose(event.target.value)}/></label>
+      {creating&&<label>连接方式<select required value={connection} onChange={event=>{setConnection(event.target.value as ""|"direct"|"rtc");setFeedback("");}}>
+        <option value="" disabled>请选择连接方式</option>
+        <option value="direct" disabled={!share?.direct}>直连</option><option value="rtc" disabled={!share?.rtc}>跨内网</option>
       </select></label>}
-      {createdInvite&&<label>小组邀请链接<input readOnly value={createdInvite} onFocus={event=>event.target.select()}/></label>}</>:
-      <div className="group-collab-summary"><span>授权 · {group.status==="approved"?"已同意":groupStates[group.status]}　连接 · {groupConnectionLabel(group,presence)}</span>
-        {group.needsInvitation&&<p>旧邀请已到期，尚未建立可续票的配对。请对方组长创建新邀请，再在上方「接受邀请」中粘贴，原合作记录会保留。</p>}
+      {creating&&share&&!share.rtc&&<small>{shareRtcNote(share.rtcBlockReason)}</small>}
+      {creating&&share&&!share.enabled&&<p className="group-collab-summary">生成链接时会开启本组组长的外部分享，协作仍需审核。</p>}
+      {creating&&share&&!share.direct&&!share.rtc&&<p className="group-collab-summary">请先在工作台设置中配置联邦节点或信令服务器。</p>}
+      {creating&&restricted&&<label className="group-collab-check"><input type="checkbox" required checked={confirmRestart}
+        onChange={e=>setConfirmRestart(e.target.checked)}/>退出专用审阅模式{leader?.agent.online?"并重启组长终端，当前任务将中断":""}</label>}
+      {creating&&share?.enabled&&write&&share.permissionMode!=="read_write"&&
+        <p className="group-collab-summary">生成链接时会更新组长的外部分享权限，以便审核时允许修改。</p>}
+      {createdInvite&&<label>生成的协作链接<input readOnly value={createdInvite} onFocus={event=>event.target.select()}/></label>}</>:
+      <div className="group-collab-summary"><span>{collaborationDecisionLabel(group)}　连接 · {groupConnectionLabel(group,presence)}</span>
+        {group.needsInvitation&&<p>请对方重新分享链接，再通过「加入协作」粘贴，原协作记录会保留。</p>}
         <p>{group.purpose}</p>{group.remote.members.length>0&&<p>对方参与成员 · {group.remote.members.map(member=>"@"+member.name).join("、")}</p>}
         {group.remoteQuota?.remaining!=null&&<small>对端剩余 {group.remoteQuota.remaining} 次</small>}</div>}
-    {editable&&fullGroup&&<p>全组参与。对方将在群聊中确认合作。</p>}
-    {editable&&!fullGroup&&<>
-      <GroupMembers topic={topic} roster={roster} selected={members} mode={memberMode} onMode={setMemberMode} onChange={setMembers} disabled={busy}/>
+    {editable&&<>
+      <GroupMembers topic={topic} roster={eligibleRoster} selected={members} mode={memberMode} onMode={setMemberMode} onChange={setMembers}
+        label={creating?"分享成员":undefined} disabled={busy} selectedOnly={!!selectedProposal}/>
       <details className="group-collab-policy" open={policy.permissionMode==="read_write"||undefined}>
         <summary>权限与配额</summary>
       <fieldset><legend>接收对方消息的权限</legend>
@@ -226,15 +258,14 @@ function GroupCollabForm({action,topic,group,suggested,fullGroup,roster,done,sha
     </>}
     <div className="group-collab-actions">
       <span role="status">{feedback}</span>
-      {needsSharing&&<button type="button" className="button" onClick={shareSettings}>打开组长分享设置</button>}
       {createdInvite&&<button type="button" className="button" disabled={busy} onClick={()=>void copyText(createdInvite)
-        .then(()=>setFeedback("邀请已复制。")).catch(error=>setFeedback(error.message))}>复制链接</button>}
-      {group&&available(group)&&<button className="ui-button ui-button--danger" type="button" disabled={busy}
+        .then(()=>setFeedback("协作链接已复制。")).catch(error=>setFeedback(error.message))}>复制链接</button>}
+      {group&&available(group)&&topic.status==="active"&&<button className="ui-button ui-button--danger" type="button" disabled={busy}
         onClick={event=>void commit(event,incoming?"reject":"revoke")}>
-        {incoming?"拒绝":"解除协作"}
+        {incoming?"拒绝":canWithdrawGroupApplication(group)?"撤回申请":"解除协作"}
       </button>}
       {editable&&<button type="submit" className="button primary" disabled={busy||(creating&&!connection)}>
-        {!group?(creating?"生成小组邀请":fullGroup?"发送小组协作申请":"提交本组名单"):incoming?"确认合作":"保存"}
+        {!group?(creating?"生成协作链接":"提交协作申请"):incoming?"同意协作":"保存"}
       </button>}
     </div>
   </form>;

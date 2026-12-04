@@ -10,12 +10,12 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { chatTargets, groupLinks, mergePosts, position, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
 import "../../styles/chat.css";
 
-export function GroupChat() {
+export function GroupChat({sentApplication}:{sentApplication?:{topic:string;id:string}}) {
   const {topic} = useWorkbench(), drafts=useRef(new Map<string,ChatDraft>());
-  return topic ? <Group key={topic.id} topic={topic} drafts={drafts.current}/> : null;
+  return topic ? <Group key={topic.id} topic={topic} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
 }
 
-function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
+function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
   const {snapshot,rosters,selectedTopicId,switchingTopic} = useWorkbench();
   const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
   const [posts,setPosts]=useState<ChatPost[]>([]), [history,setHistory]=useState<ChatPost[]>([]);
@@ -89,7 +89,14 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
       window.removeEventListener("ff:state-changed",schedule);
     };
   },[sync,topic.id]);
-  function bottom(){if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);}
+  const bottom=useCallback(()=>{if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);},[]);
+  useLayoutEffect(()=>{
+    if(!sentApplication)return;
+    const control=new AbortController();
+    bottom();
+    void sync(control.signal).catch(error=>{if(!control.signal.aborted)setNotice(error.message);});
+    return ()=>control.abort();
+  },[sentApplication,sync,bottom]);
   const displayed=useMemo(()=>mergePosts(history,posts),[history,posts]);
   displayedRef.current=displayed;
   useLayoutEffect(()=>{
@@ -120,8 +127,11 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
     }
   }
   const applications=new Map((snapshot?.federation?.grants??[]).map(grant=>[grant.id,grant.status]));
+  const agentApplications=new Map((snapshot?.federation?.remotes??[])
+    .filter(remote=>remote.topicId===topic.id).map(remote=>[remote.id,remote.status]));
   const groupApplications=new Map((snapshot?.federation?.groups??[])
-    .filter(group=>group.topic===topic.id&&!group.requester).map(group=>[group.id,group]));
+    .filter(group=>group.topic===topic.id).map(group=>[group.id,group]));
+  const pending=[...groupApplications.values()].filter(group=>!group.requester&&group.status==="pending").length;
   for(const person of approvedGroupRecipients(snapshot?.federation?.groups,topic.id))
     if(person.engine)presence.set(person.key,{activity:person.online?"idle":"offline",label:peerPresence(person.online,person.connected)});
   const onlineCount=roster.filter(w=>w.agent.online).length +
@@ -137,14 +147,9 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
         <small>{onlineCount}/{totalCount} 在线</small>
       </div>
       <div className="chat-header-actions">
-        {active && <button type="button" className="ui-button ui-button--ghost ui-button--compact" title="协作管理"
-          onClick={()=>openGroupCollaboration(undefined,"local",undefined,{topicId:topic.id,action:"manage"})}>
-          <WorkspaceIcon name="network"/><span>协作</span>
-        </button>}
         {active && <button type="button" className="ui-button ui-button--ghost ui-button--compact"
-          disabled={!topic.leaderWindowId} title={topic.leaderWindowId ? "邀请小组合作" : "请先为小组设置组长"}
-          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"invite"})}>
-          <span>邀请</span>
+          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}>
+          <WorkspaceIcon name="network"/><span>协作</span>{pending>0&&<small className="chat-collab-pending">{pending} 待审</small>}
         </button>}
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" title="小组设置" aria-label="小组设置"
           onClick={()=>navigation.editTopic(topic.id)}>
@@ -154,7 +159,8 @@ function Group({topic,drafts}:{topic:Topic;drafts:Map<string,ChatDraft>}) {
       </div>
     </header>
     <ChatThread topic={topic.id} posts={displayed} busy={loading} hasOlder={more&&displayed.length>=40} targets={targets}
-      loadOlder={()=>void loadOlder()} applications={applications} groupApplications={groupApplications}
+      loadOlder={()=>void loadOlder()} applications={applications} agentApplications={agentApplications}
+      groupApplications={groupApplications} groupPresence={snapshot?.federation?.presence}
       members={new Set(roster.map(w=>w.agent.id))} presence={presence} listRef={list} notice={setNotice}
       onScroll={()=>{const el=list.current;if(!el)return;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;if(atBottom.current)setUnread(0);}}/>
     {unread>0&&<button type="button" className="chat-jump button compact" onClick={bottom}>{unread} 条新消息 ↓</button>}

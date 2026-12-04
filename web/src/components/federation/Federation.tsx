@@ -23,7 +23,7 @@ export interface ReturnContact {id:string; windowId:string; name:string; nodeNam
 interface AttachmentApproval {id:string;agentId:string;agentName:string;recipient:string;files:string[];original?:string}
 export interface Federation {grants:Grant[]; remotes:Capsule[]; sharedWindows:string[]; mail:PeerMail[]; contacts?:ReturnContact[];
   requestedReviews?:string[];attachmentApprovals?:AttachmentApproval[];groups?:GroupCollaborationView[];presence?:Record<string,string>}
-interface Share {enabled:boolean; permissionMode:string; dedicatedReadOnly:boolean; link:string|null; restarted:boolean; rtc?:boolean;rtcBlockReason?:string|null;attachmentAllowed?:boolean}
+export interface Share {enabled:boolean; permissionMode:string; dedicatedReadOnly:boolean; link:string|null; direct:boolean; restarted:boolean; rtc?:boolean;rtcBlockReason?:string|null;attachmentAllowed?:boolean}
 interface NodeInfo {nodeId:string; nodeName:string; selectedIp:string|null; activeIp:string|null; addresses:string[]; publicEndpoint:string|null; restartRequired:boolean}
 type Selection = {windowId:string} | {remoteId:string;topicId:string} | {grantId:string} | {contactId:string} | {attachmentId:string};
 
@@ -36,6 +36,7 @@ const rtcBlockMessages:Record<string,string> = {
   signing_key_missing:"生成链接需要签发密钥",
   settings_unreadable:"信令设置无法解密，请重新填写"
 };
+export const shareRtcNote=(reason?:string|null)=>rtcBlockMessages[reason??""]??"跨内网连接暂不可用";
 const open = (detail:Selection)=>window.dispatchEvent(new CustomEvent("ff-peer-dialog",{detail}));
 const put = <T,>(path:string,body:unknown)=>request<T>("/peers/"+path,{method:"PUT",body});
 const errorText = (error:unknown)=>error instanceof Error ? error.message : "操作失败";
@@ -95,14 +96,15 @@ export function NodePreferences({active}:{active:boolean}) {
 export function PeerBadge({id}:{id:string}) {
   const {snapshot}=useWorkbench();
   const fed=snapshot?.federation;
-  if (!fed) return null;
+  const windowView=snapshot?.windows.find(w=>w.agent.id===id);
+  if (!fed || !windowView) return null;
   const enabled=fed.sharedWindows.includes(id);
   const pending=fed.grants.filter(g=>g.windowId===id && g.status==="pending").length;
-  const windowView=snapshot?.windows.find(w=>w.agent.id===id);
-  if(windowView && !windowView.agent.isLeader) return <button type="button" className="text-button" onClick={()=>openGroupCollaboration(undefined,"external",id)}>设置当前 Agent 为外部协作</button>;
+  const share=()=>openGroupCollaboration(undefined,"external",id,{topicId:windowView.agent.topicId,action:"share"});
   return <div className="fed-controls" role="group" aria-label="外部协作">
-    <button type="button" className="text-button fed-badge" data-enabled={enabled} title="管理外部协作权限与申请" onClick={()=>open({windowId:id})}>
-      <WorkspaceIcon name="network"/><span>外部协作{enabled?"已开启":"未开启"}</span>{pending>0 && <small>{pending} 待审</small>}</button>
+    <button type="button" className="text-button fed-badge" data-enabled={enabled} onClick={share}>
+      <WorkspaceIcon name="network"/><span>分享协作</span></button>
+    {pending>0 && <button type="button" className="text-button" onClick={()=>open({windowId:id})}>{pending} 待审</button>}
   </div>;
 }
 function confirmDisable(restart:boolean) {
@@ -241,18 +243,18 @@ function Provider({id,run,close}:{id:string;run:Run;close:()=>void}) {
     {changesTerminal && <small>{!enabled && "保存后恢复本机终端原有权限。"}{restart?"将重启此 Agent 并恢复当前会话。正在执行的任务会中断，未提交的终端输入会丢失。":"此 Agent 已离线，新模式在下次打开终端时生效。"}</small>}
     <div className="fed-row"><button className="button primary save-progress" disabled={!dirty || !!saving} aria-busy={saving ? true : undefined} onClick={()=>run(save)}>{saving || (restart?"保存并重启 Agent":"保存")}</button>
       <small role="status">{notice}</small></div>
-    {share.enabled&&enabled&&<section className="fed-invitation" aria-label="分享链接">
+    {share.enabled&&enabled&&share.dedicatedReadOnly&&<section className="fed-invitation" aria-label="专用审阅链接">
       <label>连接方式<select disabled={dirty} value={connection} onChange={event=>{setConnection(event.target.value as ""|"direct"|"rtc");setInvite("");}}>
         <option value="" disabled>请选择连接方式</option><option value="direct" disabled={!share.link}>直连</option>
         <option value="rtc" disabled={!share.rtc}>跨内网</option>
       </select></label>
-      {!share.rtc&&<small>{rtcBlockMessages[share.rtcBlockReason??""]??"跨内网连接暂不可用"}</small>}
+      {!share.rtc&&<small>{shareRtcNote(share.rtcBlockReason)}</small>}
       <div className="fed-row"><button type="button" className="button" disabled={dirty||!connection} onClick={()=>run(async()=>{
         const result=connection==="direct"?share.link:(await request<{link:string}>("/peers/"+path+"/signaling-invitation",{method:"POST"})).link;
         setInvite(result??"");setNotice(connection==="rtc"?"跨内网链接有效期 15 分钟。":"");
-      })}>生成分享链接</button>
-      {invite&&<button type="button" className="button" disabled={dirty} onClick={()=>run(async()=>{await copyText(invite);setNotice("已复制分享链接");})}>复制链接</button>}</div>
-      {invite&&<input aria-label="分享链接" readOnly value={invite} onFocus={event=>event.target.select()}/>}
+      })}>生成专用审阅链接</button>
+      {invite&&<button type="button" className="button" disabled={dirty} onClick={()=>run(async()=>{await copyText(invite);setNotice("已复制专用审阅链接");})}>复制链接</button>}</div>
+      {invite&&<input aria-label="专用审阅链接" readOnly value={invite} onFocus={event=>event.target.select()}/>}
     </section>}
     {snapshot?.federation?.attachmentApprovals?.filter(item=>item.agentId===id).map(item=>
       <button className="button" key={item.id} onClick={()=>open({attachmentId:item.id})}>审核发给 {item.recipient} 的附件</button>)}

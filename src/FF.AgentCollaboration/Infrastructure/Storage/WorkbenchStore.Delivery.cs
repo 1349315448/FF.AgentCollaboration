@@ -15,6 +15,10 @@ internal sealed partial class WorkbenchStore
         if (!columns.Contains("stalled_reason")) Exec("ALTER TABLE inbox ADD COLUMN stalled_reason TEXT");
         if (!columns.Contains("stall_notified")) Exec("ALTER TABLE inbox ADD COLUMN stall_notified INTEGER NOT NULL DEFAULT 0");
         if (!columns.Contains("delivered_by")) Exec("ALTER TABLE inbox ADD COLUMN delivered_by TEXT");
+        if (!columns.Contains("delivery_batch")) Exec("ALTER TABLE inbox ADD COLUMN delivery_batch TEXT");
+        if (!Read("PRAGMA table_info(windows)",r=>r.GetString(1)).Contains("auto_batch"))
+            Exec("ALTER TABLE windows ADD COLUMN auto_batch INTEGER NOT NULL DEFAULT 1");
+        Exec("CREATE INDEX IF NOT EXISTS inbox_delivery_batch ON inbox(delivery_batch) WHERE delivery_batch IS NOT NULL");
         Exec("CREATE INDEX IF NOT EXISTS inbox_unread_target ON inbox(target) WHERE acknowledged=0 AND state IN ('pending','writing','delivery_uncertain')");
     }
 
@@ -31,10 +35,12 @@ internal sealed partial class WorkbenchStore
             ? pending with { ClaimableId=NativeOffer(window,null,includePtyPointer:true,activePull:true) } : null;
     }
 
-    internal (string? Id,int Attempt) NextChannelNotice(string grant)
+    internal (string? Id,int Attempt,bool Batch) NextChannelNotice(string grant)
     {
-        var id=NextNativeOffer(grant);
-        return id==null ? (null,0) : (id,Read("SELECT retry_count FROM inbox WHERE id=$p0",r=>r.GetInt32(0),id).SingleOrDefault());
+        var window=Caller(grant);
+        if (NativeOffer(window.Id,null) is not { } id) return (null,0,false);
+        var item=Preview(id);
+        return (id,item.RetryCount,PendingBatch(window,item,native:true,enabled:window.AutoBatch).IsBatch);
     }
 
     private const string LastAttempt = "max(coalesce(inbox.last_attempt_at,0),coalesce(inbox.native_offered_at,0),coalesce(unixepoch(inbox.created_at),0))";
@@ -46,6 +52,9 @@ internal sealed partial class WorkbenchStore
               inbox.state='pending' AND inbox.native_offer IN ('queued','immediate','manual','deferred','deferred-automatic','priority'))
           AND {LastAttempt}<=$p0-$p1*(1 << min(inbox.retry_count,$p2-1))
           AND NOT EXISTS(SELECT 1 FROM session_continuation j WHERE j.id=inbox.id AND j.stage='handoff')
+          AND NOT EXISTS(SELECT 1 FROM inbox earlier WHERE earlier.delivery_batch=inbox.delivery_batch
+              AND earlier.acknowledged=0 AND earlier.stalled_reason IS NULL AND earlier.rowid<inbox.rowid
+              AND earlier.state IN ('writing','delivery_uncertain'))
         """;
 
     internal List<string> DueDeliveryTargets(long now,int delay,int limit) =>
@@ -68,25 +77,45 @@ internal sealed partial class WorkbenchStore
              AND (w.auto_receive=1 OR inbox.source='workbench-pane-user' OR inbox.native_offer IN ('manual','deferred','priority')))
         """;
 
-    internal bool RenewDelivery(DeliveryAttempt attempt,bool pointer) => Exec($"""
-        UPDATE inbox SET retry_count=retry_count+1,last_attempt_at=unixepoch(),
-            state='pending',native_offer=CASE WHEN $p6=1 THEN NULL ELSE native_offer END
-        WHERE {UnchangedDelivery}
-        """,attempt.Id,attempt.Target,attempt.State,attempt.Offer,attempt.Count,attempt.AttemptedAt,pointer)==1;
+    internal bool RenewDelivery(DeliveryAttempt attempt,bool pointer)
+    {
+        bool changed=false;
+        Atomic(()=>{
+            var item=Preview(attempt.Id);
+            changed=Exec($"""
+                UPDATE inbox SET retry_count=retry_count+1,last_attempt_at=unixepoch(),
+                    state='pending',native_offer=CASE WHEN $p6=1 THEN NULL ELSE native_offer END
+                WHERE {UnchangedDelivery}
+                """,attempt.Id,attempt.Target,attempt.State,attempt.Offer,attempt.Count,attempt.AttemptedAt,pointer)==1;
+            if (changed && pointer && item.DeliveryBatch is { } anchor)
+                Exec("""
+                    UPDATE inbox SET retry_count=retry_count+1,last_attempt_at=unixepoch(),state='pending',native_offer=NULL
+                    WHERE delivery_batch=$p0 AND target=$p1 AND native_offer='pty-pointer' AND acknowledged=0
+                      AND stalled_reason IS NULL AND state IN ('writing','delivery_uncertain')
+                    """,anchor,attempt.Target);
+        });
+        return changed;
+    }
 
     internal bool StallDelivery(DeliveryAttempt attempt,string reason)
     {
         bool changed=false;
+        bool notify=reason=="retry-limit";
         Atomic(() =>
         {
             if (Exec($"UPDATE inbox SET state='delivery_uncertain',stalled_reason=$p6 WHERE {UnchangedDelivery}",
                 attempt.Id,attempt.Target,attempt.State,attempt.Offer,attempt.Count,attempt.AttemptedAt,reason)!=1) return;
             changed=true;
-            if (Exec("UPDATE inbox SET stall_notified=1 WHERE id=$p0 AND stall_notified=0",attempt.Id)==0) return;
             var item=Preview(attempt.Id);
+            if (item.DeliveryBatch is { } anchor)
+                Exec("""
+                    UPDATE inbox SET state='delivery_uncertain',stalled_reason=$p2,stall_notified=CASE WHEN $p4=1 THEN 1 ELSE stall_notified END
+                    WHERE delivery_batch=$p0 AND target=$p1 AND id<>$p3 AND acknowledged=0
+                      AND state IN ('writing','delivery_uncertain')
+                    """,anchor,attempt.Target,reason,item.Id,notify);
+            if (!notify || Exec("UPDATE inbox SET stall_notified=1 WHERE id=$p0 AND stall_notified=0",attempt.Id)==0) return;
             var target=Window(attempt.Target);
-            string detail=reason=="retry-limit" ? "自动补推已达上限" : "会话收件回执未确认";
-            string note=$"发给 @{target.Name} 的消息 {attempt.Id[..8]} 已滞留（{detail}）。可在窗格重推或撤回。";
+            string note=$"发给 @{target.Name} 的消息 {attempt.Id[..8]} 已滞留（自动补推已达上限）。可在窗格重推或撤回。";
             var topic=Topic(target.TopicId);
             SaveChat(Guid.NewGuid().ToString("N"),new("workbench-system","工作台",topic.Id,topic.Project),note,[]);
             if (item.Source is not {Length:32} source) return;
@@ -101,7 +130,7 @@ internal sealed partial class WorkbenchStore
     {
         if (Exec("""
             UPDATE inbox SET state='pending',native_offer='manual',native_offered_at=unixepoch(),
-                last_attempt_at=NULL,retry_count=0,stalled_reason=NULL
+                last_attempt_at=NULL,retry_count=0,stalled_reason=NULL,delivery_batch=NULL
             WHERE id=$p0 AND target=$p1 AND state='delivery_uncertain' AND acknowledged=0 AND stalled_reason IS NOT NULL
               AND EXISTS(SELECT 1 FROM windows w JOIN topics t ON t.id=w.topic_id WHERE w.id=$p1 AND w.closed=0 AND t.status='active')
             """,id,target)!=1) throw new WorkbenchError("消息已处理或当前不可重推",WorkbenchFailure.Conflict);

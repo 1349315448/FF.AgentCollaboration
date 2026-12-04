@@ -72,7 +72,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         }
     }
 
-    internal async Task<string> Invite(string windowId, CancellationToken ct)
+    internal async Task<string> Invite(string windowId, CancellationToken ct, string? groupToken = null)
     {
         var values = settings.Read().Values;
         var trust = Require(values);
@@ -99,7 +99,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         var shared = new UriBuilder("ffcp", trust.Origin.IdnHost, trust.Origin.IsDefaultPort ? -1 : trust.Origin.Port, "/signal/" + roomId)
         {
             Query = $"node={node.NodeId}&window={window.Id}&topic={window.TopicId}&pin={pin}&agent={Uri.EscapeDataString(window.Name)}",
-            Fragment = link.Fragment.TrimStart('#') + "." + share.Token
+            Fragment = link.Fragment.TrimStart('#') + "." + (groupToken ?? share.Token)
         };
         db.SetSetting("rtc_room." + roomId, JsonSerializer.Serialize(room, Web));
         Activate(room, trust);
@@ -146,7 +146,8 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         string id = group==null ? db.AddRemote(topic, "rtc://" + roomId, pin, node, window, agent, secrets[1], purpose,
             input.ContactSelected ? new ContactBinding(topic, input.AgentId) : null, input.ResumeRemoteId)
             : db.StartGroupCollaboration(topic,"rtc://"+roomId,pin,node,window,secrets[1],purpose,group,
-                fields.TryGetValue("topic",out var remoteTopic)?WorkbenchInput.Id(remoteTopic):null);
+                fields.TryGetValue("topic",out var remoteTopic)?WorkbenchInput.Id(remoteTopic):null,
+                fields.TryGetValue("ffGroup",out var name)?name.ToString():null);
         Activate(room, trust);
         return id;
     }

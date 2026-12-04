@@ -13,6 +13,7 @@ internal sealed class DeliveryPolicy(WorkbenchEvents events, ILogger logger)
             item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
             status is not { PendingApproval:null }) return null;
         if (status.CanSteer) return "steer";
+        if (item.NativeOffer=="batch-manual") return null;
 
         // Codex 风格驱动要等 turn/start 返回轮次 ID 后才能追加。
         return recipient.SupportsImmediateReceive && recipient.ReceiveMode=="immediate" &&

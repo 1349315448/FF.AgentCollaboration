@@ -1,10 +1,14 @@
 const promptPrefix = /^ {0,4}→(?: |$)/;
 const projectFooter = /^ {0,4}(?:~\/|\/(?:[^/\s]+\/)*|[a-z]:[\\/])\S.*$/i;
 const modelFooter = /(?:\s·\s*\d+(?:\.\d+)?%(?:\s|$)|\bRun Everything\s*$|\bAsk Every Time\s*$|\bReview Edits\s*$)/i;
+const contextModelLabel = /^[\p{L}][\p{L}\p{N}._+-]*(?: +[\p{L}][\p{L}\p{N}._+-]*){0,3}[ -]\d+(?:\.\d+)*(?:[ -]+[\p{L}][\p{L}\p{N}._+-]*){0,2} +\d+(?:\.\d+)?[KM]$/iu;
+// A footer without a context size needs a recognizable model label.
+const compactModelLabel = /^(?:Auto|o\d+(?:-(?:mini|pro))?|(?:Composer|Claude|GPT|Gemini|Grok|DeepSeek|Kimi|Qwen)(?:[ -](?:Opus|Sonnet|Haiku)){0,2}[ -]\d+(?:\.\d+)*(?:[ -](?:Pro|Flash|Thinking|Codex|Mini|Preview|Turbo)){0,3})$/i;
+const modelModifiers = /(?: +(?:Off|Minimal|Low|Medium|High|Extra High|Max|Fast)| +\((?:Off|Minimal|Low|Medium|High|Extra High|Max|Fast)\)| +· +(?:MAX|Fast))+$/i;
 const working = /(?:\bctrl\s*\+\s*c\s+to stop\s*$|^\s*[^\p{L}\d]*Thinking\s+(?:[\d.]+k?\s+tokens|\.{3}|…))/imu;
 const approvalHeading = /^(?:allow this (?:command|tool)|run this command|approval (?:request|required)|select (?:a model|a session)|trust this (?:folder|workspace))[?:]?$/i;
 const approvalKeys = /^(?:(?:enter|return) (?:to )?(?:approve|confirm|select)(?:\s*[·•|,]\s*esc(?:ape)? (?:to )?(?:cancel|reject|go back))?|\(?y\)? (?:to )?approve\s*[·•|,/]\s*\(?n\)? (?:to )?reject|\[y\/n\])$/i;
-const hint = /^Add a follow[-‑–]up$/i;
+const hint = /^(?:Add a follow[-‑–]up|Plan, search, build anything)$/i;
 
 function approvalBeforeEditor(lines, buffer, row) {
   // Only the control block touching the editor can suspend it. Draft continuations
@@ -27,11 +31,14 @@ function approvalBeforeEditor(lines, buffer, row) {
 export function readCursorPrompt(term, lines) {
   const result = { empty:false, clear:false, draft:false, screen:"unknown" };
   const last = lines.findLastIndex(line => line.trim());
-  if (last < 2 || !projectFooter.test(lines[last]) || !modelFooter.test(lines[last - 1])) return result;
+  if (last < 2 || !projectFooter.test(lines[last])) return result;
   const footer = last - 1;
   const buffer = term.buffer.active;
-  const row = lines.findLastIndex((line, index) => index < footer &&
-    !buffer.getLine(buffer.baseY + index)?.isWrapped && promptPrefix.test(line));
+  const wrapped = i => buffer.getLine(buffer.baseY + i)?.isWrapped;
+  const label = lines[footer].trimEnd().replace(/^ {0,4}/,"").replace(modelModifiers,"");
+  const compact = !wrapped(footer) && !wrapped(last) && (contextModelLabel.test(label) || compactModelLabel.test(label));
+  if (!modelFooter.test(lines[footer]) && !compact) return result;
+  const row = lines.findLastIndex((line, index) => index < footer && !wrapped(index) && promptPrefix.test(line));
   if (approvalBeforeEditor(lines, buffer, row < 0 ? footer : row)) return {...result, screen:"blocked"};
   if (row < 0) return result;
   const controls = lines.slice(Math.max(0, row - 7), footer).join("\n");

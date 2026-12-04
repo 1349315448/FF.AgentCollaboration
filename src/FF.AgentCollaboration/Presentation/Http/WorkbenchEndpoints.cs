@@ -275,6 +275,11 @@ internal static class WorkbenchEndpoints
             await workbench.Toggle(WorkbenchInput.Id(id), request, cancellation);
             return Results.NoContent();
         });
+        app.MapPost("/api/windows/{id}/inbox/batch",async (string id,Workbench workbench,CancellationToken ct)=>
+        {
+            await workbench.RequestDeliveryBatch(WorkbenchInput.Id(id),ct);
+            return Results.NoContent();
+        });
         app.MapPost("/api/windows/{id}/approval", async (string id, OpenApproval request, Workbench workbench, CancellationToken cancellation) =>
         {
             await workbench.OpenApprovalMenu(WorkbenchInput.Id(id), request.Terminal, cancellation);

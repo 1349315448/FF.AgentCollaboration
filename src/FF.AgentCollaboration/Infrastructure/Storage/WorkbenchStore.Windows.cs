@@ -11,12 +11,12 @@ internal sealed partial class WorkbenchStore
     private const string AgentColumns = """
         id,name,engine,project,model,session,effort,mode,auto_receive,online,topic_id,session_title,approval,receive_mode,role,new_session_pending,
         EXISTS(SELECT 1 FROM topics t WHERE t.id=windows.topic_id AND t.leader_window_id=windows.id),launch_model_pending,auto_start,allow_platform_update,
-        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1'),session_model,terminal_mode,active_terminal_mode
+        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1'),session_model,terminal_mode,active_terminal_mode,auto_batch
         """;
 
     private static AgentWindow Agent(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2),
         row.GetString(3), Optional(row, 4), Optional(row, 5), Optional(row, 6), Optional(row, 7), row.GetBoolean(8), row.GetBoolean(9), row.GetString(10))
-        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20), SessionModel = Optional(row,21), TerminalMode = Optional(row,22), ActiveTerminalMode = Optional(row,23) };
+        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20), SessionModel = Optional(row,21), TerminalMode = Optional(row,22), ActiveTerminalMode = Optional(row,23), AutoBatch = row.GetBoolean(24) };
 
     // Copilot 旧表沿用原 ID。Claude 用独立前缀以免两个引擎碰巧使用相同 UUID。
     internal HashSet<string> ArchivedSessions(string engine)
@@ -70,8 +70,8 @@ internal sealed partial class WorkbenchStore
             UPDATE windows SET name=$p1,role=$p2,engine=$p3,model=$p4,effort=$p5,mode=$p6,approval=$p7,
                 session_model=CASE WHEN session IS $p8 AND engine=$p3 THEN session_model END,
                 session=$p8,session_title=$p9,new_session_pending=$p10,launch_model_pending=$p11,auto_start=$p12,allow_platform_update=$p13,terminal_mode=$p14,
-                receive_mode=CASE WHEN $p15=0 THEN 'queued' ELSE receive_mode END WHERE id=$p0 AND closed=0
-            """, w.Id,w.Name,w.Role,w.Engine,w.Model,w.Effort,w.Mode,w.Approval,w.Session,w.SessionTitle,w.NewSessionPending,w.LaunchModelPending,w.AutoStart,w.AllowPlatformUpdate,w.TerminalMode,w.SupportsImmediateReceive);
+                receive_mode=CASE WHEN $p15=0 THEN 'queued' ELSE receive_mode END,auto_batch=$p16 WHERE id=$p0 AND closed=0
+            """, w.Id,w.Name,w.Role,w.Engine,w.Model,w.Effort,w.Mode,w.Approval,w.Session,w.SessionTitle,w.NewSessionPending,w.LaunchModelPending,w.AutoStart,w.AllowPlatformUpdate,w.TerminalMode,w.SupportsImmediateReceive,w.AutoBatch);
 
     internal void RequestNative(string grant,string session)
     {
@@ -79,8 +79,8 @@ internal sealed partial class WorkbenchStore
             throw new WorkbenchError("该终端不能切换到原生终端");
     }
     internal void SavePlatformMetadata(AgentWindow w) =>
-        Exec("UPDATE windows SET name=$p1,role=$p2,terminal_mode=$p3,auto_start=$p4,allow_platform_update=$p5 WHERE id=$p0 AND closed=0",
-            w.Id,w.Name,w.Role,w.TerminalMode,w.AutoStart,w.AllowPlatformUpdate);
+        Exec("UPDATE windows SET name=$p1,role=$p2,terminal_mode=$p3,auto_start=$p4,allow_platform_update=$p5,auto_batch=$p6 WHERE id=$p0 AND closed=0",
+            w.Id,w.Name,w.Role,w.TerminalMode,w.AutoStart,w.AllowPlatformUpdate,w.AutoBatch);
     internal void StartConfigured(AgentWindow w, string grant) => Atomic(() => { SaveConfiguration(w); Start(w, grant); });
 
     internal void Start(AgentWindow window, string grant) =>
@@ -157,9 +157,9 @@ internal sealed partial class WorkbenchStore
         ClearLeader(id);
     });
     private void ClearLeader(string id) => Exec("UPDATE topics SET leader_window_id=NULL WHERE leader_window_id=$p0", id);
-    internal void AutoReceive(string id, bool? enabled, string? mode) => Atomic(() =>
+    internal void AutoReceive(string id, bool? enabled, string? mode, bool? batch = null) => Atomic(() =>
     {
-        Exec("UPDATE windows SET auto_receive=COALESCE($p1,auto_receive),receive_mode=COALESCE($p2,receive_mode) WHERE id=$p0 AND closed=0", id, enabled, mode);
+        Exec("UPDATE windows SET auto_receive=COALESCE($p1,auto_receive),receive_mode=COALESCE($p2,receive_mode),auto_batch=COALESCE($p3,auto_batch) WHERE id=$p0 AND closed=0", id, enabled, mode, batch);
         Exec("""
             UPDATE inbox SET native_offer=NULL WHERE target=$p0 AND state='pending' AND native_offer IN ('queued','immediate')
             AND NOT EXISTS(SELECT 1 FROM windows w WHERE w.id=$p0 AND w.auto_receive=1 AND w.receive_mode=inbox.native_offer)

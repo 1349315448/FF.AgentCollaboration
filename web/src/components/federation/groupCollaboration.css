@@ -28,11 +28,15 @@
 .group-collab-list { display:flex; gap:5px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding-bottom:10px; }
 .group-collab-list button[aria-pressed=true] { color:var(--text); background:var(--raised); }
 .group-collab-list small { margin-left:6px; color:var(--muted); }
+.group-collab-records { display:grid; max-height:165px; overflow:auto; }
+.group-collab-records button { display:flex; justify-content:space-between; align-items:center; gap:8px; min-width:0; }
+.group-collab-records button span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.group-collab-records small { text-align:end; white-space:normal; }
 .group-collab-form,.group-collab-form fieldset,.group-collab-form label { display:grid; gap:6px; min-width:0; }
 .group-collab-form { gap:12px; }
 .group-collab-form input:not([type=checkbox]),.group-collab-form select { width:100%; min-width:0; }
 .group-collab-form fieldset { margin:0; border:1px solid var(--line); border-radius:5px; padding:8px 10px; }
-.group-collab-summary { color:var(--muted); }
+.group-collab-summary { color:var(--muted); min-width:0; margin:0; overflow-wrap:anywhere; }
 .group-collab-summary p { color:var(--text); overflow-wrap:anywhere; }
 .group-collab-members { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 8px; max-height:142px; overflow:auto; }
 .group-collab-members label,.group-collab-checks label,.group-collab-form .group-collab-check { display:flex; align-items:center; gap:6px; }

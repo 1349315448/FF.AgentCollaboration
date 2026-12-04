@@ -5,13 +5,13 @@ import {eligibleLocalGroups,groupLinkSides} from "../../services/groupLinks";
 
 export interface LocalSelection {group:string; enabled:boolean; members:string[]; peerMembers:string[]; mode:string; peerMode:string}
 
-export function GroupMembers({topic,roster,selected,mode,label="本组参与成员",disabled,onChange,onMode}:{
+export function GroupMembers({topic,roster,selected,mode,label="本组参与成员",disabled,onChange,onMode,selectedOnly}:{
   topic:Topic; roster:WindowView[]; selected:string[]; label?:string; disabled?:boolean; mode:string;
-  onMode:(mode:string)=>void; onChange:(next:string[])=>void
+  onMode:(mode:string)=>void; onChange:(next:string[])=>void; selectedOnly?:boolean
 }) {
   return <fieldset className="group-members-panel" disabled={disabled}><legend>{label}</legend>
     <select aria-label={label+"范围"} value={mode} onChange={e=>onMode(e.target.value)}>
-      <option value="all">全组参与</option><option value="selected">指定成员</option>
+      {!selectedOnly&&<option value="all">整个小组</option>}<option value="selected">仅指定成员</option>
     </select>
     {mode==="selected"&&<div className="group-collab-members">{roster.filter(view=>view.agent.topicId===topic.id).map(({agent})=>
       <label key={agent.id}><input type="checkbox" checked={selected.includes(agent.id)}

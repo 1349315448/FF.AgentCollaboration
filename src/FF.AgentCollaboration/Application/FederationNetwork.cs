@@ -142,16 +142,19 @@ internal sealed class FederationNetwork(WorkbenchStartup startup) : IDisposable
     {
         var window = store.Window(id);
         var share = store.Share(id);
-        var node = store.FederationNode();
-        string? link = null;
-        if (share != null && ActiveIp != null && node.NodeName != null)
-        {
-            string pin = Certificate()!.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant();
-            var endpoint = publicEndpoint;
-            link = $"ffcp://{endpoint?.IdnHost ?? ActiveIp.ToString()}:{endpoint?.Port ?? Port}/share/{share.Value.Token}?node={node.NodeId}&window={window.Id}&topic={window.TopicId}&pin={pin}&agent={Uri.EscapeDataString(window.Name)}";
-        }
+        bool direct = ActiveIp != null && store.FederationNode().NodeName != null;
         return new { enabled = share != null, permissionMode = share?.Permission ?? "read_only", dedicatedReadOnly=store.DedicatedReader(id),
-            link, restarted, rtc = rtcBlockReason == null, rtcBlockReason, attachmentAllowed = store.AttachmentPermission(id) };
+            link = share is { } value ? DirectShareLink(store, window, value.Token) : null, direct, restarted,
+            rtc = rtcBlockReason == null, rtcBlockReason, attachmentAllowed = store.AttachmentPermission(id) };
+    }
+
+    internal string? DirectShareLink(WorkbenchStore store, AgentWindow window, string token)
+    {
+        var node = store.FederationNode();
+        if (ActiveIp is not { } ip || node.NodeName == null) return null;
+        string pin = Certificate()!.GetCertHashString(HashAlgorithmName.SHA256).ToLowerInvariant();
+        var endpoint = publicEndpoint;
+        return $"ffcp://{endpoint?.IdnHost ?? ip.ToString()}:{endpoint?.Port ?? Port}/share/{token}?node={node.NodeId}&window={window.Id}&topic={window.TopicId}&pin={pin}&agent={Uri.EscapeDataString(window.Name)}";
     }
     internal static string AddRemote(WorkbenchStore store, RemoteApplication input,GroupSelection? group=null)
     {
@@ -168,7 +171,8 @@ internal sealed class FederationNetwork(WorkbenchStartup startup) : IDisposable
         if (group!=null)
             return store.StartGroupCollaboration(WorkbenchInput.Id(input.TopicId),endpoint.GetLeftPart(UriPartial.Authority),pin,
                 WorkbenchInput.Id(query["node"]),WorkbenchInput.Id(query["window"]),share,WorkbenchInput.Text(input.Purpose,"申请用途",300),group,
-                query.TryGetValue("topic",out var topic)?WorkbenchInput.Id(topic):null);
+                query.TryGetValue("topic",out var topic)?WorkbenchInput.Id(topic):null,
+                query.TryGetValue("ffGroup",out var name)?name.ToString():null);
         return store.AddRemote(WorkbenchInput.Id(input.TopicId), endpoint.GetLeftPart(UriPartial.Authority), pin, WorkbenchInput.Id(query["node"]),
             WorkbenchInput.Id(query["window"]), WorkbenchInput.AgentName(query["agent"]), share, WorkbenchInput.Text(input.Purpose, "申请用途", 300),
             input.ContactSelected ? new ContactBinding(WorkbenchInput.Id(input.TopicId),input.AgentId) : null, input.ResumeRemoteId);

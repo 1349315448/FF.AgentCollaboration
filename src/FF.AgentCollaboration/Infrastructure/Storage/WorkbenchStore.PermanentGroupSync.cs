@@ -50,8 +50,10 @@ internal sealed partial class WorkbenchStore
     internal bool GroupConnectFailed(string id,bool rejected) => AtomicResult(()=>{
         if (rejected)
         {
-            StopGroupLink(id,"rejected");
-            return Exec("UPDATE fed_group_link SET peer_status='rejected',seen=0 WHERE id=$p0 AND peer_status!='rejected'",id)>0;
+            // 撤回可能先于对端收到申请。对端找不到申请时仍保留本机的撤回结果。
+            string status=Grant(id).Status=="revoked"?"revoked":"rejected";
+            StopGroupLink(id,status);
+            return Exec("UPDATE fed_group_link SET peer_status=$p1,seen=0 WHERE id=$p0 AND peer_status!=$p1",id,status)>0;
         }
         return Exec("UPDATE fed_group_link SET seen=0 WHERE id=$p0 AND seen!=0",id)>0;
     });

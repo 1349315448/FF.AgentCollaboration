@@ -26,7 +26,8 @@ internal static class DeliveryInbox
         if (pending==null) return new(body);
 
         string next=pending.ClaimableId is { } id
-            ? $"可用 receive_message 领取下一条 {id[..8]}。"
+            ? $"可用 receive_message 领取下一条 {id[..8]}。"+
+                (pending.Count>=2?"可传 batch=true 一次领取连续可合并的消息。":"")
             : "暂无可领取的正文，请查看工作台投递状态。";
         string hint=$"还有 {pending.Count} 条待处理收件，最早 {pending.OldestId[..8]} 来自 {pending.OldestSender}。{next}";
         if (!plainText && body.AsSpan().TrimStart().StartsWith("{",StringComparison.Ordinal) && JsonNode.Parse(body) is JsonObject json)
@@ -47,16 +48,30 @@ internal static class DeliveryInbox
     internal static string Receipt(string grant,string id) => Convert.ToHexString(
         System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(grant),System.Text.Encoding.UTF8.GetBytes(id)))[..24];
 
-    internal static InboxItem? Receive(WorkbenchStore state,string grant,JsonNode input,bool activePull)
+    internal static InboxDelivery? Receive(WorkbenchStore state,string grant,JsonNode input,bool activePull)
     {
         string? id=(string?)input["messageId"];
-        return state.TakeNativeMessage(grant,id,id is {Length:32} && (string?)input["channelReceipt"]==Receipt(grant,id),activePull);
+        return state.TakeNativeMessage(grant,id,id is {Length:32} && (string?)input["channelReceipt"]==Receipt(grant,id),
+            activePull,(bool?)input["batch"]==true);
     }
 
-    internal static string Message(InboxItem? item) => JsonSerializer.Serialize(item == null ? null : new
+    private static object Item(InboxItem item) => new
     {
         id=item.Id, message=item.AsText(), text=item.Text, from=item.From,
         replyPolicy=item.ReplyPolicy, document=item.Document!=null, attachments=item.Files.Length,
-        manual=item.NativeOffer is "manual" or "deferred" or "priority"
-    });
+        manual=item.NativeOffer is "manual" or "deferred" or "priority" or "batch-manual"
+    };
+
+    internal static string Message(InboxDelivery? delivery)
+    {
+        if (delivery==null) return "null";
+        if (!delivery.IsBatch) return JsonSerializer.Serialize(Item(delivery.First));
+        return JsonSerializer.Serialize(new
+        {
+            id=delivery.Id, message=delivery.Text,
+            text=string.Join('\n',delivery.Items.Select(item=>item.Text)), from="合并收件",
+            document=delivery.Items.Any(item=>item.Document!=null), attachments=delivery.Items.Sum(item=>item.Files.Length),
+            manual=delivery.First.NativeOffer is "manual" or "batch-manual", items=delivery.Items.Select(Item)
+        });
+    }
 }

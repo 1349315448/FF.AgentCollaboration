@@ -31,6 +31,7 @@ function openPaneSessions(pane, tab = "history") {
   byId("rename-name").value = pane.agent.name;
   byId("config-role").value = pane.agent.role ?? "";
   byId("config-auto-start").checked = pane.agent.autoStart === true;
+  byId("config-auto-batch").checked = pane.agent.autoBatch !== false;
   const updatePermission = byId("config-platform-update");
   updatePermission.defaultChecked = updatePermission.checked = pane.agent.allowPlatformUpdate === true;
   const engines = byId("config-engine");
@@ -65,7 +66,8 @@ function showConfigTab(tab) {
 
 function configPayload() {
   const engine = byId("config-engine").value;
-  const fields = {name:byId("rename-name").value, role:byId("config-role").value, engine, autoStart:byId("config-auto-start").checked};
+  const fields = {name:byId("rename-name").value, role:byId("config-role").value, engine,
+    autoStart:byId("config-auto-start").checked, autoBatch:byId("config-auto-batch").checked};
   const updatePermission = byId("config-platform-update");
   const selectedMode=byId("config-terminal-mode").value;
   if (selectedMode) fields.terminalMode=selectedMode;

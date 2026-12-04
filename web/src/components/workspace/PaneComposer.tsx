@@ -217,6 +217,16 @@ export function PaneComposer() {
     : message.nativeOffer==="priority" ? 0 : message.source==="workbench-pane-user" ? 1 : 2;
   queued.sort((first,second)=>queueRank(first)-queueRank(second));
   const approval=pane.platform?.status?.pendingApproval;
+  const mayBatch=view?.canMergeBatch===true;
+  const canSendBatch=mayBatch&&pane.online&&!approval&&(view?.activity==="idle"||pane.platform?.status?.canSteer===true);
+  async function sendBatch() {
+    if (queuePending.current||pending.current||!pane) return;
+    queuePending.current=true;
+    setQueueAction("batch");
+    try {await request(`/windows/${pane.id}/inbox/batch`,{method:"POST"});}
+    catch (err) {toast(err instanceof Error?err.message:"合并发送失败","error");}
+    finally {queuePending.current=false;setQueueAction("");void refresh();}
+  }
   async function adjustQueue(message:Message,action:"edit"|"withdraw"|"interrupt-send"|"retry") {
     if (queuePending.current || pending.current || !pane) return;
     queuePending.current=true;
@@ -261,17 +271,23 @@ export function PaneComposer() {
       void refresh();
     }
   }
+  const busy=view?.activity==="working" || view?.activity==="waiting";
+  const cliQueueLabel=busy?"已入 CLI 队列（工作中，空闲后执行）":"已入 CLI 队列，待执行";
   let order=0;
   return <>{queued.length > 0 && <ul className="pane-send-queue" aria-label="当前终端的待发消息">
+    {mayBatch && <li className="pane-batch-row">
+      <small>{agent?.autoBatch!==false?"可合并的消息将自动打包，每批最多 10 条":"自动合并已关闭"}</small>
+      {canSendBatch&&<button className="text-button" type="button" disabled={!!queueAction||sending}
+        onClick={()=>void sendBatch()}>{queueAction==="batch"?"正在安排…":"立即合并发送"}</button>}
+    </li>}
     {queued.map(message=>{
       const body = message.text.trim() || (message.files[0] ?? message.document)?.split(/[\\/]/).pop() || "附件";
       const ahead=message.state==="pending" ? order++ : 0;
       const label = message.stalledReason ? "滞留待重推" : message.retryCount ? `自动重试中（${message.retryCount}/3）`
-        : message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? "CLI 已入队，待接收" : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
+        : message.state==="delivery_uncertain" ? (message.nativeOffer==="cli-queued" ? cliQueueLabel : message.nativeOffer==="pty-pointer" ? "待领取正文" : "待核对")
         : message.state==="writing" ? "发送中" : message.nativeOffer==="priority" ? "正在打断 · 立即发送"
         : ahead ? `排队中（前有 ${ahead} 条）` : view?.deliveryWait ?? "排队中";
       const own=message.source==="workbench-pane-user", canWithdraw=!!message.stalledReason || message.state==="pending" && (own || pane.platform);
-      const busy=view?.activity==="working" || view?.activity==="waiting";
       return <li key={message.id} title={body} data-stalled={!!message.stalledReason}><WorkspaceIcon name="mailOutgoing"/><span>{body}</span><small>{label}</small>
         {!own && <small title={message.from}>@{message.from}</small>}
         {canWithdraw && <div className="platform-controls">

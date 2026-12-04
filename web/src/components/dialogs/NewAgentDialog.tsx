@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { engineNames, installGuides, traeAccountNotice } from "../../services/engines";
 import { request } from "../../services/api";
 import { navigation } from "../../services/navigation";
+import { openGroupCollaboration } from "../../services/permanentGroups";
 
 export function NewAgentDialog() {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -25,7 +26,11 @@ export function NewAgentDialog() {
     setSending(true);
     setFeedback("");
     try {
-      if (new URL(link).searchParams.has("ffGroup")) throw new Error("小组邀请请从「＋协作小组」打开。");
+      if (new URL(link).searchParams.has("ffGroup")) {
+        dialog.current?.close();
+        openGroupCollaboration(undefined,"external",undefined,{topicId,action:"join",link});
+        return;
+      }
       await request("/peers/remotes",{method:"POST",body:{topicId,link,purpose}});
       dialog.current?.close();
       await navigation.switchTopic(topicId);

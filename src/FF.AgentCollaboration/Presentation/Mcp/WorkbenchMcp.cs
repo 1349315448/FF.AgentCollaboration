@@ -101,8 +101,9 @@ internal static class WorkbenchMcp
             ? DeliveryInbox.DecodeHint(hints.Single()) : null);
     }
 
-    private static string Notice(string id) =>
-        $"收到工作台消息。使用 ff_collab receive_message 领取，或运行 FF.AgentCollaboration agent receive-message --messageId {id}";
+    private static string Notice(string id,bool batch) =>
+        $"收到工作台消息。使用 ff_collab receive_message{(batch?" 传入 batch=true":"")} 领取，或运行 FF.AgentCollaboration agent receive-message --messageId {id}"+
+        (batch?" --batch true":"");
 
     private static async Task NotifyInbox(string root, string grant, CancellationToken ct)
     {
@@ -115,14 +116,14 @@ internal static class WorkbenchMcp
             var current = state.DataVersion;
             if (current == version) continue;
             version = current;
-            var offer=(Id:(string?)null,Attempt:0);
+            var offer=(Id:(string?)null,Attempt:0,Batch:false);
             try { offer = state.NextChannelNotice(grant); }
             catch (WorkbenchError e) when (e.Failure == WorkbenchFailure.Forbidden) { return; }
             string? notification=offer.Id == null ? null : offer.Id+":"+offer.Attempt;
             if (offer.Id is { } id && notification != notified)
             {
                 Console.WriteLine(JsonSerializer.Serialize(new {jsonrpc="2.0", method="notifications/claude/channel",
-                    @params=new {content=Notice(id) + " --channelReceipt " + DeliveryInbox.Receipt(grant,id),meta=new {message_id=id}}}));
+                    @params=new {content=Notice(id,offer.Batch) + " --channelReceipt " + DeliveryInbox.Receipt(grant,id),meta=new {message_id=id}}}));
                 Console.Out.Flush();
             }
             notified = notification;

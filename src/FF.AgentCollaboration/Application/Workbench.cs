@@ -21,6 +21,7 @@ internal sealed partial class Workbench : BackgroundService
     private readonly RtcTransport rtc;
     private readonly DeliveryPolicy deliveryPolicy;
     private readonly DeliveryWatchdog deliveryWatchdog;
+    private readonly DeliveryBatcher deliveryBatcher;
     internal PlatformTerminalCoordinator PlatformTerminals { get; }
 
     internal Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events, RtcTransport rtc)
@@ -32,6 +33,7 @@ internal sealed partial class Workbench : BackgroundService
         this.rtc=rtc;
         deliveryPolicy=new(events,logger);
         deliveryWatchdog=new(events,logger);
+        deliveryBatcher=new(events);
         PlatformTerminals=new(startup,events,id=>terminals.GetValueOrDefault(id),Terminal,OfferNative);
     }
 
@@ -63,7 +65,8 @@ internal sealed partial class Workbench : BackgroundService
                 terminal?.NativeInbox == true || terminal?.Enqueue != null,
                 backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
                 workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
-                terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait);
+                terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
+                inbox.Count>1 && state.CanMergeBatch(agent));
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var topics = state.Topics().Select(topic =>
@@ -322,7 +325,8 @@ internal sealed partial class Workbench : BackgroundService
                 throw new WorkbenchError("这个话题已有同名 Agent", WorkbenchFailure.Conflict);
             var preference = PlatformTerminalHost.Preference(engine, input.TerminalMode ?? (changingEngine ? null : current.TerminalMode));
             var updated = current with {TerminalMode = preference, Name = name, Role = role, AutoStart = input.AutoStart ?? current.AutoStart,
-                AllowPlatformUpdate = input.AllowPlatformUpdate ?? current.AllowPlatformUpdate};
+                AllowPlatformUpdate = input.AllowPlatformUpdate ?? current.AllowPlatformUpdate,
+                AutoBatch = input.AutoBatch ?? current.AutoBatch};
             if (changingEngine)
             {
                 if (EngineExecutable.TryFindExecutable(engine) == null) throw new WorkbenchError("请先安装所选引擎", WorkbenchFailure.Unavailable);
@@ -756,7 +760,7 @@ internal sealed partial class Workbench : BackgroundService
 
     internal async Task Toggle(string id, ChangeAutoReceive request, CancellationToken ct)
     {
-        if ((request.Enabled is null && request.Mode is null) || request.Mode is not (null or "queued" or "immediate"))
+        if ((request.Enabled is null && request.Mode is null && request.Batch is null) || request.Mode is not (null or "queued" or "immediate"))
             throw new WorkbenchError("请选择安全追加 / 排队或允许强制打断");
         await lifecycle.WaitAsync(ct);
         try
@@ -765,7 +769,7 @@ internal sealed partial class Workbench : BackgroundService
             var window=state.Window(id);
             if (request.Mode=="immediate" && !window.SupportsImmediateReceive)
                 throw new WorkbenchError("CodeBuddy 仅支持自动排队接收。强制打断可能导致断联。");
-            state.AutoReceive(id, request.Enabled, request.Mode);
+            state.AutoReceive(id, request.Enabled, request.Mode, request.Batch);
             if (request.Enabled == false) state.ClearWake(id);
             events.Changed();
         }
@@ -882,6 +886,8 @@ internal sealed partial class Workbench : BackgroundService
         try
         {
             if (!terminal.Online || !terminals.TryGetValue(message.Target, out var current) || current != terminal) return;
+            if ((automatic || message.NativeOffer=="batch-manual") &&
+                await deliveryBatcher.NotifyPty(state,state.Window(message.Target),terminal,message,immediate,ct,nativeQueue:true)) return;
             if (message.Source == "peer-mailbox") await state.BeginPeerAudit(message.Id, ct);
             if (!state.ClaimMessage(message.Id, automatic, immediate)) return;
             waking.TryRemove(new KeyValuePair<string,string>(message.Target, terminal.Generation));
@@ -907,7 +913,7 @@ internal sealed partial class Workbench : BackgroundService
 
     private async Task OfferNative(WorkbenchStore state, TerminalSession terminal, InboxItem message, string mode, CancellationToken ct)
     {
-        if (message.NativeOffer == mode || message.NativeOffer is "manual" or "deferred" or "deferred-automatic" or "priority") return;
+        if (message.NativeOffer == mode || message.NativeOffer is "manual" or "deferred" or "deferred-automatic" or "priority" or "batch-manual") return;
         if (message.Source == "peer-mailbox") await state.BeginPeerAudit(message.Id,ct);
         if (!state.OfferNativeMessage(message,mode)) return;
         waking.TryRemove(new KeyValuePair<string,string>(message.Target, terminal.Generation));
@@ -1018,6 +1024,8 @@ internal sealed partial class Workbench : BackgroundService
         using var state = new WorkbenchStore(Root);
         try
         {
+            if ((!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id)) &&
+                await deliveryBatcher.NotifyPty(state,recipient,terminal,entry,recipient.ReceiveMode=="immediate",ct)) return;
             if (state.IsContinuationHandoff(entry.Id))
             {
                 if (!recipient.PlatformInbox && !terminal.CanDeliver(true)) return;

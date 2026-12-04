@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createServer } from "vite";
+
+test("group links retain routing credentials and preview old and current links", async () => {
+  const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {parseGroupShare,collaborationDecisionLabel,canWithdrawGroupApplication}=
+      await server.ssrLoadModule("/src/services/permanentGroups.ts");
+    const direct=new URL("ffcp://workbench.example:5190/share/token?window=abc&pin=trusted");
+    assert.equal(parseGroupShare(direct.href).suggestedMember,"abc");
+    direct.searchParams.set("ffGroup","开发组");
+    direct.searchParams.set("ffPurpose","接口联调");
+    direct.searchParams.set("ffMember","xyz");
+    const preview=parseGroupShare(direct.href);
+    assert.deepEqual([preview.name,preview.purpose,preview.transport,preview.suggestedMember],["开发组","接口联调","直连","xyz"]);
+    assert.equal(new URL(preview.url).searchParams.get("pin"),"trusted");
+    assert.equal(new URL(preview.url).searchParams.get("ffGroup"),"开发组");
+    assert.equal(new URL(preview.url).searchParams.has("ffMember"),false);
+    const rtc=parseGroupShare("ffcp://signal.example/signal/room?agent=Reviewer#join.secret");
+    assert.equal(rtc.transport,"跨内网");
+    assert.equal(rtc.name,"Reviewer");
+    assert.equal(new URL(rtc.url).hash,"#join.secret");
+    assert.equal(parseGroupShare("https://workbench.example/share/token"),null);
+    assert.equal(parseGroupShare("ffcp://user:pass@workbench.example/share/token"),null);
+
+    for (const [status,outgoing,incoming,withdraw] of [
+      ["applying","等待对方审核","待审核",true], ["pending","等待对方审核","待审核",true],
+      ["approved","对方已同意","已同意",false], ["rejected","对方已拒绝","已拒绝",false],
+      ["revoked","已解除协作","已解除协作",false],
+    ]) {
+      assert.equal(collaborationDecisionLabel({status,requester:true}),outgoing);
+      assert.equal(collaborationDecisionLabel({status,requester:false}),incoming);
+      assert.equal(canWithdrawGroupApplication({status,requester:true}),withdraw);
+      assert.equal(canWithdrawGroupApplication({status,requester:false}),false);
+    }
+    assert.equal(collaborationDecisionLabel({status:"approved",requester:true,needsInvitation:true}),
+      "链接已过期，需对方重新分享链接");
+  } finally { await server.close(); }
+});

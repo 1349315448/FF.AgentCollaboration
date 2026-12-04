@@ -216,3 +216,8 @@
 .chat-confirmation pre {padding:6px 8px;background:var(--surface);font-family:var(--font-mono)}
 .chat-confirmation-actions {justify-content:flex-end}
 .chat-confirmation-result {padding-top:6px;border-top:1px solid var(--line)}
+.chat-collab-pending {
+  color:var(--attention-text);
+  font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+}

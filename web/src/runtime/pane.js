@@ -313,8 +313,10 @@ function updatePane(pane, view) {
   const prefix = message?.fromTopic ? "跨话题 · " + message.fromTopic + " · " : "";
   const cliQueued = message?.state === "delivery_uncertain" && message.nativeOffer === "cli-queued";
   const pointerSent = message?.state === "delivery_uncertain" && message.nativeOffer === "pty-pointer";
+  const busy = view.activity === "working" || view.activity === "waiting";
+  const cliQueueLabel = busy ? "消息 · 已入 CLI 队列（工作中，空闲后执行）" : "消息 · 已入 CLI 队列，待执行";
   const label = message?.stalledReason ? "滞留待重推" : message?.retryCount ? "自动重试中（"+message.retryCount+"/3）"
-    : pointerSent ? "消息 · 等待领取正文" : cliQueued ? "消息 · CLI 已入队，待接收"
+    : pointerSent ? "消息 · 等待领取正文" : cliQueued ? cliQueueLabel
     : message?.state === "delivery_uncertain" ? "送达待核对" : "消息";
   const receipt = message?.state !== "pending" || !agent.online ? "" : message.nativeOffer ? " · 等待会话领取" :
     !agent.autoReceive ? " · 自动接收已关闭" : view.deliveryWait ? " · " + view.deliveryWait : "";

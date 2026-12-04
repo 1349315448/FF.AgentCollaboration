@@ -15,6 +15,7 @@ internal sealed partial class WorkbenchStore
             FROM inbox
             WHERE target=$p0 AND id GLOB $p1 AND acknowledged=0 AND work_state IS NOT NULL
             AND state IN ('writing','delivered','delivery_uncertain')
+            AND (delivery_batch IS NULL OR native_offer IS NOT 'pty-pointer')
             AND NOT EXISTS(SELECT 1 FROM fed_incoming f JOIN fed_grant g ON g.id=f.grant_id
                            WHERE f.local=inbox.id AND (g.status<>'approved' OR g.paused=1)) LIMIT 2
             """, r => new ReceivedTask(r.GetString(0), r.GetString(1), Optional(r,2), r.GetBoolean(3)), window, reference.ToLowerInvariant() + (reference.Length == 8 ? "*" : ""));
@@ -41,11 +42,20 @@ internal sealed partial class WorkbenchStore
     // 接收方只要用原 MSG_ID 回信或上报状态，就说明消息已确定送达，解除待核对状态。
     private void ConfirmTaskDelivered(string id)
     {
-        if (Exec("UPDATE inbox SET state='delivered' WHERE id=$p0 AND state IN ('writing','delivery_uncertain') AND acknowledged=0", id) == 1)
+        string? batch=Read("SELECT delivery_batch FROM inbox WHERE id=$p0 AND native_offer='claimed'",r=>Optional(r,0),id).SingleOrDefault();
+        var confirmed=Read("""
+            UPDATE inbox SET state='delivered',
+                delivered_by=CASE WHEN $p1 IS NOT NULL THEN 'batch' ELSE delivered_by END,
+                stalled_reason=CASE WHEN $p1 IS NOT NULL THEN NULL ELSE stalled_reason END
+            WHERE (id=$p0 OR delivery_batch=$p1 AND native_offer='claimed' AND target=(SELECT target FROM inbox WHERE id=$p0))
+              AND state IN ('writing','delivery_uncertain') AND acknowledged=0
+            RETURNING id
+            """,r=>r.GetString(0),id,batch);
+        foreach(string message in confirmed)
             Exec("""
                 INSERT INTO fed_event(grant_id,id,kind,request_id,body)
                 SELECT grant_id,lower(hex(randomblob(16))),'receipt',request,'delivery:delivered' FROM fed_incoming WHERE local=$p0
-                """, id);
+                """, message);
     }
 
     // 与业务回复、接收端状态和出站 SSE 事件共用调用方事务。

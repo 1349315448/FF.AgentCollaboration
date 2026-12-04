@@ -8,7 +8,8 @@ internal sealed partial class WorkbenchStore
 {
     private sealed record GroupLink(string Id, string Topic, string Node, string InvitedWindow, string User,
         GroupRoster Remote, string RemoteStatus, string[] Members, PeerQuota? RemoteQuota, bool RemoteUpload,
-        string? Endpoint, string? Pin, string? Share, string? Claim, string? Token, bool Connected, bool ReviewRequired,string MemberMode,string? SuggestedMember,long? ExpiresAt);
+        string? Endpoint, string? Pin, string? Share, string? Claim, string? Token, bool Connected, bool ReviewRequired,string MemberMode,string? SuggestedMember,long? ExpiresAt,
+        GroupSelection? Proposal);
 
     private static readonly JsonSerializerOptions GroupJson = new(JsonSerializerDefaults.Web);
 
@@ -55,6 +56,7 @@ internal sealed partial class WorkbenchStore
                 CREATE UNIQUE INDEX fed_open_peer ON fed_grant(window_id,node)
                     WHERE kind='agent' AND status IN ('pending','approved');
                 """);
+        InitializeGroupShares();
         Exec("""
             INSERT INTO fed_mail(topic,kind,source,target,label,body)
             SELECT l.topic,'group-application',l.id,l.invited_window,l.peer_user,
@@ -63,18 +65,27 @@ internal sealed partial class WorkbenchStore
             WHERE l.endpoint IS NULL AND g.status='pending'
               AND NOT EXISTS(SELECT 1 FROM fed_mail m WHERE m.kind='group-application' AND m.source=l.id)
             """);
+        Exec("""
+            INSERT INTO fed_mail(topic,kind,source,target,label,body,created)
+            SELECT l.topic,'group-application',l.id,g.window_id,'我',g.purpose,
+                coalesce((SELECT min(m.created) FROM fed_mail m WHERE m.topic=l.topic AND m.source=l.id),CURRENT_TIMESTAMP)
+            FROM fed_group_link l JOIN fed_grant g ON g.id=l.id
+            WHERE l.endpoint IS NOT NULL
+              AND NOT EXISTS(SELECT 1 FROM fed_mail m WHERE m.topic=l.topic AND m.kind='group-application' AND m.source=l.id)
+            """);
     }
 
     private const string GroupFields = """
         id,topic,peer_node,invited_window,peer_user,roster,peer_status,members,peer_quota,peer_upload,
-        endpoint,pin,share,claim,token,seen>unixepoch()-12,review_required,member_mode,suggested_member,expires_at
+        endpoint,pin,share,claim,token,seen>unixepoch()-12,review_required,member_mode,suggested_member,expires_at,proposal
         """;
 
     private static GroupLink ReadGroup(Microsoft.Data.Sqlite.SqliteDataReader row) =>
         new(row.GetString(0),row.GetString(1),row.GetString(2),row.GetString(3),row.GetString(4),
             GroupDecode<GroupRoster>(row.GetString(5)),row.GetString(6),GroupDecode<string[]>(row.GetString(7)),
             row.IsDBNull(8)?null:GroupDecode<PeerQuota>(row.GetString(8)),row.GetBoolean(9),
-            Optional(row,10),Optional(row,11),Optional(row,12),Optional(row,13),Optional(row,14),row.GetBoolean(15),row.GetBoolean(16),row.GetString(17),Optional(row,18),row.IsDBNull(19)?null:row.GetInt64(19));
+            Optional(row,10),Optional(row,11),Optional(row,12),Optional(row,13),Optional(row,14),row.GetBoolean(15),row.GetBoolean(16),row.GetString(17),Optional(row,18),row.IsDBNull(19)?null:row.GetInt64(19),
+            row.IsDBNull(20)?null:GroupDecode<GroupSelection>(row.GetString(20)));
 
     private static string GroupEncode<T>(T value) => JsonSerializer.Serialize(value,GroupJson);
     private static T GroupDecode<T>(string value) => JsonSerializer.Deserialize<T>(value,GroupJson)!;
@@ -132,9 +143,10 @@ internal sealed partial class WorkbenchStore
     }
 
     internal string StartGroupCollaboration(string topic,string endpoint,string pin,string node,string window,string token,
-        string purpose,GroupSelection selection,string? remoteTopic)
+        string purpose,GroupSelection selection,string? remoteTopic,string? previewName)
     {
         string id=Guid.NewGuid().ToString("N");
+        string name=string.IsNullOrWhiteSpace(previewName)?"":WorkbenchInput.Text(previewName,"对方小组名称",100);
         Atomic(()=>{
             var leader=ExternalLeader(topic);
             if (node==FederationNode().NodeId) throw new WorkbenchError("请选择另一台工作台的小组",WorkbenchFailure.Conflict);
@@ -166,8 +178,9 @@ internal sealed partial class WorkbenchStore
             Exec("""
                 INSERT INTO fed_group_link(id,topic,invited_window,peer_node,roster,peer_status,members,endpoint,pin,share,claim,member_mode,suggested_member,expires_at)
                 VALUES($p0,$p1,$p2,$p3,$p4,'applying',$p5,$p6,$p7,$p8,$p9,$p10,$p11,$p12)
-                """,id,topic,window,node,GroupEncode(new GroupRoster(remoteTopic??"", "",window,[],false)),GroupEncode(members),endpoint,pin,token,NewGrant(),selection.MemberMode??"legacy",
+                """,id,topic,window,node,GroupEncode(new GroupRoster(remoteTopic??"",name,window,[],false)),GroupEncode(members),endpoint,pin,token,NewGrant(),selection.MemberMode??"legacy",
                 selection.SuggestedMember==null?null:WorkbenchInput.Id(selection.SuggestedMember),selection.ExpiresAt);
+            Mail(topic,"group-application",id,leader.Id,"我",purpose);
         });
         return id;
     }
@@ -192,10 +205,7 @@ internal sealed partial class WorkbenchStore
         string purpose=WorkbenchInput.Text(input.Purpose,"申请用途",300);
         CheckRemoteRoster(input.Roster);
         Atomic(()=>{
-            string window=Read("""
-                SELECT s.window_id FROM fed_share s JOIN windows w ON w.id=s.window_id AND w.closed=0
-                JOIN topics t ON t.id=w.topic_id AND t.leader_window_id=w.id AND t.status='active' WHERE s.token=$p0
-                """,r=>r.GetString(0),share).SingleOrDefault() ?? throw new FederationException(403,"invalid_share");
+            var (window,proposal)=ResolveGroupShare(share);
             var leader=Window(window);
             if (DedicatedReader(leader.Id)) throw new FederationException(403,"group_reader_unavailable");
             var prior=Read("SELECT 1 FROM fed_group_link WHERE id=$p0",r=>true,id).Any();
@@ -213,10 +223,11 @@ internal sealed partial class WorkbenchStore
                 VALUES($p0,$p1,$p2,$p3,$p4,$p5,'pending',$p6,'group')
                 """,id,leader.Id,node,user,ip,purpose,Hash(input.Claim));
             Exec("""
-                INSERT INTO fed_group_link(id,topic,invited_window,peer_node,peer_user,roster,peer_status,members,suggested_member,member_mode)
-                VALUES($p0,$p1,$p2,$p3,$p4,$p5,'approved','[]',$p6,$p7)
+                INSERT INTO fed_group_link(id,topic,invited_window,peer_node,peer_user,roster,peer_status,members,suggested_member,member_mode,proposal)
+                VALUES($p0,$p1,$p2,$p3,$p4,$p5,'approved','[]',$p6,$p7,$p8)
                 """,id,leader.TopicId,window,node,user,GroupEncode(input.Roster),
-                input.SuggestedMember==null?null:WorkbenchInput.Id(input.SuggestedMember),input.FullGroup && input.SuggestedMember==null?"all":"legacy");
+                proposal==null&&input.SuggestedMember!=null?WorkbenchInput.Id(input.SuggestedMember):null,
+                proposal?.MemberMode??(input.FullGroup && input.SuggestedMember==null?"all":"legacy"),proposal==null?null:GroupEncode(proposal));
             Mail(leader.TopicId,"group-application",id,window,user,
                 $"{user} 的「{input.Roster.Name}」申请与「{Topic(leader.TopicId).Name}」合作。\n用途：{purpose}");
         });
@@ -277,6 +288,9 @@ internal sealed partial class WorkbenchStore
         var members=SelectGroupMembers(leader,selection.Members,selection.MemberMode);
         if (!(action=="approve" && grant.Status=="pending" || action=="configure" && grant.Status=="approved"))
             throw new FederationException(409,"invalid_transition");
+        if (action=="approve" && link.Proposal is {MemberMode:"selected"} proposal &&
+            (selection.MemberMode!="selected" || members.Except(proposal.Members).Any()))
+            throw new WorkbenchError("只能同意此链接已指定的成员",WorkbenchFailure.Forbidden);
         string permission = action=="approve" && link.Endpoint==null
             ? (Share(link.InvitedWindow)?.Permission ?? throw new FederationException(409,"sharing_disabled"))
             : "read_write";
@@ -347,7 +361,8 @@ internal sealed partial class WorkbenchStore
                     AND (json_extract(value,'$.resumeTicket') IS NULL OR coalesce(json_array_length(value,'$.bindings'),0)=0)
                     """,_=>true,link.Endpoint[6..]).Any();
             return new GroupView(link.Id,link.Topic,status,link.Endpoint!=null,link.Connected,link.User,link.Remote,LocalGroupRoster(link,grant).Members.Select(m=>m.Id).ToArray(),
-                grant,link.RemoteQuota,link.RemoteUpload,grant.Purpose,contacts,link.MemberMode,link.SuggestedMember,link.ExpiresAt,needsInvitation);
+                grant,link.RemoteQuota,link.RemoteUpload,grant.Purpose,contacts,link.MemberMode,link.SuggestedMember,link.ExpiresAt,needsInvitation,
+                grant.Status=="pending"?link.Proposal:null);
         }).ToList();
 
     private static IEnumerable<GroupRouteMember> GroupMembers(GroupLink link) =>

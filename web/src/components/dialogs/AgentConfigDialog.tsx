@@ -33,6 +33,7 @@ export function AgentConfigDialog() {
             <AvatarPicker value={storedAvatar} onChange={next => setAgentAvatar(agentId, next)} />
           </div>}
           <label><input id="config-auto-start" type="checkbox"/> 工作台启动时自动打开原会话</label>
+          <label><input id="config-auto-batch" type="checkbox"/> 自动合并积压消息（每批最多 10 条）</label>
           <label><input id="config-platform-update" type="checkbox"/> 允许此 Agent 更新或重启本机工作台</label>
           {agentId && <TopicLeaderButton agentId={agentId} inSettings />}
           {agentId&&fullControlWorkbench&&<button type="button" className="ui-button ui-button--secondary"

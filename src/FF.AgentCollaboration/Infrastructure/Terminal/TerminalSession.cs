@@ -349,9 +349,9 @@ internal sealed partial class TerminalSession : IDisposable
         }
     }
 
-    internal async Task<bool> EnqueueWithReceipt(InboxItem item, CancellationToken ct)
+    internal async Task<bool> EnqueueWithReceipt(InboxItem item, CancellationToken ct, string? payload = null)
     {
-        string text = item.AsText();
+        string text = payload ?? item.AsText();
         var receipt = submissionReceipts?.Begin(item.Id, text);
         try { await Enqueue!(text, ct); }
         finally
@@ -719,7 +719,7 @@ internal sealed partial class TerminalSession : IDisposable
     private static readonly Regex TerminalReports = new(
         @"\x1b(?:\[(?:\??[0-9]+;[0-9]+R|[?>=][0-9;]*c|\??[0-9]+;[0-9]+\$y|[IO]|0n)|\](?:10|11|12);rgb:[a-fA-F0-9/]+(?:\x1b\\|\x07))");
 
-    internal async Task<bool> Deliver(InboxItem item, bool automatic, Func<bool> claim, CancellationToken ct, bool immediate = false, ManualEditorDraft? draft = null, bool pointer = false)
+    internal async Task<bool> Deliver(InboxItem item, bool automatic, Func<bool> claim, CancellationToken ct, bool immediate = false, ManualEditorDraft? draft = null, bool pointer = false, string? payload = null)
     {
         // 提交后允许同一 WebSocket 处理键盘或终端查询回复，继续接收浏览器的草稿清空回执。
         // 下一条外部投递须等本条确认或转为待核对，不能借用另一条消息的清空信号。
@@ -729,7 +729,7 @@ internal sealed partial class TerminalSession : IDisposable
         bool claimed = false;
         try
         {
-            string text = pointer ? item.PtyPointer : item.AsText();
+            string text = payload ?? (pointer ? item.PtyPointer : item.AsText());
             var compact = string.Concat(text.Where(c => !char.IsWhiteSpace(c)));
             string fullTail = compact.Length <= 48 ? compact : compact[^48..];
             string? tail = codexEditor || immediate ? fullTail : null;

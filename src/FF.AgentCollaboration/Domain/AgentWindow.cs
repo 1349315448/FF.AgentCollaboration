@@ -10,6 +10,7 @@ internal sealed record AgentWindow(string Id, string Name, string Engine, string
     public bool IsLeader { get; init; }
     public bool DedicatedReadOnly { get; init; }
     public bool AutoStart { get; init; }
+    public bool AutoBatch { get; init; } = true;
     public bool AllowPlatformUpdate { get; init; }
     internal bool NewSessionPending { get; init; }
     internal bool LaunchModelPending { get; init; }

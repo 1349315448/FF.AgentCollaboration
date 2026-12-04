@@ -31,7 +31,7 @@ export interface ChatPresence { activity:Activity; label?:string }
 export interface ChatTarget { key:string; name:string; groupId?:string; groupName?:string; detail?:string; project?:string; engine?:string; activity?:Activity; status?:string; linked?:boolean; referenceOnly?:boolean; kind:"agent"|"human"|"group-user" }
 export const deliveryLabels:Record<string,string> = {
   pending:"排队中", writing:"投递中", sent:"已发出", accepted:"对端已入队", delivered:"已接收",
-  offered:"等待 CLI 领取", cli_queued:"CLI 已入队，待接收", pointer_sent:"等待领取正文", delivery_uncertain:"送达待核对", ignored:"已忽略", blocked:"已拦截", cancelled:"已撤回", superseded:"已覆盖",
+  offered:"等待 CLI 领取", cli_queued:"已入 CLI 队列，待执行", pointer_sent:"等待领取正文", delivery_uncertain:"送达待核对", ignored:"已忽略", blocked:"已拦截", cancelled:"已撤回", superseded:"已覆盖",
   no_group:"对端小组不可用",quota_exceeded:"对端额度已用完",upload_disabled:"对端附件不可用",attachment_failed:"附件投递失败"
 };
 export const workLabels:Record<string,string> = {working:"处理中",replying:"回复中",need_info:"待补充",completed:"已完成",replied:"已回复"};
@@ -40,7 +40,10 @@ export function deliveryLabel(receipt:Receipt, activity?:Activity) {
   if (receipt.delivery==="cancelled") return deliveryLabels.cancelled;
   if (receipt.acknowledged) return deliveryLabels.ignored;
   if (receipt.delivery==="delivered" && receipt.deliveredBy==="steer") return "已追加到当前轮次";
+  if (receipt.delivery==="delivered" && receipt.deliveredBy==="batch") return "已合并送达";
+  if (receipt.delivery==="delivered" && receipt.deliveredBy==="batch-steer") return "已合并追加";
   if (receipt.stalledReason) return "滞留待重推";
+  if (receipt.delivery==="cli_queued" && (activity==="working" || activity==="waiting")) return "已入 CLI 队列（对方工作中）";
   if (receipt.delivery==="pending" && !receipt.acknowledged) {
     if (activity==="waking") return "正在唤醒";
     if (activity==="starting") return "等待开机";

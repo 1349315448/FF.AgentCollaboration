@@ -3,7 +3,7 @@ const { chromium } = require("playwright");
 
 async function verifyShare(page, url) {
   const directLink = "ffcp://192.0.2.10:5187/share/test";
-  const rtcLink = "ffcp://192.0.2.10:5190/signal/test";
+  const rtcLink = "ffcp://192.0.2.10:5190/signal/test#join.share";
   let rtcBlockReason = "signaling_not_configured";
   let issued = 0;
   await page.addInitScript(() => {
@@ -13,42 +13,46 @@ async function verifyShare(page, url) {
     });
   });
   await page.route("**/api/peers/windows/*", route => route.fulfill({
-    json: { enabled: true, permissionMode:"read_only", dedicatedReadOnly:false, link: directLink, rtc: rtcBlockReason === null, rtcBlockReason }
+    json: { enabled: true, permissionMode:"read_only", dedicatedReadOnly:false, direct:true, rtc: rtcBlockReason === null, rtcBlockReason }
   }));
-  await page.route("**/api/peers/windows/*/signaling-invitation", route => {
-    issued++;
-    return route.fulfill({ json: { link: rtcLink } });
+  await page.route("**/api/peers/windows/*/group-share", route => {
+    const {connection}=route.request().postDataJSON();
+    if (connection==="rtc") issued++;
+    return route.fulfill({ json: { link: connection==="rtc"?rtcLink:directLink } });
   });
   await page.goto(url, { waitUntil: "domcontentloaded" });
-  const share = page.getByRole("button", { name: "外部协作已开启", exact: true });
   const state=await (await page.request.get(url+"/api/state")).json();
   const assigned=state.windows.find(window=>state.federation.sharedWindows.includes(window.agent.id)).agent;
-  const tree=page.locator('[data-nav-topic="'+assigned.topicId+'"]');
-  const expand=tree.locator('.tree-arrow[aria-expanded="false"]');
-  await tree.waitFor();
-  if (await expand.count()) await expand.click();
-  const member=tree.locator('[data-agent="'+assigned.id+'"] .member-name');
-  await member.click();
-  const dialog = page.locator("#federation-dialog[open]");
+  const topic=page.locator('.topic-tab[data-topic="'+assigned.topicId+'"]');
+  if (await topic.getAttribute("aria-current")!=="page") await topic.click();
+  const member=page.locator('[data-workstation="'+assigned.id+'"]');
+  async function share(){
+    await member.hover();
+    await member.getByRole("button",{name:"更多工位操作",exact:true}).click();
+    await member.getByRole("button",{name:"分享协作",exact:true}).click();
+  }
+  const dialog = page.locator("#group-collaboration-dialog[open]");
   const connection = dialog.getByLabel("连接方式");
   const rtcDisabled = () => connection.locator('option[value="rtc"]').evaluate(option=>option.disabled);
-  const generate = dialog.getByRole("button", { name: "生成分享链接" });
+  const generate = dialog.getByRole("button", { name: "生成协作链接" });
   const copy = dialog.getByRole("button", { name: "复制链接", exact: true });
   const copied = () => page.evaluate(() => window.copiedLinks);
+  const close=()=>dialog.getByRole("button",{name:"关闭协作",exact:true}).click();
 
-  await share.click();
+  await share();
   await dialog.getByText("未配置信令服务器", { exact: true }).waitFor();
   assert.equal(await rtcDisabled(), true);
   assert.equal(await generate.isDisabled(), true);
   assert.deepEqual(await copied(), []);
   assert.equal(issued, 0);
+  await dialog.getByLabel("合作用途").fill("直连验证");
   await connection.selectOption("direct");
   await generate.click();
   assert.deepEqual(await copied(), []);
   await copy.click();
-  await dialog.getByText("已复制分享链接",{exact:true}).waitFor();
-  assert.deepEqual(await copied(), [directLink]);
-  await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+  await dialog.getByText("协作链接已复制。",{exact:true}).waitFor();
+  assert.equal(new URL((await copied())[0]).pathname,new URL(directLink).pathname);
+  await close();
   await dialog.waitFor({ state: "hidden" });
 
   for (const [reason, message] of [
@@ -58,27 +62,30 @@ async function verifyShare(page, url) {
     ["settings_unreadable", "信令设置无法解密，请重新填写"]
   ]) {
     rtcBlockReason = reason;
-    await share.click();
+    await share();
     await dialog.getByText(message, { exact: true }).waitFor();
     assert.equal(await rtcDisabled(), true);
     assert.equal(await dialog.getByText("未配置信令服务器", { exact: true }).count(), 0);
-    await dialog.getByRole("button", { name: "关闭", exact: true }).click();
+    await close();
     await dialog.waitFor({ state: "hidden" });
   }
 
   rtcBlockReason = null;
-  await share.click();
-  await connection.waitFor();
+  await share();
+  await connection.locator('option[value="rtc"]:not(:disabled)').waitFor({state:"attached"});
   assert.equal(await rtcDisabled(), false);
-  assert.deepEqual(await copied(), [directLink]);
+  assert.equal((await copied()).length,1);
+  await dialog.getByLabel("合作用途").fill("信令验证");
   await connection.selectOption("rtc");
   await generate.click();
-  await dialog.getByLabel("分享链接",{exact:true}).waitFor();
-  assert.deepEqual(await copied(), [directLink]);
+  await dialog.getByLabel("生成的协作链接",{exact:true}).waitFor();
+  assert.equal((await copied()).length,1);
   await copy.click();
-  await dialog.getByText("已复制分享链接",{exact:true}).waitFor();
+  await dialog.getByText("协作链接已复制。",{exact:true}).waitFor();
   assert.equal(issued, 1);
-  assert.deepEqual(await copied(), [directLink, rtcLink]);
+  const generated=new URL((await copied())[1]);
+  assert.equal(generated.pathname,new URL(rtcLink).pathname);
+  assert.equal(generated.hash,new URL(rtcLink).hash);
   console.log("PASS Chromium share chooser, disabled signaling, and explicit clipboard actions");
 }
 

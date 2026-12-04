@@ -2,9 +2,10 @@ import { useState } from "react";
 import { activityLabels, navigation } from "../../services/navigation";
 import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
-import { viewApplication } from "../federation/Federation";
+import { openRemoteDetails,viewApplication } from "../federation/Federation";
 import { request } from "../../services/api";
-import { openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
+import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollaboration,groupConnectionLabel,
+  openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
 import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { ChatMarkedText,findChatTextMarks } from "./ChatMarkedText";
 import { UserConfirmationCard } from "./UserConfirmationCard";
@@ -48,32 +49,64 @@ function Receipts({post,presence}:{post:ChatPost;presence:Map<string,ChatPresenc
   </div>;
 }
 
-function ApplicationActions({id,status,group,notice}:{id:string;status?:string;group?:GroupCollaborationView;notice:(message:string)=>void}) {
+function ApplicationActions({id,status,group,presence,notice}:{id:string;status?:string;group?:GroupCollaborationView;presence?:string;notice:(message:string)=>void}) {
   const [sending,setSending]=useState(false);
   const [decision,setDecision]=useState("");
-  if (status!=="pending" || decision) {
-    const label:Record<string,string>={approved:"已同意",rejected:"已拒绝",revoked:"已解除",paused:"已同意 · 合作暂停"};
-    return <div className="ui-artifact chat-application-card chat-application-status">{label[(status==="pending"?decision:status)??""]??"已结束"}</div>;
+  const current=status==="pending"&&decision?decision:status;
+  const details=()=>openGroupCollaboration(id);
+  if (group?.requester) {
+    const withdraw=canWithdrawGroupApplication(group);
+    async function cancel() {
+      if (!group||sending) return;
+      setSending(true);
+      try { await endGroupCollaboration(group); }
+      catch(error) {notice((error as Error).message);}
+      finally {setSending(false);}
+    }
+    return <div className="ui-artifact chat-application-card chat-application-actions">
+      <span role="status">{collaborationDecisionLabel(group)}
+        {group.status==="paused"?" · 已暂停":group.status==="approved"?" · "+groupConnectionLabel(group,presence):""}</span>
+      <button type="button" className="text-button" onClick={details}>{withdraw?"查看详情":"查看协作"}</button>
+      {withdraw&&<button type="button" className="text-button danger" disabled={sending} onClick={()=>void cancel()}>撤回申请</button>}
+    </div>;
   }
+  if (current!=="pending") {
+    const label:Record<string,string>={approved:"已同意",rejected:"已拒绝",revoked:"已解除",paused:"已同意 · 合作暂停"};
+    return <div className="ui-artifact chat-application-card chat-application-actions">
+      <span role="status">{label[current??""]??"正在同步申请…"}</span>
+      {group&&<button type="button" className="text-button" onClick={details}>查看协作</button>}
+    </div>;
+  }
+  const draft=group?.proposal;
+  const policy=draft?.policy??group?.policy;
+  const quick=group?.memberMode==="all"&&policy?.permissionMode!=="read_write";
   async function decide(action:"approve"|"reject") {
     if (sending) return;
     setSending(true);
     try {
-      const policy=group&&{...group.policy,action};
       await request(group?"/peers/groups/"+id:"/peers/grants/"+id,
-        {method:"PUT",body:group?{memberMode:"all",members:[],policy}:{action}});
+        {method:"PUT",body:group?{memberMode:"all",members:[],expiresAt:draft?.expiresAt,policy:{...policy,action}}:{action}});
       setDecision(action==="approve"?"approved":"rejected");
     } catch(error) {notice((error as Error).message);}
     finally {setSending(false);}
   }
   return <div className="ui-artifact chat-application-card chat-application-actions">
-    {group?.memberMode==="all"&&<small>全组参与 · 只读审阅 · 每日 {group.policy.quotaLimit} 次</small>}
+    {group&&<small>{group.memberMode==="all"?"整个小组":"审核时确认成员"} · {policy?.permissionMode==="read_write"?"允许修改":"只读审阅"}
+      {policy?.quotaLimit!=null?" · 配额 "+policy.quotaLimit+" 次":""}</small>}
     <button className="button compact" type="button" disabled={sending} onClick={()=>{
       if (!group) viewApplication(id);
-      else if (group.memberMode==="all") void decide("approve");
-      else openGroupCollaboration(id);
+      else if (quick) void decide("approve");
+      else details();
     }}>同意</button>
     <button className="text-button" type="button" disabled={sending} onClick={()=>void decide("reject")}>拒绝</button>
+    {group&&<button className="text-button" type="button" onClick={details}>查看详情</button>}
+  </div>;
+}
+
+function AgentApplication({topic,id,status}:{topic:string;id:string;status?:string}) {
+  return <div className="ui-artifact chat-application-card chat-application-actions">
+    <span role="status">{collaborationDecisionLabel({requester:true,status:status??"revoked"})}</span>
+    {status&&<button type="button" className="text-button" onClick={()=>openRemoteDetails(id,topic)}>查看协作</button>}
   </div>;
 }
 
@@ -101,9 +134,10 @@ function UpdateApproval({approval,notice}:{approval:UpdateAuthorization;notice:(
   </div>;
 }
 
-export function ChatThread({topic, posts, busy, loadOlder, hasOlder, applications, groupApplications, members, presence, targets, onScroll, listRef, notice}:{
+export function ChatThread({topic, posts, busy, loadOlder, hasOlder, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
   topic:string; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean;
-  applications:Map<string,string>; groupApplications:Map<string,GroupCollaborationView>; members:Set<string>;
+  applications:Map<string,string>; agentApplications:Map<string,string>; groupApplications:Map<string,GroupCollaborationView>; members:Set<string>;
+  groupPresence?:Record<string,string>;
   presence:Map<string,ChatPresence>;
   targets:ChatTarget[];
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
@@ -124,6 +158,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
     {posts.map(post=>{
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
       const system=!!post.application || ["audit","blocked","permission"].includes(post.kind??"");
+      const group=post.kind==="group-application"&&post.application?groupApplications.get(post.application):undefined;
       const reply=post.replyTo && quoted.get(post.replyTo);
       const sender=post.kind==="human-in" ? undefined : presence.get(post.source);
       const status=sender&&(sender.label??activityLabels[sender.activity]);
@@ -151,10 +186,13 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
           </header>
           {reply&&<button className="chat-quote" type="button" onClick={()=>listRef.current?.querySelector(
             '[data-message="'+CSS.escape(reply.id)+'"]')?.scrollIntoView({block:"center"})}>回复 {reply.sender} · {reply.text}</button>}
+          {group?.requester&&<strong>向「{group.remote.name||group.user||"对端小组"}」发起协作申请</strong>}
           {!post.confirmation && <div className="chat-text"><ChatMarkedText text={post.text} marks={findChatTextMarks(post.text,
             post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>}
-          {post.application && <ApplicationActions id={post.application} group={groupApplications.get(post.application)}
-            status={post.kind==="group-application"?groupApplications.get(post.application)?.status:applications.get(post.application)} notice={notice}/>}
+          {post.application && (post.kind==="agent-application-outgoing"?
+            <AgentApplication topic={topic} id={post.application} status={agentApplications.get(post.application)}/>:
+            <ApplicationActions id={post.application} group={group} presence={groupPresence?.[post.application]}
+              status={post.kind==="group-application"?group?.status:applications.get(post.application)} notice={notice}/>)}
           {post.authorizations?.map(approval=><UpdateApproval key={approval.id} approval={approval} notice={notice}/>)}
           {post.confirmation && <UserConfirmationCard topic={topic} confirmation={post.confirmation} notice={notice}/>}
           {post.attachments.length>0&&<div className="chat-attachments">{post.attachments.map(file=>{

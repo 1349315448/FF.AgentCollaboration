@@ -47,6 +47,8 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 发送后返回 `queued`。收到原生信箱通知时，使用 `receive_message` 领取，或运行 `FF.AgentCollaboration agent receive-message --messageId <编号>`。只出现 MSG_ID 的短指令也按此流程领取完整消息；也可不传编号领取最早可收取的一封。返回 null 时结束本次检查。命令输出消息后，工作台登记已送达。协作状态独立记录。开始处理某条任务时上报 `working`；无须回信的任务做完后上报 `completed`，要求回信的任务用关联的最终结果结案。同一窗口收到多个任务时，逐条使用各自的 MSG_ID。普通回信无须再次回执。
 
+收到 `MSG_BATCH` 提醒时，使用 `receive_message` 传入 `batch: true` 和提醒中的 `messageId`（CLI 对应 `receive-message --batch true --messageId <编号>`）。批次返回 `items`，每项仍有独立编号和回复要求。按顺序读完本批，再分别上报状态、回信或结案。
+
 ### 投递与接收任务规范
 
 - 一项任务由一名负责人从接单做到交付，包括验证和回报。遇到问题由负责人先排查；能在授权范围内解决的直接处理。发布由指定的发布负责人完成打包、签署、上线和结果回报。

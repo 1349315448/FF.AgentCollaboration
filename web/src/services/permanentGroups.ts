@@ -1,14 +1,21 @@
+import {request} from "./api";
+import {confirmAction} from "./feedback";
+
 export interface GroupRecipient {
   key:string; link:string; window:string; name:string; topic:string; user:string; engine?:string; leader:boolean; online:boolean;
 }
 export interface GroupPolicy {
   permissionMode:string; quotaMode:string; quotaLimit?:number|null; paused:boolean; allowUpload:boolean; used?:number; status?:string;
 }
+export interface GroupSelection {
+  members:string[]; memberMode:string; expiresAt?:number|null; policy:GroupPolicy & {confirmWrite?:boolean};
+}
 export interface GroupCollaborationView {
   id:string; topic:string; status:string; requester:boolean; connected:boolean; needsInvitation?:boolean; user:string; purpose:string;
   memberMode?:string; suggestedMember?:string; expiresAt?:number|null; members:string[]; policy:GroupPolicy & {nodeId:string}; remoteAllowsUpload:boolean; remoteQuota?:{remaining?:number|null};
   remote:{topic:string;name:string;leader:string;active:boolean;members:{id:string;name:string;online:boolean;engine:string}[]};
   recipients:GroupRecipient[];
+  proposal?:GroupSelection|null;
 }
 
 export const groupStates:Record<string,string> = {
@@ -16,7 +23,8 @@ export const groupStates:Record<string,string> = {
 };
 
 export function groupConnectionLabel(group:GroupCollaborationView,presence?:string) {
-  if (group.needsInvitation) return "需新邀请";
+  if (group.needsInvitation) return "需要新链接";
+  if (group.status==="paused") return "已暂停";
   if (group.connected) return "已连接";
   if(group.status!=="approved") return "未连接";
   if(presence==="online") return "正在同步";
@@ -25,7 +33,48 @@ export function groupConnectionLabel(group:GroupCollaborationView,presence?:stri
   return "正在重连";
 }
 
-export interface GroupCollaborationEntry {topicId:string;action:"invite"|"join"|"manage"}
+export function canWithdrawGroupApplication(group:GroupCollaborationView) {
+  return group.requester && (group.status==="applying" || group.status==="pending");
+}
+
+export function collaborationDecisionLabel(group:Pick<GroupCollaborationView,"requester"|"status"|"needsInvitation">) {
+  if (group.requester && group.needsInvitation) return "链接已过期，需对方重新分享链接";
+  switch (group.status) {
+    case "applying":
+    case "pending": return group.requester?"等待对方审核":"待审核";
+    case "approved":
+    case "paused": return group.requester?"对方已同意":"已同意";
+    case "rejected": return group.requester?"对方已拒绝":"已拒绝";
+    case "revoked": return "已解除协作";
+    default: return groupStates[group.status]??group.status;
+  }
+}
+
+export function parseGroupShare(value:string) {
+  let link:URL;
+  try { link=new URL(value.trim()); } catch { return null; }
+  if (link.protocol!=="ffcp:" || !link.hostname || link.username || link.password ||
+      !/^\/(share|signal)\/[^/]+$/.test(link.pathname)) return null;
+  const name=link.searchParams.get("ffGroup")?.slice(0,100);
+  const purpose=link.searchParams.get("ffPurpose")?.slice(0,300);
+  const suggestedMember=link.searchParams.get("ffMember")??(!name?link.searchParams.get("window"):null);
+  if (name) link.searchParams.set("ffGroup",name);
+  link.searchParams.delete("ffMember");
+  link.searchParams.delete("ffPurpose");
+  return {url:link.href,name:name||link.searchParams.get("agent")||link.hostname,purpose,suggestedMember,
+    transport:link.pathname.startsWith("/signal/")?"跨内网":"直连"};
+}
+
+export async function endGroupCollaboration(group:GroupCollaborationView) {
+  const withdraw=canWithdrawGroupApplication(group);
+  const label=withdraw?"撤回申请":"解除协作";
+  if (!await confirmAction(withdraw?"撤回这条协作申请？":"解除与此小组的协作？",{title:label,confirmLabel:withdraw?"撤回":"解除",danger:true})) return false;
+  await request("/peers/groups/"+group.id,{method:"PUT",body:{memberMode:group.memberMode,members:group.members,
+    policy:{...group.policy,action:"revoke"}}});
+  return true;
+}
+
+export interface GroupCollaborationEntry {topicId:string;action:"share"|"join"|"manage";link?:string}
 
 export function openGroupCollaboration(id?:string,tab:"local"|"external"|"people"="external",member?:string,
   entry?:GroupCollaborationEntry) {

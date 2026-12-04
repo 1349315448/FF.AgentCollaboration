@@ -8,6 +8,7 @@ using FF.AgentCollaboration.Infrastructure.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FF.AgentCollaboration.Presentation.Http;
@@ -158,13 +159,33 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         });
         local.MapPost("/windows/{id}/signaling-invitation", async (string id, CancellationToken ct) =>
             new { link = await rtc.Invite(WorkbenchInput.Id(id), ct) });
+        local.MapPost("/windows/{id}/group-share", async (string id, GroupShareInput input, CancellationToken ct) =>
+        {
+            if (input.Connection is not ("direct" or "rtc")) throw new WorkbenchError("请选择协作连接方式");
+            using var db = Store();
+            var leader = db.Window(WorkbenchInput.Id(id));
+            if (input.Connection=="direct" && (network.ActiveIp==null || db.FederationNode().NodeName==null))
+                throw new WorkbenchError("直连暂不可用，请检查节点设置");
+            if (input.Connection=="rtc" && rtc.ShareBlockReason(signaling.Read())!=null)
+                throw new WorkbenchError("跨内网连接暂不可用，请检查信令设置");
+            string token = db.CreateGroupShare(leader.Id,input.Selection);
+            string link = input.Connection=="rtc" ? await rtc.Invite(leader.Id,ct,token) :
+                network.DirectShareLink(db,leader,token) ?? throw new WorkbenchError("直连暂不可用，请检查节点设置");
+            return new { link = QueryHelpers.AddQueryString(link,"ffGroup",db.Topic(leader.TopicId).Name) };
+        });
         local.MapPost("/remotes", async (RemoteApplication input, CancellationToken ct) =>
         {
+            string id;
             if (input.Link?.Length <= 1500 && Uri.TryCreate(input.Link, UriKind.Absolute, out var uri) &&
                 uri.AbsolutePath.StartsWith("/signal/", StringComparison.Ordinal))
-                return new { id = await rtc.Join(input, uri, ct) };
-            using var db = Store();
-            return new { id = FederationNetwork.AddRemote(db, input) };
+                id = await rtc.Join(input, uri, ct);
+            else
+            {
+                using var db = Store();
+                id = FederationNetwork.AddRemote(db,input);
+            }
+            events.Changed();
+            return new { id };
         });
         local.MapDelete("/windows/{window}/contacts/{id}", (string window,string id) =>
         {

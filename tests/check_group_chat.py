@@ -453,6 +453,22 @@ def check_permanent(exe, case):
     left_project, right_project = provider/"project", requester/"project"
     left_project.mkdir()
     right_project.mkdir()
+    fixture_args=[]
+    if "--fixture-wire" in sys.argv:
+        fixture=case/"wire"
+        fixture.mkdir()
+        (fixture/"Fixture.csproj").write_text("""<Project Sdk="Microsoft.NET.Sdk">
+          <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+          <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><UseAppHost>false</UseAppHost></PropertyGroup>
+          <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App"/></ItemGroup>
+        </Project>""",encoding="utf-8")
+        (fixture/"Program.cs").write_bytes(Path(__file__).with_name("GroupShareFixture.cs").read_bytes())
+        config=fixture/"NuGet.Config"
+        config.write_text("<configuration><packageSources><clear/></packageSources></configuration>",encoding="utf-8")
+        env=dict(os.environ,NUGET_SCRATCH=str(fixture/"scratch"),NUGET_PACKAGES=str(fixture/"packages"))
+        subprocess.run(["dotnet","build",fixture/"Fixture.csproj",f"-p:RestoreConfigFile={config}","-p:NuGetAudit=false"],
+                       check=True,timeout=45,env=env)
+        fixture_args=[fixture/"bin/Debug/net10.0/Fixture.dll",exe,provider/"db",requester/"db"]
     with host(exe,provider/"db",left_project,federation=True) as left, host(exe,requester/"db",right_project,federation=True) as right:
         def group(base, folder, name):
             topic = http(base,"/api/topics",{"name":name})[1]["id"]
@@ -466,8 +482,15 @@ def check_permanent(exe, case):
         a, a_lead, a_member, a_key, a_excluded, a_excluded_key, a_leader_key = group(left,provider,"甲组")
         b, b_lead, b_member, b_key, _, _, _ = group(right,requester,"乙组")
         unsupported, _, _, _, _, _, _ = group(right,requester,"无关小组")
-        assert http(left,f"/api/peers/windows/{a_member}",{"enabled":True},"PUT")[0] == 403
-        share = http(left,f"/api/peers/windows/{a_lead}",{"enabled":True},"PUT")[1]["link"]
+        def run_share_flow():
+            subprocess.run(["node",Path(__file__).with_suffix(".cjs"),left,a,"--invite",right,b,*fixture_args],
+                           check=True,timeout=145)
+        if "--share-flow" in sys.argv:
+            run_share_flow()
+            subprocess.run(["node",Path(__file__).with_name("check_review_dialog.cjs"),left,"share"],check=True,timeout=50)
+            return
+        denied=http(left,f"/api/peers/windows/{a_member}",{"enabled":True},"PUT")
+        assert denied[0] == 403,denied
 
         def policy(action="approve",limit=20,paused=False):
             return {"action":action,"permissionMode":"read_only","quotaMode":"total","quotaLimit":limit,"paused":paused,"allowUpload":True}
@@ -476,7 +499,8 @@ def check_permanent(exe, case):
             return http(base,"/api/peers")[1]["groups"]
 
         if "--browser" in sys.argv:
-            subprocess.run(["node",Path(__file__).with_suffix(".cjs"),left,a,"--invite",right,b],check=True,timeout=75)
+            run_share_flow()
+            share = http(left,f"/api/peers/windows/{a_lead}")[1]["link"]
             link=links(left)[0]["id"]
             for base in (left,right):
                 full=until(lambda:links(base)[0],lambda row:row["status"]=="approved" and row["connected"])
@@ -484,6 +508,7 @@ def check_permanent(exe, case):
             assert http(left,"/api/peers/groups/"+link,{"members":[a_member],"memberMode":"selected","policy":policy("configure",limit=2)},"PUT")[0]==204
             until(lambda:links(right)[0],lambda row:not any(p["window"]==a_excluded for p in row["recipients"]))
         else:
+            share = http(left,f"/api/peers/windows/{a_lead}",{"enabled":True},"PUT")[1]["link"]
             status, result = http(right,"/api/peers/groups",{"topicId":b,"link":share,"purpose":"常驻接口审阅",
                 "selection":{"members":[b_member],"policy":policy()}})
             assert status==200,result
@@ -636,9 +661,60 @@ def check_permanent(exe, case):
         print("PASS permanent group mutual approval, member isolation, both directions, attachments, correlated replies, quotas, pause and revoke")
 
 
+def check_share_migration(exe, old, case):
+    original, copy, project = case/"old", case/"copy", case/"project"
+    project.mkdir()
+    copy.mkdir()
+    with host(old,original,project) as base, closing(sqlite3.connect(original/"workbench.sqlite")) as db:
+        topic=http(base,"/api/topics",{"name":"旧版小组"})[1]["id"]
+        leader,_=agent(db,topic,project,"旧组长")
+        db.execute("UPDATE topics SET leader_window_id=? WHERE id=?",(leader,topic))
+        db.commit()
+        remote_node, remote_window, remote_topic, inbound = (new_id() for _ in range(4))
+        url=f"ffcp://192.0.2.1:1/share/{'a'*64}?node={remote_node}&window={remote_window}&topic={remote_topic}&pin={'b'*64}"
+        code, result=http(base,"/api/peers/groups",{"topicId":topic,"link":url,"purpose":"旧版外发申请",
+            "selection":{"members":[],"memberMode":"all","policy":{"action":"approve"}}})
+        assert code==200,result
+        outbound=result["id"]
+        old_roster=json.dumps(dict(topic=new_id(),name="旧版来访组",leader=new_id(),members=[],active=False))
+        db.execute("""INSERT INTO fed_grant(id,window_id,node,name,ip,purpose,status,claim_hash,kind)
+                      VALUES(?,?,?,'旧版来访组','','旧版来访申请','pending',?,'group')""",
+                   (inbound,leader,new_id(),new_id()))
+        db.execute("""INSERT INTO fed_group_link(id,topic,invited_window,peer_node,peer_user,roster,peer_status,members)
+                      VALUES(?,?,?,?,'旧版来访组',?,'approved','[]')""",(inbound,topic,leader,remote_node,old_roster))
+        db.execute("""INSERT INTO fed_mail(topic,kind,source,target,label,body)
+                      VALUES(?,'group-application',?,?,'旧版来访组','旧版来访申请')""",(topic,inbound,leader))
+        db.commit()
+        previous=[p for p in http(base,f"/api/topics/{topic}/chat")[1] if p["kind"]=="group-application"]
+        assert [p["application"] for p in previous]==[inbound],previous
+        with closing(sqlite3.connect(copy/"workbench.sqlite")) as backup:
+            db.backup(backup)
+    for _ in range(2):
+        with host(exe,copy,project) as base:
+            cards=[p for p in http(base,f"/api/topics/{topic}/chat")[1] if p["kind"]=="group-application"]
+            assert sorted(p["application"] for p in cards)==sorted([inbound,outbound]),cards
+            original_card=next(p for p in cards if p["application"]==inbound)
+            assert (original_card["id"],original_card["text"])==(previous[0]["id"],"旧版来访申请")
+            assert next(p for p in cards if p["application"]==outbound)["text"]=="旧版外发申请"
+    with host(exe,copy,project) as base:
+        for old_link in (url,url.replace(f"&topic={remote_topic}","")):
+            legacy_link=old_link.replace(remote_node,new_id()).replace(remote_window,new_id()).replace(remote_topic,new_id())
+            code,result=http(base,"/api/peers/groups",{"topicId":topic,"link":legacy_link,"purpose":"无 ffGroup 的旧链接",
+                "selection":{"members":[],"memberMode":"all","policy":{"action":"approve"}}})
+            assert code==200,result
+            assert any(p["application"]==result["id"] for p in http(base,f"/api/topics/{topic}/chat")[1])
+    print("PASS old SQLite snapshot keeps the original incoming chat card and adds one outgoing card across restarts")
+    print("PASS legacy links without ffGroup, with or without a remote topic, create pending application cards")
+
+
 if __name__=="__main__":
     folder=Path(tempfile.gettempdir()).resolve()/"codex-task"
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ff-group-chat-",dir=folder) as temp:
-        test = check_revoke if "--revoke-ui" in sys.argv else check_layout if "--layout" in sys.argv else check_permanent if "--permanent" in sys.argv else check_peers if "--peers" in sys.argv else check
-        test(Path(sys.argv[1]).resolve(),Path(temp))
+        exe=Path(sys.argv[1]).resolve()
+        if "--share-migration" in sys.argv:
+            old=Path(sys.argv[sys.argv.index("--share-migration")+1]).resolve()
+            check_share_migration(exe,old,Path(temp))
+        else:
+            test = check_revoke if "--revoke-ui" in sys.argv else check_layout if "--layout" in sys.argv else check_permanent if {"--permanent","--share-flow"}.intersection(sys.argv) else check_peers if "--peers" in sys.argv else check
+            test(exe,Path(temp))

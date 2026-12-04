@@ -39,16 +39,34 @@ function frameAt(frame,box){
 }
 
 async function checkInvite(context, provider, requesterUrl, requesterGroup) {
-  const panel=page=>page.getByRole("dialog",{name:"小组合作"});
-  const row=(page,id)=>page.locator('.topic-choice[data-topic="'+id+'"]');
-  const tree=(page,id)=>page.locator('[data-nav-topic="'+id+'"]');
+  const [fixture,dll,providerDb,requesterDb]=process.argv.slice(7);
+  const invoke=(operation,id,body={})=>JSON.parse(execFileSync("dotnet",
+    [fixture,dll,providerDb,operation,id,requesterDb],
+    {input:JSON.stringify(body),encoding:"utf8",timeout:15000,windowsHide:true}));
+  const sync=id=>{if(fixture) invoke("sync",id);};
+  let pendingInvite;
+  if (fixture) await provider.route(/\/api\/peers\/windows\/[a-f0-9]{32}(?:\/group-share)?$/,async route=>{
+    const path=new URL(route.request().url()).pathname.split("/");
+    const op=path.at(-1)==="group-share"?"create":route.request().method()==="PUT"?"enable":"get";
+    if(op==="create"&&pendingInvite) await pendingInvite;
+    await route.fulfill({json:invoke(op,path[4],route.request().postDataJSON()??{})});
+  });
+  const panel=page=>page.getByRole("dialog",{name:"协作",exact:true});
   const chat=page=>page.getByRole("region",{name:"小组群聊"});
+  const card=(page,purpose)=>chat(page).locator(".chat-message").filter({
+    has:page.locator(".chat-text").getByText(purpose,{exact:true})});
+  const incoming=(page,purpose)=>chat(page).locator(".chat-message").filter({
+    hasText:"用途："+purpose}).filter({has:page.locator(".chat-application-card")});
+  const button=(page,name)=>panel(page).getByRole("button",{name,exact:true});
+  const close=page=>button(page,"关闭协作").click();
+  const manage=page=>chat(page).locator(".chat-header").getByRole("button",{name:/^协作(?:\s|$)/}).first().click();
   async function open(page,url,id){
-    await page.goto(url);
-    await row(page,id).locator(".topic-label").press("Enter");
-    await page.waitForFunction(id=>selectedTopicId===id,id);
-    const arrow=row(page,id).getByRole("button",{name:/收起.*的 Agent|展开.*的 Agent/});
-    if(await arrow.getAttribute("aria-expanded")==="false") await arrow.click();
+    await page.goto(url,{waitUntil:"domcontentloaded"});
+    await chat(page).waitFor();
+    const tab=page.locator('.topic-tab[data-topic="'+id+'"]');
+    await tab.waitFor();
+    if(await tab.getAttribute("aria-current")!=="page") await tab.click();
+    await page.waitForFunction(id=>document.querySelector('.topic-tab[data-topic="'+id+'"][aria-current=page]')!=null,id);
   }
   await provider.addInitScript(()=>{
     Object.defineProperty(navigator,"clipboard",{value:{writeText:async value=>{window.copiedGroupInvite=value;}}});
@@ -57,57 +75,179 @@ async function checkInvite(context, provider, requesterUrl, requesterGroup) {
   const requester=await context.newPage();
   await open(requester,requesterUrl,requesterGroup);
 
-  await chat(provider).getByRole("button",{name:"邀请小组合作",exact:true}).click();
-  await panel(provider).getByLabel("合作用途").fill("常驻接口审阅");
-  assert.equal(await panel(provider).getByLabel("本组参与成员范围").count(),0);
-  await panel(provider).getByLabel("连接方式").selectOption("direct");
-  await panel(provider).getByRole("button",{name:"生成小组邀请"}).click();
-  await panel(provider).getByRole("button",{name:"复制链接"}).click();
-  await panel(provider).getByText(/邀请已复制/).waitFor();
-  const invite=await provider.evaluate(()=>window.copiedGroupInvite);
-  assert.equal(new URL(invite).searchParams.get("ffGroup"),"甲组");
-  assert.equal(new URL(invite).searchParams.has("ffMember"),false);
-  await panel(provider).getByRole("button",{name:"关闭小组合作"}).click();
-
-  await tree(requester,requesterGroup).getByRole("button",{name:"＋协作小组"}).click();
-  await panel(requester).getByLabel("粘贴收到的邀请").fill(invite);
-  await panel(requester).getByText("邀请来源 · 甲组",{exact:true}).waitFor();
-  assert.equal(await panel(requester).getByLabel("合作用途").inputValue(),"常驻接口审阅");
-  assert.equal(await panel(requester).getByLabel("本组参与成员范围").count(),0);
-  assert.equal(await panel(requester).getByLabel("我的小组").count(),0);
-  await panel(requester).getByRole("button",{name:"发送小组协作申请"}).click();
-  await panel(requester).waitFor({state:"hidden"});
-
-  const application=chat(provider).locator(".chat-message").filter({hasText:"申请与「甲组」合作"});
-  await application.getByRole("button",{name:"同意",exact:true}).click();
-  await application.getByText("已同意",{exact:true}).waitFor();
-  const groupApproval=chat(requester).getByText(/已同意你与「甲组」的小组协作申请/);
-  await groupApproval.waitFor();
-  await requester.reload();
-  await groupApproval.waitFor();
-  assert.equal(await groupApproval.count(),1);
   const providerState=await (await provider.request.get(base+"/api/state")).json();
   const leader=providerState.topics.find(t=>t.id===group).leaderWindowId;
-  const share=await (await provider.request.get(base+"/api/peers/windows/"+leader)).json();
-  await tree(requester,requesterGroup).getByRole("button",{name:"＋Agent",exact:true}).click();
-  const add=requester.locator("#new-dialog");
-  await add.getByRole("button",{name:"协作 Agent",exact:true}).click();
-  await add.getByLabel("Agent 分享链接").fill(share.link);
-  await add.getByLabel("申请用途").fill("单 Agent 审批验证");
-  await add.getByRole("button",{name:"发送 Agent 协作申请"}).click();
-  await add.waitFor({state:"hidden"});
-  const single=chat(provider).locator(".chat-message").filter({hasText:"单 Agent 审批验证"});
-  await single.getByRole("button",{name:"同意",exact:true}).click();
-  const approve=provider.getByRole("dialog",{name:"外部协作申请"});
-  await approve.waitFor();
-  await approve.getByLabel(/配额/).selectOption("total");
-  await approve.getByLabel("次数",{exact:true}).fill("4");
-  await approve.getByRole("button",{name:"同意",exact:true}).click();
-  await single.getByText("已同意",{exact:true}).waitFor();
-  const agentApproval=chat(requester).getByText(/已同意你与 @甲组组长 的 Agent 协作申请/);
-  await agentApproval.waitFor();
-  assert.equal(await agentApproval.count(),1);
-  console.log("PASS Chromium scoped share and join, full roster approval in chat, single Agent policy, and one result per application");
+  const shareState=async()=>fixture?invoke("get",leader):await (await provider.request.get(base+"/api/peers/windows/"+leader)).json();
+  assert.equal((await shareState()).enabled,false);
+
+  async function share(purpose, selected=false){
+    await manage(provider);
+    await button(provider,"＋ 分享协作").click();
+    assert(await button(provider,"＋ 加入协作").isVisible());
+    await panel(provider).getByLabel("合作用途").fill(purpose);
+    const scope=panel(provider).getByLabel("分享成员范围");
+    assert.equal(await scope.inputValue(),"all");
+    await panel(provider).getByLabel("连接方式").selectOption("direct");
+    if(selected){
+      await button(provider,"生成协作链接").click();
+      await button(provider,"复制链接").waitFor();
+      await scope.selectOption("selected");
+      assert.equal(await button(provider,"复制链接").count(),0);
+      assert.equal(await panel(provider).getByLabel("生成的协作链接").count(),0);
+      await scope.selectOption("all");
+      assert.equal(await button(provider,"复制链接").count(),0,"restoring the original scope must still require a new link");
+      await scope.selectOption("selected");
+      await panel(provider).getByLabel("@甲组组员",{exact:true}).check();
+      await panel(provider).getByLabel("@甲组未选",{exact:true}).check();
+      await button(provider,"生成协作链接").click();
+      await button(provider,"复制链接").waitFor();
+      await panel(provider).getByText("权限与配额",{exact:true}).click();
+      const quota=panel(provider).getByLabel("次数配额");
+      await quota.selectOption("total");
+      assert.equal(await button(provider,"复制链接").count(),0);
+      await quota.selectOption("daily");
+      assert.equal(await button(provider,"复制链接").count(),0,"restoring the original quota must still require a new link");
+      if(fixture){
+        let releaseInvite;
+        pendingInvite=new Promise(resolve=>{releaseInvite=resolve;});
+        const generate=button(provider,"生成协作链接");
+        const [request]=await Promise.all([
+          provider.waitForRequest(req=>req.method()==="POST"&&req.url().endsWith("/group-share")),generate.click(),
+        ]);
+        try {
+          const purposeField=panel(provider).getByLabel("合作用途");
+          await purposeField.fill(purpose+"（修改中）");
+          await purposeField.fill(purpose);
+        } finally {
+          pendingInvite=undefined;
+          releaseInvite();
+        }
+        assert((await request.response()).ok());
+        await panel(provider).locator('button[type="submit"]:enabled').waitFor();
+        assert.equal(await button(provider,"复制链接").count(),0,"a response to a superseded draft must not show a link");
+      }
+    }
+    await button(provider,"生成协作链接").click();
+    await button(provider,"复制链接").click();
+    await panel(provider).getByText("协作链接已复制。",{exact:true}).waitFor();
+    const link=await provider.evaluate(()=>window.copiedGroupInvite);
+    assert.equal(new URL(link).searchParams.get("ffGroup"),"甲组");
+    assert.equal((await shareState()).enabled,true);
+    await close(provider);
+    return link;
+  }
+  async function join(link,purpose){
+    await manage(requester);
+    await button(requester,"＋ 加入协作").click();
+    await panel(requester).getByLabel("协作链接",{exact:true}).fill(link);
+    await panel(requester).getByText(/对方 · 甲组.*直连/).waitFor();
+    assert.equal(await panel(requester).getByLabel("合作用途").inputValue(),purpose);
+    const [created]=await Promise.all([
+      requester.waitForResponse(r=>r.url()===requesterUrl+"/api/peers/groups"&&r.request().method()==="POST"),
+      button(requester,"提交协作申请").click(),
+    ]);
+    assert(created.ok(),await created.text());
+    const {id}=await created.json();
+    await panel(requester).waitFor({state:"hidden"});
+    await card(requester,purpose).getByText("等待对方审核",{exact:true}).waitFor();
+    sync(id);
+    await incoming(provider,purpose).getByRole("button",{name:"同意",exact:true}).waitFor();
+    await chat(provider).locator(".chat-header").getByText("1 待审",{exact:true}).waitFor();
+    return id;
+  }
+  async function decide(page,groupId,click) {
+    const [change]=await Promise.all([
+      page.waitForResponse(r=>r.url().endsWith("/api/peers/groups/"+groupId)&&r.request().method()==="PUT"),click()
+    ]);
+    assert(change.ok(),await change.text());
+    sync(groupId);
+  }
+  const rejected="双方实时拒绝";
+  const rejectedId=await join(await share(rejected),rejected);
+  await decide(provider,rejectedId,()=>incoming(provider,rejected).getByRole("button",{name:"拒绝",exact:true}).click());
+  await incoming(provider,rejected).getByText("已拒绝",{exact:true}).waitFor();
+  await card(requester,rejected).getByText("对方已拒绝",{exact:true}).waitFor();
+
+  const withdrawn="双方实时撤回";
+  const withdrawnId=await join(await share(withdrawn),withdrawn);
+  await card(requester,withdrawn).getByRole("button",{name:"撤回申请",exact:true}).click();
+  await decide(requester,withdrawnId,()=>requester.getByRole("dialog",{name:"撤回申请",exact:true}).getByRole("button",{name:"撤回",exact:true}).click());
+  await card(requester,withdrawn).getByText("已解除协作",{exact:true}).waitFor();
+  await incoming(provider,withdrawn).getByText("已解除",{exact:true}).waitFor();
+
+  const selected="指定两位成员";
+  const selectedLink=await share(selected,true);
+  const changed=new URL(selectedLink);
+  changed.searchParams.set("ffMember",leader);
+  const selectedId=await join(changed.href,selected);
+  await incoming(provider,selected).getByRole("button",{name:"同意",exact:true}).click();
+  const field=panel(provider).getByLabel("本组参与成员范围");
+  assert.equal(await field.inputValue(),"selected");
+  assert.equal(await field.locator('option[value="all"]').count(),0);
+  assert.equal(await panel(provider).getByLabel(/@甲组组长/).count(),0);
+  assert(await panel(provider).getByLabel("@甲组组员",{exact:true}).isChecked());
+  assert(await panel(provider).getByLabel("@甲组未选",{exact:true}).isChecked());
+  const overbroad=await provider.request.put(base+"/api/peers/groups/"+selectedId,{data:{
+    memberMode:"all",members:[],policy:{action:"approve",permissionMode:"read_only",quotaMode:"daily",quotaLimit:20}
+  }});
+  assert.equal(overbroad.status(),403,await overbroad.text());
+  await decide(provider,selectedId,()=>button(provider,"同意协作").click());
+  await panel(provider).locator(".group-collab-summary").getByText(/^已同意/).waitFor();
+  await close(provider);
+  await card(requester,selected).getByRole("status").getByText(/对方已同意/).waitFor();
+  await card(requester,selected).getByRole("button",{name:"查看协作",exact:true}).click();
+  await button(requester,"解除协作").click();
+  await decide(requester,selectedId,()=>requester.getByRole("dialog",{name:"解除协作",exact:true}).getByRole("button",{name:"解除",exact:true}).click());
+  await close(requester);
+  await card(requester,selected).getByText("已解除协作",{exact:true}).waitFor();
+  await incoming(provider,selected).getByText("已解除",{exact:true}).waitFor();
+
+  for (const viewport of [{width:390,height:844},{width:375,height:667},{width:1280,height:800}]) {
+    await requester.setViewportSize(viewport);
+    await manage(requester);
+    await button(requester,"＋ 加入协作").click();
+    const size=await panel(requester).evaluate(node=>({
+      width:node.getBoundingClientRect().width,scrollWidth:node.scrollWidth,viewport:innerWidth,
+    }));
+    assert(size.scrollWidth<=size.width+1 && size.width<=size.viewport,JSON.stringify(size));
+    await close(requester);
+  }
+  await requester.setViewportSize({width:1460,height:900});
+  const approved="常驻接口审阅";
+  const approvedId=await join(await share(approved),approved);
+  await decide(provider,approvedId,()=>incoming(provider,approved).getByRole("button",{name:"同意",exact:true}).click());
+  await incoming(provider,approved).getByText("已同意",{exact:true}).waitFor();
+  await card(requester,approved).getByRole("status").getByText(/对方已同意/).waitFor();
+  await requester.reload();
+  await card(requester,approved).getByRole("status").getByText(/对方已同意/).waitFor();
+  assert.equal(await card(requester,approved).count(),1);
+  const memberId=providerState.windows.find(({agent})=>agent.topicId===group&&agent.name==="甲组组员").agent.id;
+  const desk=provider.locator('[data-workstation="'+memberId+'"]');
+  await desk.hover();
+  await desk.getByRole("button",{name:"更多工位操作",exact:true}).click();
+  await desk.getByRole("button",{name:"分享协作",exact:true}).click();
+  assert.equal(await panel(provider).getByLabel("分享成员范围").inputValue(),"selected");
+  assert(await panel(provider).getByLabel("@甲组组员",{exact:true}).isChecked());
+  assert(!await panel(provider).getByLabel("@甲组未选",{exact:true}).isChecked());
+  await close(provider);
+  const purpose="旧链接单 Agent 申请";
+  const response=await requester.request.post(requesterUrl+"/api/peers/remotes",{data:{
+    link:(await shareState()).link,topicId:requesterGroup,purpose,
+  }});
+  assert(response.ok(),await response.text());
+  const remote=(await response.json()).id;
+  if (fixture) invoke("sync-agent",remote);
+  const legacyCard=chat(requester).locator(".chat-message").filter({hasText:purpose});
+  await legacyCard.getByText("等待对方审核",{exact:true}).waitFor();
+  const grant=await provider.waitForFunction(async purpose=>{
+    const state=await (await fetch("/api/peers")).json();
+    return state.grants?.find(item=>item.purpose===purpose)?.id;
+  },purpose);
+  const approval=await provider.request.put(base+"/api/peers/grants/"+await grant.jsonValue(),{data:{action:"approve"}});
+  assert(approval.ok(),await approval.text());
+  if (fixture) invoke("sync-agent",remote);
+  await legacyCard.getByText("对方已同意",{exact:true}).waitFor();
+  console.log("PASS two workbenches in Chromium ("+(fixture?"controlled transport":"native TLS")+"): scoped share, auto-enable, two-way cards, approval, rejection, withdrawal, revoke, legacy single-Agent link and three viewports");
 }
 
 async function checkLayout(page, ids) {

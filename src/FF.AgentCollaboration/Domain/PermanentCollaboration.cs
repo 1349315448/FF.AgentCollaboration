@@ -3,12 +3,14 @@ namespace FF.AgentCollaboration.Domain;
 internal sealed record GroupMember(string Id, string Name, string Engine, bool Online);
 internal sealed record GroupRoster(string Topic, string Name, string Leader, GroupMember[] Members, bool Active);
 internal sealed record GroupSelection(string[] Members, PeerDecision Policy, string? MemberMode = null, string? SuggestedMember = null, long? ExpiresAt = null);
+internal sealed record GroupShareInput(string Connection, GroupSelection Selection);
 internal sealed record GroupApplication(string Id, string Claim, string Purpose, GroupRoster Roster, string? SuggestedMember = null, bool FullGroup = false);
 internal sealed record GroupSession(string Id, string Status, string Node, string User, GroupRoster Roster, PeerQuota? Quota,
     bool AllowUpload, string? Token = null);
 internal sealed record GroupView(string Id, string Topic, string Status, bool Requester, bool Connected, string User,
     GroupRoster Remote, string[] Members, PeerGrant Policy, PeerQuota? RemoteQuota, bool RemoteAllowsUpload, string Purpose,
-    GroupRouteMember[] Recipients, string MemberMode, string? SuggestedMember, long? ExpiresAt, bool NeedsInvitation);
+    GroupRouteMember[] Recipients, string MemberMode, string? SuggestedMember, long? ExpiresAt, bool NeedsInvitation,
+    GroupSelection? Proposal);
 internal sealed record GroupRouteMember(string Key, string Link, string Window, string Name, string Topic, string User,
     string? Engine, bool Leader, bool Online);
 internal sealed record GroupFileRef(string Id, string Name, bool Temporary=false);

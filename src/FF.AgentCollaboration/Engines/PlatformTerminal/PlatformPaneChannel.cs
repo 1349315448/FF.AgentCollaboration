@@ -59,7 +59,7 @@ internal static partial class PlatformTerminalHost
 
         internal async Task<JsonObject?> Receive()
         {
-            using var response=await client.PostAsJsonAsync("commands/"+CollaborationTools.Receive,new {},ct);
+            using var response=await client.PostAsJsonAsync("commands/"+CollaborationTools.Receive,new {batch=true},ct);
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<JsonObject>(ct);
         }

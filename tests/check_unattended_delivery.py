@@ -157,9 +157,8 @@ def verify_conpty(exe, case):
         print("PASS plain ACP queues while busy, same-ID pointer recovery, capped retry, one notice, no claimed replay, explicit retry")
 
 
-def verify_watchdog(exe, case):
+def build_policy_fixture(case):
     case.mkdir()
-    root=case/"state"
     (case/"Fixture.csproj").write_text("""<Project Sdk="Microsoft.NET.Sdk">
       <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
       <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><UseAppHost>false</UseAppHost></PropertyGroup>
@@ -171,7 +170,12 @@ def verify_watchdog(exe, case):
     build_env=dict(os.environ,NUGET_SCRATCH=str(case/"nuget-scratch"),NUGET_PACKAGES=str(case/"nuget-packages"))
     subprocess.run(["dotnet","build",case/"Fixture.csproj",f"-p:RestoreConfigFile={nuget}","-p:NuGetAudit=false"],
                    env=build_env,check=True,timeout=45)
-    runner=case/"bin/Debug/net10.0/Fixture.dll"
+    return case/"bin/Debug/net10.0/Fixture.dll"
+
+
+def verify_watchdog(exe, case):
+    runner=build_policy_fixture(case)
+    root=case/"state"
 
     def fixture(*args):
         return subprocess.check_output(["dotnet",runner,exe,root,*args],text=True,encoding="utf-8",timeout=15).strip()
@@ -222,17 +226,23 @@ def verify_watchdog(exe, case):
             db.execute("UPDATE inbox SET last_attempt_at=strftime('%s','now')-10 WHERE id=?",(pointer,))
             db.commit()
 
-        claimed=inject("claimed")
+        claimed,companion=(inject("claimed") for _ in range(2))
+        db.execute("UPDATE inbox SET delivery_batch=? WHERE id IN (?,?)",(claimed,claimed,companion))
+        db.commit()
         next_message=inject(None,"pending")
         fixture("idle")
         fixture("idle")
         assert read(pointer)==("delivery_uncertain",3,"retry-limit")
-        assert read(claimed)==("delivery_uncertain",0,"receipt-unconfirmed")
+        assert all(read(id)==("delivery_uncertain",0,"receipt-unconfirmed") for id in (claimed,companion))
+        assert db.execute("SELECT stall_notified FROM inbox WHERE id IN (?,?)",(claimed,companion)).fetchall()==[(0,),(0,)]
         taken,_=command(exe,root,base,grant,"receive_message",messageId=next_message)
         assert taken["id"]==next_message and read(next_message)[0]=="delivered"
         notes=lambda:db.execute("SELECT count(*) FROM chat_post WHERE source='workbench-system' AND body LIKE ?",
                                 ("%"+pointer[:8]+"%",)).fetchone()[0]
         assert notes()==1
+        assert db.execute("SELECT stall_notified FROM inbox WHERE id=?",(pointer,)).fetchone()==(1,)
+        assert db.execute("SELECT count(*) FROM chat_post WHERE source='workbench-system' AND (body LIKE ? OR body LIKE ?)",
+                          ("%"+claimed[:8]+"%","%"+companion[:8]+"%")).fetchone()==(0,)
 
         assert http(base,f"/api/windows/{target}/inbox/{pointer}/retry",{},method="POST")[0]==204
         taken,_=command(exe,root,base,grant,"receive_message",messageId=pointer[:8])
@@ -240,7 +250,7 @@ def verify_watchdog(exe, case):
         assert notes()==1
         sent,_=command(exe,root,base,sender_grant,"send_to_agent",target=target,message="replaces stale task")
         assert read(claimed)[0]=="cancelled" and read(sent["id"])[0]=="pending"
-        print("PASS delivery policy, bounded same-ID retries, busy guard, one notice, next task, manual retry and supersede")
+        print("PASS delivery policy, bounded same-ID retries, one retry-limit notice and no receipt-unconfirmed batch notices, manual retry and supersede")
 
         busy,_=agent(db,topic,case,"Busy")
         db.execute("UPDATE windows SET auto_receive=1 WHERE id=?",(busy,))

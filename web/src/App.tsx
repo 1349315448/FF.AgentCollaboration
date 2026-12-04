@@ -25,6 +25,7 @@ import { navigation } from "./services/navigation";
 
 export function App() {
   const [mobileSurface,setMobileSurface]=useState<MobileSurface>("chat");
+  const [sentApplication,setSentApplication]=useState<{topic:string;id:string}>();
   const mobile=useMobileViewport();
   const openMobileSettings = useCallback(()=>setMobileSurface("settings"),[]);
   function toggleInspector() {
@@ -33,6 +34,13 @@ export function App() {
       setMobileSurface("chat");
       navigation.openInspector();
     } else navigation.toggleInspector();
+  }
+  function showApplication(topic:string,id:string) {
+    void navigation.switchTopic(topic).then(()=>{
+      setMobileSurface("chat");
+      navigation.showWorkspaceSurface("chat");
+      setSentApplication({topic,id});
+    });
   }
   return (
     <GitWorkspace>
@@ -53,7 +61,7 @@ export function App() {
             <section className="topic-workspace" id="agent-stage">
               <div id="terminal-parking" hidden />
               <div id="group-workspace">
-                <GroupChat />
+                <GroupChat sentApplication={sentApplication}/>
                 <div id="chat-divider" className="pane-divider" role="separator" tabIndex={0} aria-orientation="vertical"
                   aria-label="调整群聊宽度" aria-controls="group-chat workspace-layout" aria-valuemin={0} aria-valuemax={100} hidden />
                 <WorkspaceLayout mobile={mobile}/>
@@ -78,7 +86,7 @@ export function App() {
       <FilesDialog />
       <PreviewDialog />
       <FederationDialog />
-      <GroupCollaborationDialog />
+      <GroupCollaborationDialog applicationSent={showApplication}/>
       <ConfirmDialog />
       <Toast />
     </GitWorkspace>

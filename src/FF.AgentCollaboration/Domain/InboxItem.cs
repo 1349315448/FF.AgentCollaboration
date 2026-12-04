@@ -20,6 +20,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     public string? NativeOffer { get; init; }
     public int RetryCount { get; init; }
     public string? StalledReason { get; init; }
+    internal string? DeliveryBatch { get; init; }
     internal string? QueueHint { get; init; }
     internal bool IsPaneInput => Source == PaneUser;
 

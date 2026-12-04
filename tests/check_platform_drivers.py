@@ -26,6 +26,7 @@ const engine=process.env.TEST_DRIVER, sid=process.env.TEST_SESSION;
 const receipts=process.env.TEST_RPC_RECEIPTS;
 const steering=process.env.TEST_PLATFORM_STEER;
 const lateSteer=process.env.TEST_LATE_CODEX_STEER==="1";
+const batchProof=process.env.TEST_BATCH_PROOF;
 const send=message=>console.log(JSON.stringify(message));
 const reply=(id,result)=>send({id,result});
 const notice=(method,params)=>send({method,params});
@@ -95,6 +96,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(method==="turn/start"){
      assert.equal(p.threadId,sid);
+     if(batchProof) fs.appendFileSync(batchProof,JSON.stringify([method,p.input[0].text])+"\n");
      if(steering){
        assert.equal(++turns,1,"a follow-up must use turn/steer");
        fs.writeFileSync(steering+".starting","turn/start");
@@ -131,6 +133,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(method==="turn/steer"){
      assert(steering);assert.equal(p.threadId,sid);assert.equal(p.expectedTurnId,"steering-turn");
+     if(batchProof) fs.appendFileSync(batchProof,JSON.stringify([method,p.input[0].text])+"\n");
      const followup=p.input[0].text.match(/steer-follow-up(?:-early)?/)?.[0];
      assert(followup);
      fs.appendFileSync(steering,followup+"\n");
