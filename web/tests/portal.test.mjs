@@ -152,6 +152,50 @@ test("portal can reconnect while a cancelled connection is still registering its
   assert.equal(gate.nodes.get("loading").hidden,true);
 });
 
+test("portal keeps one connection in the same browser and releases the lock on disconnect", async () => {
+  const first=loadGate("first"), second=loadGate("second");
+  let held=false;
+  const locks={async request(name,options,callback) {
+    assert.equal(name,"ff-workbench-portal");
+    assert.equal(options.ifAvailable,true);
+    if (held) return callback(null);
+    held=true;
+    try { await callback({}); }
+    finally { held=false; }
+  }};
+  first.context.navigator.locks=locks;
+  second.context.navigator.locks=locks;
+  const release=await runInContext("reserveBrowserConnection()",first.context);
+  await assert.rejects(runInContext("reserveBrowserConnection()",second.context),/已有工作台连接/);
+  release();
+  await new Promise(resolve=>setImmediate(resolve));
+  const secondRelease=await runInContext("reserveBrowserConnection()",second.context);
+  secondRelease();
+});
+
+test("portal resumes a dropped RTC connection through a fresh relay handshake", async () => {
+  const gate=loadGate("rtc");
+  const attempts=[], sent=[];
+  const socket={};
+  Object.assign(gate.context,{socket,WebSocket:{OPEN:1},AbortController,
+    resume:(...args)=>attempts.push(args),
+    relay:{waitFor:async type=>{assert.equal(type,"transport-ready");return {rtc:false};},
+      send:async control=>sent.push(control)},
+  });
+  runInContext(`
+    open = resume;
+    active = new Tunnel(socket,null,"fixture");
+    active.rtcLost = true;
+    active.ready = true;
+    frameCredential = "bound-fixture";
+  `,gate.context);
+  socket.onclose();
+  assert.deepEqual(attempts,[["bound-fixture",true,undefined]]);
+  await runInContext("Tunnel.prototype.negotiate.call(relay,[],true)",gate.context);
+  assert.equal(sent[0].type,"transport");
+  assert.equal(sent[0].switch,false);
+});
+
 function loadWorker(clients) {
   const handlers = new Map();
   const upstream = [];
@@ -479,6 +523,7 @@ test("a pairing hash added on the open portal starts one connection and clears t
   assert.equal(gate.context.location.hash, "");
   assert.deepEqual(gate.replaced, ["/portal?source=qr"]);
   gate.setHash("#replacement-pairing-code");
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(attempted, ["first-pairing-code"]);
   fail(new Error("fixture connection failed"));
   await new Promise(resolve => setImmediate(resolve));

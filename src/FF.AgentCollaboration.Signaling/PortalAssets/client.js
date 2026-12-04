@@ -14,6 +14,16 @@ let tab = crypto.randomUUID();
 let active, iframe, frameCredential;
 let opening = false;
 
+function reserveBrowserConnection() {
+  if (!navigator.locks) return Promise.resolve(()=>{});
+  return new Promise((resolve,reject)=>{
+    void navigator.locks.request("ff-workbench-portal",{ifAvailable:true},lock=>{
+      if (!lock) { reject(new Error("此浏览器已有工作台连接，请返回原标签页。")); return; }
+      return new Promise(release=>resolve(release));
+    }).catch(reject);
+  });
+}
+
 function fromHex(text) { return Uint8Array.from(text.match(/../g), value=>parseInt(value,16)); }
 function hex(bytes) { return Array.from(bytes,value=>value.toString(16).padStart(2,"0")).join("").toUpperCase(); }
 function base64(bytes) {
@@ -55,6 +65,10 @@ class Tunnel {
         gate.hidden=false;
         result.textContent="远程连接已断开，可重新连接。";
         form.querySelector("button").disabled=false;
+        if (this.ready && !opening && this.rtcLost && frameCredential) {
+          // 新握手使用独立的加密帧序号。不可将旧 RTC 通道的半截数据直接换到信令套接字。
+          void open(frameCredential,true,this.releaseBrowser);
+        } else if (!opening) this.releaseBrowser?.();
       }
     };
   }
@@ -101,8 +115,13 @@ class Tunnel {
     });
   }
 
-  async negotiate(iceServers) {
+  async negotiate(iceServers,relayOnly) {
     const ready=this.waitFor("transport-ready",19000);
+    if (relayOnly) {
+      await this.send({type:"transport",switch:false});
+      await ready;
+      return;
+    }
     let peer,channel,offered=false,opened=false;
     try {
       if(!globalThis.RTCPeerConnection) throw new Error("WebRTC unavailable");
@@ -136,7 +155,11 @@ class Tunnel {
     if(selected?.rtc && opened) {
       this.rtcPeer=peer;
       this.rtcChannel=channel;
-      channel.onclose=()=>this.socket.close();
+      channel.onclose=()=>{
+        if (this.socket.readyState!==WebSocket.OPEN) return;
+        this.rtcLost=true;
+        this.socket.close();
+      };
     } else peer?.close();
   }
 
@@ -172,7 +195,7 @@ class Tunnel {
   }
 }
 
-async function connect(ticket) {
+async function connect(ticket,relayOnly=false) {
   if (!window.isSecureContext || !("serviceWorker" in navigator)) throw new Error("远程访问需要支持安全 HTTPS 的浏览器。");
   let room,secret;
   if (/^[a-f\d]{32}\.[a-f\d]{64}$/i.test(ticket)) {
@@ -200,10 +223,10 @@ async function connect(ticket) {
     if (response?.credential) {
       localStorage.setItem(storageKey,response.credential);
       socket.close();
-      return connect(response.credential);
+      return connect(response.credential,relayOnly);
     }
     if (response) {
-      if(response.rtc) await tunnel.negotiate(response.iceServers || []);
+      if(response.rtc) await tunnel.negotiate(response.iceServers || [],relayOnly);
       return {tunnel,credential:ticket};
     }
     await new Promise(resolve=>setTimeout(resolve,1000));
@@ -305,15 +328,17 @@ function waitForWorkbench(frame,signal) {
   });
 }
 
-async function open(ticket) {
+async function open(ticket,relayOnly=false,heldBrowser) {
   if (active || opening) return;
   opening = true;
   const button=form.querySelector("button");
   button.disabled=true;
   gate.hidden=true;
   loading.hidden=false;
+  let releaseBrowser,tunnel,credential,relayRetry;
   try {
-    const {tunnel,credential}=await connect(ticket);
+    releaseBrowser=heldBrowser ?? await reserveBrowserConnection();
+    ({tunnel,credential}=await connect(ticket,relayOnly));
     if (iframe && frameCredential!==credential) {
       iframe.remove();
       iframe=undefined;
@@ -321,6 +346,7 @@ async function open(ticket) {
       tab=crypto.randomUUID();
     }
     active=tunnel;
+    tunnel.releaseBrowser=releaseBrowser;
     localStorage.setItem(storageKey,credential);
     forget.hidden=false;
     code.value="";
@@ -329,7 +355,9 @@ async function open(ticket) {
     await bindPortalWorker(tunnel.closed.signal);
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
     await waitForWorkbench(showWorkbench(credential),tunnel.closed.signal);
+    tunnel.ready=true;
   } catch(error) {
+    if (!relayOnly && tunnel?.rtcLost) relayRetry=credential;
     const failed=active;
     active=null;
     failed?.socket.close();
@@ -337,10 +365,12 @@ async function open(ticket) {
     gate.hidden=false;
     result.textContent=error.message;
   } finally {
+    if (!active && !relayRetry) releaseBrowser?.();
     loading.hidden=true;
     opening = false;
     button.disabled = false;
-    openFromHash();
+    if (relayRetry) void open(relayRetry,true,releaseBrowser);
+    else openFromHash();
   }
 }
 

@@ -266,6 +266,31 @@ def protocol(config, view):
     print("PASS HTTPS portal, E2EE relay, two bound devices, active-view authorization, Agent isolation, 3 unlock paths, revocation and single-use binding")
 
 
+def verify_duplicate_guest(signaling, root):
+    from websocket import WebSocketBadStatusException, create_connection
+
+    issuer, guest, room=new_id()*2,new_id()*2,new_id()
+    with forwarded_signals(signaling,root,issuer) as (origin,_):
+        address=origin.replace("https:", "wss:")+f"/api/portal/{room}"
+        sslopt={"cert_reqs":ssl.CERT_NONE}
+        headers={"X-Lx-Service-Key":issuer,"X-FF-Guest-Hash":sha256(guest.encode()).hexdigest()}
+        with closing(create_connection(address+"/host",timeout=5,sslopt=sslopt,header=headers,suppress_origin=True)) as host_socket:
+            options={"timeout":5,"sslopt":sslopt,"origin":origin,"subprotocols":["ff-portal-v1",guest]}
+            with closing(create_connection(address+"/guest",**options)) as established:
+                established.send_binary(b"before")
+                assert host_socket.recv()==b"before"
+                try:
+                    with closing(create_connection(address+"/guest",**options)):
+                        raise AssertionError("second guest connected with the same credential")
+                except WebSocketBadStatusException as error:
+                    assert error.status_code==409,error
+                established.send_binary(b"after")
+                assert host_socket.recv()==b"after"
+                host_socket.send_binary(b"reply")
+                assert established.recv()==b"reply"
+    print("PASS duplicate Portal guest rejected while both directions of the established relay remain connected")
+
+
 def verify(workbench, signaling, root, forwarded, check_protocol):
     project = root / "project"
     project.mkdir()
@@ -345,5 +370,8 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
 if __name__ == "__main__":
     output = Path(__file__).resolve().parents[1] / "output"
     with tempfile.TemporaryDirectory(prefix="portal-fixture-",dir=output) as directory:
-        verify(*(str(Path(value).resolve()) for value in sys.argv[1:3]),Path(directory),
+        if sys.argv[1]=="--duplicate-guest":
+            verify_duplicate_guest(str(Path(sys.argv[2]).resolve()),Path(directory))
+        else:
+            verify(*(str(Path(value).resolve()) for value in sys.argv[1:3]),Path(directory),
                "--proxy-tls" in sys.argv[3:],"--protocol" in sys.argv[3:])

@@ -11,7 +11,6 @@ internal sealed class Portal(byte[] issuer, Uri origin, CancellationToken stoppi
         internal byte[] GuestHash { get; } = guestHash;
         internal TaskCompletionSource<WebSocket> Guest { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Closed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        internal TaskCompletionSource Superseded { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private readonly ConcurrentDictionary<Guid, Room> rooms = new();
@@ -59,7 +58,7 @@ internal sealed class Portal(byte[] issuer, Uri origin, CancellationToken stoppi
             var guest = await room.Guest.Task.WaitAsync(TimeSpan.FromMinutes(3),lifetime.Token);
             var upstream = Forward(socket,guest,lifetime.Token);
             var downstream = Forward(guest,socket,lifetime.Token);
-            await Task.WhenAny(upstream,downstream,room.Superseded.Task);
+            await Task.WhenAny(upstream,downstream);
             await lifetime.CancelAsync();
             await Task.WhenAll(upstream,downstream);
         }
@@ -79,7 +78,7 @@ internal sealed class Portal(byte[] issuer, Uri origin, CancellationToken stoppi
             !InvitationRooms.Matches(room.GuestHash,protocols[1]))
         { context.Response.StatusCode = 403; return; }
         if (room.Guest.Task.IsCompleted)
-        { room.Superseded.TrySetResult(); context.Response.StatusCode = 409; return; }
+        { context.Response.StatusCode = 409; return; }
         using var socket = await context.WebSockets.AcceptWebSocketAsync("ff-portal-v1");
         if (!room.Guest.TrySetResult(socket)) return;
         try { await room.Closed.Task.WaitAsync(context.RequestAborted); }
