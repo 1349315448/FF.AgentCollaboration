@@ -104,8 +104,7 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
                 canShare = rtc.ShareBlockReason(state) == null,
                 connected = service != null && await service.Check(ct) };
         });
-        var signalingRoutes = local.MapGroup("/signaling/settings").AddEndpointFilter((context, next) =>
-            WorkbenchHost.IsLoopback(context.HttpContext) ? next(context) : ValueTask.FromResult<object?>(Results.StatusCode(403)));
+        var signalingRoutes = local.MapGroup("/signaling/settings").RequireLoopback();
         signalingRoutes.MapGet("", () => SignalingView(signaling.Read()));
         signalingRoutes.MapPut("", (SignalingSettingsInput input) => SignalingView(signaling.Save(input)));
         signalingRoutes.MapGet("/updates",async (HttpRequest incoming,bool? progress,CancellationToken ct)=>

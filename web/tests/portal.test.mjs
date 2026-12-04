@@ -11,26 +11,30 @@ const pageSource = readFileSync(new URL("../src/services/workbenchPage.ts", impo
 const pageModule = ts.transpileModule(pageSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const origin = "https://signal.example.test";
 
-function loadGate(id, onRequest) {
+function loadGate(id, onRequest, saved = null) {
   const listeners = new Map();
   const window = new EventTarget();
   const button = {};
-  const node = { addEventListener() {}, querySelector: () => button };
+  const nodes = new Map();
+  const node = { addEventListener() {}, querySelector: () => button, value: "" };
   const location = { hash: "", pathname: "/portal", search: "?source=qr" };
   const replaced = [];
   const context = createContext({
-    document: { getElementById: () => ({ ...node }) },
+    document: { getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, { ...node });
+      return nodes.get(id);
+    } },
     window,
     navigator: { serviceWorker: { addEventListener: (type, receive) => listeners.set(type, receive) } },
     crypto, TextEncoder, TextDecoder, btoa, atob,
     location, history: { replaceState: (_, __, url) => { location.hash = ""; replaced.push(url); } },
-    localStorage: { getItem: () => null },
+    localStorage: { getItem: () => saved },
     matchMedia: () => ({ matches: false }), fixtureRoute: onRequest
   });
   runInContext(clientSource, context);
   if (onRequest) runInContext("active = { route: fixtureRoute }", context);
   return {
-    id, url: origin + "/portal", context, tab: runInContext("tab", context), replaced,
+    id, url: origin + "/portal", context, tab: runInContext("tab", context), replaced, nodes,
     setHash(hash) { location.hash = hash; window.dispatchEvent(new Event("hashchange")); },
     postMessage(data, ports) { listeners.get("message")({ data, ports }); }
   };
@@ -89,7 +93,9 @@ function loadWorker(clients) {
     request(path, { clientId = "", resultingClientId = "", navigate = false, ...init } = {}) {
       const request = new Request(origin + path, init);
       if (navigate) Object.defineProperty(request, "mode", { value: "navigate" });
-      return new Promise(resolve => handlers.get("fetch")({ request, clientId, resultingClientId, respondWith: resolve }));
+      let response;
+      handlers.get("fetch")({ request, clientId, resultingClientId, respondWith: value => { response = value; } });
+      return response;
     }
   };
 }
@@ -120,10 +126,28 @@ test("the portal finds the original gate after a worker restart, even with anoth
   assert.equal(forwarded[0], "/");
   assert.deepEqual(forwarded.slice(1).sort(), ["/api/state", "/assets/workbench.js"]);
   assert.deepEqual(restarted.upstream, []);
-  assert.equal((await restarted.request("/portal/client.js", { clientId: parent.id })).status, 404);
   const orphaned = loadWorker([child]);
   assert.equal((await orphaned.request("/api/state", { clientId: child.id })).status, 401);
   assert.deepEqual(orphaned.upstream, []);
+});
+
+test("a restarted portal worker leaves the gate and its public assets to the browser", () => {
+  const worker = loadWorker([]);
+  assert.equal(worker.request("/portal?source=app", { navigate: true }), undefined);
+  for (const asset of ["client.js", "worker.js", "portal.css", "manifest.webmanifest", "platform-mark.svg"]) {
+    assert.equal(worker.request("/portal/" + asset, { clientId: "gate" }), undefined, asset);
+  }
+  assert.deepEqual(worker.upstream, []);
+});
+
+test("a saved credential shows the reconnect hint before the tunnel opens", () => {
+  const gate = loadGate("saved-gate", undefined, "saved-credential");
+  const code = gate.nodes.get("code");
+  assert.equal(code.placeholder, "已绑定，可直接重连");
+  assert.equal(code.value, "");
+  assert.equal(code.required, false);
+  assert.equal(gate.nodes.get("forget").hidden, false);
+  assert.equal(gate.nodes.get("result").textContent, "正在连接工作台…");
 });
 
 test("empty HTTP responses ignore terminal frames and canceling a stream propagates once", async () => {

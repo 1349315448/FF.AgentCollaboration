@@ -19,7 +19,7 @@ interface Settings {
 
 const path = "/peers/signaling/settings";
 
-export function SignalingPreferences() {
+export function SignalingPreferences({active}:{active:boolean}) {
   const [saved,setSaved] = useState<Settings>();
   const [revealed,setRevealed] = useState(false);
   const [origin,setOrigin] = useState("");
@@ -43,28 +43,23 @@ export function SignalingPreferences() {
   }
 
   useEffect(()=>{
-    const dialog = document.querySelector<HTMLDialogElement>("#settings-dialog")!;
-    let load:AbortController|undefined;
-    function toggled() {
-      load?.abort();
-      setRevealed(false);
-      setKey("");
-      setRemoveKey(false);
-      setRelease(undefined);
-      setUpdateId(undefined);
-      setMaintenanceKey("");
-      setIceServers([]);
-      if (!dialog.open) return;
-      setSaved(undefined);
-      setFeedback("");
-      const attempt = load = new AbortController();
-      void request<Settings>(path,{signal:attempt.signal}).then(value=>{
-        if (!attempt.signal.aborted) apply(value);
-      }).catch(error=>{if (!attempt.signal.aborted) setFeedback(error.message);});
-    }
-    dialog.addEventListener("toggle",toggled);
-    return ()=>{load?.abort();dialog.removeEventListener("toggle",toggled);};
-  },[]);
+    setRevealed(false);
+    setKey("");
+    setRemoveKey(false);
+    setRelease(undefined);
+    setUpdateId(undefined);
+    setMaintenanceKey("");
+    setIceServers([]);
+    if (!active) return;
+    setSaved(undefined);
+    setFeedback("");
+    const controller = new AbortController();
+    const {signal} = controller;
+    void request<Settings>(path,{signal}).then(value=>{
+      if (!signal.aborted) apply(value);
+    },error=>{if (!signal.aborted) setFeedback(error.message);});
+    return ()=>controller.abort();
+  },[active]);
 
   useEffect(()=>{
     if(!updateId)return;

@@ -102,6 +102,7 @@ function buildFrame() {
     workspaceMode: layout?.workspaceMode, workspaceSurface:layout?.workspaceSurface,
     workstationFocusedId:layout?.workstationFocusedId, tilesChatHidden:layout?.tilesChatHidden,
     openedIds: layout?.openedIds ?? [],
+    inspectorOpen:layout?.agentInspectorOpen===true,
     inspectorWide:(layout?.agentInspectorRatio??.32)>.52 };
 }
 let frame = buildFrame();

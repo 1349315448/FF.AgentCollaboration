@@ -9,11 +9,8 @@ internal static class EmailEndpoints
     internal static void Map(WebApplication app)
     {
         var group = app.MapGroup("/api/email");
-        group.AddEndpointFilter((context,next) => (HttpMethods.IsGet(context.HttpContext.Request.Method)
-            ? WorkbenchHost.IsLoopback(context.HttpContext) : WorkbenchHost.IsFullControlPage(context.HttpContext))
-            ? next(context) : ValueTask.FromResult<object?>(Results.StatusCode(403)));
-        group.MapGet("", (EmailNotifications email) => email.Settings());
-        group.MapPut("", (EmailNotifications email, EmailConfiguration input) => email.Save(input));
-        group.MapPost("/test", (EmailNotifications email,CancellationToken ct) => email.Test(ct));
+        group.MapGet("", (SmtpEmailChannel email)=>email.Settings()).RequireLoopback();
+        group.MapPut("", (SmtpEmailChannel email,EmailConfiguration input)=>email.Save(input)).RequireFullControlPage();
+        group.MapPost("/test", (SmtpEmailChannel email,CancellationToken ct)=>email.Test(ct)).RequireFullControlPage();
     }
 }

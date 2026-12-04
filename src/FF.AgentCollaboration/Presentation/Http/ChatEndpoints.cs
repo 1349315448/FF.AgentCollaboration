@@ -39,15 +39,13 @@ internal static class ChatEndpoints
             catch (InvalidDataException) { return Results.BadRequest(new { error = "附件表单无效，每个文件最多 20 MiB" }); }
             finally { foreach (var upload in uploads) upload.Content.Dispose(); }
         });
-        app.MapDelete("/api/windows/{id}/messages/{message}", (string id,string message,bool? edit,WorkbenchEvents events,HttpContext context) =>
+        app.MapDelete("/api/windows/{id}/messages/{message}", (string id,string message,bool? edit,WorkbenchEvents events) =>
         {
-            if (!context.Request.Headers.ContainsKey("X-FF-View"))
-                return Results.Json(new {error="请从工作台页面撤回待发消息"},statusCode:403);
             using var db=new WorkbenchStore(startup.Root);
             var cancelled=db.WithdrawPaneMessage(WorkbenchInput.Id(id),WorkbenchInput.Id(message),edit==true);
             events.Changed();
             return edit==true ? Results.Ok(new {text=cancelled.Text}) : Results.NoContent();
-        });
+        }).RequirePage("请从工作台页面撤回待发消息");
         app.MapGet("/api/windows/{id}/messages/{message}/files/{index:int}", (string id,string message,int index) =>
         {
             using var db=new WorkbenchStore(startup.Root);
@@ -63,54 +61,18 @@ internal static class ChatEndpoints
         chat.MapGet("", (string id,string? before,string? refresh,HttpContext http) =>
         {
             using var db = new WorkbenchStore(startup.Root);
-            return db.ChatHistory(WorkbenchInput.Id(id),before,refresh?.Split(','),WorkbenchHost.IsLoopback(http));
+            return db.ChatHistory(WorkbenchInput.Id(id),before,refresh?.Split(','),WorkbenchAccess.IsLoopback(http));
         });
-        app.MapPost("/api/topics/{topic}/confirmations/{id}/decide", async (string topic, string id,
-            UserConfirmationDecision input, HttpContext context, WorkbenchEvents events, Microsoft.Extensions.Logging.ILogger<Workbench> logger) =>
-        {
-            if (!WorkbenchHost.IsFullControlPage(context))
-                throw new WorkbenchError("请在本机工作台页面处理确认卡片", WorkbenchFailure.Forbidden);
-            if (input.Decision is not ("confirm" or "reject"))
-                throw new WorkbenchError("请选择确认或拒绝");
-            using var db = new WorkbenchStore(startup.Root);
-            var card = db.ClaimConfirmation(WorkbenchInput.Id(topic), WorkbenchInput.Id(id));
-            events.Changed();
-            UserConfirmation Finish(string finalStatus, UserConfirmationResult finalResult)
-            {
-                var finished = db.FinishConfirmation(card, finalStatus, finalResult);
-                events.Changed();
-                return finished;
-            }
-            if (input.Decision == "reject") return Finish("rejected", new("用户已拒绝"));
-            string status;
-            UserConfirmationResult result;
-            try
-            {
-                result = await ConfirmationExecution.Execute(card);
-                status = result.ExitCode is null or 0 ? "completed" : "failed";
-            }
-            catch (WorkbenchError error)
-            {
-                status = "failed";
-                result = new(error.Message);
-            }
-            catch (Exception error)
-            {
-                Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(logger,
-                    "Confirmation {ConfirmationId} failed: {ErrorType}", card.Id, error.GetType().Name);
-                status = "failed";
-                result = new(card.Request.Kind == "release_sign" ? "签名失败，请检查密钥、文件和权限" : "本机执行失败，请检查命令和工作目录");
-            }
-            return Finish(status, result);
-        });
+        app.MapPost("/api/topics/{topic}/confirmations/{id}/decide", (string topic,string id,
+            UserConfirmationDecision input,UserConfirmations confirmations)=>confirmations.Decide(topic,id,input))
+            .RequireFullControlPage("请在本机工作台页面处理确认卡片");
         chat.MapGet("/links",(string id) =>
         {
             using var db = new WorkbenchStore(startup.Root);
             return db.ChatLinks(WorkbenchInput.Id(id));
         });
         var userLinks = chat.MapGroup("/links");
-        userLinks.AddEndpointFilter((context,next) => context.HttpContext.Request.Headers.ContainsKey("X-FF-View")
-            ? next(context) : ValueTask.FromResult<object?>(Results.Json(new {error="请由工作台用户确认小组关联"},statusCode:403)));
+        userLinks.RequirePage("请由工作台用户确认小组关联");
         userLinks.MapPost("",(string id,ChatLinkInput input) =>
         {
             using var db = new WorkbenchStore(startup.Root);

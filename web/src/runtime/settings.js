@@ -5,9 +5,9 @@ import { openFolders } from "./folders.js";
 import { applyMentionShortcut, mentionChord } from "./mentions.js";
 import { engineNames, installEngine, installGuides, updateGuides } from "../services/engines";
 import { mentionShortcut, snapshot } from "../store/workbenchStore";
+import { settingsActive, subscribeSettingsActivity } from "../store/settingsActivity";
 import { refresh, refreshing } from "./workbench.js";
 
-const settingsDialog = byId("settings-dialog");
 function settingsNote(text) { byId("settings-feedback").textContent = text; }
 
 function settingsButton(label, action) {
@@ -105,13 +105,15 @@ function engineRow(engine, installed) {
   return row;
 }
 
-async function settingsEngines() {
-  const installed = await request("/engines");
+async function settingsEngines(signal) {
+  const installed = await request("/engines",{signal});
+  if (signal?.aborted) return;
   byId("settings-engines").replaceChildren(...Object.entries(installed).map(([engine, present]) => engineRow(engine, present)));
 }
 
-async function settingsEnvironment() {
-  const checks = await request("/environment");
+async function settingsEnvironment(signal) {
+  const checks = await request("/environment",{signal});
+  if (signal?.aborted) return;
   byId("settings-environment").replaceChildren(...checks.map(item => {
     let action;
     if (item.repair === "store") {
@@ -133,7 +135,7 @@ function logCount(total) {
 }
 
 async function readLogCount() {
-  if (cleaningLogs || !settingsDialog.open) return;
+  if (cleaningLogs || !settingsActive()) return;
   const version = ++countVersion;
   try {
     const {total} = await request("/settings/logs");
@@ -167,11 +169,7 @@ for (const button of cleanupButtons) button.onclick = async () => {
     cleanupButtons.forEach(b => { b.disabled = false; });
   }
 };
-settingsDialog.addEventListener("close", () => { clearInterval(countTimer); ++countVersion; });
-
-async function openSettings() {
-  if (settingsDialog.open) return;
-  settingsDialog.showModal();
+async function loadSettings(signal) {
   resetMentionRecorder();
   byId("log-count").textContent = "正在统计…";
   byId("cleanup-result").textContent = "";
@@ -183,12 +181,15 @@ async function openSettings() {
   settingsNote("");
   byId("settings-database").textContent = "";
   const results = await Promise.allSettled([
-    request("/settings").then(paths => { renderPaths(paths); byId("save-paths").disabled = false; }),
-    settingsEngines(), settingsEnvironment(), readLogCount()
+    request("/settings",{signal}).then(paths => {
+      if (signal.aborted) return;
+      renderPaths(paths);
+      byId("save-paths").disabled = false;
+    }),
+    settingsEngines(signal), settingsEnvironment(signal), readLogCount()
   ]);
-  if (results.some(result => result.status === "rejected")) settingsNote("部分配置未能读取。若刚更新工作台，请在下次启动后重新打开配置。");
+  if (!signal.aborted && results.some(result => result.status === "rejected")) settingsNote("部分配置未能读取。若刚更新工作台，请在下次启动后重新打开配置。");
 }
-window.addEventListener("ff:open-settings", openSettings);
 byId("save-paths").onclick = async event => {
   const save = event.currentTarget;
   save.disabled = true;
@@ -200,7 +201,6 @@ byId("save-paths").onclick = async event => {
   } catch (error) { settingsNote(error.message); }
   finally { save.disabled = false; }
 };
-byId("close-settings").onclick = () => settingsDialog.close();
 
 const mentionRecord = byId("mention-record"), mentionSave = byId("mention-save"), mentionReset = byId("mention-reset");
 const mentionFeedback = byId("mention-key-feedback");
@@ -253,3 +253,14 @@ async function storeMentionKey(chord) {
 }
 mentionSave.onclick = () => storeMentionKey(recordedChord);
 mentionReset.onclick = () => storeMentionKey(null);
+let settingsLoad;
+subscribeSettingsActivity(active => {
+  settingsLoad?.abort();
+  if (active) {
+    settingsLoad = new AbortController();
+    void loadSettings(settingsLoad.signal);
+  } else {
+    clearInterval(countTimer);
+    ++countVersion;
+  }
+});

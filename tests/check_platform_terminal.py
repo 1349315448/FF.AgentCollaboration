@@ -146,8 +146,19 @@ def verify(exe, case, fixture_dir=None):
         api(route+"/config",{**config,"sessionMode":"resume","sessionId":session},"PUT")
         assert view()["agent"]["session"]==session and view()["terminal"]==generation
         replay=send_keys(base,route,()).decode(errors="replace")
-        assert all(word in replay for word in ("REPLAY_QUESTION_04","REPLAY_ANSWER_12","REPLAY_BODY","已折叠更早历史","以上为历史对话")), replay[-1400:]
-        assert all(word not in replay for word in ("这是工作台绑定的会话","HIDDEN_HINT","FROM_AGENT")), replay[-1400:]
+        assert all(word in replay for word in ("REPLAY_QUESTION_04","REPLAY_ANSWER_12","REPLAY_BODY","REPLAY_CURRENT_BODY",
+            "PRESERVED_PLAIN_TEXT","已折叠更早历史","以上为历史对话")), replay[-1400:]
+        assert all(word not in replay for word in ("这是工作台绑定的会话","HIDDEN_HINT","HIDDEN_DOCUMENT","HIDDEN_ATTACHMENT","FROM_AGENT","REPLY_POLICY")), replay[-1400:]
+        def replay_inputs():
+            entries=api(route+"/platform-transcript")["entries"]
+            return {item["text"]:item for row in entries if (item:=row.get("input"))}
+        wait(lambda _: "REPLAY_BODY" in replay_inputs())
+        recorded=replay_inputs()
+        assert recorded["REPLAY_BODY"]["sender"]=="Fixture Sender", recorded
+        current=recorded["REPLAY_CURRENT_BODY"]
+        assert current["sender"]=="Fixture Sender" and current["shortId"]=="1234abcd", current
+        assert current["attachments"]==1 and current["hasDocument"], current
+        assert "REPLAY_QUESTION_11 | RETURN_HINT: PRESERVED_PLAIN_TEXT" in recorded, recorded
         assert "REPLAY_QUESTION_02" not in replay and view()["workingSince"] is None and not view()["inbox"]
         assert "已折叠思考 · 调用 1 次工具" in replay and "HISTORY_TRACE_THOUGHT" not in replay and "HISTORY_TRACE_TOOL" not in replay
         send_keys(base,route,("/session "+second+"\r").encode())

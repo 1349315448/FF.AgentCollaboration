@@ -25,5 +25,14 @@ test("confirmation cards render safe command text, local actions and terminal re
     assert.match(failed,/退出码 7/);
     assert.match(failed,/<details>/);
     assert.doesNotMatch(failed,/确认并执行/);
+    const decision={...data,request:{kind:"approval",title:"发布方案",summary:"请选择范围",
+      fields:[{label:"提交",value:"<tag>",code:true},{label:"环境",value:"测试"}],
+      choices:[{id:"staging",label:"部署测试",style:"primary"},{id:"skip",label:"本次跳过",style:"danger"}]}};
+    const options=render(decision);
+    assert.match(options,/<dt>提交<\/dt><dd><code>&lt;tag&gt;<\/code><\/dd>/);
+    assert.match(options,/<dt>环境<\/dt><dd>测试<\/dd>/);
+    assert.match(options,/ui-button--primary[^>]*>部署测试/);
+    assert.match(options,/ui-button--danger[^>]*>本次跳过/);
+    assert.doesNotMatch(render({...decision,canDecide:false}),/部署测试|本次跳过/);
   } finally { await server.close(); }
 });

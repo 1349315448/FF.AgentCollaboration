@@ -63,7 +63,7 @@ internal static class AgentOperations
         },
         new
         {
-            name = CollaborationTools.RequestUserConfirmation, description = "Ask the workbench user to confirm one action in the current group chat.",
+            name = CollaborationTools.RequestUserConfirmation, description = "Ask the workbench user to confirm one action in the current group chat. Approval cards can offer choices and return the selected choiceId.",
             inputSchema = new
             {
                 type = "object",
@@ -76,7 +76,19 @@ internal static class AgentOperations
                     confirmLabel = new { type = "string", maxLength = 24 }, rejectLabel = new { type = "string", maxLength = 24 },
                     payloadPath = new { type = "string", maxLength = 4096 }, expectedSha256 = new { type = "string", maxLength = 64 },
                     version = new { type = "string", maxLength = 80 }, keyName = new { type = "string", maxLength = 200 },
-                    publicKeyPath = new { type = "string", maxLength = 4096 }, trustAnchorSha256 = new { type = "string", maxLength = 64 }
+                    publicKeyPath = new { type = "string", maxLength = 4096 }, trustAnchorSha256 = new { type = "string", maxLength = 64 },
+                    fields = new { type = "array", maxItems = 12, items = new {
+                        type = "object", properties = new {
+                            label = new { type = "string", maxLength = 40 }, value = new { type = "string", maxLength = 2000 },
+                            code = new { type = "boolean" }
+                        }, required = new[] { "label", "value" }, additionalProperties = false
+                    } },
+                    choices = new { type = "array", minItems = 2, maxItems = 6, items = new {
+                        type = "object", properties = new {
+                            id = new { type = "string", maxLength = 40 }, label = new { type = "string", maxLength = 24 },
+                            style = new { type = "string", @enum = new[] { "default", "primary", "secondary", "danger" } }
+                        }, required = new[] { "id", "label" }, additionalProperties = false
+                    } }
                 },
                 required = new[] { "kind", "title", "summary" }, additionalProperties = false
             }
@@ -229,10 +241,11 @@ internal static class AgentOperations
         switch (name)
         {
             case CollaborationTools.RequestUserConfirmation:
+                var confirmation = input.Deserialize<UserConfirmationRequest>(KnowledgeJson)
+                    ?? throw new WorkbenchError("缺少确认卡片参数");
                 return JsonSerializer.Serialize(new
                 {
-                    id = state.RequestUserConfirmation(grant, input.Deserialize<UserConfirmationRequest>(KnowledgeJson)
-                        ?? throw new WorkbenchError("缺少确认卡片参数")),
+                    id = state.RequestUserConfirmation(grant, project=>ConfirmationExecution.Validate(confirmation,project)),
                     status = "pending"
                 });
             case CollaborationTools.WorkbenchUpdate:

@@ -12,32 +12,12 @@ using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
 using FF.AgentCollaboration.Infrastructure.Storage;
 using FF.AgentCollaboration.Updates;
+using static FF.AgentCollaboration.Presentation.Http.WorkbenchAccess;
 
 namespace FF.AgentCollaboration.Presentation.Http;
 
 internal static class WorkbenchHost
 {
-    // 中间件验证写请求的页面凭据，已绑定的远程页面也通过环回端口接入。
-    internal static bool IsFullControlPage(HttpContext context) =>
-        IsLoopback(context) && context.Request.Headers.ContainsKey("X-FF-View");
-
-    internal static bool IsPhysicalLocalPage(HttpContext context) =>
-        IsFullControlPage(context) && !IsBoundRemote(context);
-
-    internal static bool IsLocalCliAction(HttpContext context,string action) =>
-        IsLoopback(context) && !IsBoundRemote(context) && !context.Request.Headers.ContainsKey("Origin") &&
-        context.Request.Headers["X-FF-Access"] == action;
-
-    internal static bool IsLoopback(HttpContext context) =>
-        context.Connection.LocalIpAddress is { } local && IPAddress.IsLoopback(local) &&
-        context.Connection.RemoteIpAddress is { } remote && IPAddress.IsLoopback(remote);
-
-    internal static string DeviceScope(HttpContext context) =>
-        (string?)context.Items["workbench-device"] ?? WorkbenchEvents.LocalDevice;
-
-    internal static bool IsBoundRemote(HttpContext context) =>
-        DeviceScope(context).StartsWith("device:",StringComparison.Ordinal);
-
     internal static async Task Run(string root, string[] options, bool defaultCache = false)
     {
         string? project = null;
@@ -118,10 +98,14 @@ internal static class WorkbenchHost
         if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
         var events = new WorkbenchEvents();
         builder.Services.AddSingleton(events);
+        builder.Services.AddSingleton(services=>new UserConfirmations(startup,events,services.GetRequiredService<ILogger<UserConfirmations>>()));
         builder.Services.AddSingleton(new PrivacyLock(startup,events));
-        builder.Services.AddSingleton<EmailNotifications>(services => new(startup,events,
-            services.GetRequiredService<IDataProtectionProvider>(),services.GetRequiredService<ILogger<EmailNotifications>>()));
-        builder.Services.AddHostedService(services => services.GetRequiredService<EmailNotifications>());
+        builder.Services.AddSingleton(services=>new SmtpEmailChannel(startup,services.GetRequiredService<IDataProtectionProvider>(),
+            services.GetRequiredService<ILogger<SmtpEmailChannel>>()));
+        builder.Services.AddSingleton<INotificationChannel>(services=>services.GetRequiredService<SmtpEmailChannel>());
+        builder.Services.AddSingleton(services=>new NotificationService(startup,events,services.GetRequiredService<INotificationChannel>(),
+            services.GetRequiredService<ILogger<NotificationService>>()));
+        builder.Services.AddHostedService(services=>services.GetRequiredService<NotificationService>());
         builder.Services.AddSingleton(services => new SignalingSettings(startup,
             services.GetRequiredService<IDataProtectionProvider>()));
         builder.Services.AddSingleton(services=>new RemoteDevices(startup,services.GetRequiredService<SignalingSettings>(),

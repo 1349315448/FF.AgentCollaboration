@@ -110,6 +110,29 @@ def verify(executable, case, check_lan=False):
         expect_decision(reject,"reject","rejected")
         notified(reject,"rejected")
 
+        fields=[{"label":"提交","value":"<tag>","code":True},{"label":"环境","value":"测试"}]
+        choices=[{"id":"staging","label":"部署测试","style":"primary"},{"id":"skip","label":"本次跳过"}]
+        decision_card=card("approval",fields=fields,choices=choices)
+        choice_route=f"{route}/confirmations/{decision_card}/decide"
+        api(choice_route,{"decision":"choose","choiceId":"staging"},403)
+        decide(decision_card,"confirm",400)
+        api(choice_route,{"decision":"choose","choiceId":"missing"},400,**view)
+        assert db.execute("SELECT status FROM user_confirmations WHERE id=?",(decision_card,)).fetchone()==("pending",)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            decisions=list(pool.map(lambda choice: http(base,f"/api/{choice_route}",
+                {"decision":"choose","choiceId":choice["id"]},**view),choices))
+        assert sorted(code for code,_ in decisions)==[200,409],decisions
+        result=next(response for code,response in decisions if code==200)
+        assert result["request"]["fields"][0]==fields[0],result
+        assert result["result"]["choiceId"] in ("staging","skip"),result
+        assert notified(decision_card,"completed")["choiceId"]==result["result"]["choiceId"]
+        for invalid in (
+            {"kind":"approval","choices":[choices[0],choices[0]]},
+            {"kind":"approval","fields":[{"label":"bad","value":{}}]},
+            {"kind":"local_command","command":"echo test","choices":choices},
+        ):
+            cmd("sender","request_user_confirmation",{"title":"invalid","summary":"test",**invalid},400)
+
         command=("Write-Output confirmed; Write-Output 'token=secret-test-value'" if os.name=="nt" else
                  "printf 'confirmed\ntoken=secret-test-value\n'")
         execution=card("local_command",command=command)
@@ -181,6 +204,10 @@ def verify(executable, case, check_lan=False):
         cmd("sender","request_user_confirmation",{"kind":"release_sign","title":"sign","summary":"test",
             "payloadPath":str(outside),"expectedSha256":"0"*64},403)
         signing=card("release_sign",payloadPath="output/payload.json",expectedSha256=sha256(payload.read_bytes()).hexdigest())
+        frozen=json.loads(db.execute("SELECT request FROM user_confirmations WHERE id=?",(signing,)).fetchone()[0])
+        assert "Fields" not in frozen and "Choices" not in frozen, frozen
+        legacy=next(post for post in api(route+"/chat") if post["id"]==signing)["confirmation"]["request"]
+        assert {field["label"]:field["value"] for field in legacy["fields"]}["文件 SHA-256"]==legacy["expectedSha256"]
         payload.write_text('{"version":"changed"}',encoding="utf-8")
         assert decide(signing,"confirm")["status"]=="failed"
         result=notified(signing,"failed")
@@ -219,6 +246,14 @@ try {
               env=dict(os.environ,FF_AGENT_PORT=str(urlsplit(base).port),FF_P0_WINDOW_GRANT="sender"))
         assert cli.returncode==0, cli.stderr
         cli_id=json.loads(cli.stdout)["id"]
+        cli_choice=subprocess.run([*command_line,"agent","request-user-confirmation","--stdin"],
+            input=json.dumps({"kind":"approval","title":"CLI choices","summary":"test","fields":fields,"choices":choices}),
+            capture_output=True,encoding="utf-8",timeout=15,
+            env=dict(os.environ,FF_AGENT_PORT=str(urlsplit(base).port),FF_P0_WINDOW_GRANT="sender"))
+        assert cli_choice.returncode==0,cli_choice.stderr
+        choice_id=json.loads(cli_choice.stdout)["id"]
+        assert api(f"{route}/confirmations/{choice_id}/decide",{"choiceId":"skip"},**view)["result"]["choiceId"]=="skip"
+        notified(choice_id,"completed")
         if check_lan:
             pairing=api("lan-access/pairing",{})
             address=pairing["address"]
@@ -245,7 +280,8 @@ try {
         with client.open(base+"/api/events?page="+view["X-FF-View"],timeout=5) as events:
             next_state(events)
             request={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test"}
+                "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test",
+                    "fields":fields,"choices":choices}
             }}
             mcp=subprocess.run([*command_line,"workbench-mcp",root,"--notify-port",str(urlsplit(base).port)],
                 input=json.dumps(request)+"\n",capture_output=True,encoding="utf-8",timeout=15,
@@ -255,7 +291,9 @@ try {
             assert not returned.get("isError"),returned
             mcp_id=json.loads(returned["content"][0]["text"])["id"]
             next_state(events)
-            assert any(post["id"]==mcp_id for post in api(route+"/chat"))
+            mcp_card=next(post["confirmation"] for post in api(route+"/chat") if post["id"]==mcp_id)
+            assert mcp_card["request"]["fields"][0]==fields[0] and len(mcp_card["request"]["choices"])==2,mcp_card
+        print("PASS generic fields, old signing details, MCP/CLI options, invalid decisions, atomic choice and native result")
         print("PASS MCP card creation notifies the host after commit, SSE reflects final decisions, native exit status is preserved")
         print("PASS envelope policies, confirmation permissions, CAS, local execution/redaction, signing path/digest, and automatic result")
 

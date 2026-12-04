@@ -291,5 +291,10 @@ function openFromHash() {
 window.addEventListener("hashchange",openFromHash);
 if (!openFromHash()) {
   const saved = localStorage.getItem(storageKey);
-  if (saved) {code.required=false; forget.hidden=false; void open(saved);}
+  if (saved) {
+    code.required=false;
+    code.placeholder="已绑定，可直接重连";
+    forget.hidden=false;
+    void open(saved);
+  }
 }

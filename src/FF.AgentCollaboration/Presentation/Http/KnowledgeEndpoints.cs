@@ -15,8 +15,7 @@ internal static class KnowledgeEndpoints
     internal static void Map(WebApplication app, WorkbenchStartup startup)
     {
         var group = app.MapGroup("/api/knowledge");
-        group.AddEndpointFilter((context, next) => WorkbenchHost.IsLoopback(context.HttpContext)
-            ? next(context) : new ValueTask<object?>(Results.StatusCode(StatusCodes.Status403Forbidden)));
+        group.RequireLoopback();
         group.MapPut("/project", (ProjectMode input) =>
         {
             using var state = new WorkbenchStore(startup.Root);

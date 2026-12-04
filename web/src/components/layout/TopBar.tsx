@@ -7,6 +7,8 @@ import { WorkspaceIcon } from "./WorkspaceIcon";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { navigation, projectKey, remoteOnline } from "../../services/navigation";
 import { knowledgeUiLocal } from "../../services/knowledge";
+import { RemoteAccessStatus } from "./RemoteAccessStatus";
+import { topicCounts } from "./topicCounts";
 
 const modes = [["workstation","工位模式","terminal"],["tiles","多窗口","tiles"]] as const;
 
@@ -17,8 +19,8 @@ function shortProjectName(path?: string) {
   return parts.at(-1) || path;
 }
 
-export function TopBar() {
-  const {snapshot,topic,rosters,totals,selectedTopicId,workspaceMode,workspaceSurface,switchingTopic,tilesChatHidden}=useWorkbench();
+export function TopBar({mobile,toggleInspector}:{mobile:boolean;toggleInspector:()=>void}) {
+  const {snapshot,topic,rosters,totals,selectedTopicId,workspaceMode,workspaceSurface,switchingTopic,tilesChatHidden,inspectorOpen}=useWorkbench();
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [settingsPath, setSettingsPath] = useState<string>();
@@ -67,15 +69,6 @@ export function TopBar() {
   }
 
   const version = snapshot?.version ? "Base v" + snapshot.version : "Base";
-
-  function topicCounts(t: Topic) {
-    const roster = rosters.get(t.id);
-    const members = roster?.members ?? [];
-    const unread = roster?.unread ?? 0;
-    const remotes = snapshot?.federation?.remotes.filter(r => r.topicId === t.id) ?? [];
-    const online = members.filter(m => m.agent.online).length + remotes.filter(remoteOnline).length;
-    return { online, total: members.length + remotes.length, unread };
-  }
 
   return <>
     <header className="topbar">
@@ -160,7 +153,7 @@ export function TopBar() {
         <nav className="topic-tabs" aria-label="小组切换">
           {visibleTabs.map(t => {
             const selected = t.id === selectedTopicId;
-            const { online, total, unread } = topicCounts(t);
+            const { online, total, unread } = topicCounts(t.id,rosters,snapshot);
             return <button key={t.id} type="button" className="topic-tab" data-topic={t.id}
               data-selected={selected || undefined} data-activity={t.activity}
               aria-current={selected ? "page" : undefined} title={t.name + (t.status === "finished" ? "（已归档）" : "")}
@@ -201,18 +194,16 @@ export function TopBar() {
                 <span className="nav-dot" aria-hidden="true"/>{counts[activity]}
               </span>)}
           </div>
-          <TeamProposalControl />
-          <RemoteUnlockButton />
-          <PlatformUpdates version={version}/>
+          {!mobile && <><TeamProposalControl /><RemoteAccessStatus mobile={false}/><PlatformUpdates version={version}/></>}
           <button id="open-settings" type="button" className="ui-button ui-button--ghost ui-button--compact" aria-haspopup="dialog"
             aria-label="设置" title="设置" onClick={()=>window.dispatchEvent(new Event("ff:open-settings"))}><WorkspaceIcon name="settings"/><span>设置</span></button>
           <button id="toggle-inspector" type="button" className="ui-button ui-button--ghost ui-button--compact" aria-controls="inspector-shell"
-            aria-label="切换右侧文件栏" aria-keyshortcuts="Control+Alt+B" title="切换右侧文件栏（Ctrl+Alt+B）"
-            onClick={()=>navigation.toggleInspector()}><WorkspaceIcon name="panel"/></button>
+            aria-label="切换右侧文件栏" aria-pressed={inspectorOpen} aria-keyshortcuts="Control+Alt+B" title="切换右侧文件栏（Ctrl+Alt+B）"
+            onClick={toggleInspector}><WorkspaceIcon name="panel"/></button>
         </div>
       </div>
     </header>
+    {mobile && <RemoteAccessStatus mobile/>}
     {settingsPath && <ProjectKnowledgeDialog key={settingsPath} project={settingsPath} onClose={() => setSettingsPath(undefined)}/>}
   </>;
 }
-import { RemoteUnlockButton } from "../dialogs/RemoteDeviceSettings";

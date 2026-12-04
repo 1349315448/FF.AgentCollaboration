@@ -12,6 +12,9 @@ self.addEventListener("message", event => {
 self.addEventListener("fetch", event => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  const app = url.pathname === "/portal/app";
+  // 浏览器直接加载入口和公共资源，工作台请求才交给远端隧道。
+  if (!app && (url.pathname === "/portal" || url.pathname.startsWith("/portal/") || !event.clientId)) return;
   event.respondWith(routeFetch(event,url));
 });
 

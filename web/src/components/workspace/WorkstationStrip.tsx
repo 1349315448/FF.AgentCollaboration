@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, type RefObject } from "react";
 import { navigation } from "../../services/navigation";
+import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
 import type { DeskMember } from "./WorkstationCard";
 import { useWorkDuration } from "./workDuration";
@@ -16,6 +17,7 @@ function WorkstationStripChip({
   selectedRef?: RefObject<HTMLDivElement | null>;
 }) {
   const duration = useWorkDuration(member.workingMs, member.workingSince);
+  const leader=member.leader && !member.external;
   const tileHint = tileOpen === false ? "已收起，点击展开窗口" : undefined;
   const title = [member.statusDetail ?? member.status, duration ? (duration.paused ? "已工作（暂停）" : "已工作") + " " + duration.text : undefined, tileHint].filter(Boolean).join(" · ");
   return <div className="workstation-chip-group" data-current={isCurrent||undefined}
@@ -29,7 +31,8 @@ function WorkstationStripChip({
       data-supervision={member.supervision} data-external={member.external || undefined}
       aria-current={isCurrent?"true":undefined}
       title={title}
-      aria-label={(member.external?"联系 @":"@")+member.name+" · "+member.status+(duration?" "+duration.text:"")+(tileHint?" · "+tileHint:"")} onClick={member.open}>
+      aria-label={(member.external?"联系 @":"@")+member.name+(leader?" · 组长":"")+" · "+member.status+(duration?" "+duration.text:"")+(tileHint?" · "+tileHint:"")} onClick={member.open}>
+      {leader && <LeaderFlag />}
       <span className="nav-dot agent-light" aria-hidden="true"/>
       <span className="workstation-chip-name">@{member.name}</span>
       {!member.external && duration && <span className="workstation-chip-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}>{duration.text}</span>}
@@ -57,13 +60,15 @@ export function WorkstationStrip({
 }) {
   const selected=useRef<HTMLDivElement>(null);
   const switches=useRef<HTMLDivElement>(null);
-  const online=members.filter(member=>member.supervision!=="offline");
-  const offline=members.filter(member=>member.supervision==="offline");
-  const selectedPosition=[...online,...offline].findIndex(member=>member.id===focused);
-  const selectedOnline=online.some(member=>member.id===focused);
+  const leader=members.find(member=>member.leader && !member.external);
+  const online=members.filter(member=>member!==leader && member.supervision!=="offline");
+  const offline=members.filter(member=>member!==leader && member.supervision==="offline");
+  const firstGroup=leader ? [leader,...online] : online;
+  const ordered=[...firstGroup,...offline];
+  const selectedPosition=ordered.findIndex(member=>member.id===focused);
   const openedSet=openedIds ? new Set(openedIds) : null;
   const collapsedCount=openedSet ? members.filter(m=>!m.external && !openedSet.has(m.id)).length : 0;
-  useEffect(()=>{selected.current?.scrollIntoView({block:"nearest",inline:"nearest"});},[focused,selectedPosition,selectedOnline]);
+  useEffect(()=>{selected.current?.scrollIntoView({block:"nearest",inline:"nearest"});},[focused,selectedPosition]);
   useEffect(()=>{
     const scroller=switches.current;
     if (!scroller) return;
@@ -91,15 +96,17 @@ export function WorkstationStrip({
       scroller.removeEventListener("scroll",update);
       scroller.removeEventListener("wheel",wheel);
     };
-  },[members.length,online.length,collapsedCount,canAdd,topicId]);
+  },[members.length,firstGroup.length,leader?.id,collapsedCount,canAdd,topicId]);
   return <nav id={id} className="workstation-strip" aria-label="Agent 切换与管理">
     {showBack && <button type="button" className="ui-button ui-button--ghost ui-button--compact"
-      aria-keyshortcuts="Escape Alt+Escape" onClick={()=>navigation.returnToWorkstations()}>← 返回工位 <kbd>Esc</kbd></button>}
+      aria-keyshortcuts="Escape Alt+Escape" onClick={()=>navigation.returnToWorkstations()}>
+      <span>← 返回<span className="workstation-back-target">工位</span></span> <kbd>Esc</kbd>
+    </button>}
     <div className="workstation-switch-viewport">
     <div className="workstation-switches" ref={switches}>
-      {[...online,...offline].map((member,index)=>(
+      {ordered.map((member,index)=>(
         <Fragment key={member.id}>
-        {index===online.length && online.length>0 && <span className="workstation-switch-separator" aria-hidden="true"/>}
+        {index===firstGroup.length && firstGroup.length>0 && <span className="workstation-switch-separator" aria-hidden="true"/>}
         <WorkstationStripChip key={member.id} member={member} isCurrent={member.id===focused}
           tileOpen={openedSet && !member.external ? openedSet.has(member.id) : undefined}
           selectedRef={selected} />

@@ -93,7 +93,11 @@ internal static class AntigravityEngineFixture
                             @params=new {sessionId=argsMap["sessionId"],update}}));
                         for(int i=1;i<=12;i++)
                         {
-                            replay(new {sessionUpdate="user_message_chunk",content=new {text="REPLAY_QUESTION_"+i.ToString("D2")}});
+                            string text="REPLAY_QUESTION_"+i.ToString("D2");
+                            if(i==11) text+=" | RETURN_HINT: PRESERVED_PLAIN_TEXT";
+                            if(i==10) text="MSG_ID: 1234abcd | FROM_AGENT: Fixture Sender | REPLY_POLICY: required | TYPE: fixture | "+
+                                "SUMMARY: REPLAY_CURRENT_BODY | HANDOFF_DOC: HIDDEN_DOCUMENT | ATTACH_FILES: HIDDEN_ATTACHMENT | RETURN_HINT: HIDDEN_HINT";
+                            replay(new {sessionUpdate="user_message_chunk",content=new {text}});
                             if(i==12)
                             {
                                 replay(new {sessionUpdate="agent_thought_chunk",content=new {text="HISTORY_TRACE_THOUGHT"}});

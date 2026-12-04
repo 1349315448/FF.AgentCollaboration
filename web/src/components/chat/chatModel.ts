@@ -7,12 +7,13 @@ import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenc
 export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean }
 export interface Attachment { name:string; key:string; project?:string; path?:string; expiresAt?:number|null }
 export interface UpdateAuthorization { id:string; name:string; status:string; action:"apply"|"restart"; version:string; mode:"now"|"idle"; remembered?:boolean }
+export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
 export interface UserConfirmation {
   id:string; name:string; status:"pending"|"running"|"completed"|"failed"|"rejected"; canDecide:boolean;
   request:{kind:"approval"|"release_sign"|"local_command"; title:string; summary:string; confirmLabel:string; rejectLabel:string;
-    details?:string; command?:string; workingDirectory?:string; riskNote?:string; payloadPath?:string;
-    expectedSha256?:string; version?:string; trustAnchorSha256?:string; keyName?:string; publicKeyPath?:string};
-  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string};
+    details?:string; command?:string; workingDirectory?:string; riskNote?:string;
+    fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[]};
+  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string};
 }
 export interface ChatPost {
   id:string; topic:string; source:string; sender:string; text:string; createdAt:string; replyTo?:string;
@@ -22,7 +23,7 @@ export interface ChatPost {
 }
 export const confirmationStatus = (card:UserConfirmation) => ({
   pending: "待确认", running: "执行中…", rejected: "已拒绝", failed: "执行失败",
-  completed: card.request.kind==="release_sign" ? "已签名" : card.request.kind==="approval" ? "已确认" : "执行完成"
+  completed: card.result?.choiceId ? "已选择" : card.request.kind==="release_sign" ? "已签名" : card.request.kind==="approval" ? "已确认" : "执行完成"
 })[card.status];
 export type ChatFlight = ChatPost & {finalResult?:boolean};
 export interface ChatLink { id:string; name:string; leaderId?:string; leaderName?:string; peerMembers:string[]; peerMode:string }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { request } from "../../services/api";
 import { copyText } from "../../services/clipboard";
 import { MarkdownBody } from "../inspector/MarkdownBody";
@@ -11,11 +11,11 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
   const [busy,setBusy]=useState(false);
   useEffect(()=>setCard(confirmation),[confirmation]);
   const {request:action,result}=card;
-  async function decide(decision:"confirm"|"reject") {
+  async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string) {
     setBusy(true);
     try {
       setCard(await request<UserConfirmation>(`/topics/${topic}/confirmations/${card.id}/decide`,{
-        method:"POST",body:{decision}
+        method:"POST",body:{decision,choiceId}
       }));
     } catch (error) { notice((error as Error).message); }
     finally { setBusy(false); }
@@ -28,12 +28,10 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     </div>
     <p>{action.summary}</p>
     {action.details && <MarkdownBody content={action.details}/>}
-    {action.kind==="release_sign" && <dl>
-      {action.version && <><dt>版本</dt><dd>{action.version}</dd></>}
-      <dt>待签文件</dt><dd>{action.payloadPath}</dd>
-      <dt>文件 SHA-256</dt><dd><code>{action.expectedSha256}</code></dd>
-      <dt>公钥指纹</dt><dd><code>{action.trustAnchorSha256}</code></dd>
-      <dt>CNG 密钥</dt><dd>{action.keyName}</dd>
+    {!!action.fields?.length && <dl>
+      {action.fields.map((field,index)=><Fragment key={index}>
+        <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : field.value}</dd>
+      </Fragment>)}
     </dl>}
     {action.workingDirectory && <dl><dt>工作目录</dt><dd>{action.workingDirectory}</dd></dl>}
     {action.command && <div className="chat-confirmation-command">
@@ -50,8 +48,12 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
       {result.output && <details><summary>查看输出摘要</summary><pre>{result.output}</pre></details>}
     </div>}
     {card.status==="pending" && (card.canDecide ? <div className="chat-confirmation-actions">
-      <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
-      <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>
+      {action.choices?.length ? action.choices.map(choice=><button key={choice.id} type="button"
+        className={`ui-button ui-button--compact ui-button--${choice.style==="default" || !choice.style ? "ghost" : choice.style}`}
+        disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : <>
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
+        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>
+      </>}
     </div> : <p>请在本机工作台确认</p>)}
   </section>;
 }

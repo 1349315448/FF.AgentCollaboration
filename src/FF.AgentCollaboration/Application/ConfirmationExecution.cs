@@ -42,7 +42,8 @@ internal static class ConfirmationExecution
             _ => "确认"
         });
         string reject = Optional(input.RejectLabel, "拒绝按钮", 24) ?? "拒绝";
-        var request = new UserConfirmationRequest(input.Kind, title, summary, ConfirmLabel: confirm, RejectLabel: reject);
+        var request = new UserConfirmationRequest(input.Kind, title, summary, ConfirmLabel: confirm, RejectLabel: reject,
+            Fields: ValidateFields(input.Fields), Choices: ValidateChoices(input.Kind,input.Choices));
         return input.Kind switch
         {
             "approval" => request with { Details = Optional(input.Details, "详情", 6000) },
@@ -63,6 +64,28 @@ internal static class ConfirmationExecution
             },
             _ => throw new WorkbenchError("确认类型必须是 release_sign、local_command 或 approval")
         };
+    }
+
+    private static ConfirmationField[]? ValidateFields(ConfirmationField[]? fields)
+    {
+        if (fields is null or {Length:0}) return null;
+        if (fields.Length > 12 || fields.Any(field=>field==null))
+            throw new WorkbenchError("卡片最多支持 12 个有效详情字段");
+        return fields.Select(field=>new ConfirmationField(
+            WorkbenchInput.Text(field.Label,"详情标签",40),
+            WorkbenchInput.Text(field.Value,"详情值",2000),field.Code)).ToArray();
+    }
+
+    private static ConfirmationChoice[]? ValidateChoices(string? kind, ConfirmationChoice[]? choices)
+    {
+        if (choices is null or {Length:0}) return null;
+        if (kind != "approval") throw new WorkbenchError("多选项仅用于授权决策卡");
+        if (choices.Length is <2 or >6 || choices.Any(choice=>choice==null ||
+            choice.Id is not {Length:>0 and <=40} || choice.Id.Any(ch=>!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_')) ||
+            choice.Style is not (null or "default" or "primary" or "secondary" or "danger")) ||
+            choices.Select(choice=>choice.Id).Distinct(StringComparer.Ordinal).Count()!=choices.Length)
+            throw new WorkbenchError("请提供 2 至 6 个有效且不重复的决策选项");
+        return choices.Select(choice=>choice with { Label=WorkbenchInput.Text(choice.Label,"选项文字",24) }).ToArray();
     }
 
     private static string? Optional(string? value, string label, int limit) =>

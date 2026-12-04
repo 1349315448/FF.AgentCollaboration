@@ -249,4 +249,4 @@ def verify(exe, qwen_entry, case, stdio=False):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ff-qwen-startup-") as case:
-        verify(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(case), "--stdio" in sys.argv[3:])
+        verify(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(case).resolve(), "--stdio" in sys.argv[3:])

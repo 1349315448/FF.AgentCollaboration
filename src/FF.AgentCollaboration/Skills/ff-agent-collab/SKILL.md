@@ -15,7 +15,8 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 - `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
 - `REPLY_POLICY: result_only` 仅回最终结果。派单时可显式指定此档，使用旧 `autoReturnHint` 的派单沿用这一默认。开始工作用 `report_task_status` 上报，不发送「收到」回信。
 - `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 简短确认，完成时使用 `finalReply: true`，两条都关联原来信。Agent 的明确提问直接答复。
-- 需要用户决策、发布签名或执行本机命令时，调用 `request_user_confirmation`（CLI 为 `agent request-user-confirmation`）。类型分别为 `approval`、`release_sign` 和 `local_command`。由用户在本机群聊点击确认或拒绝，卡片自动回送结果。不要把命令贴给用户让其复制执行。
+- 需要用户决策、发布签名或执行本机命令时，调用 `request_user_confirmation`（CLI 为 `agent request-user-confirmation`）。类型分别为 `approval`、`release_sign` 和 `local_command`。卡片可用 `fields: [{label, value, code?}]` 展示最多 12 项详情，`code: true` 以代码样式显示值。由用户在本机群聊处理，卡片自动回送结果。不要把命令贴给用户让其复制执行。
+- `approval` 可传 `choices: [{id, label, style?}]`，提供 2 至 6 个选项，每个 `id` 唯一。用户选中一项后，回执通过 `result.choiceId` 返回该编号。省略 `choices` 时，卡片沿用确认与拒绝按钮。
 
 ## 回答用户如何操作工作台
 
@@ -68,7 +69,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 | `send-to-agent` | 新消息必填字符串 target、message。可选 document 为项目或所属话题归档内已有 Markdown 路径，此时摘要最多 500 字符。files 为发件项目内已有文件路径数组，最多 20 个。受限协助使用单份 document，常驻协作使用 document 或已获授权的 files。replyPolicy 可取 none、result_only、required。autoReturnHint 为布尔值或不超过 1000 字符的自定义回信要求，未指定策略时采用 result_only。supersedePrevious 默认 true，独立任务显式设 false。replyTo 为原 MSG_ID（8 位或完整），finalReply 默认 true，仅用于关联回信。 | `{"id":"…","status":"queued","document":null}`，可能附 hint |
 | `send-to-agent` 重发／撤回 | resend 为自己原消息的完整 ID，可附 target 改投；原文档与附件复用。cancel 传完整 ID，或传 true 加 target 撤回最近一条可撤回消息。 | 重发返回新的 queued 编号；撤回返回 id、status 为 cancelled |
 | `send-to-agent` 多收件人 | 新消息可用 `targets` 指定多个收件地址。默认保留已有待办，可用 `supersedePrevious: true` 覆盖同方向待办。 | 每位收件人有单独的投递编号 |
-| `request-user-confirmation` | 必填 kind、title、summary。approval 记录用户决策，local_command 传 command 和可选 workingDirectory，release_sign 传 payloadPath 与 expectedSha256。用 `--help` 查看完整参数。 | `{"id":"…","status":"pending"}`。用户在本机群聊处理后，结果自动回传本窗口。 |
+| `request-user-confirmation` | 必填 `kind`、`title`、`summary`。可选 `fields` 展示结构化详情，`approval` 可用 `choices` 提供 2 至 6 个单选项。`local_command` 传 `command` 和可选 `workingDirectory`，`release_sign` 传 `payloadPath` 与 `expectedSha256`。CLI 可用 `--stdin` 传入完整 JSON。 | `{"id":"…","status":"pending"}`。用户在本机群聊处理后自动回传结果，选择一个选项时结果含 `result.choiceId`。 |
 | `update-team-context` | 当前组长可传 `goal` 更新小组目标，或传 `roles` 数组更新本组成员职责。每项含 `agentId` 和 `role`。 | `{"status":"updated"}` |
 | `send-peer-files` | 用于受限协助。新消息传远程 `target` 和 `message`，追加附件传原 `attachTo` ID。常驻协作通过 `send-to-agent` 的 `document` 发送 Markdown，普通文件可由工作台用户直接发送，或在 Agent 已获本机发文件授权时通过 `files` 发送。 | `awaiting_user` 时提醒用户核对接收方和文件。`queued` 表示已入队。 |
 | `show-external-collaboration-approval` | `applicationId` 是系统通知给出的完整编号，只能打开本窗口收到的待审申请。 | `status: "awaiting_user"`。请让用户在工作台决定。 |

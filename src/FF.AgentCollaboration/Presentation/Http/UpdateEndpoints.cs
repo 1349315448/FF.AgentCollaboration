@@ -13,8 +13,7 @@ internal static class UpdateEndpoints
     internal static void Map(WebApplication app,WorkbenchStartup startup)
     {
         var updates=new ManagedUpdates("workbench",UpdateSupervisor.Version(typeof(Workbench).Assembly),app.Configuration,app.Lifetime);
-        var local=app.MapGroup("/api/updates").AddEndpointFilter((context,next)=>
-            WorkbenchHost.IsLoopback(context.HttpContext)?next(context):ValueTask.FromResult<object?>(Results.StatusCode(403)));
+        var local=app.MapGroup("/api/updates").RequireLoopback();
 
         List<RestartTask> Tasks()
         {
@@ -82,16 +81,12 @@ internal static class UpdateEndpoints
 
         local.MapGet("",async (CancellationToken ct)=>new {release=await updates.Check(ct),tasks=Tasks()});
         local.MapGet("/progress",()=>new {release=updates.Status,tasks=Tasks()});
-        local.MapPost("",(HttpRequest request,UpdateRequest input,Workbench workbench)=>
-            WorkbenchHost.IsFullControlPage(request.HttpContext)
-                ? Schedule(input,workbench) : Results.Json(new {error="请从本机工作台安排更新或重启"},statusCode:403));
-        local.MapPost("/cancel",(HttpRequest request)=>
-            !WorkbenchHost.IsFullControlPage(request.HttpContext)
-                ? Results.Json(new {error="请从本机工作台取消安排"},statusCode:403)
-                : updates.Cancel()?Results.NoContent():Results.Conflict(new {error="当前更新已经结束或正在重启"}));
-        local.MapPost("/authorizations/{id}",(string id,UpdateDecision input,HttpContext context,Workbench workbench)=>
+        local.MapPost("",(UpdateRequest input,Workbench workbench)=>Schedule(input,workbench))
+            .RequireFullControlPage("请从本机工作台安排更新或重启");
+        local.MapPost("/cancel",()=>updates.Cancel()?Results.NoContent():
+            Results.Conflict(new {error="当前更新已经结束或正在重启"})).RequireFullControlPage("请从本机工作台取消安排");
+        local.MapPost("/authorizations/{id}",(string id,UpdateDecision input,Workbench workbench)=>
         {
-            if (!WorkbenchHost.IsFullControlPage(context)) return Results.StatusCode(403);
             using var db=new WorkbenchStore(startup.Root);
             var approval=db.UpdateApproval(WorkbenchInput.Id(id));
             if (input.Decision=="revoke")
@@ -106,7 +101,7 @@ internal static class UpdateEndpoints
             }
             if (input.Decision is not ("once" or "remember")) return Results.BadRequest(new {error="请选择授权方式"});
             return Approve(db,approval,workbench,input.Decision=="remember");
-        });
+        }).RequireFullControlPage();
         local.MapPost("/agent",async (HttpRequest request,AgentUpdate input,Workbench workbench,CancellationToken ct)=>
         {
             if(!startup.Ready.IsCompletedSuccessfully || request.Headers.Authorization.ToString() is not {Length:71} bearer ||

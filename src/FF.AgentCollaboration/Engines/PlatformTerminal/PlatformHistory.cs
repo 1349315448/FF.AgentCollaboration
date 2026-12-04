@@ -59,23 +59,33 @@ internal sealed class PlatformHistory(string? expectedSession)
         display.Marker("divider","以上为历史对话");
     }
 
+    private const string LegacyIntroduction =
+        "这是工作台绑定的会话。优先使用 ff_collab MCP 的 send_to_agent、report_task_status 和 receive_message。" +
+        "用 collab_call 调用其他协作命令，用 collab_help 查询参数。MCP 不可用时使用 FF.AgentCollaboration agent CLI。" +
+        "收到仅含 MSG_ID 的提醒时先领取正文，回信使用信封指定的对象和 replyTo。";
     private static readonly Regex Envelope=new(
-        @"\AMSG_ID: (?<id>[a-fA-F0-9]{8}(?:[a-fA-F0-9]{24})?) \| FROM_AGENT: (?<sender>[^|\r\n]+) \| (?:TYPE: [^|]+ \| )?(?<content>[\s\S]*)",
+        @"\AMSG_ID: (?<id>[a-fA-F0-9]{8}(?:[a-fA-F0-9]{24})?) \| FROM_AGENT: (?<sender>[^|\r\n]+) \| " +
+        @"(?:REPLY_POLICY: (?:none|result_only|required) \| )?(?:TYPE: [^|\r\n]+ \| )?(?<content>(?:MSG: |SUMMARY: |HANDOFF_DOC: )[\s\S]*)",
         RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
     private static readonly string[] Metadata=[" | HANDOFF_DOC: "," | ATTACH_FILES: "," | REPLY_TO: "," | RETURN_HINT: "," | GROUP_REPLY: "];
+
+    private static string WithoutIntroduction(string text)
+    {
+        var introduction=text.StartsWith(PlatformTerminalHost.CollaborationIntroduction,StringComparison.Ordinal)
+            ? PlatformTerminalHost.CollaborationIntroduction : LegacyIntroduction;
+        if (!text.StartsWith(introduction,StringComparison.Ordinal)) return text;
+        var remainder=text.AsSpan(introduction.Length);
+        if (remainder.StartsWith(PlatformTerminalHost.DshIntroduction,StringComparison.Ordinal))
+            remainder=remainder[PlatformTerminalHost.DshIntroduction.Length..];
+        if (remainder.StartsWith("\r\n",StringComparison.Ordinal)) return remainder[2..].ToString();
+        return remainder.StartsWith("\n",StringComparison.Ordinal) ? remainder[1..].ToString() : text;
+    }
 
     private static void RenderUser(StringBuilder buffer,PlatformTurnDisplay display)
     {
         if (buffer.Length==0) return;
-        string text=buffer.ToString();
+        string text=WithoutIntroduction(buffer.ToString());
         buffer.Clear();
-        if (text.StartsWith(PlatformTerminalHost.CollaborationIntroduction,StringComparison.Ordinal))
-        {
-            text=text[PlatformTerminalHost.CollaborationIntroduction.Length..];
-            if (text.StartsWith(PlatformTerminalHost.DshIntroduction,StringComparison.Ordinal))
-                text=text[PlatformTerminalHost.DshIntroduction.Length..];
-            text=text.TrimStart('\r','\n');
-        }
         var match=Envelope.Match(text);
         if (!match.Success)
         {

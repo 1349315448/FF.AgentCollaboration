@@ -51,27 +51,24 @@ export async function removeRemoteCapsule(remote:Capsule) {
   await request("/peers/remotes/"+remote.id+"?"+new URLSearchParams({topic:remote.topicId}),{method:"DELETE"});
 }
 
-export function NodePreferences() {
+export function NodePreferences({active}:{active:boolean}) {
   const [node,setNode]=useState<NodeInfo>(),[name,setName]=useState(""),[ip,setIp]=useState(""),[note,setNote]=useState("");
   const [publicEndpoint,setPublicEndpoint]=useState("");
   const [usage,setUsage]=useState<{files:number,bytes:number}>();
   useEffect(()=>{
-    const dialog=document.querySelector<HTMLDialogElement>("#settings-dialog")!;
-    let generation=0;
-    function load() {
-      const attempt=++generation;
-      if (!dialog.open) return;
-      setNode(undefined);setNote("");
-      request<{files:number,bytes:number}>("/peers/storage").then(v=>{if(attempt===generation)setUsage(v);}).catch(e=>{if(attempt===generation)setNote(errorText(e));});
-      request<NodeInfo>("/peers/node").then(value=>{
-        if (attempt!==generation || !dialog.open) return;
-        setNode(value);setName(value.nodeName || "");setIp(value.selectedIp || "");
-        setPublicEndpoint(value.publicEndpoint || "");
-      }).catch(e=>{if (attempt===generation) setNote(errorText(e));});
-    }
-    dialog.addEventListener("toggle",load);
-    return ()=>{generation++;dialog.removeEventListener("toggle",load);};
-  },[]);
+    if (!active) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    const failed = (error:unknown) => {if (!signal.aborted) setNote(errorText(error));};
+    setNode(undefined);setNote("");
+    void request<{files:number;bytes:number}>("/peers/storage",{signal}).then(setUsage,failed);
+    void request<NodeInfo>("/peers/node",{signal}).then(value=>{
+      if (signal.aborted) return;
+      setNode(value);setName(value.nodeName || "");setIp(value.selectedIp || "");
+      setPublicEndpoint(value.publicEndpoint || "");
+    },failed);
+    return ()=>controller.abort();
+  },[active]);
   return <section className="fed-fields"><h3>联邦节点</h3>
     <label>本端名称<input disabled={!node} maxLength={60} value={name} onChange={e=>setName(e.target.value)}/></label>
     <label>监听网卡<select disabled={!node} value={ip} onChange={e=>setIp(e.target.value)}><option value="">自动选择</option>

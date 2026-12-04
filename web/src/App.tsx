@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 import { TopBar } from "./components/layout/TopBar";
 import { MobileNavigation,MobileTopics,type MobileSurface } from "./components/layout/MobileNavigation";
 import { WorkspaceLayout } from "./components/workspace/WorkspaceLayout";
@@ -20,15 +20,31 @@ import { PreviewDialog } from "./components/dialogs/PreviewDialog";
 import { FederationDialog } from "./components/federation/Federation";
 import { GroupCollaborationDialog } from "./components/federation/GroupCollaboration";
 import { ConfirmDialog, Toast } from "./components/common/ConfirmDialog";
+import { navigation } from "./services/navigation";
 
+const mobileViewport = window.matchMedia("(width < 768px)");
+function subscribeViewport(change:()=>void) {
+  mobileViewport.addEventListener("change",change);
+  return ()=>mobileViewport.removeEventListener("change",change);
+}
 export function App() {
   const [mobileSurface,setMobileSurface]=useState<MobileSurface>("chat");
+  const mobile=useSyncExternalStore(subscribeViewport,()=>mobileViewport.matches);
+  const openMobileSettings = useCallback(()=>setMobileSurface("settings"),[]);
+  function toggleInspector() {
+    if (mobile && (mobileSurface==="topics" || mobileSurface==="settings")) {
+      navigation.showWorkspaceSurface("chat");
+      setMobileSurface("chat");
+      navigation.openInspector();
+    } else navigation.toggleInspector();
+  }
   return (
     <GitWorkspace>
       <div id="topic-shell" className="topic-shell" data-mobile-surface={mobileSurface}>
-        <TopBar />
+        <div className="workbench-head"><TopBar mobile={mobile} toggleInspector={toggleInspector}/></div>
         <main className="workspace" aria-label="终端工作区">
-          {mobileSurface==="topics" && <MobileTopics onSelect={()=>setMobileSurface("chat")}/>}
+          {mobile && mobileSurface==="topics" && <MobileTopics onSelect={()=>setMobileSurface("chat")}/>}
+          <SettingsDrawer mobile={mobile} mobileActive={mobileSurface==="settings"} openMobile={openMobileSettings}/>
           <p id="mention-notice" className="banner" role="status" hidden></p>
           <p id="connection-error" className="banner" role="alert" hidden></p>
           <div id="navigation-loading" role="status" aria-atomic="true" hidden>
@@ -60,7 +76,6 @@ export function App() {
       <NewAgentDialog />
 
       <SetupDialog />
-      <SettingsDrawer />
       <FolderDialog />
       <MentionPickerPopover />
       <ShortcutsDialog />

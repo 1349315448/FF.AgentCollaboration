@@ -2,19 +2,17 @@ import {useEffect, useState} from "react";
 import {request} from "../../services/api";
 
 interface LanAccess {address:string|null; client:string|null}
-export function LanAccessSettings() {
+export function LanAccessSettings({active}:{active:boolean}) {
   const [access,setAccess]=useState<LanAccess>(),[code,setCode]=useState(""),[error,setError]=useState("");
   useEffect(()=>{
-    const dialog=document.querySelector<HTMLDialogElement>("#settings-dialog")!;
-    let active=true;
-    function load() {
-      setCode("");setError("");
-      if (dialog.open) request<LanAccess>("/lan-access").then(data=>{if(active)setAccess(data);})
-        .catch(e=>{if(active)setError(e.message);});
-    }
-    dialog.addEventListener("toggle",load);
-    return ()=>{active=false;dialog.removeEventListener("toggle",load);};
-  },[]);
+    if (!active) return;
+    const controller = new AbortController();
+    setCode("");setError("");
+    void request<LanAccess>("/lan-access",{signal:controller.signal}).then(setAccess,error=>{
+      if (!controller.signal.aborted) setError(error.message);
+    });
+    return ()=>controller.abort();
+  },[active]);
   async function pairing(revoke:boolean) {
     try {
       setError("");

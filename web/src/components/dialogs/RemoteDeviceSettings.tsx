@@ -6,26 +6,6 @@ interface Device { id:string; name:string; kind:string; online:boolean; lastActi
 interface PairKey { format:string; portal:string; code:string; expiresAt:string }
 interface Privacy { configured:boolean; locked:boolean; remote:boolean; others:number }
 
-export function RemoteUnlockButton() {
-  const [locked,setLocked]=useState(false);
-  const [others,setOthers]=useState(0);
-  useEffect(()=>{
-    if(!remoteWorkbench)return;
-    const update=()=>void request<Privacy>("/access/privacy").then(value=>{
-      setLocked(value.locked);setOthers(value.others);
-    }).catch(()=>{});
-    update();
-    window.addEventListener("ff:state-changed",update);
-    return ()=>window.removeEventListener("ff:state-changed",update);
-  },[]);
-  return <>{locked && <button type="button" className="ui-button ui-button--compact" onClick={()=>void request("/access/privacy/remote-unlock",{method:"POST"}).catch(
-    error=>window.dispatchEvent(new CustomEvent("ff:toast",{detail:(error as Error).message}))) }>
-    解除主电脑锁屏
-  </button>}
-  {others>0 && <button type="button" className="ui-button ui-button--ghost ui-button--compact" title="默认保持多台设备同时在线"
-    onClick={()=>window.dispatchEvent(new CustomEvent("ff:open-settings",{detail:"devices"}))}>另有 {others} 台设备</button>}</>;
-}
-
 export function RemoteDeviceSettings() {
   const [devices,setDevices]=useState<Device[]>([]),[code,setCode]=useState(""),[configured,setConfigured]=useState(false);
   const [key,setKey]=useState<PairKey|null>(null),[qr,setQr]=useState(""),[notice,setNotice]=useState("");
@@ -90,11 +70,16 @@ export function RemoteDeviceSettings() {
       </div>}
     </>}
     {devices.map(device=><div className="remote-device-row" key={device.id}>
-      <span><strong>{device.name}</strong> · {device.kind==="phone"?"手机":"电脑"} · {device.online?"在线":"离线"}</span>
+      <div className="remote-device-title">
+        <strong>{device.name}</strong><span>{device.kind==="phone"?"手机":"电脑"}</span>
+        <small className={device.online?"health-ok":"remote-device-offline"}>{device.online?"在线":"离线"}</small>
+      </div>
       <small>{device.online ? ({"direct-lan":"内网直连",webrtc:"WebRTC 连接","encrypted-relay":"加密信令通道"})[device.transport] :
         device.lastActive ? `上次活动 ${new Date(device.lastActive).toLocaleString()}`:""}</small>
-      <button type="button" className="ui-button" disabled={busy||!device.online} onClick={()=>void perform(()=>disconnect(device,false))}>断开</button>
-      <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>setRevoke(device)}>吊销</button>
+      <div className="remote-device-controls">
+        <button type="button" className="ui-button" disabled={busy||!device.online} onClick={()=>void perform(()=>disconnect(device,false))}>断开</button>
+        <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>setRevoke(device)}>吊销</button>
+      </div>
     </div>)}
     {revoke && <div role="alert"><p>吊销「{revoke.name}」后，需重新配对。</p>
       <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>void perform(()=>disconnect(revoke,true))}>确认吊销</button>

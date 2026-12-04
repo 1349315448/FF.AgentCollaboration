@@ -1,5 +1,4 @@
 using System.Text.Json;
-using FF.AgentCollaboration.Application;
 using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Infrastructure.Storage;
@@ -14,7 +13,7 @@ internal sealed partial class WorkbenchStore
         );
         """);
 
-    internal string RequestUserConfirmation(string grant, UserConfirmationRequest request)
+    internal string RequestUserConfirmation(string grant, Func<string,UserConfirmationRequest> freeze)
     {
         string id = Guid.NewGuid().ToString("N");
         Atomic(() =>
@@ -23,7 +22,7 @@ internal sealed partial class WorkbenchStore
             if (DedicatedReader(caller.Id))
                 throw new WorkbenchError("专用审阅终端不能申请本机确认", WorkbenchFailure.Forbidden);
             var topic = Topic(caller.TopicId);
-            var frozen = ConfirmationExecution.Validate(request, topic.Project);
+            var frozen = freeze(topic.Project);
             SaveChat(id, ChatOrigin.From(caller), frozen.Title!, []);
             Exec("""
                 INSERT INTO user_confirmations(id,topic,requester,name,project,request,status)
@@ -37,7 +36,7 @@ internal sealed partial class WorkbenchStore
 
     private static UserConfirmation ReadConfirmation(Microsoft.Data.Sqlite.SqliteDataReader row) => new(
         row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4),
-        JsonSerializer.Deserialize<UserConfirmationRequest>(row.GetString(5))!, row.GetString(6),
+        JsonSerializer.Deserialize<UserConfirmationRequest>(row.GetString(5))!.WithDisplayFields(), row.GetString(6),
         row.IsDBNull(7) ? null : JsonSerializer.Deserialize<UserConfirmationResult>(row.GetString(7)));
 
     private UserConfirmation Confirmation(string topic, string id) =>
@@ -49,14 +48,20 @@ internal sealed partial class WorkbenchStore
         Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE topic=$p0 AND id IN (SELECT value FROM json_each($p1))",
             ReadConfirmation, topic, JsonSerializer.Serialize(posts)).ToDictionary(card => card.Id);
 
-    internal UserConfirmation ClaimConfirmation(string topic, string id)
+    internal (UserConfirmation Card,ConfirmationChoice? Choice) ClaimConfirmation(string topic, string id,UserConfirmationDecision decision)
     {
-        if (Exec("""
-            UPDATE user_confirmations SET status='running' WHERE id=$p0 AND topic=$p1 AND status='pending'
-              AND EXISTS(SELECT 1 FROM topics WHERE id=$p1 AND status='active' AND deleted_at IS NULL)
-            """, id, topic) != 1)
-            throw new WorkbenchError("确认卡片已处理或小组已归档", WorkbenchFailure.Conflict);
-        return Confirmation(topic, id);
+        (UserConfirmation Card,ConfirmationChoice? Choice) claimed=default!;
+        Atomic(() =>
+        {
+            if (Exec("""
+                UPDATE user_confirmations SET status='running' WHERE id=$p0 AND topic=$p1 AND status='pending'
+                  AND EXISTS(SELECT 1 FROM topics WHERE id=$p1 AND status='active' AND deleted_at IS NULL)
+                """, id, topic) != 1)
+                throw new WorkbenchError("确认卡片已处理或小组已归档", WorkbenchFailure.Conflict);
+            var card=Confirmation(topic,id);
+            claimed=(card,decision.Resolve(card.Request));
+        });
+        return claimed;
     }
 
     internal UserConfirmation FinishConfirmation(UserConfirmation card, string status, UserConfirmationResult result)

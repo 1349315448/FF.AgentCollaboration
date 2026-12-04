@@ -102,6 +102,6 @@ def manual_change(exe, case):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ff-missing-handoffs-") as work:
-        exe, case = Path(sys.argv[1]).resolve(), Path(work)
+        exe, case = Path(sys.argv[1]).resolve(), Path(work).resolve()
         copy_history(exe, case)
         manual_change(exe, case)

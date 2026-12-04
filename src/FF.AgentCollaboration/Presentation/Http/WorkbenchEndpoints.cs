@@ -68,17 +68,15 @@ internal static class WorkbenchEndpoints
             using var state = new WorkbenchStore(startup.Root);
             return state.SaveTopic(WorkbenchInput.Id(id), input);
         });
-        app.MapPut("/api/topics/{id}/leader", (HttpContext context, string id, TopicLeaderRequest input, Workbench workbench) =>
+        app.MapPut("/api/topics/{id}/leader", (string id, TopicLeaderRequest input, Workbench workbench) =>
         {
-            if (!WorkbenchHost.IsLoopback(context))
-                throw new WorkbenchError("请在本机设置话题组长", WorkbenchFailure.Forbidden);
             using var state = new WorkbenchStore(startup.Root);
             string topic = WorkbenchInput.Id(id);
             state.SetTopicLeader(topic, input.WindowId == null ? null : WorkbenchInput.Id(input.WindowId),
                 string.IsNullOrEmpty(input.ExpectedLeaderWindowId) ? input.ExpectedLeaderWindowId : WorkbenchInput.Id(input.ExpectedLeaderWindowId));
             workbench.SyncTeamRoster(topic);
             return Results.NoContent();
-        });
+        }).RequireLoopback("请在本机设置话题组长");
         app.MapPost("/api/topics/{id}/finish", (string id, Workbench workbench,CancellationToken ct) =>
             workbench.ArchiveTopic(WorkbenchInput.Id(id),null,null,ct));
         app.MapGet("/api/released-sessions", () => { using var state=new WorkbenchStore(startup.Root); return state.ReleasedSessions(); });
@@ -101,17 +99,15 @@ internal static class WorkbenchEndpoints
         app.MapGet("/api/folders", (HttpContext context, string? path) =>
         {
             var listing = ProjectFolders.List(path);
-            return new { listing.Path, listing.Parent, listing.Folders, canConfigureKnowledge = WorkbenchHost.IsLoopback(context) };
+            return new { listing.Path, listing.Parent, listing.Folders, canConfigureKnowledge = WorkbenchAccess.IsLoopback(context) };
         });
-        app.MapPut("/api/project", (HttpContext context, SelectProject request) =>
+        app.MapPut("/api/project", (SelectProject request) =>
         {
             var selected = ProjectFolders.Resolve(request.Path);
             using var state = new WorkbenchStore(startup.Root);
-            if (request.KnowledgeMode != null && !WorkbenchHost.IsLoopback(context))
-                throw new WorkbenchError("请在本机设置项目知识库", WorkbenchFailure.Forbidden);
             string mode = WorkbenchKnowledge.Configure(state, selected, request.KnowledgeMode, register: true);
             return new { project = selected, knowledgeMode = mode };
-        });
+        }).RequireLoopbackFor<SelectProject>(request=>request.KnowledgeMode != null,"请在本机设置项目知识库");
         app.MapDelete("/api/project", (string path) =>
         {
             using var state = new WorkbenchStore(startup.Root);
@@ -158,19 +154,15 @@ internal static class WorkbenchEndpoints
         }));
         app.MapGet("/api/engines/{engine}/account", (string engine, string project, SessionCatalog catalog, CancellationToken ct) =>
             catalog.Account(EngineNames.Require(engine), ProjectFolders.Resolve(project), ct));
-        app.MapGet("/api/engines/dsh/credentials", (HttpContext context, string? project) =>
+        app.MapGet("/api/engines/dsh/credentials", (string? project) =>
         {
-            if (!WorkbenchHost.IsLoopback(context))
-                throw new WorkbenchError("请在本机查看 dsh 凭据状态", WorkbenchFailure.Forbidden);
             string? folder = string.IsNullOrWhiteSpace(project) ? null : ProjectFolders.Resolve(project);
             return DeepSeekEngine.InspectCredentials(folder);
-        });
-        app.MapPost("/api/engines/dsh/credentials", (HttpContext context, SaveDshCredentialsRequest input) =>
+        }).RequireLoopback("请在本机查看 dsh 凭据状态");
+        app.MapPost("/api/engines/dsh/credentials", (SaveDshCredentialsRequest input) =>
         {
-            if (!WorkbenchHost.IsLoopback(context))
-                throw new WorkbenchError("请在本机配置 dsh 密钥", WorkbenchFailure.Forbidden);
             return DeepSeekEngine.SaveApiKey(input.ApiKey);
-        });
+        }).RequireLoopback("请在本机配置 dsh 密钥");
         // 登录终端只属于此 WebSocket；离开弹窗即释放，整个过程不创建窗口、会话或 MCP 授权。
         app.MapGet("/api/engines/{engine}/login", async (string engine, string project, string? provider, HttpContext context) =>
         {
@@ -259,14 +251,12 @@ internal static class WorkbenchEndpoints
             await workbench.SwitchSession(WorkbenchInput.Id(id), request, cancellation);
             return Results.NoContent();
         });
-        app.MapPut("/api/windows/{id}/config", async (string id, AgentConfiguration request, HttpContext context, Workbench workbench, CancellationToken ct) =>
+        app.MapPut("/api/windows/{id}/config", async (string id, AgentConfiguration request, Workbench workbench, CancellationToken ct) =>
         {
             string window=WorkbenchInput.Id(id);
-            if(request.AllowPlatformUpdate.HasValue && !WorkbenchHost.IsFullControlPage(context))
-                throw new WorkbenchError("请在本机工作台更改此 Agent 的更新与重启权限",WorkbenchFailure.Forbidden);
             await workbench.ConfigureAgent(window,request,ct);
             return Results.NoContent();
-        });
+        }).RequireFullControlFor<AgentConfiguration>(request=>request.AllowPlatformUpdate.HasValue,"请在本机工作台更改此 Agent 的更新与重启权限");
         app.MapPut("/api/windows/{id}/name", (string id, RenameAgent request) =>
         {
             using var state = new WorkbenchStore(startup.Root);
@@ -293,19 +283,17 @@ internal static class WorkbenchEndpoints
             await workbench.Stop(WorkbenchInput.Id(id), cancellation);
             return Results.NoContent();
         });
-        app.MapPost("/api/windows/{id}/platform-control", async (string id,PlatformActionInput input,Workbench workbench,HttpContext context,CancellationToken ct) =>
+        app.MapPost("/api/windows/{id}/platform-control", async (string id,PlatformActionInput input,Workbench workbench,CancellationToken ct) =>
         {
-            if (!context.Request.Headers.ContainsKey("X-FF-View"))
-                return Results.Json(new {error="请从工作台页面操作终端"},statusCode:403);
-            await workbench.PlatformAction(WorkbenchInput.Id(id),input.Terminal,input.Action,input.Id,input.Value,ct,input.Model,input.Effort);
+            await workbench.PlatformTerminals.PlatformAction(WorkbenchInput.Id(id),input.Terminal,input.Action,input.Id,input.Value,ct,input.Model,input.Effort);
             return Results.NoContent();
-        });
+        }).RequirePage("请从工作台页面操作终端");
         app.MapGet("/api/windows/{id}/platform-options",(string id,Workbench workbench)=>
-            Results.Json(workbench.PlatformOptions(WorkbenchInput.Id(id))));
+            Results.Json(workbench.PlatformTerminals.PlatformOptions(WorkbenchInput.Id(id))));
         app.MapGet("/api/windows/{id}/platform-transcript",(string id,Workbench workbench)=>
-            Results.Json(workbench.Transcript(WorkbenchInput.Id(id)).Read()));
+            Results.Json(workbench.PlatformTerminals.Transcript(WorkbenchInput.Id(id)).Read()));
         app.MapGet("/api/windows/{id}/platform-transcript/stream",(string id,Workbench workbench,CancellationToken ct)=>
-            TypedResults.ServerSentEvents(workbench.Transcript(WorkbenchInput.Id(id)).Watch(ct)));
+            TypedResults.ServerSentEvents(workbench.PlatformTerminals.Transcript(WorkbenchInput.Id(id)).Watch(ct)));
         app.MapDelete("/api/windows/{id}", async (string id, Workbench workbench, CancellationToken cancellation) =>
         {
             await workbench.Stop(WorkbenchInput.Id(id), cancellation, removeWindow: true);

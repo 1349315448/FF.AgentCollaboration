@@ -12,50 +12,40 @@ internal static class AccessEndpoints
     {
         var routes = app.MapGroup("/api/access");
         routes.MapGet("/privacy", (HttpContext context, WorkbenchEvents events, PrivacyLock privacy) =>
-            new { locked = events.LocalLocked, remote = WorkbenchHost.IsBoundRemote(context), configured = privacy.Configured,
-                others=WorkbenchHost.IsBoundRemote(context)?events.OtherRemoteDevicesOnline(WorkbenchHost.DeviceScope(context)):0 });
-        routes.MapPut("/privacy/code", (PrivacyCode input, HttpContext context, PrivacyLock privacy) =>
+            new { locked = events.LocalLocked, remote = WorkbenchAccess.IsBoundRemote(context), configured = privacy.Configured,
+                others=WorkbenchAccess.IsBoundRemote(context)?events.OtherRemoteDevicesOnline(WorkbenchAccess.DeviceScope(context)):0 });
+        routes.MapPut("/privacy/code", (PrivacyCode input,PrivacyLock privacy) =>
         {
-            if (!WorkbenchHost.IsPhysicalLocalPage(context)) return Results.StatusCode(403);
             privacy.SetCode(input.Code);
             return Results.NoContent();
-        });
-        routes.MapPost("/privacy/unlock", (PrivacyCode input, HttpContext context, PrivacyLock privacy) =>
+        }).RequirePhysicalLocalPage();
+        routes.MapPost("/privacy/unlock", (PrivacyCode input,PrivacyLock privacy) =>
+            privacy.UnlockWithCode(input.Code) ? Results.NoContent() :
+                Results.Json(new {error="锁屏码不正确或尝试过于频繁"},statusCode:403))
+            .RequirePhysicalLocalPage();
+        routes.MapPost("/privacy/remote-unlock", (PrivacyLock privacy) =>
         {
-            if (!WorkbenchHost.IsPhysicalLocalPage(context)) return Results.StatusCode(403);
-            return privacy.UnlockWithCode(input.Code) ? Results.NoContent() :
-                Results.Json(new {error="锁屏码不正确或尝试过于频繁"},statusCode:403);
-        });
-        routes.MapPost("/privacy/remote-unlock", (HttpContext context, PrivacyLock privacy) =>
-        {
-            if (!WorkbenchHost.IsBoundRemote(context) || !WorkbenchHost.IsFullControlPage(context)) return Results.StatusCode(403);
             privacy.Unlock();
             return Results.NoContent();
-        });
-        routes.MapPost("/privacy/cli-unlock", (HttpContext context, PrivacyLock privacy) =>
+        }).RequireBoundRemotePage();
+        routes.MapPost("/privacy/cli-unlock", (PrivacyLock privacy) =>
         {
-            if (!WorkbenchHost.IsLocalCliAction(context,"unlock")) return Results.StatusCode(403);
             privacy.Unlock();
             return Results.NoContent();
-        });
-        routes.MapPut("/privacy/cli-code", (PrivacyCode input,HttpContext context,PrivacyLock privacy) =>
+        }).RequireLocalCliAction("unlock");
+        routes.MapPut("/privacy/cli-code", (PrivacyCode input,PrivacyLock privacy) =>
         {
-            if (!WorkbenchHost.IsLocalCliAction(context,"set-code")) return Results.StatusCode(403);
             privacy.SetCode(input.Code);
             return Results.NoContent();
-        });
-        routes.MapGet("/devices", (HttpContext context,RemoteDevices devices) =>
-            WorkbenchHost.IsLoopback(context) ? Results.Ok(devices.List()) : Results.StatusCode(403));
-        routes.MapPost("/devices/key", (HttpContext context,RemoteDevices devices) =>
-            WorkbenchHost.IsFullControlPage(context) ? Results.Ok(devices.Issue()) : Results.StatusCode(403));
-        routes.MapPost("/devices/cli-key", (HttpContext context,RemoteDevices devices) =>
-            WorkbenchHost.IsLocalCliAction(context,"issue-key") ? Results.Ok(devices.Issue()) : Results.StatusCode(403));
-        routes.MapDelete("/devices/{id:guid}", (Guid id,bool? revoke,HttpContext context,RemoteDevices devices) =>
+        }).RequireLocalCliAction("set-code");
+        routes.MapGet("/devices", (RemoteDevices devices) => Results.Ok(devices.List())).RequireLoopback();
+        routes.MapPost("/devices/key", (RemoteDevices devices) => Results.Ok(devices.Issue())).RequireFullControlPage();
+        routes.MapPost("/devices/cli-key", (RemoteDevices devices) => Results.Ok(devices.Issue())).RequireLocalCliAction("issue-key");
+        routes.MapDelete("/devices/{id:guid}", (Guid id,bool? revoke,RemoteDevices devices) =>
         {
-            if(!WorkbenchHost.IsFullControlPage(context)) return Results.StatusCode(403);
             devices.Disconnect(id,revoke==true);
             return Results.NoContent();
-        });
+        }).RequireFullControlPage();
     }
 
     internal static bool AllowedWhileLocked(PathString path) =>

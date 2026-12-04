@@ -6,6 +6,7 @@ using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Storage;
 using FF.AgentCollaboration.Transport;
+using FF.AgentCollaboration.Protocols;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;

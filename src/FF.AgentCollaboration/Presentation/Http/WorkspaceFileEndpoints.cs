@@ -24,22 +24,20 @@ internal static class WorkspaceFileEndpoints
             string id=WorkbenchInput.Id(topic);
             return store.TaskWorkspaces().Where(workspace=>workspace.Topic==id && File.Exists(Path.Combine(workspace.Path,".git"))).ToArray();
         });
-        files.MapPost("/tasks", async (TaskWorkspaceRequest input,HttpContext context) =>
+        files.MapPost("/tasks", async (TaskWorkspaceRequest input,CancellationToken ct) =>
         {
-            if (!WorkbenchHost.IsFullControlPage(context)) return Results.StatusCode(403);
             using var store=new WorkbenchStore(startup.Root);
-            return Results.Ok(await store.CreateTaskWorkspace(input.Topic,input.Name,context.RequestAborted));
-        });
+            return Results.Ok(await store.CreateTaskWorkspace(input.Topic,input.Name,ct));
+        }).RequireFullControlPage();
         files.MapGet("/tree", (string project, string? path, bool? showIgnored, CancellationToken ct) =>
             new { entries = Browser(project).Tree(path, showIgnored == true, ct) });
         files.MapGet("/search", (string project, string? q, bool? showIgnored, CancellationToken ct) =>
             Browser(project).Search(q, showIgnored == true, ct));
-        files.MapPost("/open-folder", (HttpContext context, string project, string path) =>
+        files.MapPost("/open-folder", (string project, string path) =>
         {
-            if (!WorkbenchHost.IsLoopback(context)) return Results.StatusCode(403);
             Browser(project).OpenFolder(path);
             return Results.NoContent();
-        });
+        }).RequireLoopback();
         files.MapGet("/file", (HttpContext context, string project, string path, bool? image, bool? raw) =>
         {
             var browser = Browser(project);

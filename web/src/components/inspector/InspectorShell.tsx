@@ -23,7 +23,7 @@ export function InspectorShell() {
   const [location,locate]=useState<{project:string;path:string;line?:number;sequence:number}>();
   const [attachments,setAttachments]=useState<ChatFileSelection>();
   const [documentLink,setDocumentLink]=useState({topic:"",id:"",sequence:0});
-  const {snapshot,topic,inspectorWide}=useWorkbench();
+  const {snapshot,topic,inspectorOpen,inspectorWide}=useWorkbench();
   const {taskPath,taskWorkspaces,selectTask}=useGitWorkspace();
   const project=topic?.project??snapshot?.project;
   const fileProject=taskPath??project;
@@ -42,6 +42,9 @@ export function InspectorShell() {
     window.requestAnimationFrame(()=>previousFocus.current?.focus({preventScroll:true}));
   }
   useLayoutEffect(()=>{if (attachments) previewClose.current?.focus();},[attachments]);
+  useLayoutEffect(()=>{
+    if (!inspectorOpen) setAttachments(undefined);
+  },[inspectorOpen]);
 
   useEffect(()=>{
     locate(undefined);
@@ -95,9 +98,10 @@ export function InspectorShell() {
     if (attachments&&event.key==="Escape") {event.stopPropagation();closePreview();}
   }}>
     <div id="inspector-toolbar-host" className="inspector-header">
-      {attachments?<div className="inspector-preview-heading"><WorkspaceIcon name="attachment"/><strong>附件预览</strong>
+      {attachments?<div className="inspector-preview-heading">
         <button ref={previewClose} className="ui-button ui-button--ghost ui-button--compact" type="button"
-          aria-label="关闭附件预览" title="关闭附件预览（Esc）" onClick={closePreview}><WorkspaceIcon name="close"/></button>
+          title="返回侧栏（Esc）" onClick={closePreview}><WorkspaceIcon name="back"/><span>返回</span></button>
+        <strong>附件预览</strong>
       </div>:<div role="tablist" aria-label="右侧视图">{sections.map(([id,label,icon])=>
         <button key={id} id={"inspector-tab-"+id} type="button" role="tab" aria-controls={"inspector-panel-"+id}
           className="ui-button ui-button--ghost ui-button--compact" aria-selected={current===id} tabIndex={current===id?0:-1}

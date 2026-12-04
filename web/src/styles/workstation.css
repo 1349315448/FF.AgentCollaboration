@@ -420,6 +420,7 @@ button.desk-quota--float:hover { border-color:var(--line-accent); background:var
   color:var(--muted); font-size:var(--font-control);
 }
 .workstation-chip .agent-light { width:6px; height:6px; flex:none; }
+.workstation-chip .leader-flag { width:10px; height:10px; }
 .workstation-chip-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .workstation-chip-group:hover .workstation-chip,
 .workstation-chip[aria-current=true] { color:var(--text); }
