@@ -3,6 +3,7 @@ import { crossProjectTopics, eligibleLocalGroups, groupLinkSides, includedMember
 import { engineNames } from "../../services/engines";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
 import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenchStore";
+import { agentActivity } from "../workspace/agentSupervision";
 
 export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean; retryCount?:number; stalledReason?:string|null; deliveredBy?:string|null }
 export interface Attachment { name:string; key:string; project?:string; path?:string; expiresAt?:number|null }
@@ -26,6 +27,7 @@ export const confirmationStatus = (card:UserConfirmation) => ({
   completed: card.result?.choiceId ? "已选择" : card.request.kind==="release_sign" ? "已签名" : card.request.kind==="approval" ? "已确认" : "执行完成"
 })[card.status];
 export type ChatFlight = ChatPost & {finalResult?:boolean};
+export interface ChatArrival { topic:string; receipt:Receipt }
 export interface ChatLink { id:string; name:string; leaderId?:string; leaderName?:string; peerMembers:string[]; peerMode:string }
 export interface ChatPresence { activity:Activity; label?:string }
 export interface ChatTarget { key:string; name:string; groupId?:string; groupName?:string; detail?:string; project?:string; engine?:string; activity?:Activity; status?:string; linked?:boolean; referenceOnly?:boolean; kind:"agent"|"human"|"group-user" }
@@ -55,6 +57,20 @@ export function deliveryLabel(receipt:Receipt, activity?:Activity) {
     return `自动重试中（${receipt.retryCount}/3）`;
   return deliveryLabels[receipt.delivery] ?? "投递失败";
 }
+
+export function chatArrivals(previous:ChatPost[],updated:Iterable<ChatPost>):ChatArrival[] {
+  const known=new Map(previous.map(post=>[post.id,post]));
+  const arrivals:ChatArrival[]=[];
+  for (const post of updated) {
+    if (post.replyTo || post.replyTopic) continue;
+    const before=known.get(post.id);
+    if (!before) continue;
+    const waiting=new Set(before.receipts.filter(receipt=>receipt.delivery!=="delivered"&&!receipt.acknowledged).map(receipt=>receipt.id));
+    for (const receipt of post.receipts)
+      if (receipt.delivery==="delivered"&&!receipt.acknowledged&&waiting.has(receipt.id)) arrivals.push({topic:post.topic,receipt});
+  }
+  return arrivals;
+}
 export const position = (item:ChatPost) => item.createdAt + "/" + item.id;
 export const sortPosts = (posts:ChatPost[]) => posts.sort((a,b)=>position(a).localeCompare(position(b)));
 export function mergePosts(older:ChatPost[], latest:ChatPost[]) {
@@ -70,8 +86,9 @@ export function groupLinks(snapshot:Snapshot|undefined,topic:Topic): ChatLink[] 
   });
 }
 
-function localTarget({agent,activity}:WindowView, name:string, detail?:string): ChatTarget {
-  return {key:agent.id,name,detail,engine:engineNames[agent.engine]??agent.engine,activity,kind:"agent"};
+function localTarget(view:WindowView, name:string, detail?:string): ChatTarget {
+  const {agent}=view;
+  return {key:agent.id,name,detail,engine:engineNames[agent.engine]??agent.engine,activity:agentActivity(view),kind:"agent"};
 }
 
 const available = (target:ChatTarget) => target.activity!=null && target.activity!=="offline" && target.activity!=="finished";

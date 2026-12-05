@@ -27,7 +27,6 @@ function MinimalSvgCubicle({ state, leader, away }: {
   const reflection = id + "-reflection";
   const sweep = id + "-sweep";
   const codeClip = id + "-code";
-  const signal = state === "attention" || state === "review" || state === "danger" ? state : undefined;
 
   return <span className="cubicle-scene cubicle-scene--minimal" data-supervision={state} aria-hidden="true">
     <svg className="cubicle-art" viewBox="0 0 228 134" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
@@ -96,7 +95,7 @@ function MinimalSvgCubicle({ state, leader, away }: {
       </g>
 
       <g transform="matrix(1 0.5 0 1 122 29)">
-        {state === "idle" && <>
+        {(state === "idle" || state === "reading") && <>
           <path className="office-prompt" d="m4 5 3 2.1-3 2.1m5 .3h4.2" />
           <path className="office-prompt office-cursor" d="M14.5 9.6V5.4" />
         </>}
@@ -104,8 +103,7 @@ function MinimalSvgCubicle({ state, leader, away }: {
           <rect className="office-code" x="3" y="2" width="22" height="10.5" />
           <rect className="office-code-sweep" x="-10" y="2" width="12" height="10.5" fill={`url(#${sweep})`} />
         </g>}
-        {signal && <path className="office-screen-symbol"
-          d={signal === "review" ? "m10.5 7.4 2.5 2.5 5-5.2" : "M14 4.2v4m0 2.1v.2"} />}
+        {state === "attention" && <path className="office-screen-symbol" d="M14 4.2v4m0 2.1v.2" />}
       </g>
 
       {/* Leader flag mounted on the front-right desk surface (clear of top desk-bubble) */}
@@ -146,8 +144,7 @@ export function WorkstationCubicle({ agentId, state, engineId, leader, away, sty
     return <MinimalSvgCubicle state={state} leader={leader} away={away} />;
   }
 
-  const pose = state === "offline" || away ? "empty" : state === "working" || state === "danger" ? "typing" : "phone";
-  const signal = state === "attention" || state === "review" || state === "danger" ? state : undefined;
+  const pose = state === "offline" || away ? "empty" : state === "working" ? "typing" : state === "idle" ? "phone" : "reading";
 
   const sceneVars = {
     "--cubicle-sheet": `url("${cubicleSprites}")`,
@@ -193,12 +190,11 @@ export function WorkstationCubicle({ agentId, state, engineId, leader, away, sty
           </g>
           <rect className="cubicle-code-sweep" x="450" y="105" width="76" height="150" fill={`url(#${sweep})`} />
         </>}
-        {state === "idle" && <g className="cubicle-idle-prompt" strokeLinecap="round" fill="none">
+        {(state === "idle" || state === "reading") && <g className="cubicle-idle-prompt" strokeLinecap="round" fill="none">
           <path d="M522 162 l12 9 -12 5" />
           <path className="office-cursor" d="M542 178 l14 5" />
         </g>}
-        {signal && <path className="cubicle-screen-symbol"
-          d={signal === "review" ? "M544 176 L558 194 L588 164" : "M563 156 V186 M563 198 V201"} />}
+        {state === "attention" && <path className="cubicle-screen-symbol" d="M563 156 V186 M563 198 V201" />}
       </g>}
 
       {/* Monitor corner status LED */}

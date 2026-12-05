@@ -444,9 +444,10 @@ button:disabled { cursor: default; opacity: .42; }
 [data-supervision="reading"] { --agent-signal:color-mix(in srgb,var(--accent) 76%,var(--status-working)); --agent-state-text:var(--accent-text); }
 [data-supervision="idle"] { --agent-signal:var(--status-done); }
 [data-supervision="working"] { --agent-signal:var(--status-working); --agent-state-text:var(--working-text); }
-[data-supervision="attention"] { --agent-signal:var(--status-attention); --agent-state-text:var(--attention-text); }
-[data-supervision="review"] { --agent-signal:var(--status-done); --agent-state-text:var(--done-text); }
-[data-supervision="danger"] { --agent-signal:var(--status-danger); --agent-state-text:var(--danger); }
+[data-supervision="attention"], [data-badge="attention"] { --agent-signal:var(--status-attention); --agent-state-text:var(--attention-text); }
+[data-supervision="review"], [data-badge="review"] { --agent-signal:var(--status-done); --agent-state-text:var(--done-text); }
+[data-supervision="danger"], [data-badge="danger"] { --agent-signal:var(--status-danger); --agent-state-text:var(--danger); }
+:is(.terminal-status,.mobile-agent-state) [data-badge] { color:var(--agent-state-text); }
 [data-supervision] .agent-light { background:var(--agent-signal); }
 @media (prefers-reduced-motion:no-preference) {
   [data-supervision]:not([data-supervision=offline]) .agent-light { animation:idle-breathe 2.4s ease-in-out infinite; }

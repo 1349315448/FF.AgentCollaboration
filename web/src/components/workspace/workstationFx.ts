@@ -1,5 +1,5 @@
-import type { ChatFlight } from "../chat/chatModel";
-import { layout, selectedTopicId, snapshot, switchingTopic, type Snapshot } from "../../store/workbenchStore";
+import type { ChatArrival, ChatFlight, Receipt } from "../chat/chatModel";
+import { layout, selectedTopicId, switchingTopic, type Snapshot } from "../../store/workbenchStore";
 
 type Effect = "leader" | "dispatch" | "result";
 type Point = {x:number;y:number};
@@ -12,6 +12,7 @@ type Layer = {
 
 const media=matchMedia("(prefers-reduced-motion: reduce)");
 const svgNamespace="http://www.w3.org/2000/svg";
+const playedEffects=new Set<string>();
 let currentLayer:Layer|undefined;
 
 export function inWorkstationOverview() {
@@ -196,18 +197,30 @@ function computerPoint(id: string): { point: Point; target: Element } | undefine
   return rect ? { point: center(rect), target: monitor } : undefined;
 }
 
-function deliverResult(source:string,leader?:string|null) {
+function firstEffect(key:string) {
+  if (playedEffects.has(key)) return false;
+  playedEffects.add(key);
+  if (playedEffects.size>256) playedEffects.delete(playedEffects.values().next().value!);
+  return true;
+}
+
+function showDelivery(receipt:Receipt) {
+  if (!canPlay() || receipt.acknowledged || receipt.delivery!=="delivered") return;
+  const to=computerPoint(receipt.target);
+  if (to && firstEffect("delivered:"+receipt.id)) ring(to.target,"dispatch");
+}
+
+export function animateWorkstationArrivals(arrivals:ChatArrival[]) {
+  for (const {topic,receipt} of arrivals)
+    if (topic===selectedTopicId) showDelivery(receipt);
+}
+
+function deliverResult(id:string,source:string,recipient?:string|null) {
   const from = computerPoint(source);
   if (!from) return;
-  if (leader && leader !== source) {
-    const to = computerPoint(leader);
-    if (to) {
-      flight("result", from.point, to.point, { arrive: () => ring(to.target, "dispatch") });
-      return;
-    }
-  }
-  const to = secretaryPoint();
-  if (to) flight("result", from.point, to.point, { arrive: to.target ? () => ring(to.target, "dispatch") : undefined });
+  const to=(recipient && recipient!==source ? computerPoint(recipient) : undefined) ?? secretaryPoint();
+  if (to && firstEffect("result:"+id))
+    flight("result",from.point,to.point,{arrive:()=>ring(to.target,"dispatch")});
 }
 
 export function animateWorkstationSnapshot(next:Snapshot,previous:Snapshot|undefined,topicId:string|undefined) {
@@ -219,46 +232,41 @@ export function animateWorkstationSnapshot(next:Snapshot,previous:Snapshot|undef
   const known=new Set(previous.windows.filter(view=>view.agent.topicId===topicId).flatMap(view=>view.inbox.map(item=>item.id)));
   const local=next.windows.filter(view=>view.agent.topicId===topicId);
   const members=new Set(local.map(view=>view.agent.id));
-  const authors=new Set<string>();
-  for (const {inbox} of local) {
+  for (const {agent,inbox} of local) {
     for (const item of inbox) {
       if (item.source && members.has(item.source) && !known.has(item.id) && !item.acknowledged &&
-          item.replyTo && item.finalReply!==false && ["pending","writing"].includes(item.state)) {
-        authors.add(item.source);
+          item.replyTo && item.finalReply!==false && sentStates.has(item.state)) {
+        // 聊天回执 ID 和收件 ID 指向同一次投递，两个入口共用这个键。
+        deliverResult(item.id,item.source,agent.id);
       }
     }
   }
-  for (const source of authors) deliverResult(source, leader);
 }
 
-const sentStates=new Set(["pending","writing","sending","sent","accepted","delivered","delivery_uncertain"]);
+const sentStates=new Set(["pending","writing","sending","sent","accepted","offered","cli_queued","pointer_sent","delivered","delivery_uncertain"]);
 export function animateWorkstationMessage(entry:ChatFlight) {
   if (!canPlay() || entry.topic!==selectedTopicId || entry.replyTopic) return;
   const receipts = entry.receipts ?? [];
   const toUser = receipts.some(r => r.target === "workbench-user");
-  const targets = [...new Set(receipts
-    .filter(receipt=>!receipt.acknowledged && sentStates.has(receipt.delivery))
-    .map(receipt=>receipt.target)
-    .filter(target=>target!==entry.source && !!card(target)))];
+  const targets=new Map(receipts.filter(receipt=>!receipt.acknowledged && sentStates.has(receipt.delivery) &&
+    receipt.target!==entry.source && !!card(receipt.target)).map(receipt=>[receipt.target,receipt]));
 
-  if (entry.source !== "workbench-user" && (toUser || (entry.replyTo && !targets.length))) {
-    const from = computerPoint(entry.source);
-    const to = secretaryPoint();
-    if (from && to) flight("result", from.point, to.point, { arrive: to.target ? () => ring(to.target, "dispatch") : undefined });
-    if (!targets.length) return;
-  }
   if (entry.finalResult) {
-    const leader=snapshot?.topics.find(topic=>topic.id===entry.topic)?.leaderWindowId;
-    deliverResult(entry.source,leader);
+    deliverResult(entry.id,entry.source);
     return;
   }
-  if (!targets.length) return;
+  if (entry.source!=="workbench-user" && toUser && !entry.replyTo) deliverResult(entry.id,entry.source);
+  if (!targets.size) return;
 
-  const from = entry.source === "workbench-user" ? secretaryPoint()?.point : computerPoint(entry.source)?.point;
-  if (!from) return;
-  const effect: Effect = entry.replyTo && entry.source !== "workbench-user" ? "result" : "dispatch";
-  for (const target of targets) {
-    const to = computerPoint(target);
-    if (to) flight(effect, from, to.point, { arrive: () => ring(to.target, "dispatch") });
+  if (entry.replyTo && entry.source!=="workbench-user") {
+    for (const {id,target} of targets.values()) deliverResult(id,entry.source,target);
+    return;
+  }
+
+  const from=(entry.source==="workbench-user" ? undefined : computerPoint(entry.source)?.point) ?? secretaryPoint()?.point;
+  for (const receipt of targets.values()) {
+    const to = computerPoint(receipt.target);
+    if (from && to && firstEffect("dispatch:"+receipt.id)) flight("dispatch",from,to.point,{arrive:()=>showDelivery(receipt)});
+    else if (!from) showDelivery(receipt);
   }
 }

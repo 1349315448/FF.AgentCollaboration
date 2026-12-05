@@ -2,6 +2,35 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "vite";
 
+test("new delivery transitions and workstation activity remain independent of inbox reminders", async () => {
+  const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {chatArrivals,deliveryLabel}=await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    const {agentActivity,supervisionStatus}=await server.ssrLoadModule("/src/components/workspace/agentSupervision.ts");
+    const view={agent:{id:"one",online:true},activity:"working",inbox:[{replyTo:"earlier",state:"pending"}]};
+    assert.equal(supervisionStatus(view).supervision,"working");
+    assert.equal(supervisionStatus(view).badge.label,"待验收");
+    const stalled={...view,activity:"reading",inbox:[{state:"delivery_uncertain",stalledReason:"retry-limit"}]};
+    assert.equal(supervisionStatus(stalled).supervision,"reading");
+    assert.equal(supervisionStatus(stalled).badge.tone,"danger");
+    assert.equal(agentActivity({...view,activity:"waking",agent:{online:false}}),"waking");
+    assert.equal(agentActivity({...view,agent:{online:false}}),"offline");
+    const offered={id:"old",target:"one",delivery:"cli_queued"};
+    const pinned={id:"other",target:"two",delivery:"delivered"};
+    const current={id:"post",topic:"topic",receipts:[offered,pinned]};
+    const arrived={...offered,delivery:"delivered",deliveredBy:"batch-steer"};
+    const updated={...current,receipts:[arrived,pinned]};
+    assert.deepEqual(chatArrivals([current],[updated]),[{topic:"topic",receipt:arrived}]);
+    assert.deepEqual(chatArrivals([updated],[updated]),[]);
+    assert.deepEqual(chatArrivals([], [updated]),[]);
+    assert.deepEqual(chatArrivals([current],[{...updated,replyTo:"earlier"}]),[]);
+    assert.equal(deliveryLabel(pinned,agentActivity(view)),"已接收");
+  } finally {
+    await server.close();
+  }
+});
+
 test("member picker groups native, direct and partner agents by the owning topic and respects send scope", async () => {
   const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
     optimizeDeps:{noDiscovery:true},logLevel:"error"});

@@ -205,7 +205,7 @@ button.desk-quota--float:hover { border-color:var(--line-accent); background:var
   background-size:300% 100%;
   background-position:0% 0%;
 }
-.cubicle-sprite[data-pose=typing] {
+.cubicle-sprite:is([data-pose=reading],[data-pose=typing]) {
   background-image:var(--cubicle-role-sheet);
   background-size:300% 100%;
   background-position:50% 0%;
@@ -244,7 +244,7 @@ button.desk-quota--float:hover { border-color:var(--line-accent); background:var
 }
 .cubicle-scene[data-supervision=working] .cubicle-screen-tint { opacity:.24; }
 .cubicle-scene[data-supervision=starting] .cubicle-screen-tint { opacity:.08; }
-.cubicle-scene:is([data-supervision=attention],[data-supervision=review],[data-supervision=danger]) .cubicle-screen-tint {
+.cubicle-scene:is([data-supervision=reading],[data-supervision=attention]) .cubicle-screen-tint {
   opacity:.34;
 }
 .cubicle-code-lines path {
@@ -322,7 +322,7 @@ button.desk-quota--float:hover { border-color:var(--line-accent); background:var
 .office-keyboard { fill:var(--office-drawer); stroke:var(--office-metal); stroke-width:.55px; stroke-linejoin:round; }
 .cubicle-scene .desk-screen { fill:var(--terminal); }
 [data-supervision=offline] .cubicle-scene .desk-screen { fill:var(--monitor-off); }
-:is([data-supervision=attention],[data-supervision=review],[data-supervision=danger]) .cubicle-scene .desk-screen {
+.cubicle-scene:is([data-supervision=reading],[data-supervision=attention]) .desk-screen {
   fill:color-mix(in srgb,var(--agent-signal) 26%,var(--terminal));
 }
 :is([data-supervision=offline],[data-supervision=idle]) .cubicle-desk-reflection { opacity:0; }

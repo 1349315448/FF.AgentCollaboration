@@ -7,7 +7,9 @@ import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
 import { ChatThread } from "./ChatThread";
 import { TopicActions } from "../layout/TopicActions";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
-import { chatTargets, groupLinks, mergePosts, position, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
+import { chatArrivals, chatTargets, groupLinks, mergePosts, position, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
+import { agentActivity } from "../workspace/agentSupervision";
+import { animateWorkstationArrivals } from "../workspace/workstationFx";
 import "../../styles/chat.css";
 
 export function GroupChat({sentApplication}:{sentApplication?:{topic:string;id:string}}) {
@@ -24,6 +26,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   const list = useRef<HTMLDivElement>(null), atBottom=useRef(true);
   const known=useRef<Set<string>|null>(null), restoreTop=useRef<{height:number;top:number}|null>(null);
   const previousFloor=useRef(""),pendingFlights=useRef<ChatFlight[]>([]),synchronized=useRef(0),requests=useRef(0);
+  const pendingArrivals=useRef<ChatArrival[]>([]);
   const displayedRef=useRef<ChatPost[]>([]);
   const route="/topics/"+topic.id+"/chat";
   const sync=useCallback(async(signal?:AbortSignal)=>{
@@ -42,11 +45,12 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     if(signal?.aborted || requestIndex<synchronized.current) return;
     synchronized.current=requestIndex;
     if(known.current){
+      const recent=new Map([...data,...changed.values()].map(post=>[post.id,post]));
+      pendingArrivals.current.push(...chatArrivals(displayedRef.current,recent.values()));
       // 同一秒内来自不同队列的新消息可能排在已显示消息之前。满页时排除删除消息后补入的旧记录。
       const newPosts=data.filter(post=>!known.current!.has(post.id) && position(post)>=previousFloor.current);
       if(newPosts.length && !atBottom.current) setUnread(count=>count+newPosts.length);
       if (newPosts.length) {
-        const recent=new Map([...data,...changed.values()].map(post=>[post.id,post]));
         const alreadyReplied=new Set(displayedRef.current.flatMap(post=>post.receipts
           .filter(receipt=>receipt.work==="replied").map(receipt=>receipt.id)));
         const flights=newPosts.map(post=>{
@@ -106,6 +110,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     }else if(atBottom.current)list.current.scrollTop=list.current.scrollHeight;
     for(const post of pendingFlights.current.splice(0))
       window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:post}));
+    animateWorkstationArrivals(pendingArrivals.current.splice(0));
   },[posts,history]);
   async function loadOlder(){
     if(loading||!displayed[0])return;
@@ -119,7 +124,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   }
   const roster=rosters.get(topic.id)?.members??[];
   const targets=useMemo(()=>chatTargets(snapshot,topic,groupLinks(snapshot,topic)),[snapshot,topic]);
-  const presence=new Map<string,ChatPresence>(snapshot?.windows.map(({agent,activity})=>[agent.id,{activity}]));
+  const presence=new Map<string,ChatPresence>(snapshot?.windows.map(view=>[view.agent.id,{activity:agentActivity(view)}]));
   for (const remote of snapshot?.federation?.remotes ?? []) {
     if (remote.topicId===topic.id && remote.status==="approved") {
       const online=remoteOnline(remote);

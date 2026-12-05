@@ -27,9 +27,6 @@ export interface DeskMember extends AgentSupervision {
   open:()=>void;
 }
 
-const statusBadges: Partial<Record<DeskMember["supervision"], string>> = {
-  attention: "待介入", review: "待验收", danger: "待核对", reading: "查看信息"
-};
 function isLowQuota(value?: string) {
   const match = value?.match(/(\d+(?:\.\d+)?)%/);
   return match ? Number(match[1]) <= 20 : false;
@@ -42,16 +39,17 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
   away?: boolean;
   styleMode?: OfficeStyle;
 }) {
-  const quota = useEngineQuota(member.engineId ?? "",member.project);
+  const quota = useEngineQuota(member.external ? "" : member.engineId ?? "",member.project);
   const duration = useWorkDuration(member.workingMs, member.workingSince);
   const [powerBusy, setPowerBusy] = useState(false);
   const value = member.external ? member.quota : quota?.value;
   const powerLabel = member.online ? "关闭终端" : "打开终端";
-  const badge = statusBadges[member.supervision];
+  const badge=member.badge?.label ?? (member.supervision==="reading" ? "查看信息" : member.supervision==="attention" ? member.status : undefined);
   const durationTip = duration ? (duration.paused ? "已工作（等待审批暂停）" : "已工作") + " " + duration.text : undefined;
-  const label = (member.external ? "联系 @" : "聚焦 @") + member.name + " · " + member.status + (duration ? " " + duration.text : "") + (member.leader ? " · 组长" : "");
+  const label = (member.external ? "联系 @" : "聚焦 @") + member.name + " · " + member.status + (duration ? " " + duration.text : "") +
+    (member.badge ? " · " + member.badge.label : "") + (member.leader ? " · 组长" : "");
   const description = ["@" + member.name, member.status, durationTip, [member.engine, member.model].filter(Boolean).join(" "), value,
-    member.detail ?? member.statusDetail].filter(Boolean).join(" · ");
+    member.detail,member.statusDetail,member.badge?.detail].filter(Boolean).join(" · ");
   return <article className="workstation-cubicle" data-workstation={member.id}
     data-supervision={member.supervision} data-leader={member.leader || undefined} data-external={member.external || undefined}
     style={{ left: x, top: y }}>
@@ -72,7 +70,7 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
         <button type="button" className="desk-bubble-open" onClick={member.open} aria-label={label} title={description}>
           <span className="nav-dot agent-light" aria-hidden="true"/>
           <strong className="desk-name">@{member.name}</strong>
-          {badge && <span className="desk-badge">{badge}</span>}
+          {badge && <span className="desk-badge" data-badge={member.badge?.tone}>{badge}</span>}
           {!badge && duration && <span className="desk-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined} title={durationTip}>{duration.text}</span>}
         </button>
         <div className="desk-bubble-actions">

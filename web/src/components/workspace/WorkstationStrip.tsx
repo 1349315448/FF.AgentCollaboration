@@ -20,7 +20,7 @@ function WorkstationStripChip({
   const duration = useWorkDuration(member.workingMs, member.workingSince);
   const leader=member.leader && !member.external;
   const tileHint = tileOpen === false ? "已收起，点击展开窗口" : undefined;
-  const title = [member.statusDetail ?? member.status, duration ? (duration.paused ? "已工作（暂停）" : "已工作") + " " + duration.text : undefined, tileHint].filter(Boolean).join(" · ");
+  const title = [member.statusDetail ?? member.status, member.badge?.detail, duration ? (duration.paused ? "已工作（暂停）" : "已工作") + " " + duration.text : undefined, tileHint].filter(Boolean).join(" · ");
   return <div className="workstation-chip-group" data-current={isCurrent||undefined}
     data-tile-open={tileOpen===undefined?undefined:String(tileOpen)}
     data-supervision={member.supervision} data-external={member.external || undefined}

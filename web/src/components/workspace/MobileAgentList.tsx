@@ -22,8 +22,9 @@ function AgentCard({member}:{member:DeskMember}) {
         {!!member.inboxCount && <span className="tag-inbox" title={member.inboxCount+" 条待处理"}>{member.inboxCount}</span>}
       </span>
       <span className="mobile-topic-meta"><small title={member.modelTitle??model}>{model}</small></span>
-      <span className="mobile-agent-state" title={member.statusDetail??member.detail}>
-        {member.status}{duration && <span className="mobile-agent-duration"> · {duration.text}</span>}
+      <span className="mobile-agent-state" title={[member.statusDetail??member.detail,member.badge?.detail].filter(Boolean).join(" · ")}>
+        {member.status}{member.badge && <span data-badge={member.badge.tone}> · {member.badge.label}</span>}
+        {duration && <span className="mobile-agent-duration"> · {duration.text}</span>}
       </span>
     </button>
     {!member.external && <div className="mobile-agent-actions">

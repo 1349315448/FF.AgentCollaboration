@@ -45,7 +45,7 @@ export function externalDesks(topic:Topic,snapshot:Snapshot,local:DeskMember[]):
   for (const remote of snapshot.federation?.remotes??[]) {
     if (remote.topicId!==topic.id || remote.status!=="approved") continue;
     const online=remoteOnline(remote), remaining=remote.quota?.remaining;
-    add({id:remote.id,name:remote.agentName,engine:remote.engine?engineLabel(remote.engine):"远程 Agent",
+    add({id:remote.id,name:remote.agentName,engine:remote.engine?engineLabel(remote.engine):"远程 Agent",engineId:remote.engine,
       status:peerPresence(online,remote.connected),online,detail:remote.nodeName,
       quota:remaining==null?undefined:String(remaining),
       open:()=>void openChatRecipient(topic.id,[remote.id],()=>openRemoteDetails(remote.id,topic.id))});
@@ -71,7 +71,8 @@ export function externalDesks(topic:Topic,snapshot:Snapshot,local:DeskMember[]):
       else if (recipient) openGroupCollaboration(recipient.link,"external",recipient.window);
     };
     const online=view?.agent.online??target.activity==="idle";
-    add({id:target.key,name:target.name.slice(1),engine:target.engine??"协作 Agent",model:modelLabel(view?.agent),modelTitle:modelTitle(view?.agent),
+    add({id:target.key,name:target.name.slice(1),engine:target.engine??"协作 Agent",engineId:view?.agent.engine??recipient?.engine,
+      model:modelLabel(view?.agent),modelTitle:modelTitle(view?.agent),badge:state?.badge,statusDetail:state?.statusDetail,
       online,status:state?.status??target.status??peerPresence(online),detail:target.detail,
       open:()=>void openChatRecipient(topic.id,[target.key],open)},state?.supervision);
   }
