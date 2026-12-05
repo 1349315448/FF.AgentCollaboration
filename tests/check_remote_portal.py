@@ -25,18 +25,19 @@ from check_workbench import host, http, new_id
 
 
 @contextmanager
-def forwarded_signals(dll, root, key):
+def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None):
     # For restricted Windows environments that cannot import a Schannel key container.
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
     from cryptography.x509.oid import NameOID
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"127.0.0.1")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,hostname)])
+    san = x509.IPAddress(ip_address(hostname)) if hostname=="127.0.0.1" else x509.DNSName(hostname)
     now = datetime.now(timezone.utc)
     cert = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(private.public_key()).serial_number(
         x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1)).not_valid_after(now+timedelta(days=1)).add_extension(
-        x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]),critical=False).sign(private,hashes.SHA256())
+        x509.SubjectAlternativeName([san]),critical=False).sign(private,hashes.SHA256())
     pem, secret = root / "portal-cert.pem", root / "portal-key.pem"
     pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     secret.write_bytes(private.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
@@ -69,10 +70,12 @@ def forwarded_signals(dll, root, key):
 
     with ThreadingTCPServer(("127.0.0.1",0),Proxy) as proxy:
         proxy.daemon_threads=True
-        public=f"https://127.0.0.1:{proxy.server_address[1]}"
+        public=f"https://{hostname}:{proxy.server_address[1]}"
         env=dict(os.environ,InternalService__Key=key,Signaling__CertificatePath="",Signaling__PublicOrigin=public,
                  Signaling__PairingsPath=str(root / "signaling-pairings.json"))
-        with subprocess.Popen(["dotnet",dll,"--urls","http://127.0.0.1:0"],cwd=root,env=env,
+        if stun_port is not None:
+            env["Signaling__StunPort"]=str(stun_port)
+        with subprocess.Popen(["dotnet",dll,"--urls","http://127.0.0.1:0","--Logging:EventLog:LogLevel:Default","None"],cwd=root,env=env,
                               stdout=subprocess.PIPE,text=True,encoding="utf-8") as process:
             try:
                 for line in process.stdout:
@@ -127,6 +130,7 @@ class Device:
         self.send({"type":"connect","name":name,"kind":"phone"})
         hello=self.receive()
         assert hello["type"]=="connected",hello
+        self.ice_servers=hello["iceServers"]
         self.credential=hello.get("credential")
         if not self.credential and hello.get("rtc"):
             self.send({"type":"transport"})
@@ -367,11 +371,39 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
             subprocess.run(["node",str(script)],input=json.dumps(config),text=True,encoding="utf-8",check=True,timeout=145)
 
 
+def verify_domain(signaling, workbench, root):
+    key=new_id()*2
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
+        udp.bind(("127.0.0.1",0))
+        stun_port=udp.getsockname()[1]
+    with forwarded_signals(signaling,root,key,"localhost",stun_port) as (origin,pin), \
+            patch.dict(os.environ,Signaling__BridgeExecutable=sys.executable,LOCALAPPDATA=str(root/"local")), \
+            host(workbench,root/"state",root,startup_timeout=45) as base:
+        settings="/api/peers/signaling/settings"
+        status_path="/api/peers/signaling"
+        for address in (origin+"/portal",origin.replace("https:","http:"),origin.replace("//","//user@")):
+            assert http(base,settings,{"origin":address,"fingerprint":pin},"PUT")[0]==400
+        for address,fingerprint in ((origin.replace("localhost","127.0.0.1"),pin),(origin,"0"*64),(origin,pin)):
+            assert http(base,settings,{"origin":address,"fingerprint":fingerprint,"signingKey":key},"PUT")[0]==200
+            code,status=http(base,status_path)
+            assert code==200 and status["connected"]==(address==origin and fingerprint==pin),(address,code,status)
+        view={"X-FF-View":http(base,"/api/page",{},**{"X-FF-Page":"open"})[1]}
+        assert http(base,"/api/access/privacy/code",{"code":"4411"},"PUT",**view)[0]==204
+        code,pair=http(base,"/api/access/devices/key",{},**view)
+        assert code==200 and pair["portal"]==origin+"/portal",pair
+        with closing(Device(origin,pair["code"],"Domain fixture")) as device:
+            assert device.ice_servers==[{"urls":[f"stun:localhost:{stun_port}"],"username":None,"credential":None}],device.ice_servers
+            assert device.request("/api/state")[0]==200
+        print("PASS domain settings, hostname and pin checks, Portal pairing and independent STUN port")
+
+
 if __name__ == "__main__":
     output = Path(__file__).resolve().parents[1] / "output"
     with tempfile.TemporaryDirectory(prefix="portal-fixture-",dir=output) as directory:
         if sys.argv[1]=="--duplicate-guest":
             verify_duplicate_guest(str(Path(sys.argv[2]).resolve()),Path(directory))
+        elif "--domain" in sys.argv[3:]:
+            verify_domain(*(str(Path(value).resolve()) for value in sys.argv[1:3]),Path(directory))
         else:
             verify(*(str(Path(value).resolve()) for value in sys.argv[1:3]),Path(directory),
                "--proxy-tls" in sys.argv[3:],"--protocol" in sys.argv[3:])

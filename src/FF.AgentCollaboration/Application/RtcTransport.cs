@@ -401,10 +401,11 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
                             username = server.Username ?? "",
                             credential = server.Credential ?? ""
                         }).ToList();
-                        var origin = session.Trust.Origin;
                         if (ready.TryGetProperty("stun", out var stun) && stun.ValueKind == JsonValueKind.True)
                         {
-                            string url = $"stun:{origin.Host}:{origin.Port}";
+                            int port=ready.TryGetProperty("stunPort",out var advertised) && advertised.ValueKind==JsonValueKind.Number
+                                && advertised.TryGetInt32(out int configured) && configured is >0 and <=65535 ? configured : session.Trust.Origin.Port;
+                            string url = session.Trust.StunUrl(port);
                             if (!ice.Any(server => server.urls.Contains(url)))
                                 ice.Add(new { urls = new[] { url }, username = "", credential = "" });
                         }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Security;
 using System.Net.WebSockets;
@@ -25,9 +26,10 @@ internal sealed class SignalingTrust
     {
         if (string.IsNullOrWhiteSpace(endpoint) && string.IsNullOrWhiteSpace(pin)) return null;
         if (endpoint?.Length > 512 || !Uri.TryCreate(endpoint, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps ||
-            !IPAddress.TryParse(origin.IdnHost.Trim('[', ']'), out _) || origin.Port == 0 || origin.AbsolutePath != "/" ||
+            origin.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6) ||
+            origin.Port == 0 || origin.AbsolutePath != "/" ||
             origin.UserInfo.Length != 0 || origin.Query.Length != 0 || origin.Fragment.Length != 0)
-            throw new WorkbenchError("信令服务器地址须为 HTTPS IP 地址，可带端口");
+            throw new WorkbenchError("信令服务器地址须为 HTTPS 域名或 IP 地址，可带端口");
         const string consoleLabel = "FF_SIGNALING_SPKI_SHA256";
         string? fingerprint = pin?.Trim();
         if (fingerprint?.StartsWith(consoleLabel, StringComparison.OrdinalIgnoreCase) == true)
@@ -89,10 +91,21 @@ internal sealed class SignalingTrust
     {
         var socket=new ClientWebSocket();
         socket.Options.RemoteCertificateValidationCallback=Validate;
+        socket.Options.CollectHttpResponseDetails=true;
         socket.Options.SetRequestHeader("X-Lx-Service-Key",issuer);
         socket.Options.SetRequestHeader("X-FF-Guest-Hash",guestHash);
         var uri=new UriBuilder(Origin) {Scheme="wss",Port=Origin.Port,Path=$"/api/portal/{room:N}/host"}.Uri;
         try { await socket.ConnectAsync(uri,ct); return socket; }
         catch { socket.Dispose(); throw; }
+    }
+
+    internal string StunUrl(int port) => $"stun:{(Origin.HostNameType==UriHostNameType.IPv6 ? Origin.Host : Origin.IdnHost)}:{port}";
+
+    internal string? PortalStunUrl(ClientWebSocket socket)
+    {
+        if (socket.HttpResponseHeaders is not { } headers || !headers.TryGetValue("X-FF-Stun-Port",out var values))
+            return StunUrl(Origin.Port);
+        return int.TryParse(values.FirstOrDefault(),NumberStyles.None,CultureInfo.InvariantCulture,out int port) && port is >0 and <=65535
+            ? StunUrl(port) : null;
     }
 }

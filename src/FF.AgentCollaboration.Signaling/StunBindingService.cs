@@ -6,10 +6,11 @@ namespace FF.AgentCollaboration.Signaling;
 
 // RFC 8489 unauthenticated Binding discovery. This listener returns only the
 // observed sender address and transaction ID, and never forwards UDP traffic.
-internal sealed class StunBindingService(Uri origin, ILogger<StunBindingService> logger) : BackgroundService
+internal sealed class StunBindingService(Uri origin, int port, ILogger<StunBindingService> logger) : BackgroundService
 {
     private const uint Cookie = 0x2112A442;
     internal volatile bool Available;
+    internal int Port => port;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -18,7 +19,7 @@ internal sealed class StunBindingService(Uri origin, ILogger<StunBindingService>
             advertised?.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
         try
         {
-            using var udp = new UdpClient(new IPEndPoint(bind, origin.Port));
+            using var udp = new UdpClient(new IPEndPoint(bind, port));
             Available = true;
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -30,7 +31,7 @@ internal sealed class StunBindingService(Uri origin, ILogger<StunBindingService>
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-        catch (SocketException error) { logger.LogWarning("STUN UDP {Port} unavailable ({Error})", origin.Port, error.SocketErrorCode); }
+        catch (SocketException error) { logger.LogWarning("STUN UDP {Port} unavailable ({Error})", port, error.SocketErrorCode); }
         finally { Available = false; }
     }
 

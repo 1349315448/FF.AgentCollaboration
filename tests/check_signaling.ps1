@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$Dll)
+param([Parameter(Mandatory)][string]$Dll, [int]$StunPort = 0, [string]$WorkbenchDll)
 
 $ErrorActionPreference = 'Stop'
 $socketPath = '/api/signaling/v1/rooms'
@@ -12,10 +12,32 @@ $start.UseShellExecute = $false
 $start.RedirectStandardOutput = $true
 $start.Environment['InternalService__Key'] = $issuerKey
 $start.Environment['Signaling__PublicOrigin'] = 'https://127.0.0.1:9443'
+if ($StunPort) { $start.Environment['Signaling__StunPort'] = [string]$StunPort }
 $process = [System.Diagnostics.Process]::Start($start)
 
 function Assert-Equal($Actual, $Expected) {
     if ($Actual -ne $Expected) { throw "Expected [$Expected], got [$Actual]" }
+}
+
+function Test-TrustAddresses {
+    $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $WorkbenchDll).Path)
+    $type = $assembly.GetType('FF.AgentCollaboration.Application.SignalingTrust', $true)
+    $parse = $type.GetMethod('Parse', [Reflection.BindingFlags]'Static, NonPublic')
+    $origin = $type.GetProperty('Origin', [Reflection.BindingFlags]'Instance, NonPublic')
+    $pin = 'A' * 64
+    foreach ($address in @('https://ffacp.cn', 'https://signal.example.test:7443', 'https://127.0.0.1:58231', 'https://[::1]:58231')) {
+        $trust = $parse.Invoke($null, @($address, $pin))
+        Assert-Equal ($origin.GetValue($trust).AbsoluteUri) ($address + '/')
+    }
+    foreach ($address in @('http://ffacp.cn', 'https://ffacp.cn:0', 'https://user@ffacp.cn', 'https://ffacp.cn/portal', 'https://ffacp.cn/?q=1', 'https://ffacp.cn/#fragment')) {
+        try { $parse.Invoke($null, @($address, $pin)) | Out-Null }
+        catch {
+            if ($_.Exception.GetBaseException().GetType().Name -eq 'WorkbenchError') { continue }
+            throw
+        }
+        throw "Expected rejection for $address"
+    }
+    Write-Output 'PASS workbench trust accepts HTTPS DNS and legacy IP addresses and rejects invalid origins'
 }
 
 function Request($Path, $Headers, $Body) {
@@ -57,6 +79,7 @@ $hostSocket = $null
 $guest = $null
 $otherHost = $null
 try {
+    if ($WorkbenchDll) { Test-TrustAddresses }
     do {
         $line = $process.StandardOutput.ReadLineAsync().WaitAsync($timeout.Token).GetAwaiter().GetResult()
         if ($null -eq $line) { throw 'Signaling host exited before advertising its port' }
@@ -100,6 +123,7 @@ try {
     Assert-Equal ((Receive $hostSocket | ConvertFrom-Json).type) 'ready'
     $ready = Receive $guest | ConvertFrom-Json
     Assert-Equal $ready.type 'ready'
+    Assert-Equal $ready.stunPort $(if ($StunPort) { $StunPort } else { 9443 })
     if ($ready.turnPassword) {
         $relay = Connect $invitation.roomId $ticket 'relay'
         try {

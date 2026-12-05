@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net.WebSockets;
 
 namespace FF.AgentCollaboration.Signaling;
 
 // 远程主控与 Agent 联邦使用不同的房间。信令只转发二进制帧。
-internal sealed class Portal(byte[] issuer, Uri origin, CancellationToken stopping)
+internal sealed class Portal(byte[] issuer, Uri origin, StunBindingService stun, CancellationToken stopping)
 {
     private sealed class Room(byte[] guestHash)
     {
@@ -54,6 +55,7 @@ internal sealed class Portal(byte[] issuer, Uri origin, CancellationToken stoppi
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted,stopping);
         try
         {
+            context.Response.Headers["X-FF-Stun-Port"]=(stun.Available ? stun.Port : 0).ToString(CultureInfo.InvariantCulture);
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             var guest = await room.Guest.Task.WaitAsync(TimeSpan.FromMinutes(3),lifetime.Token);
             var upstream = Forward(socket,guest,lifetime.Token);

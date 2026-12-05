@@ -30,15 +30,17 @@ builder.WebHost.ConfigureKestrel(server =>
         server.ConfigureHttpsDefaults(https => https.ServerCertificateSelector = (_, _) => certificate.Current);
 });
 
-builder.Services.AddSingleton(sp => new StunBindingService(origin, sp.GetRequiredService<ILogger<StunBindingService>>()));
+int stunPort = builder.Configuration.GetValue<int?>("Signaling:StunPort") ?? origin.Port;
+if (stunPort is <1 or >65535) throw new InvalidOperationException("Signaling:StunPort must be between 1 and 65535");
+builder.Services.AddSingleton(sp => new StunBindingService(origin, stunPort, sp.GetRequiredService<ILogger<StunBindingService>>()));
 builder.Services.AddHostedService(sp => sp.GetRequiredService<StunBindingService>());
 byte[] issuerHash = InvitationRooms.Digest(key);
 var app = builder.Build();
 var version=UpdateSupervisor.Version(typeof(InvitationRooms).Assembly);
 var updates=new ManagedUpdates("signaling",version,builder.Configuration,app.Lifetime);
 var helper = FF.AgentCollaboration.Plugins.PluginLayout.WebRtcExecutable();
-var rooms = new InvitationRooms(origin, TimeProvider.System, helper,
-    app.Services.GetRequiredService<StunBindingService>(),
+var stun = app.Services.GetRequiredService<StunBindingService>();
+var rooms = new InvitationRooms(origin, TimeProvider.System, helper, stun,
     Path.GetFullPath(builder.Configuration["Signaling:PairingsPath"] ?? "data/signaling-pairings.json",builder.Environment.ContentRootPath));
 const long MiB=1024*1024;
 var fileRelay=new SignalingFileRelay(rooms,
@@ -63,7 +65,7 @@ app.UseWebSockets(new WebSocketOptions
     KeepAliveInterval = TimeSpan.FromSeconds(25),
     KeepAliveTimeout = TimeSpan.FromSeconds(12)
 });
-new Portal(issuerHash,origin,app.Lifetime.ApplicationStopping).Map(app);
+new Portal(issuerHash,origin,stun,app.Lifetime.ApplicationStopping).Map(app);
 
 var api = app.MapGroup("/api/signaling/v1");
 api.MapGet("/status", () => Results.NoContent());

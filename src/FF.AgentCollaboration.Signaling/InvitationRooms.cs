@@ -182,7 +182,7 @@ internal sealed class InvitationRooms(Uri origin, TimeProvider clock, string? tu
             room.SetMember(host, peer);
             if (room.Member(!host) is { } other)
             {
-                var ready = JsonSerializer.SerializeToUtf8Bytes(new { type = "ready", stun = stun.Available,
+                var ready = JsonSerializer.SerializeToUtf8Bytes(new { type = "ready", stun = stun.Available, stunPort = stun.Port,
                     turnPassword = turnExecutable == null ? null : room.Relay.Password });
                 Notify(peer, ready);
                 Notify(other, ready);

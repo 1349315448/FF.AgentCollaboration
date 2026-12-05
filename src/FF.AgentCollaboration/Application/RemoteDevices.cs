@@ -163,8 +163,10 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             connection.Authenticated=true;
             privacy.LockForRemote();
             string? bridge=RtcTransport.Executable(configuration);
-            var ice=settings.Read().Values.Servers.Append(new RtcIceServer($"stun:{trust.Origin.Host}:{trust.Origin.Port}",null,null))
-                .Select(server=>new {urls=new[]{server.Url},username=server.Username,credential=server.Credential}).ToArray();
+            IEnumerable<RtcIceServer> servers=settings.Read().Values.Servers;
+            if (trust.PortalStunUrl(socket) is { } stun && !servers.Any(server=>server.Url==stun))
+                servers=servers.Append(new RtcIceServer(stun,null,null));
+            var ice=servers.Select(server=>new {urls=new[]{server.Url},username=server.Username,credential=server.Credential}).ToArray();
             await wire.Send(new {type="connected",rtc=bridge!=null,iceServers=bridge==null?null:ice},lifetime.Token);
             using var rtc=bridge==null?null:await Negotiate(wire,bridge,ice,connection,lifetime.Token);
             await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,lifetime.Token);

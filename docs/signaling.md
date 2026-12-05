@@ -50,9 +50,9 @@ try { $signingRng.GetBytes($signingBytes) } finally { $signingRng.Dispose() }
 [BitConverter]::ToString($signingBytes).Replace('-', '')
 ```
 
-信令服务使用公网 IP 生成带 IP SAN 的自签证书，有效期 90 天，剩余 30 天内自动续期并沿用同一密钥。证书文件包含私钥，需要存放在仅服务账户可访问的目录并保留备份。首次启动后，从服务器控制台复制 `FF_SIGNALING_SPKI_SHA256` 后的值，用可信渠道核对这一指纹。
+直连 IP 部署使用带 IP SAN 的自签证书，有效期 90 天，剩余 30 天内自动续期并沿用同一密钥。证书文件包含私钥，需要存放在仅服务账户可访问的目录并保留备份。首次启动后，从服务器控制台复制 `FF_SIGNALING_SPKI_SHA256` 后的值，用可信渠道核对这一指纹。
 
-在两端电脑的本机工作台打开「设置 → 信令服务器」，输入公网 HTTPS 地址和公钥指纹。指纹可直接粘贴带 `FF_SIGNALING_SPKI_SHA256` 的整行输出。由工作台签发链接时，再填写服务器的 `InternalService.Key`。只加入的工作台留空即可。点「保存信令设置」，再点「测试信令连接」验证地址和指纹。新邀请立即使用保存的设置，正常续期无需重填指纹。地址或指纹更换时需要重新填写签发密钥。
+在两端电脑的本机工作台打开「设置 → 信令服务器」，输入公网 HTTPS 域名或 IP 地址，可带自定义端口，同时填写公钥指纹。指纹可直接粘贴带 `FF_SIGNALING_SPKI_SHA256` 的整行输出。由工作台签发链接时，再填写服务器的 `InternalService.Key`。只加入的工作台留空即可。点「保存信令设置」，再点「测试信令连接」验证地址和指纹。新邀请立即使用保存的设置。证书使用同一公钥续期时无需重填，地址或指纹更换时需要重新填写签发密钥。
 
 信令设置和 STUN/TURN 配置以加密数据存入 SQLite。Windows 用运行账号的 DPAPI 保护解密密钥，密钥环保存在 `%LOCALAPPDATA%\FF.AgentCollaboration\signaling-keys`。更换电脑或 Windows 账号后，可在新工作台重新填写信令配置。
 
@@ -64,11 +64,56 @@ Windows 工作台发布时自动构建并附带 `plugins/webrtc/FF.AgentCollabor
 dotnet publish src/FF.AgentCollaboration -c Release -r win-x64 --self-contained true
 ```
 
-升级时请同时更新信令服务和两端工作台，完整复制发布目录（含 WebRTC 组件），再生成新的分享链接。两端只要能访问公网 HTTPS/WebSocket 端口，就可通过该端口建立内置 TURN 通道。服务器在同一端口号上监听 UDP STUN，开放该 UDP 端口可帮助两端发现公网映射。UDP 受限时仍可走 HTTPS 中继。使用反向代理时需允许 WebSocket 长连接。
+升级时请同时更新信令服务和两端工作台，完整复制发布目录（含 WebRTC 组件），再生成新的分享链接。两端只要能访问公网 HTTPS/WebSocket 端口，就可通过该端口建立内置 TURN 通道。UDP STUN 默认使用与公网 HTTPS 相同的端口号，可用 `Signaling:StunPort` 独立指定 UDP 端口。对外开放该 UDP 端口可帮助两端发现公网映射。UDP 受限时仍可走 HTTPS 中继。使用反向代理时需允许 WebSocket 长连接。
 
 内置 TURN 只接收持有房间票据的两端。中继地址位于房间私有的虚拟网络中，文件流量经中继时占用服务器带宽。需要使用已有的其他 STUN/TURN 服务时，可在工作台设置的「其他 STUN / TURN 服务器（可选）」中添加。
 
 使用已有反向代理时，可留空 `CertificatePath`，默认监听 `http://127.0.0.1:5190`，并由同机代理终止 TLS 和转发 WebSocket。此时工作台配置代理对外证书的公钥指纹。签发密钥仅配置在受信任的后端，加入方使用房间的一次性码。
+
+### 手机扫码入口与证书续期
+
+手机使用系统信任的公网 HTTPS 证书。将域名指向信令主机，然后按下面示例配置工作台使用的公网地址和独立 UDP 端口。其余信令配置沿用现有值。
+
+```json
+{
+  "Urls": "http://127.0.0.1:5190",
+  "Signaling": {
+    "PublicOrigin": "https://ffacp.cn",
+    "CertificatePath": "",
+    "StunPort": 58231
+  }
+}
+```
+
+公网 TCP 443 可由已有反向代理接管。使用独立 Caddy 实例且 TCP 80 关闭时，可通过 TLS-ALPN-01 在 443 自动签发和续期。生产 `Caddyfile` 示例为：
+
+```caddyfile
+{
+    auto_https disable_redirects
+}
+
+ffacp.cn {
+    tls {
+        reuse_private_keys
+        issuer acme {
+            disable_http_challenge
+        }
+    }
+    reverse_proxy 127.0.0.1:5190
+}
+```
+
+为 Caddy 持久化证书数据目录。示例通过续期复用公钥维持工作台已保存的指纹。计划轮换公钥时，通过可信渠道分发新的 SPKI SHA-256 指纹，再更新工作台的指纹。首次签发后可在信令服务器上读取当前公网证书的公钥指纹。
+
+```bash
+set -o pipefail
+openssl s_client -connect ffacp.cn:443 -servername ffacp.cn -verify_hostname ffacp.cn -verify_return_error </dev/null |
+  openssl x509 -pubkey -noout |
+  openssl pkey -pubin -outform DER |
+  openssl dgst -sha256
+```
+
+切换前通过公网核对 `/api/signaling/v1/status` 返回 204、`/portal` 返回 200、代理可以转发已授权的 WebSocket、UDP 58231 返回 STUN Binding 响应。新工作台使用域名及代理证书的指纹，已绑定设备在新域名下重新配对。并行验证阶段使用独立的监听端口和状态目录，正式切换时确保同一 UDP 端口由一个实例监听。
 
 ## 排查分享问题
 

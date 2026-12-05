@@ -98,7 +98,7 @@ export function SignalingPreferences({active}:{active:boolean}) {
       <button type="button" className="icon-button" title={revealed?"隐藏信令信息":"显示信令信息"}
         aria-label={revealed?"隐藏信令信息":"显示信令信息"} aria-pressed={revealed} onClick={()=>setRevealed(value=>!value)}>
         <WorkspaceIcon name={revealed?"eye":"eyeOff"}/></button></div>
-    <label>服务地址<input type={maskType} inputMode="url" autoComplete="off" maxLength={512} placeholder="https://203.0.113.10:5190" spellCheck={false}
+    <label>服务地址<input type={maskType} inputMode="url" autoComplete="off" maxLength={512} placeholder="https://signal.example.com" spellCheck={false}
       value={origin} disabled={!saved||busy} onChange={e=>setOrigin(e.target.value)}/></label>
     <label>公钥指纹<input type={maskType} autoComplete="off" placeholder="可粘贴服务器控制台的整行指纹" spellCheck={false}
       value={fingerprint} disabled={!saved||busy} onChange={e=>setFingerprint(e.target.value)}/></label>
