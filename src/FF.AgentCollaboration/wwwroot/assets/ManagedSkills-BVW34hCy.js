@@ -1,4 +1,4 @@
-import{v as de,k as i,r as m,o as t,M as Y,e as _,c as me}from"./index-B9J4-rIi.js";import{R as ue,C as D}from"./ResourceCatalog-D4WHXKB4.js";const u="/managed-skills",ne=(o="my-skill")=>`---
+import{v as de,k as i,r as m,o as t,M as Y,e as _,c as me}from"./index-BiTISKOc.js";import{R as ue,C as D}from"./ResourceCatalog-DSnZsKtr.js";const u="/managed-skills",ne=(o="my-skill")=>`---
 name: `+o+`
 description: 说明何时使用此技能
 ---

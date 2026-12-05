@@ -27,7 +27,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
     private sealed class Session(Credential credential, SignalingTrust trust)
     {
         internal Credential Credential { get; } = credential;
-        internal SignalingTrust Trust { get; } = trust;
+        internal volatile SignalingTrust Trust = trust;
         internal volatile RtcWorker? Worker;
         internal volatile Dictionary<string,string> Presence = [];
 
@@ -332,7 +332,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
     }
 
     private SignalingTrust Require(SignalingSettings.Configuration values) => HasBridge && values.Trust() is { } trust
-        ? trust : throw new WorkbenchError("请检查信令配置、公钥指纹及后台 WebRTC 组件");
+        ? trust : throw new WorkbenchError("请检查信令服务器设置及后台 WebRTC 组件");
 
     private void Activate(Credential credential, SignalingTrust trust)
     {
@@ -354,6 +354,9 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
                     using var state=new WorkbenchStore(startup.Root);
                     var current=LoadRoom(state,room.Room);
                     if(current==null) return;
+                    // 同一信令身份的路由更新在重新建连时生效，旧票据仍只发往签发方。
+                    if (settings.Read().Values.Trust() is { } latest && latest.Identity == session.Trust.Identity)
+                        session.Trust = latest;
                     if(session.Lease.ExpiresAt<=DateTimeOffset.UtcNow && session.Worker?.Online==true)
                         await session.Worker.WaitForExit(ct);
                     if(current.Bindings is {Length:>0})
@@ -387,7 +390,8 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
                         if (state.Share(room.Window) == null && !state.HasHostedGroup(room.Window)) return;
                     }
                     // 现有房间持续信任签发时的服务器，保存新设置不会把旧票据发给新服务器。
-                    using var websocket = await session.Trust.Open(room.Room, session.Lease.Ticket, ct);
+                    using var connection = await session.Trust.Open(room.Room, session.Lease.Ticket, ct);
+                    var websocket = connection.Socket;
                     RtcWorker? peer = null;
                     while (!ct.IsCancellationRequested)
                     {

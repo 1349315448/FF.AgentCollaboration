@@ -25,7 +25,7 @@ from check_workbench import host, http, new_id
 
 
 @contextmanager
-def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None):
+def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None, server_names=None):
     # For restricted Windows environments that cannot import a Schannel key container.
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -44,6 +44,10 @@ def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None):
     pin = sha256(private.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo)).hexdigest()
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(pem,secret)
+    if server_names is not None:
+        def record_name(_, server_name, __):
+            server_names.append(server_name)
+        tls.set_servername_callback(record_name)
 
     class Proxy(BaseRequestHandler):
         def handle(self):
@@ -73,6 +77,8 @@ def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None):
         public=f"https://{hostname}:{proxy.server_address[1]}"
         env=dict(os.environ,InternalService__Key=key,Signaling__CertificatePath="",Signaling__PublicOrigin=public,
                  Signaling__PairingsPath=str(root / "signaling-pairings.json"))
+        env.pop("FF_UPDATE_ROOT",None)
+        env.pop("FF_UPDATE_BOOT",None)
         if stun_port is not None:
             env["Signaling__StunPort"]=str(stun_port)
         with subprocess.Popen(["dotnet",dll,"--urls","http://127.0.0.1:0","--Logging:EventLog:LogLevel:Default","None"],cwd=root,env=env,
@@ -96,7 +102,7 @@ def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None):
 
 
 class Device:
-    def __init__(self, origin, credential, name):
+    def __init__(self, origin, credential, name, attempts=9):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.hashes import SHA256
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -111,13 +117,13 @@ class Device:
             room=sha256(b"ff-portal-room-v1/"+plain).hexdigest()[:32]
             secret=sha256(b"ff-portal-bind-v1/"+plain).digest()
         mac=digest(secret,b"ff-portal-guest-v1","sha256").hex().upper()
-        for attempt in range(9):
+        for attempt in range(attempts):
             try:
                 self.socket=create_connection(origin.replace("https:","wss:")+f"/api/portal/{room}/guest",timeout=7,
                     sslopt={"cert_reqs":ssl.CERT_NONE},subprotocols=["ff-portal-v1",mac],origin=origin)
                 break
             except WebSocketBadStatusException:
-                if attempt == 8:
+                if attempt == attempts - 1:
                     raise
                 time.sleep(.4)
         peer=os.urandom(32)
@@ -130,8 +136,8 @@ class Device:
         self.send({"type":"connect","name":name,"kind":"phone"})
         hello=self.receive()
         assert hello["type"]=="connected",hello
-        self.ice_servers=hello["iceServers"]
         self.credential=hello.get("credential")
+        self.ice_servers=[] if self.credential else hello["iceServers"]
         if not self.credential and hello.get("rtc"):
             self.send({"type":"transport"})
             assert self.receive()=={"type":"transport-ready","rtc":False}
@@ -373,28 +379,52 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
 
 def verify_domain(signaling, workbench, root):
     key=new_id()*2
+    server_names=[]
     with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as udp:
         udp.bind(("127.0.0.1",0))
         stun_port=udp.getsockname()[1]
-    with forwarded_signals(signaling,root,key,"localhost",stun_port) as (origin,pin), \
+    with forwarded_signals(signaling,root,key,"localhost",stun_port,server_names) as (origin,pin), \
             patch.dict(os.environ,Signaling__BridgeExecutable=sys.executable,LOCALAPPDATA=str(root/"local")), \
             host(workbench,root/"state",root,startup_timeout=45) as base:
         settings="/api/peers/signaling/settings"
         status_path="/api/peers/signaling"
         for address in (origin+"/portal",origin.replace("https:","http:"),origin.replace("//","//user@")):
             assert http(base,settings,{"origin":address,"fingerprint":pin},"PUT")[0]==400
-        for address,fingerprint in ((origin.replace("localhost","127.0.0.1"),pin),(origin,"0"*64),(origin,pin)):
-            assert http(base,settings,{"origin":address,"fingerprint":fingerprint,"signingKey":key},"PUT")[0]==200
-            code,status=http(base,status_path)
-            assert code==200 and status["connected"]==(address==origin and fingerprint==pin),(address,code,status)
         view={"X-FF-View":http(base,"/api/page",{},**{"X-FF-Page":"open"})[1]}
         assert http(base,"/api/access/privacy/code",{"code":"4411"},"PUT",**view)[0]==204
-        code,pair=http(base,"/api/access/devices/key",{},**view)
+        key_path="/api/access/devices/key"
+        with closing(sqlite3.connect(root / "state" / "workbench.sqlite")) as db:
+            for address,fingerprint,expected in ((origin.replace("localhost","127.0.0.1"),pin,"证书与服务地址不匹配"),
+                                                 (origin,"0"*64,"公钥指纹不匹配")):
+                assert http(base,settings,{"origin":address,"fingerprint":fingerprint,"signingKey":key},"PUT")[0]==200
+                code,status=http(base,status_path)
+                assert code==200 and not status["connected"] and expected in status["error"],status
+                code,result=http(base,key_path,{},**view)
+                assert code==503 and expected in result["error"] and "code" not in result,result
+            ca={"origin":origin,"fingerprint":None,"connectAddress":"127.0.0.1","signingKey":key}
+            assert http(base,settings,ca,"PUT")[0]==200
+            code,status=http(base,status_path)
+            assert code==200 and not status["connected"] and status["verifiedBy"]=="ca" and "不受本机系统信任" in status["error"],status
+            assert http(base,settings,dict(ca,fingerprint=pin,signingKey="wrong-key"),"PUT")[0]==200
+            code,status=http(base,status_path)
+            assert code==200 and status["connected"] and status["verifiedBy"]=="pin" and not status["error"],status
+            code,result=http(base,key_path,{},**view)
+            assert code==503 and "签发密钥" in result["error"] and "code" not in result,result
+            assert db.execute("SELECT COUNT(*) FROM remote_devices").fetchone() == (0,)
+
+        assert http(base,settings,dict(ca,fingerprint=pin),"PUT")[0]==200
+        server_names.clear()
+        assert http(base,status_path)[1]["connected"]
+        code,pair=http(base,key_path,{},**view)
         assert code==200 and pair["portal"]==origin+"/portal",pair
-        with closing(Device(origin,pair["code"],"Domain fixture")) as device:
+        assert server_names==["localhost","localhost"],server_names
+        with closing(Device(origin,pair["code"],"Domain fixture",attempts=1)) as enrollment:
+            credential=enrollment.credential
+            assert credential
+        with closing(Device(origin,credential,"Domain fixture")) as device:
             assert device.ice_servers==[{"urls":[f"stun:localhost:{stun_port}"],"username":None,"credential":None}],device.ice_servers
             assert device.request("/api/state")[0]==200
-        print("PASS domain settings, hostname and pin checks, Portal pairing and independent STUN port")
+        print("PASS domain and pin errors, refused issuer without stored key, immediate Portal pairing and independent STUN port")
 
 
 if __name__ == "__main__":

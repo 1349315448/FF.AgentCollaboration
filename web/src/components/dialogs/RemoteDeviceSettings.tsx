@@ -11,6 +11,8 @@ export function RemoteDeviceSettings() {
   const [listFailed,setListFailed]=useState(false);
   const deviceRequest=useRef<AbortController|null>(null);
   const [key,setKey]=useState<PairKey|null>(null),[qr,setQr]=useState(""),[notice,setNotice]=useState("");
+  const [issuing,setIssuing]=useState(false);
+  const issueRequest=useRef<AbortController|null>(null);
   const [busy,setBusy]=useState(false),[revoke,setRevoke]=useState<Device|null>(null);
   useEffect(()=>()=>{if(qr)URL.revokeObjectURL(qr);},[qr]);
   const refresh=useCallback((replace=false)=>{
@@ -39,6 +41,7 @@ export function RemoteDeviceSettings() {
       privacyRequest.abort();
       deviceRequest.current?.abort();
       deviceRequest.current=null;
+      issueRequest.current?.abort();
     };
   },[refresh]);
 
@@ -49,15 +52,24 @@ export function RemoteDeviceSettings() {
     finally{setBusy(false);}
   }
   async function issue() {
-    const result=await request<PairKey>("/access/devices/key",{method:"POST"});
-    const {default:qrCode}=await import("qrcode-generator");
-    const generator=qrCode(0,"M");
-    const portal=new URL(result.portal);
-    portal.hash=result.code;
-    generator.addData(portal.href);
-    generator.make();
-    setQr(URL.createObjectURL(new Blob([generator.createSvgTag(4)],{type:"image/svg+xml"})));
-    setKey(result);
+    const controller=new AbortController();
+    issueRequest.current=controller;
+    setKey(null);setQr("");setIssuing(true);
+    try {
+      const {default:qrCode}=await import("qrcode-generator");
+      const result=await request<PairKey>("/access/devices/key",{method:"POST",signal:controller.signal});
+      if(controller.signal.aborted)return;
+      const generator=qrCode(0,"M");
+      const portal=new URL(result.portal);
+      portal.hash=result.code;
+      generator.addData(portal.href);
+      generator.make();
+      setQr(URL.createObjectURL(new Blob([generator.createSvgTag(4)],{type:"image/svg+xml"})));
+      setKey(result);
+    } finally {
+      issueRequest.current=null;
+      setIssuing(false);
+    }
   }
   function exportKey() {
     if(!key)return;
@@ -83,7 +95,9 @@ export function RemoteDeviceSettings() {
         </label>
         <button type="submit" className="ui-button" disabled={busy}>保存锁屏码</button>
       </form>}
-      <button type="button" className="ui-button" disabled={busy||!configured} onClick={()=>void perform(issue)}>生成一次性钥匙</button>
+      <button type="button" className="ui-button" disabled={busy||!configured} aria-busy={issuing} onClick={()=>void perform(issue)}>
+        {issuing ? "正在注册远程配对…" : "生成一次性钥匙"}
+      </button>
       {key && <div className="remote-device-key">
         <img src={qr} alt="扫描二维码绑定远程设备" width={160} height={160}/>
         <a href={key.portal} target="_blank" rel="noreferrer">打开远程门禁</a>

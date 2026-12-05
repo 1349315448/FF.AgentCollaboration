@@ -27,9 +27,9 @@ internal static class AccessCli
         }
         if (!int.TryParse(value ?? "5186",out int port) || port is < 1 or > 65535)
             return Error(64,"工作台端口无效");
-        using var client = new HttpClient(new SocketsHttpHandler {UseProxy=false,AllowAutoRedirect=false})
-            { Timeout=TimeSpan.FromSeconds(5) };
         bool issue=args[0]=="issue-key";
+        using var client = new HttpClient(new SocketsHttpHandler {UseProxy=false,AllowAutoRedirect=false})
+            { Timeout=TimeSpan.FromSeconds(issue ? 12 : 5) };
         bool setCode=args[0]=="set-code";
         string route=issue?"devices/cli-key":setCode?"privacy/cli-code":"privacy/cli-unlock";
         using var request = new HttpRequestMessage(setCode?HttpMethod.Put:HttpMethod.Post,$"http://127.0.0.1:{port}/api/access/{route}");

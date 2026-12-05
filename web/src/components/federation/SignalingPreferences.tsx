@@ -11,6 +11,7 @@ interface IceDraft { url:string; username:string; credential:string }
 interface Settings {
   origin:string|null;
   fingerprint:string|null;
+  connectAddress?:string|null;
   hasSigningKey:boolean;
   iceServers?:IceServer[];
   bridgeBlockReason?:string|null;
@@ -24,6 +25,7 @@ export function SignalingPreferences({active}:{active:boolean}) {
   const [revealed,setRevealed] = useState(false);
   const [origin,setOrigin] = useState("");
   const [fingerprint,setFingerprint] = useState("");
+  const [connectAddress,setConnectAddress] = useState("");
   const [key,setKey] = useState("");
   const [removeKey,setRemoveKey] = useState(false);
   const [iceServers,setIceServers] = useState<IceDraft[]>([]);
@@ -37,6 +39,7 @@ export function SignalingPreferences({active}:{active:boolean}) {
     setSaved(settings);
     setOrigin(settings.origin ?? "");
     setFingerprint(settings.fingerprint ?? "");
+    setConnectAddress(settings.connectAddress ?? "");
     setKey("");
     setRemoveKey(false);
     setIceServers((settings.iceServers ?? []).map(server=>({url:server.url,username:server.username ?? "",credential:""})));
@@ -83,11 +86,12 @@ export function SignalingPreferences({active}:{active:boolean}) {
     finally { setBusy(false); }
   }
 
-  const configured = Boolean(saved?.origin && saved.fingerprint);
+  const configured = Boolean(saved?.origin && !saved.readError);
   const savedIce = saved?.iceServers ?? [];
   const iceChanged = iceServers.length !== savedIce.length || iceServers.some((entry,index)=>
     entry.url.trim() !== savedIce[index]?.url || entry.username.trim() !== (savedIce[index]?.username ?? "") || Boolean(entry.credential));
-  const dirty = origin.trim() !== (saved?.origin ?? "") || fingerprint.trim() !== (saved?.fingerprint ?? "") || Boolean(key) || removeKey || iceChanged;
+  const dirty = origin.trim() !== (saved?.origin ?? "") || fingerprint.trim() !== (saved?.fingerprint ?? "") ||
+    connectAddress.trim() !== (saved?.connectAddress ?? "") || Boolean(key) || removeKey || iceChanged;
 
   function editIce(index:number, field:keyof IceDraft, value:string) {
     setIceServers(rows=>rows.map((row,i)=>i===index?{...row,credential:"",[field]:value}:row));
@@ -102,7 +106,11 @@ export function SignalingPreferences({active}:{active:boolean}) {
       value={origin} disabled={!saved||busy} onChange={e=>setOrigin(e.target.value)}/></label>
     <small id="signaling-address-help">公网手机扫码建议使用带受信任证书的 HTTPS 域名。内网或自建信令可填写 HTTPS 域名或 IP，支持自定义端口。</small>
     <label>公钥指纹<input type={maskType} autoComplete="off" placeholder="可粘贴服务器控制台的整行指纹" spellCheck={false}
-      value={fingerprint} disabled={!saved||busy} onChange={e=>setFingerprint(e.target.value)}/></label>
+      aria-describedby="signaling-pin-help" value={fingerprint} disabled={!saved||busy} onChange={e=>setFingerprint(e.target.value)}/></label>
+    <small id="signaling-pin-help">IP 地址或自签证书必填。使用系统信任的 HTTPS 域名时可留空。</small>
+    <label>直连 IP（可选）<input type={maskType} autoComplete="off" placeholder="如 203.0.113.10" spellCheck={false} maxLength={64}
+      aria-describedby="signaling-connect-help" value={connectAddress} disabled={!saved||busy} onChange={e=>setConnectAddress(e.target.value)}/></label>
+    <small id="signaling-connect-help">VPN/TUN 返回虚拟 IP 时，可填写信令服务器的实际 IP。仅影响本机出站连接，远程链接和证书校验仍使用服务地址。</small>
     <label>签发密钥（仅生成链接的一端填写）<input type={maskType} maxLength={512} autoComplete="new-password"
       placeholder={saved?.hasSigningKey ? "已保存，留空保留" : "填写信令服务器的签发密钥"}
       value={key} disabled={!saved||busy||removeKey} onChange={e=>setKey(e.target.value)}/></label>
@@ -134,13 +142,16 @@ export function SignalingPreferences({active}:{active:boolean}) {
     {saved?.bridgeBlockReason === "restart_required" && <small>已找到 WebRTC 后台组件，重启工作台后生效。</small>}
     <div className="fed-row">
       <button type="button" className="button" disabled={!saved||busy||!dirty} onClick={()=>perform(async()=>{
-        apply(await request<Settings>(path,{method:"PUT",body:{origin,fingerprint,signingKey:removeKey?"":key.trim()||null,
+        apply(await request<Settings>(path,{method:"PUT",body:{origin,fingerprint,connectAddress:connectAddress.trim(),signingKey:removeKey?"":key.trim()||null,
           iceServers:iceServers.map(row=>({...row,credential:row.credential||null}))}}));
         setFeedback("已保存信令设置");
       })}>保存信令设置</button>
       <button type="button" className="button" disabled={!configured||dirty||busy} onClick={()=>perform(async()=>{
-        const result = await request<{connected:boolean}>("/peers/signaling");
-        setFeedback(result.connected ? "信令连接成功，公钥指纹已核对" : "无法连接信令服务器，请检查地址和公钥指纹");
+        setFeedback("正在检查信令连接…");
+        const result = await request<{connected:boolean;verifiedBy?:"pin"|"ca";error?:string|null}>("/peers/signaling");
+        if (!result.connected) setFeedback(result.error ?? "无法连接信令服务器，请检查配置。");
+        else setFeedback((result.verifiedBy ?? (saved?.fingerprint ? "pin" : "ca")) === "pin"
+          ? "信令连接成功，公钥指纹已核对" : "信令连接成功，系统证书已核对");
       })}>测试信令连接</button>
     </div>
     <small role="status">{feedback}</small>

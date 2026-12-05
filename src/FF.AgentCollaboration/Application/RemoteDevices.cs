@@ -56,28 +56,42 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             transport=connections.GetValueOrDefault(item.Value.Room)?.Transport ?? "encrypted-relay"}).ToArray()};
     }
 
-    internal object Issue()
+    internal async Task<object> Issue(CancellationToken ct)
     {
         if (!privacy.Configured) throw new WorkbenchError("请先设置本机锁屏码");
-        var (trusted,_) = Signal();
-        lock (gate)
+        var (trust,issuer) = Signal();
+        const string alphabet="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        string code=new(RandomNumberGenerator.GetBytes(20).Select(value=>alphabet[value & 31]).ToArray());
+        byte[] roomHash=SHA256.HashData(Encoding.ASCII.GetBytes("ff-portal-room-v1/"+code));
+        var room=Guid.ParseExact(Convert.ToHexString(roomHash.AsSpan(0,16)),"N");
+        var secret=SHA256.HashData(Encoding.ASCII.GetBytes("ff-portal-bind-v1/"+code));
+        SignalingTrust.Connection? registered=await trust.OpenPortal(room,issuer,RemoteFrames.GuestHash(secret),ct);
+        try
         {
-            using var db = new WorkbenchStore(startup.Root);
-            var records=Read(db);
-            foreach (var expired in records.Where(item=>item.Value.Expires <= DateTimeOffset.UtcNow)) db.DeleteRemoteDevice(expired.Key);
-            if (records.Count(item=>item.Value.Expires == null || item.Value.Expires > DateTimeOffset.UtcNow) >= 24)
-                throw new WorkbenchError("设备与待绑定钥匙已达上限，请先吊销不用的设备");
-            const string alphabet="0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-            string code=new(RandomNumberGenerator.GetBytes(20).Select(value=>alphabet[value & 31]).ToArray());
-            byte[] roomHash=SHA256.HashData(Encoding.ASCII.GetBytes("ff-portal-room-v1/"+code));
-            var device=new Device(Guid.ParseExact(Convert.ToHexString(roomHash.AsSpan(0,16)),"N"),
-                SHA256.HashData(Encoding.ASCII.GetBytes("ff-portal-bind-v1/"+code)),trusted.Identity,DateTimeOffset.UtcNow.AddMinutes(5));
-            db.CreateRemoteDevice(device.Room.ToString("N"),Protect(device));
-            Start(device.Room,trusted);
-            var portal=new Uri(trusted.Origin,"/portal");
-            return new {format="ffkey-v1",portal=portal.AbsoluteUri,
-                code=string.Join('-',Enumerable.Range(0,4).Select(index=>code.Substring(index*5,5))),expiresAt=device.Expires};
+            lock (gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (current,currentIssuer) = Signal();
+                if (current.Identity != trust.Identity || current.ConnectAddress != trust.ConnectAddress || currentIssuer != issuer)
+                    throw new WorkbenchError("信令设置已更改，请重新生成钥匙。", WorkbenchFailure.Conflict);
+
+                using var db = new WorkbenchStore(startup.Root);
+                var records=Read(db);
+                var now=DateTimeOffset.UtcNow;
+                foreach (var expired in records.Where(item=>item.Value.Expires <= now)) db.DeleteRemoteDevice(expired.Key);
+                if (records.Count(item=>item.Value.Expires == null || item.Value.Expires > now) >= 24)
+                    throw new WorkbenchError("设备与待绑定钥匙已达上限，请先吊销不用的设备");
+
+                var device=new Device(room,secret,trust.Identity,now.AddMinutes(5));
+                db.CreateRemoteDevice(room.ToString("N"),Protect(device));
+                Start(room,trust,registered:registered);
+                registered=null;
+                var portal=new Uri(trust.Origin,"/portal");
+                return new {format="ffkey-v1",portal=portal.AbsoluteUri,
+                    code=string.Join('-',Enumerable.Range(0,4).Select(index=>code.Substring(index*5,5))),expiresAt=device.Expires};
+            }
         }
+        finally { registered?.Dispose(); }
     }
 
     internal void Disconnect(Guid id,bool revoke)
@@ -120,14 +134,22 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
         finally { foreach (var connection in connections.Values) connection.Lifetime.Cancel(); }
     }
 
-    private void Start(Guid room,SignalingTrust trust,CancellationToken stoppingToken=default)
+    private void Start(Guid room,SignalingTrust trust,CancellationToken stoppingToken=default,SignalingTrust.Connection? registered=null)
     {
-        var connection = new Connection();
-        if (connections.TryAdd(room,connection)) _=Run(room,trust,connection,stoppingToken);
-        else connection.Lifetime.Dispose();
+        // 已注册的新房间在发布钥匙前接管连接，轮询只能复用该连接。
+        lock (gate)
+        {
+            var connection = new Connection();
+            if (connections.TryAdd(room,connection)) _=Run(room,trust,connection,stoppingToken,registered);
+            else
+            {
+                registered?.Dispose();
+                connection.Lifetime.Dispose();
+            }
+        }
     }
 
-    private async Task Run(Guid room,SignalingTrust trust,Connection connection,CancellationToken stopping)
+    private async Task Run(Guid room,SignalingTrust trust,Connection connection,CancellationToken stopping,SignalingTrust.Connection? registered)
     {
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stopping,connection.Lifetime.Token);
         try
@@ -135,7 +157,8 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             if (Find(room) is not { } saved || saved.Value.Expires <= DateTimeOffset.UtcNow) return;
             var (current,issuer)=Signal();
             if(current.Identity!=trust.Identity || saved.Value.Signal!=current.Identity) return;
-            using var socket=await trust.OpenPortal(room,issuer,RemoteFrames.GuestHash(saved.Value.Secret),lifetime.Token);
+            registered ??= await current.OpenPortal(room,issuer,RemoteFrames.GuestHash(saved.Value.Secret),lifetime.Token);
+            var socket=registered.Socket;
             using var registration=lifetime.Token.Register(socket.Abort);
             using var wire = await RemoteFrames.Accept(socket,saved.Value.Secret,room,lifetime.Token);
             var hello=await wire.Receive<Hello>(lifetime.Token);
@@ -176,6 +199,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
         { logger.LogDebug("Remote device stream closed: {ErrorType}",error.GetType().Name); }
         finally
         {
+            registered?.Dispose();
             connection.Authenticated=false;
             if(connection.LastSeen is { } last)
             {
@@ -232,7 +256,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
     {
         var values=settings.Read().Values;
         return values.Trust() is { } trust && values.SigningKey is { } secret ? (trust,secret) :
-            throw new WorkbenchError("请先配置远程信令服务器、公钥指纹和签发密钥");
+            throw new WorkbenchError("请先配置远程信令服务器和签发密钥");
     }
 
     private string Protect(Device value) => vault.Protect(JsonSerializer.Serialize(value,RemoteFrames.Json));

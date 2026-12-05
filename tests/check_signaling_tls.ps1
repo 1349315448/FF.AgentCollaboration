@@ -43,6 +43,8 @@ function WorkbenchCheck([uri]$SignalingUri, [string]$Pin, [bool]$Connected) {
         $hostStart.ArgumentList.Add($argument)
     }
     $hostStart.WorkingDirectory = $root
+    [void]$hostStart.Environment.Remove('FF_UPDATE_ROOT')
+    [void]$hostStart.Environment.Remove('FF_UPDATE_BOOT')
     $hostStart.Environment['LOCALAPPDATA'] = Join-Path $root 'profile'
     $hostStart.UseShellExecute = $false
     $hostStart.RedirectStandardOutput = $true
@@ -98,6 +100,8 @@ try {
     $start = [Diagnostics.ProcessStartInfo]::new('dotnet')
     $start.ArgumentList.Add($dllPath)
     $start.WorkingDirectory = $root
+    [void]$start.Environment.Remove('FF_UPDATE_ROOT')
+    [void]$start.Environment.Remove('FF_UPDATE_BOOT')
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $process = [Diagnostics.Process]::Start($start)

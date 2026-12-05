@@ -39,8 +39,8 @@ internal static class AccessEndpoints
             return Results.NoContent();
         }).RequireLocalCliAction("set-code");
         routes.MapGet("/devices", (RemoteDevices devices) => Results.Ok(devices.List())).RequireLoopback();
-        routes.MapPost("/devices/key", (RemoteDevices devices) => Results.Ok(devices.Issue())).RequireFullControlPage();
-        routes.MapPost("/devices/cli-key", (RemoteDevices devices) => Results.Ok(devices.Issue())).RequireLocalCliAction("issue-key");
+        routes.MapPost("/devices/key", async (RemoteDevices devices,CancellationToken ct) => Results.Ok(await devices.Issue(ct))).RequireFullControlPage();
+        routes.MapPost("/devices/cli-key", async (RemoteDevices devices,CancellationToken ct) => Results.Ok(await devices.Issue(ct))).RequireLocalCliAction("issue-key");
         routes.MapDelete("/devices/{id:guid}", (Guid id,bool? revoke,RemoteDevices devices) =>
         {
             devices.Disconnect(id,revoke==true);

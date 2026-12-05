@@ -4,17 +4,26 @@ using Microsoft.AspNetCore.DataProtection;
 
 namespace FF.AgentCollaboration.Application;
 
-internal sealed record SignalingSettingsInput(string? Origin, string? Fingerprint, string? SigningKey, RtcIceServer?[]? IceServers = null);
+internal sealed record SignalingSettingsInput(string? Origin, string? Fingerprint, string? SigningKey,
+    RtcIceServer?[]? IceServers = null, string? ConnectAddress = null);
 internal sealed record RtcIceServer(string? Url, string? Username, string? Credential);
 
 /// <summary>读取和加密保存工作台信令配置。签发密钥只供服务端使用。</summary>
 internal sealed class SignalingSettings(WorkbenchStartup startup, IDataProtectionProvider protection)
 {
-    internal sealed record Configuration(string? Origin, string? Fingerprint, string? SigningKey, RtcIceServer[]? IceServers = null)
+    internal sealed record Configuration(string? Origin, string? Fingerprint, string? SigningKey,
+        RtcIceServer[]? IceServers = null, string? ConnectAddress = null)
     {
-        internal bool IsConfigured => !string.IsNullOrWhiteSpace(Origin) && !string.IsNullOrWhiteSpace(Fingerprint);
+        internal bool IsConfigured
+        {
+            get
+            {
+                try { return Trust() != null; }
+                catch (WorkbenchError) { return false; }
+            }
+        }
         internal RtcIceServer[] Servers => IceServers ?? [];
-        internal SignalingTrust? Trust() => SignalingTrust.Parse(Origin, Fingerprint);
+        internal SignalingTrust? Trust() => SignalingTrust.Parse(Origin, Fingerprint, ConnectAddress);
     }
 
     internal sealed record State(Configuration Values, bool ReadError = false);
@@ -37,11 +46,11 @@ internal sealed class SignalingSettings(WorkbenchStartup startup, IDataProtectio
 
     internal State Save(SignalingSettingsInput input)
     {
-        var trust = SignalingTrust.Parse(input.Origin?.Trim(), input.Fingerprint?.Trim());
+        var trust = SignalingTrust.Parse(input.Origin?.Trim(), input.Fingerprint?.Trim(), input.ConnectAddress);
         string? key = input.SigningKey?.Trim();
         if (key is { Length: > 512 } || key?.Any(ch => ch < '!' || ch > '~') == true)
             throw new WorkbenchError("签发密钥须使用不含空格的可见 ASCII 字符，最多 512 字符");
-        if (trust == null && !string.IsNullOrEmpty(key)) throw new WorkbenchError("请先填写信令服务器地址与公钥指纹");
+        if (trust == null && !string.IsNullOrEmpty(key)) throw new WorkbenchError("请先填写信令服务器地址");
 
         lock (gate)
         {
@@ -54,7 +63,11 @@ internal sealed class SignalingSettings(WorkbenchStartup startup, IDataProtectio
             var servers = input.IceServers?.Select(entry => ValidateIceServer(entry, current.Servers)).ToArray() ?? current.Servers;
             if (servers.GroupBy(entry => entry.Url).Any(group => group.Count() > 1))
                 throw new WorkbenchError("STUN/TURN 地址不能重复");
-            var saved = new Configuration(origin, trust?.Fingerprint, string.IsNullOrEmpty(key) ? null : key, servers);
+            // 旧客户端省略直连 IP 时保留同一地址的配置，显式空字符串清除覆盖。
+            string? route = trust?.ConnectAddress;
+            if (trust != null && input.ConnectAddress == null && string.Equals(current.Origin, origin, StringComparison.OrdinalIgnoreCase))
+                route = current.ConnectAddress;
+            var saved = new Configuration(origin, trust?.Fingerprint, string.IsNullOrEmpty(key) ? null : key, servers, route);
             setting.Save(db,saved);
             return new(saved);
         }

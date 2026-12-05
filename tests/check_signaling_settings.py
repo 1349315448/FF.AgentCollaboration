@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -13,6 +14,49 @@ from unittest.mock import patch
 
 from check_workbench import host, http, new_id
 from check_webrtc_federation import signals
+
+
+def verify_route(exe, root):
+    root.mkdir()
+    settings = "/api/peers/signaling/settings"
+    status_path = "/api/peers/signaling"
+    key_path = "/api/access/devices/key"
+    with socket.socket() as unused, patch.dict(os.environ, LOCALAPPDATA=str(root / "profile")), host(exe, root / "state", root) as base:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+        domain = {"origin": f"https://signal.example.invalid:{port}", "fingerprint": None}
+        ip = {"origin": f"https://127.0.0.1:{port}", "fingerprint": "0" * 64}
+        assert http(base,settings,dict(ip,fingerprint=None),"PUT")[0] == 400
+        assert http(base,settings,dict(ip,connectAddress="127.0.0.2"),"PUT")[0] == 400
+        for invalid in ("host.example.invalid", "127.0.0.1:443", "[::1]:443", "127.0.0.1/", " 127.0.0.1", "127.1", "010.0.0.1"):
+            assert http(base,settings,dict(domain,connectAddress=invalid),"PUT")[0] == 400, invalid
+
+        status, saved = http(base,settings,dict(domain,signingKey=new_id()*2,connectAddress="::1"),"PUT")
+        assert status == 200 and saved["fingerprint"] is None and saved["connectAddress"] == "::1", saved
+        assert http(base,settings,domain,"PUT")[1]["connectAddress"] == "::1"
+        saved = http(base,settings,dict(domain,connectAddress="127.0.0.1"),"PUT")[1]
+        assert saved["hasSigningKey"] and saved["connectAddress"] == "127.0.0.1", saved
+
+        view = {"X-FF-View": http(base,"/api/page",{},**{"X-FF-Page":"open"})[1]}
+        assert http(base,"/api/access/privacy/code",{"code":"4611"},"PUT",**view)[0] == 204
+        health = http(base,status_path)[1]
+        status, pair = http(base,key_path,{},**view)
+        # Windows can reach the attempt deadline before surfacing the closed port as ConnectionRefused.
+        assert health["verifiedBy"] == "ca" and not health["connected"], health
+        assert any(reason in health["error"] for reason in ("ConnectionRefused", "TimedOut")), health
+        assert status == 503 and pair["error"] == health["error"] and "code" not in pair, pair
+
+        saved = http(base,settings,dict(domain,connectAddress=""),"PUT")[1]
+        assert saved["hasSigningKey"] and saved["connectAddress"] is None, saved
+        health = http(base,status_path)[1]
+        assert not health["connected"] and health["error"], health
+        try:
+            socket.getaddrinfo("signal.example.invalid", port)
+        except socket.gaierror:
+            assert "无法解析" in health["error"], health
+        with closing(sqlite3.connect(root / "state" / "workbench.sqlite")) as db:
+            assert db.execute("SELECT COUNT(*) FROM remote_devices").fetchone() == (0,)
+        print("PASS CA settings, IPv4/IPv6 overrides, preserved key, identical HTTPS/WSS direct route")
 
 
 def verify(dll, exe, root, ui):
@@ -35,6 +79,7 @@ def verify(dll, exe, root, ui):
             initial = http(url, settings_path)[1]
             assert initial["origin"] is None and not initial["hasSigningKey"], "legacy config must not be read"
             assert initial["iceServers"] == [], "legacy ICE config must not be read"
+            assert initial["connectAddress"] is None
             assert http(url, settings_path, dict(settings, fingerprint="bad", signingKey=key), "PUT")[0] == 400
             assert http(url, settings_path, dict(settings, signingKey="line\nbreak"), "PUT")[0] == 400
             if ui:
@@ -49,7 +94,7 @@ def verify(dll, exe, root, ui):
                 assert status == 200 and saved["hasSigningKey"] and "signingKey" not in saved
                 assert saved["fingerprint"] == pin.upper()
             status, effective = http(url, "/api/peers/signaling")
-            assert status == 200 and effective["connected"] and effective["canShare"], effective
+            assert status == 200 and effective["connected"] and effective["canShare"] and effective["verifiedBy"] == "pin", effective
             reread = http(url, settings_path)[1]
             assert reread["hasSigningKey"] and key not in json.dumps(reread)
             assert reread["iceServers"] == [{"url": turn_url, "username": "relay-user", "hasCredential": True}]
@@ -104,4 +149,6 @@ def verify(dll, exe, root, ui):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ff-signaling-settings-") as folder:
-        verify(*(str(Path(path).resolve()) for path in sys.argv[1:3]), Path(folder), "--ui" in sys.argv[3:])
+        dll, exe = (str(Path(path).resolve()) for path in sys.argv[1:3])
+        verify_route(exe, Path(folder) / "route")
+        verify(dll, exe, Path(folder), "--ui" in sys.argv[3:])

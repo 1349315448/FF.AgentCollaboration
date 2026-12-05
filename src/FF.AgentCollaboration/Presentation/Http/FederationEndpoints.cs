@@ -39,6 +39,7 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         {
             origin = state.Values.Origin,
             fingerprint = state.Values.Fingerprint,
+            connectAddress = state.Values.ConnectAddress,
             hasSigningKey = !string.IsNullOrWhiteSpace(state.Values.SigningKey),
             iceServers = state.Values.Servers.Select(server => new { server.Url, server.Username, hasCredential = server.Credential != null }),
             bridgeAvailable = bridgeBlockReason == null,
@@ -101,9 +102,10 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         {
             var state = signaling.Read();
             var service = state.Values.Trust();
+            string? error = service == null ? "请先保存信令服务器配置。" : await service.Check(ct);
             return new { origin = service?.Origin.GetLeftPart(UriPartial.Authority), enabled = rtc.HasBridge && service != null,
                 canShare = rtc.ShareBlockReason(state) == null,
-                connected = service != null && await service.Check(ct) };
+                connected = error == null, error, verifiedBy = service == null ? null : service.HasFingerprint ? "pin" : "ca" };
         });
         var signalingRoutes = local.MapGroup("/signaling/settings").RequireLoopback();
         signalingRoutes.MapGet("", () => SignalingView(signaling.Read()));

@@ -28,8 +28,8 @@ internal sealed class TurnTunnel : IDisposable
                 using var client = await listener.AcceptTcpClientAsync(ct);
                 try
                 {
-                    using var websocket = await trust.Open(room, ticket, ct, relay: true);
-                    await WebSocketStreamPump.Forward(websocket, client.GetStream(), ct);
+                    using var connection = await trust.Open(room, ticket, ct, relay: true);
+                    await WebSocketStreamPump.Forward(connection.Socket, client.GetStream(), ct);
                 }
                 catch (Exception e) when (e is WebSocketException or IOException or HttpRequestException) { }
             }
