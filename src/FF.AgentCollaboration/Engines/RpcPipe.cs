@@ -86,7 +86,10 @@ internal sealed class RpcPipe : IDisposable
     private static JsonNode Result(string method,JsonNode response)
     {
         if (response["error"] is { } err)
-            throw new EngineRpcError(method,(int?)err["code"],(string?)err["message"] ?? "未知协议错误");
+        {
+            int? code=err is JsonObject fields && fields["code"] is JsonValue value && value.TryGetValue<int>(out int number) ? number : null;
+            throw new EngineRpcError(method,code,EngineProtocolError.Read(err) ?? new(null));
+        }
         return response["result"] ?? new JsonObject();
     }
     internal async Task<JsonNode> Request(string method, object parameters, CancellationToken ct)
@@ -176,8 +179,11 @@ internal sealed class RpcPipe : IDisposable
     }
 }
 
-internal sealed class EngineRpcError(string method, int? code, string message) : Exception($"{method}: {message}")
+internal sealed class EngineRpcError(string method, int? code, EngineProtocolError error) : Exception($"{method}: {error.Text ?? "未知协议错误"}")
 {
+    internal EngineRpcError(string method, int? code, string message) : this(method,code,
+        new EngineProtocolError(message,code?.ToString(System.Globalization.CultureInfo.InvariantCulture))) { }
     internal int? Code { get; } = code;
-    internal string RemoteMessage { get; } = message;
+    internal EngineProtocolError ProtocolError { get; } = error;
+    internal string RemoteMessage => ProtocolError.Text ?? "未知协议错误";
 }

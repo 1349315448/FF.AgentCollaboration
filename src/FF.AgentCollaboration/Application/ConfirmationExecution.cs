@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -6,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
+using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Application;
 
@@ -245,13 +245,7 @@ internal static class ConfirmationExecution
 
     internal static string Redact(string text)
     {
-        text = Regex.Replace(text,
-            @"-----BEGIN (?<label>(?:[A-Z0-9_-]+ )*PRIVATE KEY(?: BLOCK)?)-----[\s\S]*?(?:-----END \k<label>-----|\z)",
-            "[私钥已隐藏]", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        foreach (DictionaryEntry variable in Environment.GetEnvironmentVariables())
-            if (variable.Key is string key && variable.Value is string { Length: >= 6 } value &&
-                Regex.IsMatch(key, "(token|secret|password|credential|api[_-]?key|grant)", RegexOptions.IgnoreCase))
-                text = text.Replace(value, "[已隐藏]", StringComparison.Ordinal);
+        text = DiagnosticText.HideKnownSecrets(text);
         text = Regex.Replace(text, @"(?im)^.*(?:password|secret|credential|api[_ -]?key|access[_ -]?token|private key|authorization|bearer|token\s*[=:]).*$",
             "[敏感输出已隐藏]");
         var clean = new string(text.Where(c => !char.IsControl(c) || c is '\r' or '\n' or '\t').ToArray());

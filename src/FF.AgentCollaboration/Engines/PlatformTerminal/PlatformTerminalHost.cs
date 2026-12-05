@@ -28,12 +28,26 @@ internal static partial class PlatformTerminalHost
             var settings=PaneSettings.Read(engine,port,grant);
             using var channel=new PaneChannel(port,grant,settings.Control,stop.Token);
             try { return await new PaneRuntime(engine,adapter,session,settings,grant,stop,channel,startup).Run(fresh); }
+            catch (EngineRpcError error)
+            {
+                string? secret=engine=="dsh" ? DeepSeekEngine.Credential(settings.Cwd).Key : null;
+                string message=PlatformErrorText.Format(error.ProtocolError,secret);
+                string detail=PlatformErrorText.Limit($"平台终端{startup.Stage}失败 · {message}");
+                Console.Error.WriteLine(detail);
+                await channel.ReportStartupError(detail);
+                throw;
+            }
             finally { await stop.CancelAsync(); }
         }
         catch (Exception error) when (error is IOException or WorkbenchError or EngineRpcError or HttpRequestException or OperationCanceledException or JsonException)
         {
             string stage=startup.Stage;
-            string detail=error is EngineRpcError rpcError ? $"{error.GetType().Name} {rpcError.Code}" : error.GetType().Name;
+            string detail=error switch
+            {
+                EngineRpcError rpc => $"{nameof(EngineRpcError)} {rpc.Code}",
+                HttpRequestException http => $"{nameof(HttpRequestException)} {http.HttpRequestError}{(http.StatusCode is { } status ? $" {(int)status}" : "")}",
+                _ => error.GetType().Name
+            };
             Console.Error.WriteLine($"{engine} 在「{stage}」阶段中断（{detail}），请核对引擎安装、凭据和会话来源。");
             if (stage=="设置运行模式") return 76;
             bool binding=stage=="创建会话" || stage.StartsWith("恢复会话",StringComparison.Ordinal);

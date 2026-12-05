@@ -204,6 +204,22 @@ internal sealed class ClaudeRpcDriver(string cwd) : IPlatformTerminalDriver
         await Write(new {type="control_response",response=new {subtype="success",request_id=(string?)packet["request_id"],response=data}},ct);
     }
 
+    public Action<EngineErrorNotice>? ErrorNotice { private get; set; }
+
+    private static EngineProtocolError ResultError(JsonNode packet,EngineProtocolError? assistant)
+    {
+        string? text=EngineProtocolError.Field(packet["result"]);
+        if (packet["errors"] is JsonArray errors)
+        {
+            string details=string.Join("\n",errors.Select(EngineProtocolError.Field)
+                .Where(message=>!string.IsNullOrWhiteSpace(message)).Distinct());
+            if (details.Length>0) text=details;
+        }
+        string? subtype=EngineProtocolError.Field(packet["subtype"]);
+        return new(string.IsNullOrWhiteSpace(text)?assistant?.Text:text,
+            EngineProtocolError.Number(packet["api_error_status"]) ?? assistant?.Code ?? (subtype=="success" ? null : subtype));
+    }
+
     public async Task<JsonNode> Request(string method,object parameters,CancellationToken ct)
     {
         var args=JsonSerializer.SerializeToNode(parameters)!;
@@ -275,6 +291,7 @@ internal sealed class ClaudeRpcDriver(string cwd) : IPlatformTerminalDriver
         emittedTools.Clear();
         blocks.Clear();
         string uuid=Guid.NewGuid().ToString("D");
+        EngineProtocolError? assistantError=null;
         try
         {
             await UserFrame(uuid,prompt,ct);
@@ -299,8 +316,37 @@ internal sealed class ClaudeRpcDriver(string cwd) : IPlatformTerminalDriver
                         }
                         Content(packet["message"],"user",false);
                         break;
-                    case "assistant": Content(packet["message"],"assistant",false); break;
-                    case "stream_event": Stream(packet["event"]); break;
+                    case "assistant":
+                        if (EngineProtocolError.Field(packet["error"]) is { } code)
+                        {
+                            string text=string.Join("\n",(packet["message"]?["content"] as JsonArray ?? [])
+                                .OfType<JsonObject>().Where(block=>(string?)block["type"]=="text")
+                                .Select(block=>EngineProtocolError.Field(block["text"])));
+                            assistantError=new(text,code);
+                            ErrorNotice?.Invoke(new(assistantError,true));
+                        }
+                        else
+                        {
+                            assistantError=null;
+                            Content(packet["message"],"assistant",false);
+                        }
+                        break;
+                    case "stream_event":
+                        if (EngineProtocolError.Field(packet["event"]?["type"])=="error" &&
+                            EngineProtocolError.Read(packet["event"]?["error"]) is { } streamed)
+                        {
+                            assistantError=streamed with {Code=EngineProtocolError.Field(packet["event"]?["error"]?["type"]) ?? streamed.Code};
+                            ErrorNotice?.Invoke(new(assistantError,TurnScoped:true));
+                        }
+                        else Stream(packet["event"]);
+                        break;
+                    case "auth_status" when EngineProtocolError.Field(packet["error"]) is { } authError:
+                        ErrorNotice?.Invoke(new(new(authError),TurnScoped:false));
+                        break;
+                    case "system" when EngineProtocolError.Field(packet["subtype"])=="api_retry":
+                        ErrorNotice?.Invoke(new(new(EngineProtocolError.Field(packet["error"]),
+                            EngineProtocolError.Number(packet["error_status"])),TurnScoped:true,WillRetry:true));
+                        break;
                     case "control_request": await Approve(packet,ct); break;
                     case "result":
                         var usages=packet["modelUsage"] as JsonObject;
@@ -308,8 +354,8 @@ internal sealed class ClaudeRpcDriver(string cwd) : IPlatformTerminalDriver
                         if (usage?["contextWindow"] is { } size)
                             Update("usage_update",new {used=((long?)usage["inputTokens"]??0)+((long?)usage["cacheReadInputTokens"]??0)+
                                 ((long?)usage["cacheCreationInputTokens"]??0)+((long?)usage["outputTokens"]??0),size});
-                        if ((bool?)packet["is_error"]==true && !interrupted)
-                            throw new EngineRpcError("session/prompt",null,"Claude 未完成本轮请求");
+                        if (!interrupted && ((bool?)packet["is_error"]==true || assistantError!=null))
+                            throw new EngineRpcError("session/prompt",null,ResultError(packet,assistantError));
                         lock (followupGate)
                         {
                             if (!interrupted && followups.Count>0)

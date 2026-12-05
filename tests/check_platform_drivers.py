@@ -27,6 +27,8 @@ const receipts=process.env.TEST_RPC_RECEIPTS;
 const steering=process.env.TEST_PLATFORM_STEER;
 const lateSteer=process.env.TEST_LATE_CODEX_STEER==="1";
 const batchProof=process.env.TEST_BATCH_PROOF;
+const errors=process.env.TEST_PROTOCOL_ERRORS;
+const providerError={code:429,message:"Provider cannot complete this request.\nAvailable again at 23:47 UTC+8. Choose another model.\nAuthorization: Bearer fake-wire-secret"};
 const send=message=>console.log(JSON.stringify(message));
 const reply=(id,result)=>send({id,result});
 const notice=(method,params)=>send({method,params});
@@ -89,6 +91,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
    if(method==="model/list")reply(id,{data:[{id:"model-one",displayName:"Model one",supportedReasoningEfforts:[]}]});
    if(method==="thread/resume"){
      assert.equal(p.threadId,sid);approvalPolicy=p.approvalPolicy??approvalPolicy;
+     if(errors==="startup"){send({id,error:providerError});continue;}
      reply(id,{thread:{id:sid,turns:[{items:[
        {type:"userMessage",content:[{type:"text",text:"FIXTURE_PREVIOUS_QUESTION"}]},
        {type:"agentMessage",text:"FIXTURE_PREVIOUS_ANSWER"}
@@ -97,6 +100,27 @@ for await(const line of readline.createInterface({input:process.stdin})){
    if(method==="turn/start"){
      assert.equal(p.threadId,sid);
      if(batchProof) fs.appendFileSync(batchProof,JSON.stringify([method,p.input[0].text])+"\n");
+     if(errors) {
+       const text=p.input[0].text;
+       if(text.includes("failure-before-ack")) {send({id,error:providerError});continue;}
+       reply(id,{turn:{id:"test-turn"}});
+       if(text.includes("no-error-detail")) {
+         notice("turn/completed",{threadId:sid,turn:{id:"test-turn",status:"failed"}});
+         continue;
+       }
+       if(text.includes("failure-after-ack")) {
+         notice("item/agentMessage/delta",{threadId:sid,turnId:"test-turn",delta:"PARTIAL_OUTPUT"});
+         notice("error",{threadId:sid,turnId:"test-turn",willRetry:false,error:providerError});
+         notice("turn/completed",{threadId:sid,turn:{id:"test-turn",status:"failed",error:providerError}});
+       }else{
+         notice("error",{threadId:sid,turnId:"another-turn",willRetry:false,error:{message:"FOREIGN_TURN_ERROR"}});
+         notice("error",{threadId:sid,turnId:"test-turn",willRetry:true,error:{code:503,message:"Temporary upstream error"}});
+         while(!fs.existsSync(errors+".release")) await new Promise(resolve=>setTimeout(resolve,20));
+         notice("item/agentMessage/delta",{threadId:sid,turnId:"test-turn",delta:"Recovered response quoting HTTP 429"});
+         notice("turn/completed",{threadId:sid,turn:{id:"test-turn",status:"completed"}});
+       }
+       continue;
+     }
      if(steering){
        assert.equal(++turns,1,"a follow-up must use turn/steer");
        fs.writeFileSync(steering+".starting","turn/start");
@@ -180,6 +204,7 @@ for await(const line of readline.createInterface({input:process.stdin})){
        continue;
      }
      assert.equal(p.type,"sendText");assert.equal(p.sessionId,sid);
+     if(errors && p.payload.text.includes("failure-before-ack")) {reply(id,{status:"rejected",error:providerError});continue;}
      if(steering){
        if(!initialCommand){
          initialCommand=p.commandId;
@@ -206,24 +231,26 @@ for await(const line of readline.createInterface({input:process.stdin})){
        continue;
      }
      if(receipts && p.payload.text.includes("reject-before-ack")) { reply(id,{status:"rejected"});continue; }
-     assert.equal(++turns,1);
+     if(!errors) assert.equal(++turns,1);
      const accept=()=>reply(id,{status:"accepted",result:{type:"inputAccepted"}});
      if(receipts) await holdFirstFrame(accept);
      else accept();
      const row={rowId:1,turnId:"turn",kind:"turnHeader",sourceCommandId:p.commandId};
      frame({kind:"deltas",deltas:[
        {op:"row.appended",row:{...row,state:"running"}},
-       {op:"row.appended",row:{rowId:2,turnId:"turn",kind:"assistantText",text:"CONFIRMED_FIXTURE_OUTPUT"}},
-       {op:"row.upserted",row:{...row,state:"completedSuccess"}}
+       {op:"row.appended",row:{rowId:2,turnId:"turn",kind:"assistantText",text:errors?"PARTIAL_OUTPUT":"CONFIRMED_FIXTURE_OUTPUT"}},
+       {op:"row.upserted",row:errors?{...row,state:"failed",error:providerError}:{...row,state:"completedSuccess"}}
      ]});
    }
  }else{
    if(method==="initialize"){
-     assert.ok(process.argv.includes(["opencode","antigravity"].includes(engine)?"acp":"--acp"));
-     reply(id,{protocolVersion:1,agentCapabilities:{loadSession:true}});
+     if(engine!=="dsh") assert.ok(process.argv.includes(["opencode","antigravity"].includes(engine)?"acp":"--acp"));
+     if(errors) assert.deepEqual(p.clientCapabilities.session.notices,{});
+     reply(id,{protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{}}}});
    }
-   if(method==="session/load"){
+   if(method==="session/load" || engine==="dsh" && method==="session/resume"){
      assert.equal(p.sessionId,sid);assert.ok(Array.isArray(p.mcpServers));
+     if(errors==="startup"){send({id,error:providerError});continue;}
      if(testRoutes) {reply(id,qwenRoutes());continue;}
      const target=process.env.FF_TEST_MODE;
      if(target && !process.env.TEST_NO_MODE && engine==="qoder")
@@ -252,6 +279,14 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(method==="session/prompt"){
      assert.equal(p.sessionId,sid);
+     if(errors){
+       if(p.prompt[0].text.includes("failure-after-ack")){
+         notice("session/update",{sessionId:sid,update:{sessionUpdate:"notice",severity:"error",title:"Connection warning",description:"The provider will continue."}});
+         notice("session/update",{sessionId:sid,update:{sessionUpdate:"agent_message_chunk",content:{text:"PARTIAL_OUTPUT"}}});
+       }
+       send({id,error:providerError});
+       continue;
+     }
      if(receipts){
        const text=p.prompt[0].text;
        fs.appendFileSync(path.join(receipts,"received-prompt.log"),JSON.stringify(text)+"\n");

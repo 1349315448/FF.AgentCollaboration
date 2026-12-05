@@ -90,7 +90,7 @@ internal static partial class PlatformTerminalHost
             foreach (var (key,value,label) in new[] { ("model",model,"模型"), ("reasoning_effort",effort,"推理档位") })
             {
                 if (string.IsNullOrEmpty(value)) continue;
-                var (selected,updated)=await PlatformTerminalTui.TrySelectOption(driver,id,config,key,value,ct,models);
+                var (selected,updated)=await tui.TrySelectOption(driver,id,config,key,value,ct,models);
                 if (selected) config=updated;
                 else Console.WriteLine($"引擎未确认保存的{label}，继续使用引擎当前设置。");
             }

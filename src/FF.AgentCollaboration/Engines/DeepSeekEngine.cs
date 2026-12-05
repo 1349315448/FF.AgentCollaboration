@@ -286,7 +286,8 @@ internal sealed partial class DeepSeekEngine(string cwd) : Engine
             var rpc=new RpcPipe(executable,args,folder,null);
             try
             {
-                var info=await rpc.Request("initialize",new {protocolVersion=1,clientCapabilities=new {}},ct);
+                var info=await rpc.Request("initialize",new {protocolVersion=1,
+                    clientCapabilities=workbenchSession==null ? new object() : StandardAcpDriver.ClientCapabilities},ct);
                 if ((int?)info["protocolVersion"]!=1 ||
                     info["agentCapabilities"]?["sessionCapabilities"]?["resume"]==null)
                     throw new WorkbenchError("请安装支持 ACP v1 会话恢复的 DeepSeek Harness",WorkbenchFailure.Unavailable);

@@ -7,14 +7,17 @@ internal sealed class PlatformConnection(IPlatformTerminalDriver initial) : IPla
 {
     private IPlatformTerminalDriver? active=initial;
     private Action<string,JsonNode?> notice=(_,_)=>{};
+    private Action<EngineErrorNotice>? errorNotice;
     private Func<JsonNode?,CancellationToken,Task<object>>? permission;
     public Action<string,JsonNode?> Notice { set { notice=value; if (active!=null) active.Notice=value; } }
+    public Action<EngineErrorNotice>? ErrorNotice { set { errorNotice=value; if (active!=null) active.ErrorNotice=value; } }
     public Func<JsonNode?,CancellationToken,Task<object>>? Permission { set { permission=value; if (active!=null) active.Permission=value; } }
     public bool CanSteer => Volatile.Read(ref active)?.CanSteer==true;
     internal bool Connected => Volatile.Read(ref active)!=null;
     internal void Replace(IPlatformTerminalDriver next)
     {
         next.Notice=notice;
+        next.ErrorNotice=errorNotice;
         next.Permission=permission;
         Interlocked.Exchange(ref active,next)?.Dispose();
     }

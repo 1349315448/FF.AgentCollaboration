@@ -98,8 +98,9 @@ export function SignalingPreferences({active}:{active:boolean}) {
       <button type="button" className="icon-button" title={revealed?"隐藏信令信息":"显示信令信息"}
         aria-label={revealed?"隐藏信令信息":"显示信令信息"} aria-pressed={revealed} onClick={()=>setRevealed(value=>!value)}>
         <WorkspaceIcon name={revealed?"eye":"eyeOff"}/></button></div>
-    <label>服务地址<input type={maskType} inputMode="url" autoComplete="off" maxLength={512} placeholder="https://signal.example.com" spellCheck={false}
+    <label>服务地址<input type={maskType} inputMode="url" autoComplete="off" maxLength={512} placeholder="https://signal.example.com" spellCheck={false} aria-describedby="signaling-address-help"
       value={origin} disabled={!saved||busy} onChange={e=>setOrigin(e.target.value)}/></label>
+    <small id="signaling-address-help">公网手机扫码建议使用带受信任证书的 HTTPS 域名。内网或自建信令可填写 HTTPS 域名或 IP，支持自定义端口。</small>
     <label>公钥指纹<input type={maskType} autoComplete="off" placeholder="可粘贴服务器控制台的整行指纹" spellCheck={false}
       value={fingerprint} disabled={!saved||busy} onChange={e=>setFingerprint(e.target.value)}/></label>
     <label>签发密钥（仅生成链接的一端填写）<input type={maskType} maxLength={512} autoComplete="new-password"

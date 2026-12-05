@@ -33,6 +33,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     internal string? Menu {get; private set;}
     internal Action<string?,string?,string?,string?>? OptionsChanged { get; init; }
     internal Func<string,string,Task>? SessionCommand { get; set; }
+    internal Action<EngineProtocolError>? EngineError { get; set; }
     private volatile string activity="starting";
     private readonly object bar=new();
     private PlatformTurnDisplay? display;
@@ -131,7 +132,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         choice.Name.Equals(value,StringComparison.OrdinalIgnoreCase) ||
         (key=="model" && choice.Group!=null && choice.Value==System.Text.Json.JsonSerializer.Serialize(new[]{choice.Group,value}));
 
-    private sealed record Selection(bool Confirmed,JsonNode? Config,string? Notice=null);
+    private sealed record Selection(bool Confirmed,JsonNode? Config,string? Notice=null,EngineProtocolError? Error=null);
 
     private static async Task<Selection> SelectOption(
         IPlatformTerminalDriver rpc,string session,JsonNode? configNode,string key,string value,CancellationToken ct,JsonArray? qwenModels=null)
@@ -165,13 +166,14 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             bool confirmed=MatchesIn(nextConfig,key,match.Value);
             return new(confirmed,nextConfig,confirmed ? "✓ "+match.Name : "引擎未确认该选项。");
         }
-        catch (EngineRpcError) { return new(false,null,"Harness 未接受该选项，请重新打开菜单。"); }
+        catch (EngineRpcError error) { return new(false,null,Error:error.ProtocolError); }
     }
 
-    internal static async Task<(bool Confirmed,JsonNode? Config)> TrySelectOption(
+    internal async Task<(bool Confirmed,JsonNode? Config)> TrySelectOption(
         IPlatformTerminalDriver rpc,string session,JsonNode? configNode,string key,string value,CancellationToken ct,JsonArray? qwenModels=null)
     {
         var selection=await SelectOption(rpc,session,configNode,key,value,ct,qwenModels);
+        if (selection.Error is { } error) EngineError?.Invoke(error);
         return (selection.Confirmed,selection.Confirmed ? selection.Config ?? configNode : configNode);
     }
     internal void ResetSession(JsonNode? options, JsonObject? modes=null)
@@ -186,6 +188,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         var selection=await SelectOption(rpc,session,config,key,value,ct);
         Config(selection.Config);
         if (selection.Notice!=null) Console.WriteLine(selection.Notice);
+        if (selection.Error is { } error) EngineError?.Invoke(error);
         return selection.Confirmed;
     }
 
@@ -243,7 +246,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                     if (engine is "codex" or "traecli" or "claude")
                     {
                         try { await rpc.Request("session/set_approval",new {sessionId=session,policy=arg=="auto"?"never":"on-request"},ct); }
-                        catch (EngineRpcError) { Console.WriteLine("引擎未接受新的审批策略。"); return true; }
+                        catch (EngineRpcError error) { EngineError?.Invoke(error.ProtocolError); return true; }
                     }
                     else if (engine=="qwen")
                     {
@@ -258,6 +261,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                             Console.WriteLine(error.Message);
                             return true;
                         }
+                        catch (EngineRpcError error) { EngineError?.Invoke(error.ProtocolError); return true; }
                     }
                     AutoApprove=arg=="auto";
                     OptionsChanged?.Invoke(null,null,null,arg);

@@ -7,8 +7,9 @@ interface ToolStep {
   input:string; output:string; status:"running"|"completed"|"failed"; elapsedMs?:number;
 }
 interface Entry {
-  id:number; kind:"turn"|"divider"|"notice"; text?:string; input?:TurnInput; steeredInputs?:TurnInput[];
+  id:number; kind:"turn"|"divider"|"notice"|"error"; text?:string; input?:TurnInput; steeredInputs?:TurnInput[];
   thought?:string; thoughtTail?:string; thoughtMs:number; tools?:ToolStep[]; approvals?:string[]; answer?:string; inProgress:boolean; error?:string;
+  notices?: {text:string; willRetry:boolean}[];
 }
 interface TranscriptBatch {revision:number; firstId:number; reset:boolean; entries:Entry[]}
 
@@ -127,15 +128,24 @@ function Steps({entry}:{entry:Entry}) {
 }
 
 const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:Entry;project:string}) {
+  if (entry.kind==="error") return <EngineError title="引擎错误" text={entry.text}/>;
   if (entry.kind!=="turn") return <div className={`platform-transcript-${entry.kind}`}>{entry.text}</div>;
+  const notices=entry.notices??[];
   return <article className="platform-turn">
     {entry.input && <Input input={entry.input}/>}
     {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
     <Steps entry={entry}/>
     {entry.answer && <div className="platform-answer markdown-preview"><MarkdownBody content={entry.answer} project={project}/></div>}
-    {entry.error && <div className="platform-turn-error" role="status">{entry.error}</div>}
+    {notices.map((notice,index)=>notice.text===entry.error ? null : <EngineError key={index}
+      title={notice.willRetry ? (entry.inProgress && index===notices.length-1 ? "引擎正在重试" : "引擎重试提示") : "引擎错误"}
+      text={notice.text}/>)}
+    {entry.error && <EngineError title="本轮未完成" text={entry.error}/>}
   </article>;
 });
+
+function EngineError({title,text}:{title:string;text?:string}) {
+  return <div className="platform-turn-error" role="status"><strong>{title}</strong><div>{text}</div></div>;
+}
 
 export function PlatformRichView({id,project,active,booting=false}:{id:string;project:string;active:boolean;booting?:boolean}) {
   const region=useRef<HTMLDivElement>(null);

@@ -6,7 +6,20 @@ namespace FF.AgentCollaboration.Engines;
 
 internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallbackResume=null,bool canFork=false) : IPlatformTerminalDriver
 {
-    public Action<string,JsonNode?> Notice { set=>pipe.Notice=value; }
+    public Action<EngineErrorNotice>? ErrorNotice { private get; set; }
+    public Action<string,JsonNode?> Notice { set=>pipe.Notice=(method,data)=>{
+        if (method=="session/update" && data?["update"] is JsonObject update &&
+            (string?)update["sessionUpdate"]=="notice" && (string?)update["severity"]=="error" &&
+            (string?)data["sessionId"]==activeSession)
+        {
+            string? title=EngineProtocolError.Field(update["title"]);
+            string? description=EngineProtocolError.Field(update["description"]);
+            ErrorNotice?.Invoke(new(new(string.Join("\n",new[]{title,description}.Where(text=>!string.IsNullOrWhiteSpace(text)))),false));
+            return;
+        }
+        value(method,data);
+    }; }
+    private string? activeSession;
     public Func<JsonNode?,CancellationToken,Task<object>>? Permission { set=>pipe.Permission=value; }
     public Task Notify(string method,object parameters,CancellationToken ct) => pipe.Notify(method,parameters,ct);
     public void Dispose() => pipe.Dispose();
@@ -19,8 +32,10 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
             _ => throw new WorkbenchError("当前引擎不提供 ACP v1")
         },cwd,null);
 
+    internal static object ClientCapabilities { get; } = new {session=new {notices=new {}}};
+
     private static Task<JsonNode> Initialize(RpcPipe pipe,CancellationToken ct) =>
-        pipe.Request("initialize",new {protocolVersion=1,clientCapabilities=new {},
+        pipe.Request("initialize",new {protocolVersion=1,clientCapabilities=ClientCapabilities,
             clientInfo=new {name="ff-workbench",version="1"}},ct);
 
     internal static async Task<IPlatformTerminalDriver> Open(string engine,string cwd,string? session,CancellationToken ct)
@@ -57,6 +72,9 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
             result=await ResumeWithRetry(parameters,ct);
         }
         else result=await pipe.Request(method,parameters,ct);
+        if (method is "session/new" or "session/resume" or "session/fork")
+            activeSession=EngineProtocolError.Field(result["sessionId"]) ??
+                EngineProtocolError.Field(JsonSerializer.SerializeToNode(parameters)?["sessionId"]);
         var existingConfig=result["configOptions"] as JsonArray;
         bool hasModelConfig=existingConfig?.Any(o=>(string?)o?["id"]=="model" || (string?)o?["category"]=="model")==true;
         if (!hasModelConfig && result["models"] is JsonObject models && models["availableModels"] is JsonArray available && available.Count>0)

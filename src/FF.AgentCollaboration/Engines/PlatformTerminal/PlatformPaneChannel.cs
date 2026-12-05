@@ -31,6 +31,27 @@ internal static partial class PlatformTerminalHost
 
         public void Dispose() => client.Dispose();
 
+        internal async Task ReportStartupError(string detail)
+        {
+            if (control==null) return;
+            using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            try
+            {
+                var status=new PlatformTerminalStatus("startup-failed",detail,0,0,0);
+                for (int attempt=0;attempt<2;attempt++)
+                {
+                    using var response=await client.PostAsJsonAsync("platform-terminal/status",status,deadline.Token);
+                    if (response.StatusCode!=System.Net.HttpStatusCode.Forbidden) return;
+                    // The process can fail before Open has registered its terminal generation.
+                    if (attempt==0) await Task.Delay(150,deadline.Token);
+                }
+            }
+            catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+            {
+                System.Diagnostics.Trace.TraceWarning("Could not report platform startup failure: {0}",error.GetType().Name);
+            }
+        }
+
         internal Action? StatusChanged => control==null ? null : ()=>statusChanges.Writer.TryWrite(true);
         internal void OptionsChanged()
         {

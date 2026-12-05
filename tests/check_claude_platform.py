@@ -41,6 +41,14 @@ for await(const line of readline.createInterface({input:process.stdin})){
    const text=m.message.content[0].text;
    save("user",text);
    emit({...m,isReplay:true});
+   if(process.env.TEST_PROTOCOL_ERRORS){
+     emit({type:"system",subtype:"api_retry",attempt:1,max_retries:2,retry_delay_ms:15,error_status:503,error:"server_error"});
+     block("text_delta","PARTIAL_OUTPUT");
+     emit({type:"assistant",error:"rate_limit",message:{content:[{type:"text",text:"Claude fallback error"}]}});
+     emit({type:"result",subtype:"error_during_execution",is_error:true,api_error_status:429,
+       errors:["Provider cannot complete this request.\nAvailable again at 23:47 UTC+8. Choose another model.\nAuthorization: Bearer fake-wire-secret"]});
+     continue;
+   }
    if(process.env.TEST_PLATFORM_STEER) {
      if(text.includes("steer-follow-up")) fs.writeFileSync(process.env.TEST_PLATFORM_STEER,"accepted");
      continue;

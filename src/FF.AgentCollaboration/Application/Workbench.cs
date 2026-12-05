@@ -1147,12 +1147,17 @@ internal sealed partial class Workbench : BackgroundService
                             77 => "请在原生终端完成引擎登录，然后重试平台终端。",
                             _ => "引擎未接受平台终端协议，已切换到原生终端。"
                         };
+                        if (reason!=null && terminal.PlatformStartupDiagnostic is {Length:>0} detail)
+                            reason+="\n"+detail;
                         await Open(state,window,ct,reopening:true,nativeFallback:reason);
                         if (wasWaking) waking[id]=terminals[id].Generation;
                         wakeErrors.TryRemove(id,out _);
                     }
                     catch (Exception error) when (!ct.IsCancellationRequested)
-                    { logger.LogWarning("Native fallback failed for {Window}: {Type}",id,error.GetType().Name); wakeErrors[id]="原生终端也未能打开，请核对引擎与原会话。"; }
+                    {
+                        logger.LogWarning("Native fallback failed for {Window}: {Type}",id,error.GetType().Name);
+                        wakeErrors[id]=terminal.PlatformStartupError(window.Engine) ?? "原生终端也未能打开，请核对引擎与原会话。";
+                    }
                     events.RefreshPages();
                     return;
                 }

@@ -64,6 +64,7 @@ internal static partial class PlatformTerminalHost
             sessions=new(engine,adapter,session,settings,grant,tui,startup);
             display=tui.Turn;
             secret=engine=="dsh" ? DeepSeekEngine.Credential(settings.Cwd).Key : null;
+            tui.EngineError=error=>display.ErrorNotice(FormatError(error));
             label=engine=="dsh" ? "DeepSeek" : engine;
         }
 
@@ -92,6 +93,10 @@ internal static partial class PlatformTerminalHost
             using var paneEditor=new PlatformKeyboard(()=>tui.MenuSize,interrupt.Escape,()=>tui.IsIdle,stop.Token);
             editor=paneEditor;
             rpc.Notice=ReceiveNotice;
+            rpc.ErrorNotice=notice=>{
+                if (notice.TurnScoped) watch.Touch();
+                display.ErrorNotice(FormatError(notice.Error),notice.TurnScoped,notice.WillRetry);
+            };
             permissions=new PanePermissions(this);
             rpc.Permission=permissions.AskPermission;
             controls=new PaneControls(this);
@@ -107,6 +112,7 @@ internal static partial class PlatformTerminalHost
         }
 
         private string Safe(string text)=>string.IsNullOrEmpty(secret) ? text : text.Replace(secret,"[已隐藏]",StringComparison.Ordinal);
+        private string FormatError(EngineProtocolError error)=>PlatformErrorText.Format(error,secret);
         private void RenderUpdate(JsonNode update)
         {
             string kind=(string?)update["sessionUpdate"]??"";

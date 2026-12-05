@@ -120,11 +120,13 @@ internal sealed partial class TerminalSession : IDisposable
     internal string? ControlName { get; init; }
     internal bool TracksUnusedQwen { get; init; }
     internal volatile bool PlatformReady;
+    internal volatile string? PlatformStartupDiagnostic;
     internal string? PlatformStartupError(string engine)
     {
         lock (outputLock)
         {
             if (ControlName == null || PlatformReady || exitCode is null or 0) return null;
+            if (PlatformStartupDiagnostic is {Length:>0} detail) return detail;
             var output = Encoding.UTF8.GetString(replay.SelectMany(frame => frame.Data).ToArray());
             // 只显示宿主固定格式的阶段、异常类型和 RPC 数字码。
             string match = Regex.Match(output,

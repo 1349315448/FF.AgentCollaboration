@@ -4,9 +4,15 @@ namespace FF.AgentCollaboration.Domain;
 
 internal sealed record PlatformTurnInput(string Text, string? Sender=null, string? ShortId=null, int Attachments=0, bool HasDocument=false);
 internal sealed record PlatformToolStep(string Id,string Name,string Category,string Target,string Input,string Output,string Status,long? ElapsedMs=null);
+internal sealed record PlatformTurnNotice(string Text,bool WillRetry);
 internal sealed record PlatformTranscriptEntry(long Id,string Kind,string? Text=null,PlatformTurnInput? Input=null,
     PlatformTurnInput[]? SteeredInputs=null,string? Thought=null,long ThoughtMs=0,PlatformToolStep[]? Tools=null,
-    string[]? Approvals=null,string? Answer=null,bool InProgress=false,string? Error=null,string? ThoughtTail=null);
+    string[]? Approvals=null,string? Answer=null,bool InProgress=false,string? Error=null,string? ThoughtTail=null,
+    PlatformTurnNotice[]? Notices=null)
+{
+    internal const int ErrorLimit=2048;
+    internal const int NoticeLimit=6;
+}
 internal sealed record PlatformTranscriptBatch(long Revision,long FirstId,bool Reset,PlatformTranscriptEntry[] Entries);
 
 // A reader catches up from the current ring. It never queues a separate copy for a slow browser.

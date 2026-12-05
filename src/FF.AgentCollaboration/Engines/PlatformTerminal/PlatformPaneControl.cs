@@ -13,7 +13,8 @@ internal static partial class PlatformTerminalHost
             {
                 pane.tui.SessionCommand=async (action,value)=>{
                     try { await Apply(new(action,value)); }
-                    catch (Exception e) when (e is WorkbenchError or EngineRpcError or IOException or OperationCanceledException or Microsoft.Data.Sqlite.SqliteException)
+                    catch (EngineRpcError error) { pane.display.ErrorNotice(pane.FormatError(error.ProtocolError)); }
+                    catch (Exception e) when (e is WorkbenchError or IOException or OperationCanceledException or Microsoft.Data.Sqlite.SqliteException)
                     { Console.WriteLine(e is WorkbenchError ? e.Message : "引擎未确认操作，请核对当前会话"); }
                 };
                 pane.editor.Reconnect=()=>_=ReconnectFromKeyboard();
@@ -40,7 +41,12 @@ internal static partial class PlatformTerminalHost
                             pane.display.InputDuringTurn(activeTurn,new(pane.Safe(Printable(text))));
                             pane.watch.Touch();
                         }
-                        catch (Exception error) when (error is EngineRpcError or IOException or OperationCanceledException or ObjectDisposedException)
+                        catch (EngineRpcError error)
+                        {
+                            pane.display.ErrorNotice(pane.FormatError(error.ProtocolError));
+                            enqueue();
+                        }
+                        catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
                         { enqueue(); }
                         finally { pane.steering.Release(); pane.tui.StatusChanged?.Invoke(); }
                     },pane.stop.Token);
@@ -108,8 +114,8 @@ internal static partial class PlatformTerminalHost
                 catch (Exception error) when (error is EngineRpcError or WorkbenchError or IOException or OperationCanceledException or JsonException)
                 {
                     pane.tui.ConnectionStatus("disconnected","会话重连失败，可重试或重启终端");
-                    Console.WriteLine("会话重连失败，可重试或重启终端。");
-                    pane.display.Marker("notice","会话重连失败，可重试或重启终端。");
+                    pane.display.ErrorNotice(error is EngineRpcError remote ? pane.FormatError(remote.ProtocolError) :
+                        "会话重连失败，可重试或重启终端。");
                     throw new WorkbenchError("会话重连失败，可重试或重启终端",WorkbenchFailure.Conflict);
                 }
                 finally
@@ -151,10 +157,11 @@ internal static partial class PlatformTerminalHost
                             pane.display.InputDuringTurn(activeTurn,new(pane.Safe(Printable(entry.Text)),entry.From,entry.Id,entry.Files.Length,entry.Document!=null));
                         pane.watch.Touch();
                     }
-                    catch (EngineRpcError)
+                    catch (EngineRpcError error)
                     {
                         db.ReturnSteerClaim(pane.grant,delivery.Id,item.NativeOffer is "manual" or "priority" or "batch-manual");
                         pane.inbox.Writer.TryWrite(true);
+                        pane.display.ErrorNotice(pane.FormatError(error.ProtocolError));
                         throw new WorkbenchError("引擎未接受追加，消息仍在排队",WorkbenchFailure.Conflict);
                     }
                     catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
@@ -267,6 +274,11 @@ internal static partial class PlatformTerminalHost
                 }
                 if (!pane.interaction.Wait(0)) throw new WorkbenchError("请等待当前轮次或审批结束后再切换");
                 try { await Apply(change); await pane.Activity("idle"); }
+                catch (EngineRpcError error)
+                {
+                    pane.display.ErrorNotice(pane.FormatError(error.ProtocolError));
+                    throw new WorkbenchError("引擎未确认操作，请查看终端错误",WorkbenchFailure.Conflict);
+                }
                 finally { pane.interaction.Release(); }
             }
         }

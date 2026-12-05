@@ -42,6 +42,18 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
         catch { pipe.Dispose(); throw; }
     }
     public void Dispose()=>pipe.Dispose();
+    public Action<EngineErrorNotice>? ErrorNotice { private get; set; }
+    private EngineProtocolError? turnError;
+
+    private static EngineProtocolError? ReadTurnError(JsonNode? node)
+    {
+        var error=EngineProtocolError.Read(node);
+        if (node is not JsonObject detail || error==null) return error;
+        var info=detail["codexErrorInfo"];
+        var status=(info as JsonObject)?.FirstOrDefault().Value as JsonObject;
+        return error with { Code=EngineProtocolError.Number(status?["httpStatusCode"]) ??
+            EngineProtocolError.Field(info) ?? error.Code };
+    }
 
     private void Update(string kind,object body)
     {
@@ -60,11 +72,21 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
         }
         if (method=="turn/started") return;
         if (method=="turn/completed" && (string?)data?["turn"]?["id"]==turn)
-        { finished=(string?)data?["turn"]?["status"] ?? "failed"; return; }
+        {
+            finished=(string?)data?["turn"]?["status"] ?? "failed";
+            if (finished=="failed" && ReadTurnError(data?["turn"]?["error"]) is { } failure)
+                turnError=new(failure.Text ?? turnError?.Text,failure.Code ?? turnError?.Code);
+            return;
+        }
         if (data?["turnId"]!=null && (string?)data["turnId"]!=turn) return;
         var item=data?["item"];
         switch (method)
         {
+            case "error" when turn!=null && finished==null && ReadTurnError(data?["error"]) is { } error:
+                bool retry=(bool?)data?["willRetry"]==true;
+                turnError=error;
+                ErrorNotice?.Invoke(new(error,true,retry));
+                break;
             case "item/agentMessage/delta": case "item/reasoning/summaryTextDelta":
                 Update(method.StartsWith("item/reasoning",StringComparison.Ordinal)?"agent_thought_chunk":"agent_message_chunk",
                     new {content=new {type="text",text=(string?)data?["delta"]}}); break;
@@ -193,7 +215,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
                 if ((string?)accepted["turnId"]!=expected) throw new IOException("追加回执轮次不匹配");
                 return accepted;
             case "session/prompt":
-                finished=null;turn=null;cancelling=false;
+                finished=null;turn=null;turnError=null;cancelling=false;
                 var pending=new List<(string Method,JsonNode? Data)>();
                 beforeTurnAck=pending;
                 try
@@ -211,6 +233,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
                     if (cancelling) await Notify("session/cancel",new {},ct);
                     while (finished==null) await pipe.Read(ct);
                     await DrainSteerResponse(ct);
+                    if (finished=="failed") throw new EngineRpcError(method,null,turnError ?? new(null));
                     return new JsonObject {["stopReason"]=finished=="completed"?"end_turn":finished};
                 }
                 finally { lock (steerGate) { steerAvailable=false; pendingSteer=null; } }

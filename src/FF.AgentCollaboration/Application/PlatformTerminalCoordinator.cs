@@ -22,12 +22,18 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
     internal void UpdatePlatformStatus(string id,string control,PlatformTerminalStatus status)
     {
         var terminal=PlatformTerminal(id,control);
-        if (status.Phase is not (null or "requesting" or "thinking" or "tool" or "working" or "stalled" or "reconnecting" or "disconnected") ||
-            status.Detail?.Length>240 || status.ToolCount<0 || status.Used<0 || status.Size<0)
+        if (status.Phase is not (null or "requesting" or "thinking" or "tool" or "working" or "stalled" or "reconnecting" or "disconnected" or "startup-failed") ||
+            status.Detail?.Length>(status.Phase=="startup-failed" ? PlatformTranscriptEntry.ErrorLimit : 240) ||
+            status.ToolCount<0 || status.Used<0 || status.Size<0)
             throw new WorkbenchError("终端状态格式不正确");
         if (status.PendingApproval is { } approval && (approval.Id.Length!=32 ||
             !Guid.TryParseExact(approval.Id,"N",out _) || approval.Tool.Length>240 || approval.Detail.Length>1024))
             throw new WorkbenchError("审批请求格式不正确");
+        if (status.Phase=="startup-failed")
+        {
+            if (!terminal.PlatformReady) terminal.PlatformStartupDiagnostic=status.Detail;
+            return;
+        }
         var previous=terminal.PlatformStatus;
         if (previous==status) return;
         terminal.PlatformStatus=status;
@@ -65,10 +71,14 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         var terminal=PlatformTerminal(id,control);
         if (batch.Revision<=0 || batch.FirstId<0 || batch.Entries is not { Length:<=80 } ||
             batch.Entries.Any(entry=>entry==null || entry.Id<=0 || entry.Id<batch.FirstId ||
-                entry.Kind is not ("turn" or "notice" or "divider") || entry.Text?.Length>400 ||
+                entry.Kind is not ("turn" or "notice" or "divider" or "error") ||
+                entry.Text?.Length>(entry.Kind=="error" ? PlatformTranscriptEntry.ErrorLimit : 400) ||
                 EntryInputTooLong(entry.Input) || entry.SteeredInputs?.Length>12 ||
                 entry.SteeredInputs?.Any(EntryInputTooLong)==true ||
-                entry.Thought?.Length>16000 || entry.ThoughtTail?.Length>300 || entry.Answer?.Length>48000 || entry.Error?.Length>400 ||
+                entry.Thought?.Length>16000 || entry.ThoughtTail?.Length>300 || entry.Answer?.Length>48000 ||
+                entry.Error?.Length>PlatformTranscriptEntry.ErrorLimit ||
+                entry.Notices is { } notices && (entry.Kind!="turn" || notices.Length>PlatformTranscriptEntry.NoticeLimit ||
+                    notices.Any(notice=>notice?.Text?.Length is not (>0 and <=PlatformTranscriptEntry.ErrorLimit))) ||
                 entry.Approvals?.Length>16 || entry.Approvals?.Any(note=>note?.Length>600)==true ||
                 entry.Tools?.Length>48 || entry.Tools?.Any(tool=>tool==null || tool.Id?.Length>128 || tool.Name?.Length>160 ||
                     tool.Target?.Length>180 || tool.Input?.Length>2000 || tool.Output?.Length>3000 ||

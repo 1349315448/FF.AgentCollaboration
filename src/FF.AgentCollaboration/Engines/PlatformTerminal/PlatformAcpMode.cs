@@ -28,12 +28,7 @@ internal static class PlatformAcpMode
             if (current == desired) return (config, legacyModes);
             if (choices.Any(c => (string?)c?["value"] == desired))
             {
-                JsonNode result;
-                try { result = await driver.Request("session/set_config_option", new { sessionId = session, configId = (string)key!, value = desired }, ct); }
-                catch (EngineRpcError)
-                {
-                    throw new WorkbenchError($"千问未确认切换审批模式（目标 {desired}，当前仍为 {current ?? "未知"}）");
-                }
+                var result=await driver.Request("session/set_config_option", new { sessionId = session, configId = (string)key!, value = desired }, ct);
                 var updated = result["configOptions"] as JsonArray;
                 var updatedOpt = updated?.FirstOrDefault(o => (string?)o?["id"] == (string)key! || (string?)o?["category"] == "mode");
                 string? actual = (string?)updatedOpt?["currentValue"];
@@ -51,11 +46,7 @@ internal static class PlatformAcpMode
             if (current == desired) return (config, legacyModes);
             if (legacy.Any(m => (string?)m?["id"] == desired))
             {
-                try { await driver.Request("session/set_mode", new { sessionId = session, modeId = desired }, ct); }
-                catch (EngineRpcError)
-                {
-                    throw new WorkbenchError($"千问未确认切换审批模式（目标 {desired}，当前仍为 {current ?? "未知"}）");
-                }
+                await driver.Request("session/set_mode", new { sessionId = session, modeId = desired }, ct);
                 var updatedModes = (JsonObject)legacyModes.DeepClone();
                 updatedModes["currentModeId"] = desired;
                 return (config, updatedModes);

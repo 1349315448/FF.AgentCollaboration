@@ -131,20 +131,18 @@ internal static partial class PlatformTerminalHost
                     || turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
                 receipt?.TrySetResult(completed);
                 introduced |= completed || receipt?.Task is {IsCompletedSuccessfully:true,Result:true};
+                if (!completed && stopReason is not ("cancelled" or "interrupted"))
+                    failure=FormatError(new(null));
             }
             catch (EngineRpcError error)
             {
-                display.Pause();
-                failure=engine!="dsh" ? $"{engine} 请求失败，请核对引擎登录和会话状态。" : error.RemoteMessage.Contains("authentication",StringComparison.OrdinalIgnoreCase)
-                    ? "DeepSeek 模型认证失败，请在 dsh 的凭据配置中核对 API Key。"
-                    : "DeepSeek 请求未完成，请核对 dsh 模型和会话配置。";
-                Console.WriteLine("\n"+failure);
+                failure=FormatError(error.ProtocolError);
+                introduced |= receipt?.Task is {IsCompletedSuccessfully:true,Result:true};
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested && request.IsCancellationRequested) { }
             catch (Microsoft.Data.Sqlite.SqliteException) when (engine=="qwen")
             {
                 failure="无法保存千问会话状态，消息未提交。";
-                Console.WriteLine(failure);
             }
             catch (Exception error) when (!stop.IsCancellationRequested && error is IOException or JsonException)
             {
@@ -152,7 +150,6 @@ internal static partial class PlatformTerminalHost
                 rpc.Disconnect();
                 tui.ConnectionStatus("disconnected","引擎连接已断开，可重连会话");
                 failure="引擎连接已断开，可重连会话。";
-                Console.WriteLine(failure);
             }
             finally
             {

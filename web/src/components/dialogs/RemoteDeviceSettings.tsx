@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
 
@@ -7,17 +7,40 @@ interface PairKey { format:string; portal:string; code:string; expiresAt:string 
 interface Privacy { configured:boolean; locked:boolean; remote:boolean; others:number }
 
 export function RemoteDeviceSettings() {
-  const [devices,setDevices]=useState<Device[]>([]),[code,setCode]=useState(""),[configured,setConfigured]=useState(false);
+  const [devices,setDevices]=useState<Device[]|null>(null),[code,setCode]=useState(""),[configured,setConfigured]=useState(false);
+  const [listFailed,setListFailed]=useState(false);
+  const deviceRequest=useRef<AbortController|null>(null);
   const [key,setKey]=useState<PairKey|null>(null),[qr,setQr]=useState(""),[notice,setNotice]=useState("");
   const [busy,setBusy]=useState(false),[revoke,setRevoke]=useState<Device|null>(null);
   useEffect(()=>()=>{if(qr)URL.revokeObjectURL(qr);},[qr]);
-  const refresh=()=>void request<{devices:Device[]}>("/access/devices").then(value=>setDevices(value.devices)).catch(()=>{});
-  useEffect(()=>{
-    refresh();
-    void request<Privacy>("/access/privacy").then(value=>setConfigured(value.configured)).catch(()=>{});
-    window.addEventListener("ff:state-changed",refresh);
-    return ()=>window.removeEventListener("ff:state-changed",refresh);
+  const refresh=useCallback((replace=false)=>{
+    if (deviceRequest.current && !replace) return;
+    deviceRequest.current?.abort();
+    const controller=new AbortController();
+    deviceRequest.current=controller;
+    void request<{devices:Device[]}>("/access/devices",{signal:controller.signal}).then(value=>{
+      if (controller.signal.aborted) return;
+      setDevices(value.devices);
+      setListFailed(false);
+    },()=>{
+      if (!controller.signal.aborted) setListFailed(true);
+    }).finally(()=>{
+      if (deviceRequest.current===controller) deviceRequest.current=null;
+    });
   },[]);
+  useEffect(()=>{
+    const privacyRequest=new AbortController();
+    refresh();
+    void request<Privacy>("/access/privacy",{signal:privacyRequest.signal}).then(value=>setConfigured(value.configured)).catch(()=>{});
+    const update=()=>refresh();
+    window.addEventListener("ff:state-changed",update);
+    return ()=>{
+      window.removeEventListener("ff:state-changed",update);
+      privacyRequest.abort();
+      deviceRequest.current?.abort();
+      deviceRequest.current=null;
+    };
+  },[refresh]);
 
   async function perform(action:()=>Promise<void>) {
     setBusy(true);setNotice("");
@@ -45,7 +68,7 @@ export function RemoteDeviceSettings() {
   }
   async function disconnect(device:Device,permanent:boolean) {
     await request(`/access/devices/${device.id}?revoke=${permanent}`,{method:"DELETE"});
-    setRevoke(null);refresh();
+    setRevoke(null);refresh(true);
   }
   return <section className="remote-device-settings">
     <h3>远程与设备管理</h3>
@@ -69,7 +92,12 @@ export function RemoteDeviceSettings() {
         <button type="button" className="ui-button" onClick={exportKey}>导出 .ffkey</button>
       </div>}
     </>}
-    {devices.map(device=><div className="remote-device-row" key={device.id}>
+    {devices===null && (listFailed ? <div className="remote-device-controls">
+      <small role="alert">设备列表加载失败。</small>
+      <button type="button" className="ui-button" onClick={()=>{setListFailed(false);refresh(true);}}>重试</button>
+    </div> : <small role="status"><span className="save-progress" aria-busy="true" aria-hidden="true"/>正在加载设备列表…</small>)}
+    {devices?.length===0 && <small>尚未绑定远程设备。</small>}
+    {devices?.map(device=><div className="remote-device-row" key={device.id}>
       <div className="remote-device-title">
         <strong>{device.name}</strong><span>{device.kind==="phone"?"手机":"电脑"}</span>
         <small className={device.online?"health-ok":"remote-device-offline"}>{device.online?"在线":"离线"}</small>

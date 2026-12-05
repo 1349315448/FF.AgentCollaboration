@@ -33,7 +33,7 @@ internal sealed class PlatformTranscriptWriter
 
     internal void Marker(string kind,string text)
     {
-        log.Update(new(++nextId,kind,Limit(text,400)));
+        log.Update(new(++nextId,kind,Limit(text,kind=="error" ? PlatformTranscriptEntry.ErrorLimit : 400)));
         Signal(true);
     }
 
@@ -66,6 +66,9 @@ internal sealed class PlatformTranscriptWriter
 
     internal void Approval(string text) =>
         Change(turn=>turn with {Approvals=[..(turn.Approvals??[]).TakeLast(15),Limit(text,600)]},true);
+
+    internal void ErrorNotice(PlatformTurnNotice notice) =>
+        Change(turn=>turn with {Notices=[..(turn.Notices??[]).TakeLast(PlatformTranscriptEntry.NoticeLimit-1),notice]},true);
 
     internal void Finish(string? error=null)
     {

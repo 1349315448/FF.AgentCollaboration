@@ -9,6 +9,7 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
 {
     private readonly string client=Guid.NewGuid().ToString("N");
     private string? session,commandId,epoch,finished;
+    private EngineProtocolError? turnError;
     private long seq=-1,revision;
     private bool resync;
     private string? subscription;
@@ -21,6 +22,7 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
     private volatile bool sendingText;
     public bool CanSteer => sendingText;
     public Action<string,JsonNode?> Notice {private get;set;}=(_,_)=>{};
+    public Action<EngineErrorNotice>? ErrorNotice {private get;set;}
     public Func<JsonNode?,CancellationToken,Task<object>>? Permission {private get;set;}
 
     internal static async Task<IPlatformTerminalDriver> Open(string cwd,CancellationToken ct)
@@ -43,7 +45,8 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
         var reply=await pipe.Request("v4/command",Envelope(type,payload,id),ct);
         string? status=(string?)reply["status"];
         if (status is not ("accepted" or "noop" or "duplicate"))
-            throw new EngineRpcError(type,null,"原厂运行时未接受此操作");
+            throw new EngineRpcError(type,null,EngineProtocolError.Read(reply["error"]) ??
+                new(EngineProtocolError.Field(reply["message"])));
         if (type=="sendText" && status=="accepted")
         {
             sendingText=finished==null;
@@ -74,8 +77,14 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
         string? kind=(string?)row["kind"];
         if (kind=="turnHeader" && (string?)row["state"] is "completedSuccess" or "completedInterrupted" or "failed")
         {
+            string? state=(string?)row["state"];
+            if (state=="failed")
+            {
+                turnError=EngineProtocolError.Read(row["error"]) ?? new(null);
+                ErrorNotice?.Invoke(new(turnError,true));
+            }
             activeTurns.Remove(rowTurn);
-            if (activeTurns.Count==0) finished=(string?)row["state"]=="completedSuccess"?"end_turn":"cancelled";
+            if (activeTurns.Count==0) finished=state=="completedSuccess"?"end_turn":"cancelled";
         }
         if (row["rowId"]==null) return;
         long id=(long)row["rowId"]!;
@@ -199,7 +208,7 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
                 await Subscribe(ct); return new JsonObject{["sessionId"]=session};
             case "session/set_info": return await Command("renameSession",new {title=(string?)p["title"]},ct);
             case "session/prompt":
-                finished=null; commandId=Guid.NewGuid().ToString("D"); rows.Clear(); activeTurns.Clear();
+                finished=null; turnError=null; commandId=Guid.NewGuid().ToString("D"); rows.Clear(); activeTurns.Clear();
                 try
                 {
                     await Command("sendText",new {text=(string?)p["prompt"]?[0]?["text"]},ct,commandId);
@@ -209,6 +218,7 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
                         await HandlePermissions(ct);
                         if (finished==null) await pipe.Read(ct);
                     }
+                    if (turnError!=null) throw new EngineRpcError(method,null,turnError);
                     return new JsonObject{["stopReason"]=finished};
                 }
                 finally { sendingText=false; commandId=null; addedCommands.Clear(); }
@@ -222,7 +232,8 @@ internal sealed class ZCodeRpcDriver(RpcPipe pipe,string cwd) : IPlatformTermina
                     var accepted=await pipe.RequestDuringRead("v4/command",
                         Envelope("sendText",new {text=(string?)p["prompt"]?[0]?["text"]},added),ct);
                     if ((string?)accepted["status"]!="accepted")
-                        throw new EngineRpcError(method,null,"ZCode 未接受追加");
+                        throw new EngineRpcError(method,null,EngineProtocolError.Read(accepted["error"]) ??
+                            new(EngineProtocolError.Field(accepted["message"])));
                     return accepted;
                 }
                 catch (EngineRpcError) { addedCommands.TryRemove(added,out _); throw; }

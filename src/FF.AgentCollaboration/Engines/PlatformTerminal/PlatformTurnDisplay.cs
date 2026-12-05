@@ -30,6 +30,7 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
     private int summaryTools, summaries;
     private bool verboseThought, atLineStart=true, history, answering;
     private bool hasAnswer;
+    private PlatformTurnNotice? errorNotice;
     internal PlatformTranscriptWriter? Transcript { get; set; }
     internal string Mode { get; set; }="compact";
     internal int ToolCount => trace.Tools.Count;
@@ -49,6 +50,7 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
         lock (outputLock)
         {
             trace=new Trace();
+            errorNotice=null;
             Transcript?.Begin(replay);
             history=replay;
             thoughtElapsed=TimeSpan.Zero;
@@ -161,6 +163,24 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
         lock (outputLock) { EndThinking(); BreakAnswer(); write(); }
     }
 
+    internal void ErrorNotice(string text,bool turnScoped=false,bool willRetry=false)
+    {
+        lock (outputLock)
+        {
+            if (turnScoped)
+            {
+                var issue=new PlatformTurnNotice(text,willRetry);
+                if (errorNotice==issue) return;
+                errorNotice=issue;
+                Transcript?.ErrorNotice(issue);
+            }
+            else Transcript?.Marker("error",text);
+            EndThinking();
+            BreakAnswer();
+            Console.WriteLine(Red+(willRetry ? "引擎正在重试" : "引擎错误")+Reset+" · "+text);
+        }
+    }
+
     internal void Finish(string? error=null)
     {
         lock (outputLock)
@@ -168,6 +188,8 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
             Transcript?.Finish(error);
             Summarize();
             BreakAnswer();
+            if (error!=null)
+                Console.WriteLine(Red+"本轮未完成"+Reset+(errorNotice?.Text==error ? "" : " · "+error));
             if (trace.Thought.Length>0 || trace.Tools.Count>0 || trace.Approvals.Count>0)
             {
                 recent.Add(trace);
