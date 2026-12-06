@@ -9,6 +9,7 @@ interface ToolStep {
 interface Entry {
   id:number; kind:"turn"|"divider"|"notice"|"error"; text?:string; input?:TurnInput; steeredInputs?:TurnInput[];
   thought?:string; thoughtTail?:string; thoughtMs:number; tools?:ToolStep[]; approvals?:string[]; answer?:string; inProgress:boolean; error?:string;
+  thoughtAfterAnswer?:boolean;
   notices?: {text:string; willRetry:boolean}[];
 }
 interface TranscriptBatch {revision:number; firstId:number; reset:boolean; entries:Entry[]}
@@ -57,7 +58,7 @@ function ToolRow({tool,details}:{tool:ToolStep;details:boolean}) {
   </li>;
 }
 
-function Steps({entry}:{entry:Entry}) {
+function Steps({entry,live}:{entry:Entry;live:boolean}) {
   const [choice,setChoice]=useState<boolean>();
   const bodyRef=useRef<HTMLDivElement>(null);
   const followBody=useRef(true);
@@ -66,7 +67,6 @@ function Steps({entry}:{entry:Entry}) {
   const tools=entry.tools??[], approvals=entry.approvals??[];
   const reads=tools.filter(tool=>tool.category==="read").length, failures=tools.filter(tool=>tool.status==="failed").length;
   const writes=tools.filter(tool=>tool.category==="write").length, commands=tools.filter(tool=>tool.category==="command").length;
-  const live=entry.inProgress && (!entry.answer || tools.some(tool=>tool.status==="running"));
   const wasLive=useRef(live);
   useEffect(()=>{
     if (wasLive.current && !live) setChoice(undefined);
@@ -131,11 +131,15 @@ const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:E
   if (entry.kind==="error") return <EngineError title="引擎错误" text={entry.text}/>;
   if (entry.kind!=="turn") return <div className={`platform-transcript-${entry.kind}`}>{entry.text}</div>;
   const notices=entry.notices??[];
+  const liveSteps=entry.inProgress && Boolean(!entry.answer || entry.thoughtAfterAnswer || entry.tools?.some(tool=>tool.status==="running"));
   return <article className="platform-turn">
     {entry.input && <Input input={entry.input}/>}
     {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
-    <Steps entry={entry}/>
+    <Steps entry={entry} live={liveSteps}/>
     {entry.answer && <div className="platform-answer markdown-preview"><MarkdownBody content={entry.answer} project={project}/></div>}
+    {entry.inProgress && !liveSteps && <div className="platform-answer-progress" role="status">
+      <span className="platform-status-spin" aria-hidden="true"/>继续处理中…
+    </div>}
     {notices.map((notice,index)=>notice.text===entry.error ? null : <EngineError key={index}
       title={notice.willRetry ? (entry.inProgress && index===notices.length-1 ? "引擎正在重试" : "引擎重试提示") : "引擎错误"}
       text={notice.text}/>)}

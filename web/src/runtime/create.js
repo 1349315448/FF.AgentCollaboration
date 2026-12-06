@@ -390,7 +390,10 @@ byId("install-guide-fallback").addEventListener("click", event => {
 });
 byId("refresh-quota").addEventListener("click", () => loadQuota(selectedEngine(), true));
 byId("session-source").addEventListener("change", () => { delete byId("session-source").dataset.chooseDefault; loadCatalogs(); });
-byId("agent-model").addEventListener("change", renderEfforts);
+byId("agent-model").addEventListener("change", () => {
+  renderEfforts();
+  loadQuota(selectedEngine());
+});
 byId("reload-catalog").addEventListener("click", loadCatalogs);
 byId("open-engine-login").onclick = async () => {
   if (await openEngineLogin(selectedEngine(), selectedProject)) loadCatalogs();

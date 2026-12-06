@@ -321,7 +321,9 @@ function updatePane(pane, view) {
   const receipt = message?.state !== "pending" || !agent.online ? "" : message.nativeOffer ? " · 等待会话领取" :
     !agent.autoReceive ? " · 自动接收已关闭" : view.deliveryWait ? " · " + view.deliveryWait : "";
   presentPane(pane, {
-    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], model: modelLabel(agent), modelTitle: modelTitle(agent), online: agent.online, isLeader: agent.isLeader,
+    id: agent.id, name: agent.name, project: agent.project, engine: engineNames[agent.engine], engineId: agent.engine,
+    model: modelLabel(agent), modelTitle: modelTitle(agent), quotaModel: agent.sessionModel ?? agent.model,
+    online: agent.online, isLeader: agent.isLeader,
     platform: agent.online && view.effectiveTerminalMode==="platform" ? {
       activity:view.activity, status:view.platformStatus, effort:agent.effort, approval:agent.approval, terminal:view.terminal
     } : undefined,

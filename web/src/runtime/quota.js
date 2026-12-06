@@ -2,7 +2,6 @@ import { isDialogOpen, selectedProject } from "../store/workbenchStore";
 import { request } from "../services/api";
 import { selectedEngine } from "./create.js";
 import { byId } from "./dom.js";
-import { panes } from "../services/terminalRegistry";
 import { publishEngineQuota, quotaKey } from "../services/engineQuota";
 import { quotaPresentation } from "./quotaWindows.js";
 
@@ -32,22 +31,15 @@ function loadQuota(engine, refresh = false, project = selectedProject) {
 }
 
 function renderQuota(engine, key) {
-  const entry = quotas.get(key);
-  const {value, title, details} = quotaPresentation(entry, engine);
-  publishEngineQuota(key, value, title, entry.loading);
-  for (const pane of panes.values()) {
-    if (quotaKey(pane.agent.engine, pane.agent.project) !== key) continue;
-    const button = pane.element.querySelector(".pane-quota");
-    button.disabled = entry.loading;
-    button.querySelector(".quota-value").textContent = value;
-    button.title = title;
-    button.setAttribute("aria-label", value + "，点击刷新额度");
-  }
+  const {quota, error, loading} = quotas.get(key);
+  const entry = {quota, error, loading};
+  publishEngineQuota(key, entry);
   if (isDialogOpen("new-dialog") && quotaKey(selectedEngine(), selectedProject) === key) {
+    const {value, title, details} = quotaPresentation(entry, engine, byId("agent-model").value);
     const info = byId("engine-quota");
     info.textContent = value === "—" ? details.split("\n")[0] : "剩余 " + value;
     info.title = title;
-    byId("refresh-quota").disabled = entry.loading;
+    byId("refresh-quota").disabled = loading;
   }
 }
 

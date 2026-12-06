@@ -29,10 +29,10 @@ interface Catalog {
   message?: string;
 }
 
-function EngineOption({engine, installed, project}:{engine:string; installed:boolean; project:string}) {
-  const quota = useEngineQuota(engine,project);
+function EngineOption({engine, installed, project, model}:{engine:string; installed:boolean; project:string; model?:string}) {
+  const quota = useEngineQuota(engine,project,model);
   const state = installed ? "已安装" + (quota && !quota.loading && quota.value !== "—" ? " · 剩余 " + quota.value : "") : "未安装";
-  return <option value={engine} disabled={!installed}>{engineNames[engine]} · {state}</option>;
+  return <option value={engine} disabled={!installed} title={quota?.title}>{engineNames[engine]} · {state}</option>;
 }
 
 function MemberFields({draft, name, project, engines, capabilities, catalog, update}:{
@@ -54,7 +54,8 @@ function MemberFields({draft, name, project, engines, capabilities, catalog, upd
         <label className="field">引擎
           <select aria-label={name+"的引擎"} value={draft.engine} onChange={event=>update({engine:event.target.value, model:"", effort:"", mode:"", policy:""})}>
             <option value="" disabled>选择已安装引擎</option>
-            {Object.keys(engines).map(engine=><EngineOption project={project} key={engine} engine={engine} installed={engines[engine]}/>)}
+            {Object.keys(engines).map(engine=><EngineOption project={project} key={engine} engine={engine}
+              installed={engines[engine]} model={engine===draft.engine ? draft.model : undefined}/>)}
           </select>
         </label>
         <label className="field">模型<select aria-label={name+"的模型"} value={chosenModel?.id ?? ""} disabled={!catalog?.models.length}

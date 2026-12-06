@@ -16,6 +16,7 @@ export interface DeskMember extends AgentSupervision {
   project?:string;
   model?:string|null;
   modelTitle?:string;
+  quotaModel?:string|null;
   quota?:string;
   detail?:string;
   online:boolean;
@@ -39,7 +40,7 @@ export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {
   away?: boolean;
   styleMode?: OfficeStyle;
 }) {
-  const quota = useEngineQuota(member.external ? "" : member.engineId ?? "",member.project);
+  const quota = useEngineQuota(member.external ? "" : member.engineId ?? "",member.project,member.quotaModel);
   const duration = useWorkDuration(member.workingMs, member.workingSince);
   const [powerBusy, setPowerBusy] = useState(false);
   const value = member.external ? member.quota : quota?.value;

@@ -3,7 +3,8 @@ import type { AgentSupervision } from "./agentSupervision";
 import type { Activity, PlatformTerminalStatus } from "../../store/workbenchStore";
 
 export interface PanePresentation extends AgentSupervision {
-  id: string; name: string; engine: string; model?: string; modelTitle?: string; project: string; online: boolean; exitText: string;
+  id: string; name: string; engine: string; engineId: string; model?: string; modelTitle?: string; project: string; online: boolean; exitText: string;
+  quotaModel?: string | null;
   isLeader?: boolean;
   continuation?: string;
   workingMs?: number | null;

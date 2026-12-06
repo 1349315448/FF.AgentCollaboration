@@ -49,7 +49,7 @@ def verify(executable, case):
         result = quota()
         qoder=http(base,"/api/quota/qoder?refresh=1")[1]
         assert [(b["name"],b["remainingAmount"]) for b in qoder["buckets"]]==[("套餐积分",0),("加购积分",12.75)],qoder
-        assert result["supported"] and result["credits"]["balance"] == "0" and result["primary"]["remainingPercent"] == 0, result
+        assert result["supported"] and result["credits"]["balance"] == "0" and result["primary"]["remainingPercent"] == 87.5, result
         assert [(r["group"], r["remainingPercent"]) for r in result["buckets"]] == [("Gemini",87.5),("Other",0),("Other",None)], result
         assert result["buckets"][0]["resetsAt"] == 1893456000 and result["buckets"][2]["remainingAmount"] == 15
         credits.write_text("unavailable", encoding="utf-8")

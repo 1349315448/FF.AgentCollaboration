@@ -218,6 +218,8 @@ function schedulePendingFits(ids = [], refitPanes = []) {
 }
 
 function layoutPanes(moving = null) {
+  // 锁屏会卸载工作台。已排队的尺寸变化回调可能晚于卸载。
+  if (!byId("workspace-stage")) return;
   flushActiveStage();
   const ids = snapshot.windows.filter(({ agent }) => agent.topicId === selectedTopicId).map(({ agent }) => agent.id);
   const before = new Map();

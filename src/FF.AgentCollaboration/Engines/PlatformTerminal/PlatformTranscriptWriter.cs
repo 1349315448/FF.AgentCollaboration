@@ -54,14 +54,15 @@ internal sealed class PlatformTranscriptWriter
         if (thoughtStarted==0) thoughtStarted=Stopwatch.GetTimestamp();
         Change(turn=>{
             string tail=turn.ThoughtTail+text;
-            return turn with {Thought=Append(turn.Thought,text,16000),ThoughtMs=ThinkingTime(),ThoughtTail=tail.Length>300?tail[^300..]:tail};
+            return turn with {Thought=Append(turn.Thought,text,16000),ThoughtMs=ThinkingTime(),
+                ThoughtTail=tail.Length>300?tail[^300..]:tail,ThoughtAfterAnswer=true};
         });
     }
 
     internal void Answer(string text)
     {
         EndThought();
-        Change(turn=>turn with {Answer=Append(turn.Answer,text,48000),ThoughtMs=thoughtMs});
+        Change(turn=>turn with {Answer=Append(turn.Answer,text,48000),ThoughtMs=thoughtMs,ThoughtAfterAnswer=false});
     }
 
     internal void Approval(string text) =>
@@ -73,7 +74,7 @@ internal sealed class PlatformTranscriptWriter
     internal void Finish(string? error=null)
     {
         EndThought();
-        Change(turn=>turn with {InProgress=false,ThoughtMs=thoughtMs,Error=error},true);
+        Change(turn=>turn with {InProgress=false,ThoughtMs=thoughtMs,Error=error,ThoughtAfterAnswer=false},true);
     }
 
     internal void Tool(string? id,string name,string? status,string? kind,string? server,JsonNode? rawInput,string? input,string? output,Func<string,string> safe)

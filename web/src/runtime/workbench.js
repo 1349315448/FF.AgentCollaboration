@@ -14,18 +14,20 @@ import { attachTopicControls, renderTopics } from "./topics.js";
 
 let refreshing;
 let retrySnapshot;
+let workbenchStarted = false;
 window.addEventListener("ff:page-retired", () => {
   clearTimeout(retrySnapshot);
   removeMissingWindows(new Set());
   if (byId("engine-login-dialog")?.open) byId("engine-login-dialog").close();
 }, {once:true});
 function refresh() {
-  if (pageRetired) return Promise.resolve();
+  const connection = byId("connection");
+  if (pageRetired || !connection) return Promise.resolve();
   if (!refreshing) {
     const requestedTopic = selectedTopicId;
     const query = selectedTopicId ? "?topic=" + encodeURIComponent(selectedTopicId) + "&recent=30" : "";
     refreshing = request("/state" + query).then(data => {
-      if (pageRetired || selectedTopicId !== requestedTopic) return;
+      if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
       const formOpen = isDialogOpen("new-dialog");
       const samePanes = data.windows.length === panes.size && data.windows.every(w => {
         const pane = panes.get(w.agent.id);
@@ -44,18 +46,18 @@ function refresh() {
       }
       animateGroupHandoffs(data, previous?.recentHandoffs);
       animateWorkstationSnapshot(data,previous,requestedTopic);
-      byId("connection").textContent = "已连接";
-      byId("connection").title = "已连接";
-      byId("connection").setAttribute("aria-label", "已连接");
-      byId("connection").dataset.state = "online";
+      connection.textContent = "已连接";
+      connection.title = "已连接";
+      connection.setAttribute("aria-label", "已连接");
+      connection.dataset.state = "online";
       feedback("connection-error");
       clearTimeout(retrySnapshot);
     }).catch(error => {
-      if (pageRetired || selectedTopicId !== requestedTopic) return;
-      byId("connection").textContent = "连接中断";
-      byId("connection").title = "连接中断";
-      byId("connection").setAttribute("aria-label", "连接中断");
-      byId("connection").dataset.state = "offline";
+      if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
+      connection.textContent = "连接中断";
+      connection.title = "连接中断";
+      connection.setAttribute("aria-label", "连接中断");
+      connection.dataset.state = "offline";
       feedback("connection-error", error.message);
       clearTimeout(retrySnapshot);
       retrySnapshot = setTimeout(refresh, 3000);
@@ -124,7 +126,8 @@ function listenForChanges() {
 }
 
 function startWorkbench() {
-  if (!document.body.hasAttribute("data-starting")) return;
+  if (workbenchStarted) return;
+  workbenchStarted = true;
   document.body.removeAttribute("data-starting");
   attachTopicControls();
   attachLayoutControls();

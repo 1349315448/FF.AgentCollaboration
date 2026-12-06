@@ -3,10 +3,12 @@ import { usePane, usePaneView } from "./panePresentation";
 import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
 import { useWorkDuration } from "./workDuration";
+import { useEngineQuota } from "../../services/engineQuota";
 
 export function PaneHeader() {
   const pane = usePane();
   const view = usePaneView();
+  const quota = useEngineQuota(pane?.engineId ?? "", pane?.project, pane?.quotaModel);
   const duration = useWorkDuration(pane?.workingMs, pane?.workingSince);
   const engine = pane?.engine === "GitHub Copilot" ? "Copilot" : pane?.engine;
   const engineModel = [engine, pane?.model].filter(Boolean).join(" / ");
@@ -34,7 +36,10 @@ export function PaneHeader() {
         {pane?.badge && <span data-badge={pane.badge.tone}> · {pane.badge.label}</span>}
         {duration && !pane?.platform && <span className="work-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}> · {duration.text}</span>}
       </span>
-      <button className="text-button pane-quota" type="button" aria-label="查看并刷新剩余额度"><span className="quota-value">额度</span></button>
+      <button className="text-button pane-quota" type="button" title={quota?.title} disabled={quota?.loading}
+        aria-label={quota ? quota.value + "，点击刷新额度" : "查看并刷新剩余额度"}>
+        <span className="quota-value">{quota?.value ?? "额度"}</span>
+      </button>
       <button className="text-button terminal-fallback" hidden type="button">已用原生终端 · 设置</button>
       <PaneActions id={pane?.id}>
         <small className="approval-current" title="此处显示工作台的启动设置。在 CLI 内修改后，以原生终端为准。">当前模式：引擎默认</small>

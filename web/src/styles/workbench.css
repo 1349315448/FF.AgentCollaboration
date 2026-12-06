@@ -636,6 +636,7 @@ button:disabled { cursor: default; opacity: .42; }
 .platform-turn-error { padding:6px 10px; background:var(--raised); border-inline-start:2px solid var(--danger); border-radius:var(--radius-small); }
 .platform-turn-error > div { white-space:pre-wrap; overflow-wrap:anywhere; }
 .platform-answer.markdown-preview { padding:3px 0; overflow:visible; font-size:14px; }
+.platform-answer-progress { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:var(--font-caption); }
 .platform-answer :is(h1,h2,h3,h4,p,ul,ol,blockquote) { margin-block:0.65em; }
 .platform-answer h1 { font-size:1.4em; }
 .platform-answer h2 { font-size:1.22em; }
@@ -757,6 +758,7 @@ button:disabled { cursor: default; opacity: .42; }
 .platform-approval-card [role="alert"] { color:var(--danger); }
 .platform-status-time { flex:none; text-align:end; white-space:nowrap; }
 .platform-status-spin { flex:none; inline-size:10px; block-size:10px; border:1.5px solid var(--accent-text); border-inline-end-color:transparent; border-radius:50%; animation:save-spin .75s linear infinite; }
+.pane:has(.platform-rich-view:not([hidden]) .platform-turn .platform-status-spin) .platform-status-action > .platform-status-spin { display:none; }
 @media (prefers-reduced-motion: reduce) { .platform-status-spin { animation:none; } }
 .terminal-actions { display: flex; flex: 1; min-width: 0; gap: 3px; align-items: center; flex-wrap: nowrap; overflow: hidden; }
 .terminal-actions > :is(button, .pane-preferences) { flex: none; white-space: nowrap; }

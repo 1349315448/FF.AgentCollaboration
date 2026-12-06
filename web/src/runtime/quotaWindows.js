@@ -11,7 +11,7 @@ export function quotaRows(quota,engine) {
   if (quota?.buckets?.length) return quota.buckets.map(b=>{
     const cycle=period(b.window)||period(b.name)||period(b.group);
     const label=[...new Set([b.group,b.name,b.window && (period(b.window)||b.window)].filter(Boolean))].join(" · ");
-    return {label,cycle,percent:b.remainingPercent,amount:b.remainingAmount,unit:b.unit,reset:b.resetsAt};
+    return {label,group:b.group,cycle,percent:b.remainingPercent,amount:b.remainingAmount,unit:b.unit,reset:b.resetsAt};
   });
   return [quota?.primary,quota?.secondary].filter(Boolean).map(w=>{
     const m=w.windowDurationMins;
@@ -24,6 +24,17 @@ export function quotaRows(quota,engine) {
 const points = /^(?:credits?|points?|积分|点数|点)$/i;
 const number = new Intl.NumberFormat("zh-CN", {useGrouping:false, maximumFractionDigits:2});
 const date = new Intl.DateTimeFormat("zh-CN", {year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23"});
+const gemini = /gemini/i;
+const claude = /claude/i;
+const openAi = /gpt|openai|\bo[134](?![a-z0-9])/i;
+
+function modelRows(rows, engine, model) {
+  const name = model?.trim() || (engine === "antigravity" ? "gemini" : "");
+  const family = [gemini, claude, openAi].find(pattern => pattern.test(name));
+  if (!family) return rows;
+  const matches = rows.filter(row => row.group && family.test(row.group));
+  return matches.length ? matches : rows;
+}
 
 function time(value) {
   const instant = new Date(value);
@@ -51,12 +62,13 @@ function compactLimits(rows) {
   return number.format(Math.min(...limits.map(row => row.percent))) + "%";
 }
 
-export function quotaPresentation({quota, loading, error}, engine) {
+export function quotaPresentation({quota, loading, error}, engine, model) {
   const rows = quotaRows(quota, engine);
   const details = [];
   const summary = [];
   if (quota?.supported) {
-    const limits = quota.unlimited ? "∞" : compactLimits(rows);
+    const summaryRows = modelRows(rows, engine, model);
+    const limits = quota.unlimited ? "∞" : compactLimits(summaryRows);
     if (limits) summary.push(limits);
     for (const row of rows) {
       const quantities = [row.percent != null && row.percent + "%", row.amount != null && amountLabel(row.amount, amountUnit(row))].filter(Boolean);
@@ -78,7 +90,7 @@ export function quotaPresentation({quota, loading, error}, engine) {
         details.push("剩余点数 " + raw);
       }
     } else {
-      const amounts = rows.filter(row => Number.isFinite(row.amount));
+      const amounts = summaryRows.filter(row => Number.isFinite(row.amount));
       const balances = amounts.filter(row => amountUnit(row) === "点");
       // Only compare balances expressed in the same unit.
       const group = balances.length ? balances : !limits && amounts.length ? amounts.filter(row => amountUnit(row) === amountUnit(amounts[0])) : [];

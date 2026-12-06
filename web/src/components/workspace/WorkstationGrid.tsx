@@ -28,6 +28,7 @@ export function localDesks(members:WindowView[],snapshot?:Snapshot):DeskMember[]
   return members.map(view=>({
     ...supervisionStatus(view,snapshot),
     id:view.agent.id, name:view.agent.name, model:modelLabel(view.agent), modelTitle:modelTitle(view.agent),
+    quotaModel:view.agent.sessionModel??view.agent.model,
     engine:engineLabel(view.agent.engine), engineId:view.agent.engine, project:view.agent.project, online:view.agent.online,
     leader:view.agent.isLeader,
     workingMs:view.workingMs ?? null, workingSince:view.workingSince ?? null,

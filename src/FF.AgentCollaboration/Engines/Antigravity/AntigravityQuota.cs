@@ -31,7 +31,12 @@ internal static class AntigravityQuota
         var usageQuery = standaloneUsage ? Query("usage", "--json") : Query("--print", "/usage", "--output-format", "json");
         var creditsQuery = printCommands ? Query("--print", "/credits", "--output-format", "json") : Task.FromResult((Code: -1, Output: ""));
         await Task.WhenAll(usageQuery, creditsQuery);
-        var (code, output) = await usageQuery;
+        return FromReports(await usageQuery, await creditsQuery);
+    }
+
+    internal static EngineQuota FromReports((int Code, string Output) usageReport, (int Code, string Output) creditReport)
+    {
+        var (code, output) = usageReport;
         var buckets = new List<ModelQuotaBucket>();
         if (code == 0 && Report(output) is { } usage && usage.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array)
         {
@@ -55,14 +60,15 @@ internal static class AntigravityQuota
         }
 
         QuotaCredits? credits = null;
-        var creditReport = await creditsQuery;
         if (creditReport.Code == 0 && Report(creditReport.Output) is { } data && Integer(data, "remaining_credits") is long balance)
             credits = new(balance.ToString(CultureInfo.InvariantCulture), false);
         if (buckets.Count == 0 && credits == null &&
             (NeedsLogin(code, output) || NeedsLogin(creditReport.Code, creditReport.Output)))
             return new(false, "请先登录 Antigravity，再刷新额度。", CheckedAt: DateTimeOffset.UtcNow) { Status = "signed-out" };
 
-        var lowest = buckets.Where(b => b.RemainingPercent.HasValue).MinBy(b => b.RemainingPercent);
+        var limits = buckets.Where(b => b.RemainingPercent.HasValue);
+        var lowest = limits.Where(b => b.Group.Contains("Gemini", StringComparison.OrdinalIgnoreCase)).MinBy(b => b.RemainingPercent)
+            ?? limits.MinBy(b => b.RemainingPercent);
         QuotaWindow? primary = lowest?.RemainingPercent is decimal remaining ? new(100 - remaining, remaining, null, lowest.ResetsAt) : null;
         string? message = credits == null ? "积分暂不可用，可在 Antigravity 终端用 /credits 查看。" : null;
         if (buckets.Count == 0) message = "CLI 未返回可显示的模型额度。 " + message;

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {quotaPresentation} from "../src/runtime/quotaWindows.js";
 
-const display = (fields, engine="codex") => quotaPresentation({quota:{supported:true,...fields}}, engine);
+const display = (fields, engine="codex", model) => quotaPresentation({quota:{supported:true,...fields}}, engine, model);
 
 test("a single subscription window has no redundant label or missing companion", () => {
   const result = display({secondary:{remainingPercent:0,windowDurationMins:10080,resetsAt:1796256000}});
@@ -29,6 +29,25 @@ test("subscription plus points, independent point balances and unlimited plans",
   assert.equal(display({credits:{unlimited:true}}).value,"∞ 点");
   assert.equal(display({unlimited:true}).value,"∞");
   assert.equal(display({buckets:[{name:"加购积分",remainingAmount:12.75,unit:"credits"}]},"qoder").value,"12.75 点");
+});
+
+test("Antigravity caps follow the current model, with all groups in the tooltip", () => {
+  const buckets=[
+    {group:"Gemini Models",name:"5h",remainingPercent:100},
+    {group:"Gemini Models",name:"Weekly",remainingPercent:100},
+    {group:"Claude and GPT models",name:"5h",remainingPercent:100},
+    {group:"Claude and GPT models",name:"Weekly",remainingPercent:50,resetsAt:1796256000}
+  ];
+  for (const [model,weekly] of [[undefined,100],["Gemini 3.8 Flash",100],["claude-opus",50],["gpt-oss",50],
+    ["openai/o1",50],["o3-mini",50],["o4",50]]) {
+    const result=display({buckets},"antigravity",model);
+    assert.equal(result.value,`5h 100% / 周 ${weekly}%`,model);
+    assert.match(result.details,/Gemini Models · Weekly 剩余 100%/);
+    assert.match(result.title,/Claude and GPT models · Weekly 剩余 50%.*重置/);
+  }
+  const unrelated=buckets.slice(2).map(bucket=>({...bucket,group:"Legacy plan"}));
+  assert.equal(display({buckets:unrelated},"antigravity","gemini-flash").value,"5h 100% / 周 50%");
+  assert.equal(display({buckets},"codex").value,"5h 100% / 周 50%");
 });
 
 test("DeepSeek balance retains the currency and full top-up breakdown", () => {
