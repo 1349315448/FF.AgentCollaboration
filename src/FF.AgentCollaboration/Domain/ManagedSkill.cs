@@ -7,7 +7,7 @@ using YamlDotNet.RepresentationModel;
 namespace FF.AgentCollaboration.Domain;
 
 internal sealed record ManagedSkill(string Id, string Name, string Description, string Scope, string? ProjectPath,
-    string[] Engines, bool Enabled, string Revision, bool Deleted);
+    string[] Engines, bool Enabled, string Revision, bool Deleted,string? PluginId=null);
 internal sealed record SkillFileInput(string Path, byte[] Data);
 internal sealed record SkillEdit(string? Content, string Scope="global", string? ProjectPath=null, string[]? Engines=null,
     bool Enabled=true, string? Revision=null, SkillFileInput[]? Files=null, string? Name=null, string? Description=null);

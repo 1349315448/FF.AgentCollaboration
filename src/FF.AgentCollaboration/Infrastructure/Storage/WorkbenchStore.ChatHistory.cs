@@ -10,7 +10,7 @@ internal sealed partial class WorkbenchStore
         SELECT p.id,p.topic,p.source,p.sender,p.project,p.body,p.created_at,p.reply_to,p.files,
                'post' AS kind,NULL AS peer,NULL AS application,NULL AS target,NULL AS recipient,NULL AS state,NULL AS work,
                0 AS acknowledged,original.topic AS reply_topic,group_mail.id IS NOT NULL AS group_incoming,
-               0 AS retry_count,NULL AS stalled_reason,NULL AS delivered_by
+               0 AS retry_count,NULL AS stalled_reason,NULL AS delivered_by,p.forwarded_from
         FROM chat_post p LEFT JOIN chat_post original ON original.id=p.reply_to AND original.topic<>p.topic
         LEFT JOIN fed_group_mail group_mail ON group_mail.id=p.id AND group_mail.incoming=1
         WHERE p.topic=$p0 OR EXISTS(SELECT 1 FROM chat_delivery d WHERE d.post=p.id AND d.topic=$p0)
@@ -21,7 +21,7 @@ internal sealed partial class WorkbenchStore
                CASE WHEN i.native_offer='cli-queued' AND i.state='delivery_uncertain' THEN 'cli_queued'
                WHEN i.native_offer='pty-pointer' AND i.state='delivery_uncertain' THEN 'pointer_sent'
                     WHEN i.native_offer IN ('queued','immediate','manual') AND i.state='pending' THEN 'offered' ELSE i.state END,
-               i.work_state,i.acknowledged,NULL,0,i.retry_count,i.stalled_reason,i.delivered_by
+               i.work_state,i.acknowledged,NULL,0,i.retry_count,i.stalled_reason,i.delivered_by,NULL
         FROM inbox i JOIN windows t ON t.id=i.target LEFT JOIN windows s ON s.id=i.source
         WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5)
           AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
@@ -31,7 +31,7 @@ internal sealed partial class WorkbenchStore
                m.reply_to,'[]',m.kind,m.seq,CASE WHEN m.kind IN ('application','group-application','agent-application-outgoing') THEN m.source END,m.target,
                CASE WHEN m.kind IN ('outgoing','reply-out') THEN m.label
                     WHEN m.kind='human-in' OR (m.kind='reply-in' AND m.target='peer-mailbox') THEN '工作台用户'
-                    ELSE recipient.name END,NULL,NULL,0,NULL,0,0,NULL,NULL
+                    ELSE recipient.name END,NULL,NULL,0,NULL,0,0,NULL,NULL,NULL
         FROM fed_mail m LEFT JOIN windows sender ON m.kind IN ('reply-out','outgoing') AND sender.id=m.source
         LEFT JOIN windows recipient ON recipient.id=m.target
         WHERE m.topic=$p0 AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=m.task_id AND d.remote=1)
@@ -39,7 +39,11 @@ internal sealed partial class WorkbenchStore
 
     private sealed record ChatRow(string Id, string Topic, string Source, string Sender, string? Project, string Body,
         string At, string? Reply, string[] Files, string Kind, long? Peer, string? Application, ChatReceipt? Receipt, string? ReplyTopic,
-        bool GroupIncoming, string? Recipient);
+        bool GroupIncoming, string? Recipient,string? ForwardedFrom)
+    {
+        internal bool IsOrdinary => Application==null && Kind is "post" or "local" or "incoming" or "outgoing" or "reply-in" or "reply-out" or "human-in" &&
+            (Source==InboxItem.ChatUser || !Source.StartsWith("workbench-",StringComparison.Ordinal));
+    }
 
     private List<ChatRow> ChatRecords(string topic, string? before, string? exact, int limit, string[]? changes = null)
     {
@@ -54,7 +58,7 @@ internal sealed partial class WorkbenchStore
                 r.GetString(5),r.GetString(6),Optional(r,7),JsonSerializer.Deserialize<string[]>(r.GetString(8))!,
                 r.GetString(9),r.IsDBNull(10) ? null : r.GetInt64(10),Optional(r,11),
                 r.IsDBNull(14) ? null : new(r.GetString(0),r.GetString(12),r.GetString(13),r.GetString(14),
-                    Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
+                    Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13),Optional(r,22)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
     }
 
     internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null, bool canDecide = false)
@@ -91,7 +95,8 @@ internal sealed partial class WorkbenchStore
             return new ChatPost(row.Id,row.Topic,row.Source,sender,row.Body,row.At,row.Reply,
                 files.Select(file => Attachment(file,row.GroupIncoming?null:row.Project)).ToArray(),receipts,row.Peer,row.Kind,row.Application,row.ReplyTopic,recipients,
                 approvals[row.Id].Any()?approvals[row.Id].ToArray():null,
-                confirmations.TryGetValue(row.Id, out var confirmation) ? confirmation with { CanDecide = canDecide } : null);
+                confirmations.TryGetValue(row.Id, out var confirmation) ? confirmation with { CanDecide = canDecide } : null,
+                row.IsOrdinary && confirmation==null && !approvals[row.Id].Any(),row.ForwardedFrom);
         }).ToArray();
     }
 
@@ -179,5 +184,15 @@ internal sealed partial class WorkbenchStore
         if (Path.GetExtension(path).Equals(".md",StringComparison.OrdinalIgnoreCase))
             return (ProjectMarkdown(project,Topic(row.Topic).Folder,path),file.Name);
         return (ProjectFolders.Attachment(project,path),file.Name);
+    }
+
+    internal ChatForwardSource ForwardSource(string topic,string message)
+    {
+        var row=ChatRecords(topic,null,message,1).SingleOrDefault()
+            ?? throw new WorkbenchError("消息不在这个小组",WorkbenchFailure.Forbidden);
+        if (!row.IsOrdinary || Confirmations(row.Topic,[row.Id]).ContainsKey(row.Id) || UpdateApprovals([row.Id])[row.Id].Any())
+            throw new WorkbenchError("此消息不能转发",WorkbenchFailure.Forbidden);
+        var files=ChatFiles(row,topic);
+        return new(row.Id,row.Body,files.Select(file=>file.Key).ToArray(),files.Min(file=>file.ExpiresAt));
     }
 }

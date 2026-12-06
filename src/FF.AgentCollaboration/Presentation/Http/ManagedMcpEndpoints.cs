@@ -26,13 +26,15 @@ internal static class ManagedMcpEndpoints
             return Results.Ok(new {managed, native=EngineNames.All.SelectMany(e=>NativeMcpInventory.Scan(e,path)).ToArray(),
                 compatibility=EngineNames.All.ToDictionary(e=>e,e=>new[]{"stdio","http","sse"}.Where(t=>McpConfig.Supports(e,t)).ToArray())});
         });
-        routes.MapPost("",(ManagedMcp input)=>{using var db=Store();return db.SaveMcps([input]).Single();});
-        routes.MapPut("/{id}",(string id,ManagedMcp input)=>{using var db=Store();return db.SaveMcps([input],WorkbenchInput.Id(id)).Single();});
-        routes.MapDelete("/{id}",(string id,string revision)=>{using var db=Store();db.DeleteMcp(WorkbenchInput.Id(id),revision);return Results.NoContent();});
-        routes.MapPost("/import",(McpImport input)=>{
+        routes.MapPost("",(ManagedMcp input,HttpContext http,SecretVault vault)=>vault.SaveMcps(SecretEndpoints.Page(http),[input]).Single());
+        routes.MapPut("/{id}",(string id,ManagedMcp input,HttpContext http,SecretVault vault)=>
+            vault.SaveMcps(SecretEndpoints.Page(http),[input],WorkbenchInput.Id(id)).Single());
+        routes.MapDelete("/{id}",(string id,string revision,HttpContext http,SecretVault vault)=>{
+            vault.DeleteMcp(SecretEndpoints.Page(http),WorkbenchInput.Id(id),revision);return Results.NoContent();});
+        routes.MapPost("/import",(McpImport input,HttpContext http,SecretVault vault)=>{
             if(input.McpServers.ValueKind!=JsonValueKind.Object) throw new WorkbenchError("请提供含 mcpServers 对象的 JSON");
             var configs=input.McpServers.EnumerateObject().Take(129).Select(p=>Parse(p,input)).ToArray();
-            using var db=Store();return db.SaveMcps(configs);
+            return vault.SaveMcps(SecretEndpoints.Page(http),configs);
         });
         routes.MapPost("/{id}/preflight",async(string id,string? project,CancellationToken ct)=>{
             using var db=Store();

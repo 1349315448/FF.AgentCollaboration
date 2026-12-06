@@ -67,6 +67,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeChat();
             InitializeTeamProposals();
             InitializeConfirmations();
+            InitializeSecrets();
             InitializeEmailWindows();
             InitializeDevices();
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("role"))
@@ -78,6 +79,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
                     """);
             InitializeManagedMcps();
             InitializeManagedSkills();
+            InitializePlugins();
             if (!columns.Contains("auto_start")) Exec("ALTER TABLE windows ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0");
             if (!columns.Contains("allow_platform_update")) Exec("ALTER TABLE windows ADD COLUMN allow_platform_update INTEGER NOT NULL DEFAULT 0");
             InitializeRestartTasks();
@@ -110,6 +112,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             if (!Read("PRAGMA table_info(inbox)", row => row.GetString(1)).Contains("native_offered_at"))
                 Exec("ALTER TABLE inbox ADD COLUMN native_offered_at INTEGER");
             InitializeDelivery();
+            InitializeInterrupts();
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("channel_confirmed"))
                 Exec("ALTER TABLE windows ADD COLUMN channel_confirmed INTEGER NOT NULL DEFAULT 0");
             Exec("UPDATE inbox SET native_offer=NULL WHERE state='pending' AND native_offer IN ('queued','immediate')");

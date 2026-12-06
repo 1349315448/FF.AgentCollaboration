@@ -118,6 +118,7 @@ internal sealed partial class WorkbenchStore
                     throw new WorkbenchError("回信目标须对应原来信",WorkbenchFailure.Forbidden);
                 SaveChat(post,origin,text,paths,original.Post);
                 if (task.ExpectsReply) RecordTaskReply(task,final??true);
+                else NoteInterruptReply(task.Id);
                 result=QueueGroupMessage(replyTarget,origin,post,text,paths,original.Id,final:final??true,replyPolicy:replyPolicy);
             }
             else

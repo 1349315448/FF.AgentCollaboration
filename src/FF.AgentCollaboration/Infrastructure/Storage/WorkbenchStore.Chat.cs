@@ -32,6 +32,8 @@ internal sealed partial class WorkbenchStore
         """);
         if (!Read("PRAGMA table_info(chat_post)",row=>row.GetString(1)).Contains("request_id"))
             Exec("ALTER TABLE chat_post ADD COLUMN request_id TEXT");
+        if (!Read("PRAGMA table_info(chat_post)",row=>row.GetString(1)).Contains("forwarded_from"))
+            Exec("ALTER TABLE chat_post ADD COLUMN forwarded_from TEXT");
         Exec("CREATE UNIQUE INDEX IF NOT EXISTS chat_post_request ON chat_post(topic,source,request_id) WHERE request_id IS NOT NULL");
         InitializeChatLinkMembers();
         InitializePeerChat();
@@ -124,9 +126,10 @@ internal sealed partial class WorkbenchStore
         });
     }
 
-    private void SaveChat(string id, ChatOrigin source, string body, string[] attachments, string? replyTo = null, string? requestId = null) =>
-        Exec("INSERT INTO chat_post(id,topic,source,sender,project,body,files,reply_to,request_id) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8)",
-            id,source.Topic,source.Id,source.Name,source.Project,body,JsonSerializer.Serialize(attachments),replyTo,requestId);
+    private void SaveChat(string id, ChatOrigin source, string body, string[] attachments, string? replyTo = null, string? requestId = null,
+        string? forwardedFrom = null) =>
+        Exec("INSERT INTO chat_post(id,topic,source,sender,project,body,files,reply_to,request_id,forwarded_from) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9)",
+            id,source.Topic,source.Id,source.Name,source.Project,body,JsonSerializer.Serialize(attachments),replyTo,requestId,forwardedFrom);
 
     private void LinkChat(string id, string post, string topic, string target, string name, bool remote = false) =>
         Exec("INSERT INTO chat_delivery(id,post,topic,target,name,remote) VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
@@ -134,10 +137,14 @@ internal sealed partial class WorkbenchStore
 
     internal const int ChatUploadLimit = 200 * 1024 * 1024;
     internal const int TemporaryChatLimit = 1024 * 1024 * 1024;
-    internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads)
+    internal string? UserChatRequest(string topic,string requestId) => Read(
+        "SELECT id FROM chat_post WHERE topic=$p0 AND source=$p1 AND request_id=$p2",
+        row=>row.GetString(0),topic,InboxItem.ChatUser,requestId).SingleOrDefault();
+
+    internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null)
     {
-        string body = string.IsNullOrWhiteSpace(input.Text) && ((input.Files?.Length ?? 0) + uploads.Length > 0)
-            ? "发送了附件" : WorkbenchInput.Text(input.Text,"消息",120_000);
+        string body = forwarded?.Text ?? (string.IsNullOrWhiteSpace(input.Text) && ((input.Files?.Length ?? 0) + uploads.Length > 0)
+            ? "发送了附件" : WorkbenchInput.Text(input.Text,"消息",120_000));
         string[] targets = (input.Targets ?? []).Select(WorkbenchInput.Id).Distinct().ToArray();
         string[] files = input.Files ?? [];
         if (targets.Length > 50 || files.Length + uploads.Length > 20) throw new WorkbenchError("每条消息最多 50 位收件人及 20 个附件");
@@ -145,9 +152,7 @@ internal sealed partial class WorkbenchStore
         if (uploadedBytes > (input.Temporary?TemporaryChatLimit:ChatUploadLimit))
             throw new WorkbenchError("普通附件上限 200 MiB。请确认使用临时传输，单条临时附件上限 1 GiB。");
         string? requestId=input.RequestId==null ? null : WorkbenchInput.Id(input.RequestId);
-        string? AlreadySent() => requestId==null ? null : Read(
-            "SELECT id FROM chat_post WHERE topic=$p0 AND source=$p1 AND request_id=$p2",
-            row=>row.GetString(0),topicId,InboxItem.ChatUser,requestId).SingleOrDefault();
+        string? AlreadySent() => requestId==null ? null : UserChatRequest(topicId,requestId);
         if (AlreadySent() is { } existing) return existing;
         string post = Guid.NewGuid().ToString("N");
         string? duplicate=null;
@@ -173,9 +178,12 @@ internal sealed partial class WorkbenchStore
                         throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
                 if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploads.Length != 0 || body.Length > 8000))
                     throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
-                SaveChat(post,source,body,[..attachments,..uploaded],requestId:requestId);
+                if (forwarded?.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+                    throw new WorkbenchError("原消息的临时附件已过期",WorkbenchFailure.Conflict);
+                SaveChat(post,source,body,[..attachments,..uploaded],requestId:requestId,forwardedFrom:forwarded?.Id);
                 if (input.Temporary && uploads.Length>0)
-                    SetSetting("chat_temp."+post,DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    SetSetting("chat_temp."+post,(forwarded?.ExpiresAt??DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds())
+                        .ToString(System.Globalization.CultureInfo.InvariantCulture));
                 string? hint = input.RequestReply
                     ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
                     : null;
@@ -336,6 +344,7 @@ internal sealed partial class WorkbenchStore
             {
                 ConfirmTaskDelivered(task.Id);
                 if (task.ExpectsReply) RecordTaskReply(task,final);
+                else NoteInterruptReply(task.Id);
             }
         });
         return new(post,InboxItem.ChatUser,"",body,[],path,null,"delivered");

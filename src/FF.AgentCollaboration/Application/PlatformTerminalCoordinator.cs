@@ -7,7 +7,7 @@ namespace FF.AgentCollaboration.Application;
 
 internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, WorkbenchEvents events,
     Func<string,TerminalSession?> findTerminal, Func<string,TerminalSession> requireTerminal,
-    Func<WorkbenchStore,TerminalSession,InboxItem,string,CancellationToken,Task> offerNative)
+    Func<WorkbenchStore,TerminalSession,InboxItem,string,CancellationToken,Task> offerNative,AgentInterruptMonitor interrupts)
 {
     internal void PlatformActivity(string id,string control,string activity)
     {
@@ -85,8 +85,10 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
                     tool.Category is not ("read" or "write" or "command" or "collab" or "other") ||
                     tool.Status is not ("running" or "completed" or "failed"))==true))
             throw new WorkbenchError("终端对话增量格式不正确");
-        terminal.Transcript.Apply(batch);
+        if (terminal.Transcript.Apply(batch)) interrupts.PlatformBatch(id,terminal,batch,IsOnline);
     }
+
+    private bool IsOnline(string id) => findTerminal(id)?.Online==true;
 
     private static bool EntryInputTooLong(PlatformTurnInput? input) =>
         input?.Text?.Length>12000 || input?.Sender?.Length>120 || input?.ShortId?.Length>8;

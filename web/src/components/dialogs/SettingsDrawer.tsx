@@ -4,7 +4,7 @@ import { setSettingsActive } from "../../store/settingsActivity";
 import { MobileSettingsIndex, settingsLabels, type SettingsCategory } from "./MobileSettings";
 import { SettingsContent } from "./SettingsContent";
 
-const desktopCategories: SettingsCategory[] = ["general","connection","devices","email","engines","mcps","skills","shortcuts"];
+const desktopCategories: SettingsCategory[] = ["general","connection","devices","email","engines","plugins","mcps","skills","secrets","shortcuts"];
 
 export function SettingsDrawer({mobile,mobileActive,openMobile}:{
   mobile:boolean; mobileActive:boolean; openMobile:()=>void;

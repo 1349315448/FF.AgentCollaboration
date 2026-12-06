@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { activityLabels, navigation } from "../../services/navigation";
+import { activityLabels, navigation, openChatRecipient } from "../../services/navigation";
 import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { openRemoteDetails,viewApplication } from "../federation/Federation";
@@ -9,6 +9,7 @@ import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollabor
 import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { ChatMarkedText,findChatTextMarks } from "./ChatMarkedText";
 import { UserConfirmationCard } from "./UserConfirmationCard";
+import { ChatForwardDialog } from "./ChatForwardDialog";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const attachmentRoute = (topic:string,post:string,key:string) =>
@@ -134,17 +135,19 @@ function UpdateApproval({approval,notice}:{approval:UpdateAuthorization;notice:(
   </div>;
 }
 
-export function ChatThread({topic, posts, busy, loadOlder, hasOlder, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
-  topic:string; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean;
+export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
+  topic:string; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean; canReply:boolean;
   applications:Map<string,string>; agentApplications:Map<string,string>; groupApplications:Map<string,GroupCollaborationView>; members:Set<string>;
   groupPresence?:Record<string,string>;
   presence:Map<string,ChatPresence>;
   targets:ChatTarget[];
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
+  const [forward,setForward]=useState<ChatPost|null>(null);
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map<string,string>();
   for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
+  const sendable=new Map(targets.filter(target=>target.kind==="agent"&&!target.referenceOnly).map(target=>[target.key,target.name]));
   const references=targets.map(target=>"#"+target.name.slice(1));
   for(const post of posts) for(const receipt of post.receipts) quoted.set(receipt.id,post);
   function locate(post:ChatPost,file:Attachment) {
@@ -157,7 +160,8 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
     {!posts.length&&!busy&&<p className="chat-empty">可以发消息，也可以 @ 组员分派任务。</p>}
     {posts.map(post=>{
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
-      const system=!!post.application || ["audit","blocked","permission"].includes(post.kind??"");
+      const system=!!post.application || post.source==="workbench-system" || ["audit","blocked","permission"].includes(post.kind??"");
+      const quickReply=canReply && !mine && !system && !post.confirmation && sendable.get(post.source);
       const group=post.kind==="group-application"&&post.application?groupApplications.get(post.application):undefined;
       const reply=post.replyTo && quoted.get(post.replyTo);
       const sender=post.kind==="human-in" ? undefined : presence.get(post.source);
@@ -176,6 +180,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
             <strong>{senderName}</strong>{destination&&<span className="chat-destination" title={"发给 "+destination}>
               → <span className={destination.startsWith("@")?"chat-address":undefined}>{destination}</span></span>}
             {post.topic!==topic&&<small>跨组</small>}
+            {post.forwardedFrom&&<small>已转发</small>}
             <time dateTime={post.createdAt}>{time(post.createdAt)}</time>
             <div className="chat-message-actions">
               {members.has(post.source)&&<button className="text-button" type="button" title="查看终端" aria-label={"查看 "+post.sender+" 的终端"}
@@ -208,8 +213,15 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, application
             </div>;
           })}</div>}
           <Receipts post={post} presence={presence}/>
+          {(quickReply||canReply&&post.canForward)&&<div className="chat-message-links">
+            {quickReply&&<button type="button" className="text-button chat-quick-reply" aria-label={"回复给 "+quickReply}
+              onClick={()=>void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"))}>回复</button>}
+            {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>setForward(post)}>转发</button>}
+          </div>}
         </div>
       </article>;
     })}
+    {canReply&&forward&&<ChatForwardDialog topic={topic} post={forward} targets={targets}
+      onClose={()=>setForward(null)} onSent={()=>notice("消息已转发")}/>}
   </div>;
 }

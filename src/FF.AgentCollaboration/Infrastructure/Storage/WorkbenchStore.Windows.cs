@@ -11,12 +11,14 @@ internal sealed partial class WorkbenchStore
     private const string AgentColumns = """
         id,name,engine,project,model,session,effort,mode,auto_receive,online,topic_id,session_title,approval,receive_mode,role,new_session_pending,
         EXISTS(SELECT 1 FROM topics t WHERE t.id=windows.topic_id AND t.leader_window_id=windows.id),launch_model_pending,auto_start,allow_platform_update,
-        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1'),session_model,terminal_mode,active_terminal_mode,auto_batch
+        EXISTS(SELECT 1 FROM settings WHERE key='peer_reader.' || windows.id AND value='1'),session_model,terminal_mode,active_terminal_mode,auto_batch,
+        EXISTS(SELECT 1 FROM secret_permissions p WHERE p.window_id=windows.id AND p.manage=1),
+        EXISTS(SELECT 1 FROM secret_permissions p WHERE p.window_id=windows.id AND p.access=1)
         """;
 
     private static AgentWindow Agent(SqliteDataReader row) => new(row.GetString(0), row.GetString(1), row.GetString(2),
         row.GetString(3), Optional(row, 4), Optional(row, 5), Optional(row, 6), Optional(row, 7), row.GetBoolean(8), row.GetBoolean(9), row.GetString(10))
-        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20), SessionModel = Optional(row,21), TerminalMode = Optional(row,22), ActiveTerminalMode = Optional(row,23), AutoBatch = row.GetBoolean(24) };
+        { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20), SessionModel = Optional(row,21), TerminalMode = Optional(row,22), ActiveTerminalMode = Optional(row,23), AutoBatch = row.GetBoolean(24), AllowSecretManage = !row.GetBoolean(20) && row.GetBoolean(25), AllowSecretAccess = !row.GetBoolean(20) && row.GetBoolean(26) };
 
     // Copilot 旧表沿用原 ID。Claude 用独立前缀以免两个引擎碰巧使用相同 UUID。
     internal HashSet<string> ArchivedSessions(string engine)

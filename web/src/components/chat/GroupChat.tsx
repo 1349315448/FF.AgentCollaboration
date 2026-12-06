@@ -164,6 +164,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
       </div>
     </header>
     <ChatThread topic={topic.id} posts={displayed} busy={loading} hasOlder={more&&displayed.length>=40} targets={targets}
+      canReply={active&&!switchingTopic&&topic.id===selectedTopicId}
       loadOlder={()=>void loadOlder()} applications={applications} agentApplications={agentApplications}
       groupApplications={groupApplications} groupPresence={snapshot?.federation?.presence}
       members={new Set(roster.map(w=>w.agent.id))} presence={presence} listRef={list} notice={setNotice}

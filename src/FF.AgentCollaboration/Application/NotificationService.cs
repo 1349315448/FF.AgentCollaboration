@@ -24,6 +24,9 @@ internal sealed class NotificationService(WorkbenchStartup startup,WorkbenchEven
     internal void QueueConfirmation(string topic, string id, string title) =>
         cards.Writer.TryWrite((topic,new("confirmation_card","工作台有待确认事项",title,id)));
 
+    internal void QueueBlocked(string topic,string id,string summary) =>
+        cards.Writer.TryWrite((topic,new("blocked","工作台 Agent 异常停工",summary,id)));
+
     internal async Task<NotificationDelivery> Notify(string topic, OfflineNotice notice, CancellationToken ct)
     {
         if (notice.Kind is not ("decision_needed" or "confirmation_card" or "task_completed" or "blocked"))

@@ -92,9 +92,11 @@ internal sealed partial class WorkbenchStore
             var key=(window.Engine,window.Project);
             if(!native.TryGetValue(key,out var names)) native[key]=names=NativeMcpInventory.Reserved(window.Engine,window.Project);
             if(names.Contains(null) || candidates.All(m=>names.Contains(m.Name))) continue;
-            Exec("INSERT INTO mcp_restart VALUES($p0,1) ON CONFLICT(window_id) DO UPDATE SET revision=revision+1",window.Id);
+            MarkSecretMcpChange(window.Id);
         }
     }
+    internal void MarkSecretMcpChange(string id) =>
+        Exec("INSERT INTO mcp_restart VALUES($p0,1) ON CONFLICT(window_id) DO UPDATE SET revision=revision+1",id);
     internal Dictionary<string,long> McpRevisions() => Read("SELECT window_id,revision FROM mcp_restart", r=>(r.GetString(0),r.GetInt64(1))).ToDictionary();
     internal void AppliedMcps(string window,long revision) => Exec("DELETE FROM mcp_restart WHERE window_id=$p0 AND revision=$p1",window,revision);
 }

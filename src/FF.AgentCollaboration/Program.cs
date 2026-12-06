@@ -13,6 +13,7 @@ if (args is ["platform-terminal", var platformEngine, var platformSession])
 if (args is ["dsh-pane", var session]) return await FF.AgentCollaboration.Engines.PlatformTerminalHost.RunPane("dsh",session);
 if (args is ["agent", .. var operation]) return await FF.AgentCollaboration.Presentation.AgentCli.Run(operation);
 if (args is ["access", .. var access]) return await FF.AgentCollaboration.Presentation.AccessCli.Run(access);
+if (args is ["secret-mcp",var pipe,var ticket]) return await SecretMcpClient.Run(pipe,ticket);
 if(args is ["workbench-managed",..])
     return await UpdateSupervisor.Run("workbench",["workbench",..args[1..]]);
 if (args.Length == 0 || (args.Length < 2 && args[0] != "workbench") || args[0] is not ("run" or "init" or "recover" or "resume" or "mcp" or "workbench" or "workbench-mcp"))

@@ -80,12 +80,14 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     const field=input.current;
     if (!field || disabled || busy) return;
     if (marker==="@" && (human || choice.kind==="human" && recipients.length)) return;
-    const position=field.selectionStart;
+    const position=completeQuery?field.selectionStart:draft.text.length;
+    const end=completeQuery?field.selectionEnd:position;
     const query=completeQuery?mentionQuery(draft.text,position):null;
     const start=query?.marker===marker?query.start:position;
-    const mention={start,target:choice,marker};
-    const value=mentionText(mention)+(/\s/.test(draft.text[field.selectionEnd]??"")?"":" ");
-    const next=replaceText(draft,start,field.selectionEnd,value);
+    const prefix=!completeQuery && draft.text && !/\s$/.test(draft.text) ? " " : "";
+    const mention={start:start+prefix.length,target:choice,marker};
+    const value=prefix+mentionText(mention)+(/\s/.test(draft.text[end]??"")?"":" ");
+    const next=replaceText(draft,start,end,value);
     if (next.text.length>field.maxLength) return;
     next.mentions.push(mention);
     if (mobile) field.focus({preventScroll:true});

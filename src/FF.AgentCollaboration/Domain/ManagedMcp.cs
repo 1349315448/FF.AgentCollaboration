@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 
 namespace FF.AgentCollaboration.Domain;
 
+internal sealed record PluginMcpOrigin(string Id,string Package,string? BindingRevision);
+
 internal sealed record ManagedMcp
 {
     public string? Id { get; init; }
@@ -17,8 +19,10 @@ internal sealed record ManagedMcp
     public string[] Engines { get; init; } = [];
     public bool Enabled { get; init; } = true;
     public string? UpdatedAt { get; init; }
+    internal PluginMcpOrigin? Plugin { get; init; }
 
     internal ManagedMcp Masked() => this with { Env = Hide(Env), Headers = Hide(Headers) };
+    internal bool UsesVault => Env?.Values.Any(SecretReference.IsReference)==true;
     private static Dictionary<string,string?> Hide(Dictionary<string,string?> values) =>
         values.ToDictionary(k => k.Key, _ => (string?)null);
 
@@ -50,8 +54,17 @@ internal sealed record ManagedMcp
             uri.Scheme is not ("http" or "https") || uri.UserInfo.Length != 0 || Url!.Length > 4096 ||
             !string.IsNullOrEmpty(Command) || Args.Length != 0 || Env.Count != 0)
             throw new WorkbenchError("远程 MCP 需要 HTTP(S) 地址，可附请求头");
-        return this with { Engines = Engines.Distinct().Order().ToArray(), Command = Command?.Trim(),
-            Env = Resolve(Env, prior?.Env, false), Headers = Resolve(Headers, prior?.Headers, true) };
+        var env=Resolve(Env,prior?.Env,false);
+        var headers=Resolve(Headers,prior?.Headers,true);
+        if(Args.Concat([Command,Url]).Concat(headers.Values).Any(SecretReference.IsReference))
+            throw new WorkbenchError("密钥引用只支持 stdio 环境变量");
+        foreach(var binding in env.Where(p=>SecretReference.IsReference(p.Value)))
+        {
+            if(Transport!="stdio" || binding.Key.StartsWith("FF_",StringComparison.OrdinalIgnoreCase))
+                throw new WorkbenchError("密钥引用不能用于平台保留环境变量");
+            _=SecretReference.Parse(binding.Value!);
+        }
+        return this with { Engines = Engines.Distinct().Order().ToArray(), Command = Command?.Trim(), Env=env, Headers=headers };
     }
 
     // null 保留同一条目同一字段的原值。客户端从来不需要读回真实令牌。

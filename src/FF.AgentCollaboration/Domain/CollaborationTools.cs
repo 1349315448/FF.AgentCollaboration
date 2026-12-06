@@ -5,6 +5,7 @@ internal static class CollaborationTools
     internal const string ListWindows = "list_windows";
     internal const string Send = "send_to_agent";
     internal const string RequestUserConfirmation = "request_user_confirmation";
+    internal const string ListSecrets = "list_secrets";
     internal const string NotifyUserEmail = "notify_user_email";
     internal const string Receive = "receive_message";
     internal const string ResumeAfterRestart = "resume_after_restart";

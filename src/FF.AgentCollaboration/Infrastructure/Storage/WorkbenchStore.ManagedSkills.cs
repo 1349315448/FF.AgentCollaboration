@@ -5,7 +5,9 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed partial class WorkbenchStore
 {
-    private void InitializeManagedSkills() => Exec("""
+    private void InitializeManagedSkills()
+    {
+        Exec("""
         CREATE TABLE IF NOT EXISTS managed_skills(
           id TEXT PRIMARY KEY,name TEXT NOT NULL COLLATE NOCASE UNIQUE,description TEXT NOT NULL,
           scope TEXT NOT NULL,project_path TEXT,engines TEXT NOT NULL,enabled INTEGER NOT NULL,
@@ -16,14 +18,17 @@ internal sealed partial class WorkbenchStore
         CREATE TABLE IF NOT EXISTS native_skill_removals(
           id TEXT PRIMARY KEY,path TEXT NOT NULL UNIQUE,revision TEXT NOT NULL,files TEXT NOT NULL,dirs TEXT NOT NULL,moved INTEGER NOT NULL);
         """);
+        var columns=Read("PRAGMA table_info(managed_skills)",row=>row.GetString(1));
+        if(!columns.Contains("plugin_id")) Exec("ALTER TABLE managed_skills ADD COLUMN plugin_id TEXT");
+    }
 
     internal List<ManagedSkill> Skills(bool includeDeleted=false) => Read("""
-        SELECT id,name,description,scope,project_path,engines,enabled,revision,deleted FROM managed_skills
+        SELECT id,name,description,scope,project_path,engines,enabled,revision,deleted,plugin_id FROM managed_skills
         WHERE deleted=0 OR $p0=1 ORDER BY name
         """,r=>new ManagedSkill(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),
-            JsonSerializer.Deserialize<string[]>(r.GetString(5))!,r.GetBoolean(6),r.GetString(7),r.GetBoolean(8)),includeDeleted);
+            JsonSerializer.Deserialize<string[]>(r.GetString(5))!,r.GetBoolean(6),r.GetString(7),r.GetBoolean(8),Optional(r,9)),includeDeleted);
 
-    internal ManagedSkill Skill(string id) => Skills().Find(s=>s.Id==id) ?? throw new WorkbenchError("Skill 已删除",WorkbenchFailure.NotFound);
+    internal ManagedSkill Skill(string id) => Skills().Find(s=>s.Id==id && s.PluginId==null) ?? throw new WorkbenchError("Skill 已删除",WorkbenchFailure.NotFound);
 
     // SQLite 在线备份一并包含源包。迁移数据目录后可以安全重建磁盘库和发布副本。
     internal Dictionary<string,byte[]> SkillPackage(string id) => Read("SELECT package FROM managed_skills WHERE id=$p0",
@@ -35,18 +40,22 @@ internal sealed partial class WorkbenchStore
 
     internal void SaveSkill(ManagedSkill skill,Dictionary<string,byte[]> files,string? previousRevision)
     {
-        Atomic(()=>{
+        Atomic(()=>SaveSkillCore(skill,files,previousRevision));
+    }
+
+    private void SaveSkillCore(ManagedSkill skill,Dictionary<string,byte[]> files,string? previousRevision)
+    {
             var current=Skills(true);
             var old=current.Find(s=>s.Id==skill.Id);
             if(old?.Revision!=previousRevision || old?.Deleted==true) throw new WorkbenchError("Skill 已变更，请重新打开",WorkbenchFailure.Conflict);
-            if(current.Any(s=>s.Id!=skill.Id && s.Name==skill.Name)) throw new WorkbenchError("技能名已存在",WorkbenchFailure.Conflict);
+            if(current.Any(s=>s.Id!=skill.Id && s.Name.Equals(skill.Name,StringComparison.OrdinalIgnoreCase))) throw new WorkbenchError("技能名已存在",WorkbenchFailure.Conflict);
             Exec("""
-                INSERT INTO managed_skills VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,0,$p8)
+                INSERT INTO managed_skills(id,name,description,scope,project_path,engines,enabled,revision,deleted,package,plugin_id)
+                VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,0,$p8,$p9)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,scope=excluded.scope,
-                project_path=excluded.project_path,engines=excluded.engines,enabled=excluded.enabled,revision=excluded.revision,package=excluded.package
+                project_path=excluded.project_path,engines=excluded.engines,enabled=excluded.enabled,revision=excluded.revision,package=excluded.package,plugin_id=excluded.plugin_id
                 """,skill.Id,skill.Name,skill.Description,skill.Scope,skill.ProjectPath,JsonSerializer.Serialize(skill.Engines),
-                skill.Enabled,skill.Revision,JsonSerializer.SerializeToUtf8Bytes(files));
-        });
+                skill.Enabled,skill.Revision,JsonSerializer.SerializeToUtf8Bytes(files),skill.PluginId);
     }
     internal void RetireSkill(string id,string revision)
     {

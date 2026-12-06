@@ -19,22 +19,27 @@ internal sealed partial class Workbench : BackgroundService
     private readonly ILogger<Workbench> logger;
     private readonly WorkbenchEvents events;
     private readonly RtcTransport rtc;
+    private readonly SecretMcpLaunches secretMcps;
     private readonly DeliveryPolicy deliveryPolicy;
     private readonly DeliveryWatchdog deliveryWatchdog;
     private readonly DeliveryBatcher deliveryBatcher;
+    private readonly AgentInterruptMonitor interrupts;
     internal PlatformTerminalCoordinator PlatformTerminals { get; }
 
-    internal Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events, RtcTransport rtc)
+    internal Workbench(WorkbenchStartup startup, SessionCatalog catalog, ILogger<Workbench> logger, WorkbenchEvents events, RtcTransport rtc,
+        SecretMcpLaunches secretMcps,AgentInterruptMonitor interrupts)
     {
         this.startup=startup;
         this.catalog=catalog;
         this.logger=logger;
         this.events=events;
         this.rtc=rtc;
+        this.secretMcps=secretMcps;
+        this.interrupts=interrupts;
         deliveryPolicy=new(events,logger);
         deliveryWatchdog=new(events,logger);
         deliveryBatcher=new(events);
-        PlatformTerminals=new(startup,events,id=>terminals.GetValueOrDefault(id),Terminal,OfferNative);
+        PlatformTerminals=new(startup,events,id=>terminals.GetValueOrDefault(id),Terminal,OfferNative,interrupts);
     }
 
     private string Root => startup.Root;
@@ -477,6 +482,7 @@ internal sealed partial class Workbench : BackgroundService
                 throw new WorkbenchError("此会话正在另一个终端使用，请关闭那个终端后重试", WorkbenchFailure.Conflict);
         }
         var grant = WorkbenchStore.NewGrant();
+        using var secretLaunch=secretMcps.Begin(window,grant);
         var mcp = new EngineMcp(Root, "workbench-mcp", grant, window.Engine is "claude" or "codebuddy" ? [CollaborationTools.Receive] : [], events.NotifyPort);
         using var launchTimeout = SessionCatalog.Deadline(ct);
         var forLaunch = applyModel || mode=="platform" ? window : window with { Model = null, Effort = null };
@@ -506,17 +512,20 @@ internal sealed partial class Workbench : BackgroundService
                 bool claude=window.Engine=="claude";
                 string extra=claude?EngineSkillRoots.ClaudeOverlay(Root,window.Project):EngineSkillRoots.ZCodeGlobal(Root);
                 if(Directory.Exists(extra) && state.Skills().Any(s=>s.Enabled && (s.Engines.Length==0 || s.Engines.Contains(window.Engine)) &&
-                    (claude ? s.ProjectPath!=null && ProjectFolders.Same(s.ProjectPath,window.Project) : s.Scope=="global")))
+                    (claude ? ProjectFolders.Same(s.ProjectPath,window.Project) || s.PluginId!=null && state.SkillTargets(s.Id)
+                        .Any(target=>target.Target.Engine=="claude" && ProjectFolders.Same(target.Target.Project,window.Project)) : s.Scope=="global")))
                 {
                     TopicArchive.CheckPath(extra);
                     mcp=mcp with {ExtraSkillRoot=extra};
                 }
             }
-            var candidates = state.ManagedMcps().Where(m => m.Applies(window.Engine,window.Project) && McpConfig.Supports(window.Engine,m.Transport)).ToList();
+            var candidates = state.ManagedMcps().Where(m=>m.Applies(window.Engine,window.Project))
+                .Concat(PluginProjection.Mcps(state,window,logger)).Where(m=>McpConfig.Supports(window.Engine,m.Transport))
+                .DistinctBy(m=>m.Name,StringComparer.OrdinalIgnoreCase).ToList();
             if (candidates.Count > 0)
             {
                 var names=NativeMcpInventory.Reserved(window.Engine,window.Project);
-                if(!names.Contains(null)) mcp=mcp with { Managed=candidates.Where(m=>!names.Contains(m.Name)).ToArray() };
+                if(!names.Contains(null)) mcp=mcp with { Managed=secretLaunch.Project(state.LogicalProject(window.Project),candidates.Where(m=>!names.Contains(m.Name))) };
             }
         }
         if(reader) forLaunch=forLaunch with {Approval=null, Mode=window.Engine switch
@@ -582,6 +591,7 @@ internal sealed partial class Workbench : BackgroundService
                 { ControlName = controlName, FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue,
                     AppliedLaunchModel = applyModel, TracksUnusedQwen = trackUnusedQwen };
             state.AppliedMcps(window.Id, revision);
+            secretLaunch.Activate();
             return window with { Online = true };
         }
         catch
@@ -753,6 +763,7 @@ internal sealed partial class Workbench : BackgroundService
 
     private async Task DisposeTerminal(string id)
     {
+        secretMcps.StopWindow(id);
         wakeErrors.TryRemove(id, out _);
         waking.TryRemove(id, out _);
         if (terminals.TryRemove(id, out var terminal)) await Task.Run(terminal.Dispose);
@@ -990,6 +1001,7 @@ internal sealed partial class Workbench : BackgroundService
                 foreach (var window in windows.Values)
                     if (window.Online && terminals.TryGetValue(window.Id, out var terminal) && !terminal.Online)
                         await ReleaseExited(state, window.Id, terminal, stoppingToken);
+                interrupts.ObserveNative(terminals,HasLiveTerminal);
                 foreach (var id in state.WakeTargets())
                 {
                     await Start(id, stoppingToken, fromInbox: true);
@@ -1126,6 +1138,7 @@ internal sealed partial class Workbench : BackgroundService
         {
             if (terminals.TryGetValue(id, out var terminal) && ReferenceEquals(terminal, expected) && !terminal.Online)
             {
+                secretMcps.StopWindow(id);
                 bool retryNative=terminal.ControlName!=null && terminal.ExitCode is 76 or 77 or 78 or 79;
                 bool wasWaking=waking.TryRemove(new KeyValuePair<string,string>(id, terminal.Generation));
                 var window=state.Window(id);
@@ -1184,11 +1197,14 @@ internal sealed partial class Workbench : BackgroundService
                 }
                 else if (terminal.PlatformStartupError(window.Engine) is { } reason)
                     wakeErrors[id] = reason;
+                interrupts.NativeExited(id,terminal,HasLiveTerminal);
                 events.RefreshPages();
             }
         }
         finally { lifecycle.Release(); }
     }
+
+    private bool HasLiveTerminal(string id) => terminals.GetValueOrDefault(id)?.Online==true;
 
     private static void RememberUnusedQwen(WorkbenchStore state, AgentWindow window, TerminalSession terminal)
     {

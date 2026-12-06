@@ -136,9 +136,41 @@ internal sealed partial class TerminalSession : IDisposable
         }
     }
     internal PlatformTranscriptLog Transcript { get; } = new();
+    internal long LastMonitoredFailure;
     internal volatile string ProtocolActivity="starting";
     internal volatile PlatformTerminalStatus? PlatformStatus;
     internal volatile PlatformTerminalOptions? PlatformOptions;
+    internal string? NativeObservedActivity()
+    {
+        lock (outputLock)
+        {
+            if (ControlName!=null || !Online) return null;
+            bool rendering=awaitingScreenSince is long since && Stopwatch.GetElapsedTime(since)<Quiet;
+            return screens.Any(p=>viewers.ContainsKey(p.Key) && p.Value.Revision>=nextPromptRevision &&
+                (p.Value.Revision==revision || rendering) && IsReadyScreen(p.Value.Screen)) ? ViewState().Activity : null;
+        }
+    }
+
+    internal bool NativeApprovalVisible
+    {
+        get { lock (outputLock) return screens.Values.OrderByDescending(screen=>screen.Revision).FirstOrDefault().Screen=="blocked"; }
+    }
+
+    internal string DiagnosticTail()
+    {
+        lock (outputLock)
+        {
+            var frames=new Stack<byte[]>();
+            int size=0;
+            foreach (var frame in replay.Reverse())
+            {
+                frames.Push(frame.Data);
+                size+=frame.Data.Length;
+                if (size>=8192) break;
+            }
+            return Encoding.UTF8.GetString(frames.SelectMany(frame=>frame).ToArray());
+        }
+    }
     internal string? FallbackReason { get; init; }
     internal bool NativeInbox { get; init; }
     internal Func<string, CancellationToken, Task>? Enqueue { get; init; }

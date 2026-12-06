@@ -60,6 +60,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 - 先看信封的 `REPLY_POLICY`。群聊用户交办的 `required` 任务可简短确认下一步。收到 `result_only` 任务后用 `report-task-status` 上报 `working`，完成或受阻时只回一条最终结果。`none` 无需回信。
 - 对熟悉的任务，或能顺着入口读源码确定做法的任务，直接推进。只有会话和知识库仍无法确定前提时才上报 `need_info`。`required` 可用关联回信说明需要补充的内容，`result_only` 无法继续时用最终回信说明阻塞。澄清后按当前任务上报状态。
 - 碰到值得复用的新入口、业务规则或排查结论时，调用 `read-knowledge-skill`，按对应层级记录。已有准确记录的内容无需重复归档。
+- 工作台的「异常停工」通知列出仍在 `working` 的任务编号。组长据此核对原消息、终端和当前审批状态，再决定接续或改派。发送关联回信或按原任务上报状态，使用原任务编号。
 
 ## 3. CLI 命令
 
@@ -68,6 +69,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 | 子命令 | 调用参数 | 成功结果 |
 |---|---|---|
 | `list-windows` | `detail?`、`allTopics?` 均为布尔值，默认 false。本地条目含 name、online，按需返回 role 和 leader。detail 增加 id、engine、project；allTopics 增加 topic。显式查询授权范围时远程条目含胶囊 id、node，detail 时带 remote。 | 窗口对象数组 |
+| `list-secrets` | 空对象。窗口获得密钥管理或访问授权后可查询。MCP 使用 `list_secrets` 或 `collab_call`。 | 全局和当前项目的名称、类型、范围，以及文件名、内容类型和字节数等元数据 |
 | `send-to-agent` | 新消息必填字符串 target、message。可选 document 为项目或所属话题归档内已有 Markdown 路径，此时摘要最多 500 字符。files 为发件项目内已有文件路径数组，最多 20 个。受限协助使用单份 document，常驻协作使用 document 或已获授权的 files。replyPolicy 可取 none、result_only、required。autoReturnHint 为布尔值或不超过 1000 字符的自定义回信要求，未指定策略时采用 result_only。supersedePrevious 默认 true，独立任务显式设 false。replyTo 为原 MSG_ID（8 位或完整），finalReply 默认 true，仅用于关联回信。 | `{"id":"…","status":"queued","document":null}`，可能附 hint |
 | `send-to-agent` 重发／撤回 | resend 为自己原消息的完整 ID，可附 target 改投；原文档与附件复用。cancel 传完整 ID，或传 true 加 target 撤回最近一条可撤回消息。 | 重发返回新的 queued 编号；撤回返回 id、status 为 cancelled |
 | `send-to-agent` 多收件人 | 新消息可用 `targets` 指定多个收件地址。默认保留已有待办，可用 `supersedePrevious: true` 覆盖同方向待办。 | 每位收件人有单独的投递编号 |
@@ -84,6 +86,14 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 | `read-team-skill` | 空对象。平台按当前话题的实际身份选择手册。 | 组长或组员手册，含分工、记录、交出及接任职责的步骤 |
 | `list-available-engines` | 空对象。查看本机已安装引擎及工作台已缓存的登录、额度和模型信息。 | 引擎目录，尚未检查的项目显示为未知 |
 | `propose-team-agents` | 本话题组长可调用。必填 `summary` 和 `members`。每次提议 1 至 8 名成员，名称在话题内唯一。成员有 `name`、`role`（最多 200 字）和 `taskSummary`（最多 500 字），可带 `suggestedEngine`、`suggestedModel`、`suggestedEffort`。 | `proposalId`、`status: "awaiting_user_confirmation"`、`count` |
+
+### 文本与文件密钥
+
+需要用户创建密钥时，调用 `request_user_confirmation`（CLI 为 `request-user-confirmation`），传 `kind: "secret_create"`、`secretName`、`title` 和 `summary`。`secretKind` 默认为 `text`，需要证书或凭证文件时用 `file`。`secretScope` 默认为 `project`，跨项目共用时明确申请 `global`。用户在本机或已绑定远程页面的卡片中填写文本或选择非空文件（最多 2 MiB）。回执只包含密钥元数据，用 `list_secrets` 核对。两个密钥权限默认关闭，专用审阅窗格不开放。
+
+仅由用户把 `${secret:密钥名}` 或 `${secretFile:密钥名}` 配置到受信托管 stdio MCP 的环境变量。宿主启动工具时分别注入文本值或私有进程租约路径。项目同名密钥优先，类型不符时启动被拒。Agent 通过工具盲用。进程退出、密钥撤回或授权取消时清理文件租约，下次启动清扫残留。密值和原文件只由用户通过密钥设置或创建卡片提交。
+
+插件由用户在「设置 → 插件管理」导入、按项目启用和授权。待补全时请引导用户发群聊创建卡片，或按上述 `secret_create` 流程申请所需密钥。通过 `list_secrets` 核对元数据，工具用已绑定密钥运行。安装包仅携带引用，实际凭据由宿主按当前项目与窗口授权解析。
 
 ### 组队与交接
 

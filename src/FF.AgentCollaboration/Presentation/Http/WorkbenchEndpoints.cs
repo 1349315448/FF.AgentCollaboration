@@ -108,17 +108,20 @@ internal static class WorkbenchEndpoints
             var listing = ProjectFolders.List(path);
             return new { listing.Path, listing.Parent, listing.Folders, canConfigureKnowledge = WorkbenchAccess.IsLoopback(context) };
         });
-        app.MapPut("/api/project", (SelectProject request) =>
+        app.MapPut("/api/project", (SelectProject request,PluginService plugins) =>
         {
             var selected = ProjectFolders.Resolve(request.Path);
             using var state = new WorkbenchStore(startup.Root);
             string mode = WorkbenchKnowledge.Configure(state, selected, request.KnowledgeMode, register: true);
+            plugins.ReconcileProjects();
             return new { project = selected, knowledgeMode = mode };
         }).RequireLoopbackFor<SelectProject>(request=>request.KnowledgeMode != null,"请在本机设置项目知识库");
-        app.MapDelete("/api/project", (string path) =>
+        app.MapDelete("/api/project", (string path,PluginService plugins) =>
         {
             using var state = new WorkbenchStore(startup.Root);
-            state.RemoveProject(ProjectFolders.Resolve(path));
+            string project=ProjectFolders.Resolve(path);
+            state.RemoveProject(project);
+            plugins.ReconcileProjects(project);
             return Results.NoContent();
         });
         app.MapGet("/api/settings/logs", () =>

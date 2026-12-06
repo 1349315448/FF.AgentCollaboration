@@ -126,6 +126,8 @@ internal static class ChatEndpoints
                 foreach (var upload in uploads) upload.Content.Dispose();
             }
         });
+        chat.MapPost("/{message}/forward",(string id,string message,ChatForwardInput input,ChatForwarding forwarding) =>
+            Results.Ok(new {id=forwarding.Send(id,message,input)})).RequirePage("请从工作台页面转发消息");
         chat.MapGet("/{message}/attachments/{key}",(string id,string message,string key,string? view,HttpContext context) =>
         {
             using var db = new WorkbenchStore(startup.Root);

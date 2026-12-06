@@ -11,7 +11,10 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
     string? PayloadPath = null, string? ExpectedSha256 = null, string? Version = null,
     string? KeyName = null, string? PublicKeyPath = null, string? TrustAnchorSha256 = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConfirmationField[]? Fields = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConfirmationChoice[]? Choices = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConfirmationChoice[]? Choices = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretScope = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretKind = null)
 {
     // 旧签名卡不必迁移。显示项始终取自实际用于签名的参数。
     internal UserConfirmationRequest WithDisplayFields()
@@ -35,11 +38,15 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
 }
 
 internal sealed record UserConfirmation(string Id, string Topic, string Requester, string Name, string Project,
-    UserConfirmationRequest Request, string Status, UserConfirmationResult? Result, bool CanDecide = false);
+    UserConfirmationRequest Request, string Status, UserConfirmationResult? Result, bool CanDecide = false)
+{
+    internal const string PluginRequester="workbench-plugin";
+}
 
 internal sealed record UserConfirmationResult(string Summary, int? ExitCode = null, string? Output = null,
     string? ManifestPath = null, string? ManifestSha256 = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChoiceId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChoiceId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SecretMetadata? Secret = null);
 
 internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null)
 {

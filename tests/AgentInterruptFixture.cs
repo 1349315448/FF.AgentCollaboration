@@ -1,0 +1,140 @@
+using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.Loader;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+
+// Call the candidate's actual monitor and SQLite code. Only the terminal state, clock and mail output are controlled.
+var resolver=new AssemblyDependencyResolver(Path.GetFullPath(args[0]));
+var loader=AssemblyLoadContext.Default;
+loader.Resolving+=(_,name)=>resolver.ResolveAssemblyToPath(name) is { } path ? loader.LoadFromAssemblyPath(path) : null;
+loader.ResolvingUnmanagedDll+=(_,name)=>resolver.ResolveUnmanagedDllToPath(name) is { } path ?
+    System.Runtime.InteropServices.NativeLibrary.Load(path) : IntPtr.Zero;
+var assembly=loader.LoadFromAssemblyPath(Path.GetFullPath(args[0]));
+const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+Type Type(string name)=>assembly.GetType("FF.AgentCollaboration."+name,true)!;
+object New(string name,params object?[] values)=>Activator.CreateInstance(Type(name),flags,null,values,null)!;
+object? Call(object self,string name,params object?[] values)=>self.GetType().GetMethod(name,flags)!.Invoke(self,values);
+void Set(object self,string name,object? value)=>self.GetType().GetField(name,flags)!.SetValue(self,value);
+object Logger(string name)=>typeof(NullLogger<>).MakeGenericType(Type(name))
+    .GetField("Instance",BindingFlags.Public|BindingFlags.Static)!.GetValue(null)!;
+
+string root=args[1],worker=args[2],leader=args[3],scenario=args[4];
+var location=New("Infrastructure.Storage.WorkbenchLocation",root,true,null,null);
+using var startup=(IDisposable)New("Application.WorkbenchStartup",location,root,null,null,null);
+var events=New("Application.WorkbenchEvents");
+using var mail=(IDisposable)New("Application.NotificationService",startup,events,null,Logger("Application.NotificationService"));
+var clock=new ManualClock();
+var monitor=New("Application.AgentInterruptMonitor",startup,events,mail,Logger("Application.AgentInterruptMonitor"),clock);
+Func<string,bool> online=id=>id==leader && leader!="-";
+var json=new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
+string fields=JsonSerializer.Serialize(new Dictionary<string,string>{
+    ["FF_P0_WINDOW_GRANT"]="fixture-nested-grant\\",
+    ["X-Lx-Service-Key"]="fixture-nested-issuer \"hidden\" tail",
+    ["keep"]="inner ok"
+},json);
+string nested=JsonSerializer.Serialize(new {message=fields,keep="envelope ok"},json);
+string recursive=JsonSerializer.Serialize(new {message=nested,keep="outer ok"},json);
+string unicode=JsonSerializer.Serialize(new {message=fields,keep="envelope ok"});
+string sample="\x1b[31merror: quota reached\x1b[0m FF_P0_WINDOW_GRANT=fixture-window-grant\r\n"+
+    "error: Authorization: Bearer fixture-sensitive-marker; FF_RPC_TOKEN = \"fixture token with spaces\"\r\n"+
+    "error: sk-fixture-marker-1234; FF_TEST_GRANT: fixture-other-grant; FF_RPC_KEY='fixture key with spaces'\r\n"+
+    "error: \"X-Lx-Service-Key\": \"fixture issuer \\\"quoted\\\" tail\"; x-lx-service-key=fixture-issuer; keep=ok; nested="+nested;
+var terminal=RuntimeHelpers.GetUninitializedObject(Type("Infrastructure.Terminal.TerminalSession"));
+Set(terminal,"outputLock",new object());
+Set(terminal,"<Transcript>k__BackingField",New("Domain.PlatformTranscriptLog"));
+var process=(TerminalFixtureProcess)DispatchProxy.Create(Type("Infrastructure.Terminal.ITerminalProcess"),typeof(TerminalFixtureProcess));
+Set(terminal,"process",process);
+
+if(scenario.StartsWith("platform",StringComparison.Ordinal))
+{
+    Set(terminal,"<ControlName>k__BackingField","control");
+    Func<string,bool> known=id=>id==worker||online(id);
+    var id=Expression.Parameter(typeof(string));
+    var result=Expression.Condition(Expression.Invoke(Expression.Constant(known),id),
+        Expression.Constant(terminal,terminal.GetType()),Expression.Constant(null,terminal.GetType()));
+    var find=Expression.Lambda(result,id).Compile();
+    var coordinator=New("Application.PlatformTerminalCoordinator",startup,events,find,find,null,monitor);
+    var entries=Array.CreateInstance(Type("Domain.PlatformTranscriptEntry"),1);
+    var approval=scenario=="platform-approval" ? New("Domain.PlatformApproval",new string('a',32),"read","fixture",false,false) : null;
+    if(approval!=null) Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus","tool",null,0,0L,0L,approval,false,false,false));
+    bool retry=scenario=="platform-retry";
+    entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,null,null,null,0L,null,null,null,retry,
+        retry?null:sample,null,null,false),0);
+    var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
+    Call(coordinator,"UpdateTranscript",worker,"control",batch);
+    Call(coordinator,"UpdateTranscript",worker,"control",batch);
+}
+else if(scenario=="exit")
+{
+    process.Code=9;
+    foreach(string field in new[]{"screens","replay"})
+        Set(terminal,field,Activator.CreateInstance(terminal.GetType().GetField(field,flags)!.FieldType));
+    var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
+    Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
+    Call(monitor,"NativeExited",worker,terminal,online);
+}
+else
+{
+    string state="working";
+    string generation="test-generation";
+    Func<string?> activity=()=>state;
+    void Observe()=>Call(monitor,"ObserveNativeState",worker,generation,activity,(Func<string>)(()=>sample),online);
+    Observe();
+    state="idle";
+    Observe();
+    clock.Advance(17);
+    Observe();
+    if(scenario=="resumed")
+    {
+        state="working";
+        Observe();
+        state="idle";
+        Observe();
+    }
+    if(scenario=="unknown")
+    {
+        state=null!;
+        Observe();
+        clock.Advance(25);
+        state="idle";
+        Observe();
+    }
+    if(scenario=="progress")
+    {
+        using var db=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
+        Call(db,"NoteInterruptReply",args[5]);
+    }
+    clock.Advance(2);
+    Observe();
+}
+
+var queue=mail.GetType().GetField("cards",flags)!.GetValue(mail)!;
+var reader=queue.GetType().GetProperty("Reader",flags)!.GetValue(queue)!;
+object?[] pending=[null];
+bool queued=(bool)Call(reader,"TryRead",pending)!;
+var engineMessage=Type("Shared.DiagnosticText").GetMethod("EngineMessage",BindingFlags.Static|BindingFlags.NonPublic)!;
+var diagnostics=(string)engineMessage.Invoke(null,[sample.ReplaceLineEndings("\n")])!;
+var recursiveDiagnostics=(string)engineMessage.Invoke(null,[recursive])!;
+var unicodeDiagnostics=(string)engineMessage.Invoke(null,[unicode])!;
+Console.WriteLine(JsonSerializer.Serialize(new {mail=queued,payload=queued?pending[0]!.ToString():null,diagnostics,recursiveDiagnostics,unicodeDiagnostics}));
+
+public class TerminalFixtureProcess : DispatchProxy
+{
+    internal uint? Code;
+    protected override object? Invoke(MethodInfo? targetMethod,object?[]? args)=>
+        targetMethod?.Name=="get_ExitCode" ? Code : throw new NotSupportedException(targetMethod?.Name);
+}
+
+internal sealed class ManualClock : TimeProvider
+{
+    private readonly DateTimeOffset start=DateTimeOffset.UtcNow.AddMilliseconds(-50);
+    private long ticks;
+    public override DateTimeOffset GetUtcNow()=>start.AddTicks(ticks);
+    public override long GetTimestamp()=>ticks;
+    public override long TimestampFrequency=>TimeSpan.TicksPerSecond;
+    internal void Advance(int seconds)=>ticks+=TimeSpan.FromSeconds(seconds).Ticks;
+}

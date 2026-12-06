@@ -47,17 +47,18 @@ internal sealed class PlatformTranscriptLog
         }
     }
 
-    internal void Apply(PlatformTranscriptBatch batch)
+    internal bool Apply(PlatformTranscriptBatch batch)
     {
         lock (gate)
         {
-            if (closed || batch.Revision<=revision) return;
+            if (closed || batch.Revision<=revision) return false;
             if (batch.Reset) { entries.Clear(); resetAt=batch.Revision; }
             foreach (long id in entries.Keys.TakeWhile(id=>id<batch.FirstId).ToArray()) entries.Remove(id);
             foreach (var entry in batch.Entries) entries[entry.Id]=(batch.Revision,entry);
             revision=batch.Revision;
             Trim();
             Notify();
+            return true;
         }
     }
 

@@ -5,6 +5,7 @@ import { AvatarPicker } from "../common/AvatarPicker";
 import { TopicLeaderButton, TopicLeaderDialog } from "./TopicLeaderDialog";
 import { openShareSettings } from "../federation/Federation";
 import { fullControlWorkbench } from "../../services/workbenchPage";
+import { AgentSecretPermissions } from "./AgentSecretPermissions";
 
 export function AgentConfigDialog() {
   const [agentId, setAgentId] = useState<string>();
@@ -35,6 +36,7 @@ export function AgentConfigDialog() {
           <label><input id="config-auto-start" type="checkbox"/> 工作台启动时自动打开原会话</label>
           <label><input id="config-auto-batch" type="checkbox"/> 自动合并积压消息（每批最多 10 条）</label>
           <label><input id="config-platform-update" type="checkbox"/> 允许此 Agent 更新或重启本机工作台</label>
+          {agentId&&fullControlWorkbench&&<AgentSecretPermissions key={agentId} id={agentId}/>}
           {agentId && <TopicLeaderButton agentId={agentId} inSettings />}
           {agentId&&fullControlWorkbench&&<button type="button" className="ui-button ui-button--secondary"
             onClick={event=>{event.currentTarget.closest("dialog")?.close();openShareSettings(agentId);}}>外部协作权限</button>}

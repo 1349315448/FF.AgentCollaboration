@@ -1,0 +1,25 @@
+.plugin-settings, .plugin-dialog-content { min-inline-size: 0; overflow-wrap: anywhere; }
+.plugin-heading, .plugin-row, .plugin-actions, .plugin-field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.plugin-heading, .plugin-row { justify-content: space-between; }
+.plugin-row { border-block-end: 1px solid var(--line); padding-block: 12px; }
+.plugin-info { flex: 1 1 240px; min-inline-size: 0; }
+.plugin-scopes { margin: 4px 0 0; padding-inline-start: 16px; }
+dialog.ui-dialog.plugin-dialog { --ui-dialog-width: 640px; max-block-size: calc(100dvh - 24px); overflow: hidden; }
+.plugin-dialog > form { display: flex; flex-direction: column; max-block-size: calc(100dvh - 32px); }
+.plugin-dialog:modal { overscroll-behavior: contain; }
+.plugin-dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.plugin-dialog-content { padding: 0 16px 12px; display: grid; gap: 12px; overflow: auto; min-block-size: 0; }
+.plugin-dialog-content fieldset { min-inline-size: 0; border: 1px solid var(--line); border-radius: 6px; }
+.plugin-dialog-content input, .plugin-dialog-content select { max-inline-size: 100%; min-inline-size: 0; }
+.plugin-dialog h1 { font-size: 1.1rem; overflow-wrap: anywhere; }
+.plugin-dialog-actions { padding: 8px 16px 12px; justify-content: flex-end; border-block-start: 1px solid var(--line); }
+.plugin-field-row > .ui-field { flex: 1 1 220px; min-inline-size: 0; }
+.plugin-command pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0; }
+.plugin-agent-list { display: grid; gap: 6px; padding-block: 8px; }
+.plugin-check { display: flex; gap: 6px; align-items: baseline; }
+.plugin-digest { display: block; }

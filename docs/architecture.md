@@ -105,6 +105,8 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 **消息和状态更新。** MCP 提交 SQLite 事务后通过本机回环通知工作台。宿主用容量为 1 的 Channel 合并唤醒信号，读取各窗口最早的待投递消息。终端静默期到点时再检查能否写入。宿主启动时和每隔 5 秒也会核对 SQLite，以处理断线遗漏和旧版 MCP 的写入。每个浏览器页面共用一条 `/api/events` SSE 连接，收到通知或重连成功时重新取快照。各窗格的输入、输出和尺寸继续走各自的 WebSocket。
 
+**异常停工与转发。** `AgentInterruptMonitor` 从已接受的平台终端对话增量和原生终端状态获取信号。`WorkbenchStore.Interrupts` 复核当前任务、待确认事项、话题状态和持久化去重。告警复用收件箱、群聊和通知服务。`ChatForwarding` 按话题和原消息编号解析正文及附件，经已有用户群聊发送流程检查收件范围、保存新消息及生成回执。
+
 ## 验证入口
 
 - `tests/check_workbench.py` 覆盖首次建库、旧库迁移、窗口授权、消息重发、原生投递、进程释放和额度。
@@ -114,6 +116,18 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 - `tests/check_signaling_tls.ps1` 检查信令证书续期和指纹校验。`tests/check_signaling_settings.py` 检查加密配置、邀请签发和可选的 Chromium 界面验证。`tests/check_webrtc_federation.py` 使用两套独立工作台验证 WebRTC 收发和跨端附件授权。
 
 ## 群聊驱动的申请与审批
+
+### 轻量插件管理
+
+`PluginArchive` 限制 ZIP 字节、条目和可移植路径，解析清单并用既有规则检查 Skill。预览用页面与设备身份绑定暂存字节和旧记录版本。安装从同一个预览提交，SQLite 将插件记录、期望 Skill 与 MCP 配置代次放入同一事务。安装内容位于 `plugins/installed/<id>/` 内的独立包目录，升级提交后清理旧包，数据保留在 `plugins/data/<id>/`。导出复核原 ZIP 的 SHA-256。
+
+`PluginService` 管理项目绑定和本机或已绑定页面的授权，`PluginProjection` 从当前窗口的项目、授权与密钥目录决定就绪 MCP。现有托管 MCP 优先，插件条目复用 `EngineMcp.Managed` 和 `SecretMcpLaunches`，项目有效绑定变化时回收该项目的旧票据和子进程。全局配置变化只影响继承全局的项目。升级或卸载会回收该插件的全部票据和子进程。插件 Skill 复用 `ManagedSkill` 与既有发布回执。全局启用是项目默认值，项目可单独停用。Skill 只发布到适用的已登记项目。密钥补全使用现有 `secret_create` 卡片，平台卡片的结果保留在群聊。
+
+### 文本、文件密钥与受信 MCP
+
+`Domain/ManagedSecret.cs` 定义带类型的密钥元数据。`WorkbenchStore.Secrets.cs` 以可空列保存文件名、类型和字节数，旧文本记录直接兼容。`Application/SecretVault.cs` 使用分离的 Data Protection purpose。文件上传通过限长 multipart 请求流读入内存，应用在加密后擦除自己的明文缓冲，框架表单磁盘缓冲不参与。页面读写均校验当前页面和设备。Agent 按窗口权限查询元数据或发起卡片，卡片保存将申请者校验、密文和元数据回执放在同一事务。
+
+`SecretMcpLaunches` 将含密钥引用的托管 stdio MCP 投影为工作台启动入口，票据绑定窗口代次和已保存的 MCP 配置。宿主在启动前复查权限及有效同名条目的类型。文本值或文件路径只注入工具环境。`SecretFileLease` 为进程创建私有目录和文件，Windows ACL 禁用继承并仅授权当前 SID，Unix 使用 0700/0600。退出、撤权或绑定变化回收进程租约，启动时在数据锁保护下清扫残留。工具回包脱敏租约路径。DPAPI 保护静态密文，同一 OS 用户下运行的受信工具属于同一个信任边界。
 
 - 新增或分享入口放在对应的项目、小组或 Agent 上。需要另一方决定的操作，在所属小组的群聊写入一条持久的申请消息，展示申请人、目标、用途和可执行操作。Agent 发起的申请沿用同一方式，由具备权限的人从群聊处理。
 - 审批沿用原权限和状态校验。需要设置限制时从申请消息打开表单，确认后生效。能以既定规则确认的流程可直接在消息上处理。

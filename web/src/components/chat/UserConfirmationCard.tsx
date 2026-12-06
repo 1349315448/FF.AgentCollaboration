@@ -1,7 +1,9 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { copyText } from "../../services/clipboard";
 import { MarkdownBody } from "../inspector/MarkdownBody";
+import { SecretFileField } from "../common/SecretFileField";
+import { secretFileSize,secretUpload } from "../../services/secrets";
 import { confirmationStatus, type UserConfirmation } from "./chatModel";
 
 export function UserConfirmationCard({topic, confirmation, notice}:{
@@ -9,16 +11,32 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
 }) {
   const [card,setCard]=useState(confirmation);
   const [busy,setBusy]=useState(false);
+  const [file,setFile]=useState<File|null>(null);
+  const secretInput=useRef<HTMLInputElement>(null);
   useEffect(()=>setCard(confirmation),[confirmation]);
   const {request:action,result}=card;
+  const secretCard=action.kind==="secret_create";
+  const fileCard=action.secretKind==="file";
+  const route=`/topics/${topic}/confirmations/${card.id}`;
   async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string) {
     setBusy(true);
     try {
-      setCard(await request<UserConfirmation>(`/topics/${topic}/confirmations/${card.id}/decide`,{
+      setCard(await request<UserConfirmation>(route+"/decide",{
         method:"POST",body:{decision,choiceId}
       }));
     } catch (error) { notice((error as Error).message); }
     finally { setBusy(false); }
+  }
+  async function decideSecret(decision:"save"|"reject") {
+    const field=secretInput.current;
+    setBusy(true);
+    try {
+      setCard(await request<UserConfirmation>(route+"/secret",{
+        method:"POST",body:secretUpload({decision,value:decision==="save"&&!fileCard?field?.value:undefined},
+          decision==="save"&&fileCard?file:null)
+      }));
+    } catch(error) {notice((error as Error).message);}
+    finally {if(field) {field.value="";field.setCustomValidity("");}setFile(null);setBusy(false);}
   }
   const working=card.status==="running" || busy;
   return <section className="chat-confirmation" aria-label={action.title} aria-busy={working}>
@@ -27,6 +45,8 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
       <span role="status" data-status={card.status}>{busy && card.status==="pending" ? "处理中…" : confirmationStatus(card)}</span>
     </div>
     <p>{action.summary}</p>
+    {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
+      <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
     {action.details && <MarkdownBody content={action.details}/>}
     {!!action.fields?.length && <dl>
       {action.fields.map((field,index)=><Fragment key={index}>
@@ -45,15 +65,26 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
         <dt>更新清单</dt><dd>{result.manifestPath}</dd>
         <dt>清单 SHA-256</dt><dd><code>{result.manifestSha256}</code></dd>
       </dl>}
+      {result.secret?.fileName && <dl><dt>文件</dt><dd>{result.secret.fileName} · {secretFileSize(result.secret.byteSize??0)}</dd></dl>}
       {result.output && <details><summary>查看输出摘要</summary><pre>{result.output}</pre></details>}
     </div>}
-    {card.status==="pending" && (card.canDecide ? <div className="chat-confirmation-actions">
+    {card.status==="pending" && (card.canDecide ? secretCard ? <form className="secret-form" autoComplete="off" onSubmit={event=>{
+      event.preventDefault();void decideSecret("save");
+    }}>
+      {fileCard ? <SecretFileField input={secretInput} file={file} update={setFile} required disabled={working}/> :
+        <label className="ui-field">文本密钥<input type="password" name="value" ref={secretInput} autoComplete="new-password"
+          required maxLength={16384} disabled={working}/></label>}
+      <div className="chat-confirmation-actions">
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decideSecret("reject")}>{action.rejectLabel}</button>
+        <button className="ui-button ui-button--primary ui-button--compact" disabled={working}>{action.confirmLabel}</button>
+      </div>
+    </form> : <div className="chat-confirmation-actions">
       {action.choices?.length ? action.choices.map(choice=><button key={choice.id} type="button"
         className={`ui-button ui-button--compact ui-button--${choice.style==="default" || !choice.style ? "ghost" : choice.style}`}
         disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : <>
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>
       </>}
-    </div> : <p>请在本机工作台确认</p>)}
+    </div> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":"请在本机工作台确认"}</p>)}
   </section>;
 }

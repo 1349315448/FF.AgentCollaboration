@@ -13,7 +13,7 @@ internal sealed partial class WorkbenchStore
         );
         """);
 
-    internal string RequestUserConfirmation(string grant, Func<string,UserConfirmationRequest> freeze)
+    internal string RequestUserConfirmation(string grant, Func<AgentWindow,string,UserConfirmationRequest> freeze)
     {
         string id = Guid.NewGuid().ToString("N");
         Atomic(() =>
@@ -22,14 +22,36 @@ internal sealed partial class WorkbenchStore
             if (DedicatedReader(caller.Id))
                 throw new WorkbenchError("专用审阅终端不能申请本机确认", WorkbenchFailure.Forbidden);
             var topic = Topic(caller.TopicId);
-            var frozen = freeze(topic.Project);
-            SaveChat(id, ChatOrigin.From(caller), frozen.Title!, []);
-            Exec("""
-                INSERT INTO user_confirmations(id,topic,requester,name,project,request,status)
-                VALUES($p0,$p1,$p2,$p3,$p4,$p5,'pending')
-                """, id, topic.Id, caller.Id, caller.Name, topic.Project, JsonSerializer.Serialize(frozen));
+            var frozen = freeze(caller,topic.Project);
+            WriteConfirmation(id,ChatOrigin.From(caller),topic.Project,frozen);
         });
         return id;
+    }
+
+    internal string RequestPluginSecret(string topicId,UserConfirmationRequest request)
+    {
+        string id=Guid.NewGuid().ToString("N");
+        Atomic(()=>{
+            var topic=Topic(topicId);
+            if(topic.Status!="active") throw new WorkbenchError("请在活动小组发起密钥卡片",WorkbenchFailure.Conflict);
+            string project=RegisteredProject(topic.Project);
+            var existing=Read("SELECT id,request FROM user_confirmations WHERE topic=$p0 AND requester=$p1 AND status='pending'",
+                row=>(Id:row.GetString(0),Request:JsonSerializer.Deserialize<UserConfirmationRequest>(row.GetString(1))!),
+                topicId,UserConfirmation.PluginRequester).FirstOrDefault(row=>row.Request.SecretName==request.SecretName &&
+                    row.Request.SecretScope==request.SecretScope && row.Request.SecretKind==request.SecretKind);
+            if(existing.Id!=null) { id=existing.Id; return; }
+            WriteConfirmation(id,new(UserConfirmation.PluginRequester,"工作台",topicId,project),project,request);
+        });
+        return id;
+    }
+
+    private void WriteConfirmation(string id,ChatOrigin origin,string project,UserConfirmationRequest request)
+    {
+        SaveChat(id,origin,request.Title!,[]);
+        Exec("""
+            INSERT INTO user_confirmations(id,topic,requester,name,project,request,status)
+            VALUES($p0,$p1,$p2,$p3,$p4,$p5,'pending')
+            """,id,origin.Topic,origin.Id,origin.Name,project,JsonSerializer.Serialize(request));
     }
 
     private const string ConfirmationColumns = "id,topic,requester,name,project,request,status,result";
@@ -53,21 +75,46 @@ internal sealed partial class WorkbenchStore
         (UserConfirmation Card,ConfirmationChoice? Choice) claimed=default!;
         Atomic(() =>
         {
-            if (Exec("""
-                UPDATE user_confirmations SET status='running' WHERE id=$p0 AND topic=$p1 AND status='pending'
-                  AND EXISTS(SELECT 1 FROM topics WHERE id=$p1 AND status='active' AND deleted_at IS NULL)
-                """, id, topic) != 1)
-                throw new WorkbenchError("确认卡片已处理或小组已归档", WorkbenchFailure.Conflict);
-            var card=Confirmation(topic,id);
+            var card=ClaimConfirmationCore(topic,id);
+            if (card.Request.Kind=="secret_create")
+                throw new WorkbenchError("请在创建密钥卡片中填写密钥");
             claimed=(card,decision.Resolve(card.Request));
         });
         return claimed;
     }
 
-    internal UserConfirmation FinishConfirmation(UserConfirmation card, string status, UserConfirmationResult result)
+    private UserConfirmation ClaimConfirmationCore(string topic,string id)
     {
+        if (Exec("""
+            UPDATE user_confirmations SET status='running' WHERE id=$p0 AND topic=$p1 AND status='pending'
+              AND EXISTS(SELECT 1 FROM topics WHERE id=$p1 AND status='active' AND deleted_at IS NULL)
+            """, id, topic) != 1)
+            throw new WorkbenchError("确认卡片已处理或小组已归档", WorkbenchFailure.Conflict);
+        return Confirmation(topic,id);
+    }
+
+    internal UserConfirmation CompleteSecretCard(string topic,string id,Func<UserConfirmation,SecretMetadata>? create)
+    {
+        UserConfirmation result = default!;
         Atomic(() =>
         {
+            var card = ClaimConfirmationCore(topic,id);
+            if (card.Request.Kind != "secret_create") throw new WorkbenchError("此卡片不能保存密钥");
+            result = create is null ? FinishConfirmationCore(card,"rejected",new("用户已拒绝")) :
+                FinishConfirmationCore(card,"completed",new("密钥已保存",Secret:create(card)));
+        });
+        return result;
+    }
+
+    internal UserConfirmation FinishConfirmation(UserConfirmation card, string status, UserConfirmationResult result)
+    {
+        UserConfirmation finished = default!;
+        Atomic(() => finished = FinishConfirmationCore(card,status,result));
+        return finished;
+    }
+
+    private UserConfirmation FinishConfirmationCore(UserConfirmation card,string status,UserConfirmationResult result)
+    {
             if (Exec("UPDATE user_confirmations SET status=$p1,result=$p2 WHERE id=$p0 AND status='running'",
                 card.Id, status, JsonSerializer.Serialize(result)) != 1)
                 throw new WorkbenchError("确认卡片已处理", WorkbenchFailure.Conflict);
@@ -79,7 +126,6 @@ internal sealed partial class WorkbenchStore
                        w.auto_receive AND w.closed=0 AND t.status='active','none'
                 FROM windows w LEFT JOIN topics t ON t.id=w.topic_id WHERE w.id=$p2
                 """, Guid.NewGuid().ToString("N"), summary, card.Requester);
-        });
         return card with { Status = status, Result = result };
     }
 

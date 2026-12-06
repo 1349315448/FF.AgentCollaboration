@@ -9,13 +9,15 @@ internal sealed class ManagedSkills(string data)
 {
     private static readonly object Gate=new();
 
-    private static SkillTarget[] Targets(ManagedSkill s)
+    private static SkillTarget[] Targets(WorkbenchStore db,ManagedSkill s)
     {
         if(s.Deleted) return [];
         var library=new SkillTarget("library","",s.Id);
         if(!s.Enabled) return [library];
+        string[] projects=s.PluginId==null ? [s.ProjectPath??""] : db.FindPlugin(s.PluginId) is { } plugin
+            ? db.ProjectList().Paths.Where(project=>PluginProjection.Binding(plugin,project)?.Enabled==true).ToArray() : [];
         return [library,..(s.Engines.Length==0?EngineNames.All:s.Engines)
-            .Select(e=>new SkillTarget(e,s.ProjectPath??"",s.Name))];
+            .SelectMany(e=>projects.Select(project=>new SkillTarget(e,project,s.Name)))];
     }
 
     internal object Catalog(string? project)
@@ -24,7 +26,7 @@ internal sealed class ManagedSkills(string data)
         {
             using var db=new WorkbenchStore(data);
             var (native,issues)=EngineSkillRoots.Inventory(project==null?null:db.RegisteredProject(project));
-            var all=db.Skills(true);
+            var all=db.Skills(true).Where(s=>s.PluginId==null).ToArray();
             var nativeCleanup=db.NativeSkillRemovals().Select(r=>{
                 string retired=Path.Combine(Path.GetDirectoryName(r.Path)!,".ff-retired-"+r.Id);
                 return new {r.Id,r.Path,currentPath=Directory.Exists(retired)?retired:r.Path};});
@@ -112,10 +114,20 @@ internal sealed class ManagedSkills(string data)
         lock(Gate)
         {
             using var db=new WorkbenchStore(data);
-            var s=db.Skills(true).Find(s=>s.Id==id)??throw new WorkbenchError("技能已移除",WorkbenchFailure.NotFound);
+            var s=db.Skills(true).Find(s=>s.Id==id && s.PluginId==null)??throw new WorkbenchError("技能已移除",WorkbenchFailure.NotFound);
             return Reconcile(db,s,s.Deleted?[]:db.SkillPackage(id));
         }
     }
+    internal List<string> PublishPlugin(string? id=null)
+    {
+        lock(Gate)
+        {
+            using var db=new WorkbenchStore(data);
+            return db.Skills(true).Where(s=>s.PluginId!=null && (id==null || s.PluginId==id)).OrderByDescending(s=>s.Deleted)
+                .SelectMany(s=>Reconcile(db,s,s.Deleted?[]:db.SkillPackage(s.Id)).Issues).ToList();
+        }
+    }
+
     internal void Recover()
     {
         lock(Gate)
@@ -135,7 +147,7 @@ internal sealed class ManagedSkills(string data)
         List<string> issues=[];
         var desired=new Dictionary<SkillTarget,string>();
         var tracked=db.SkillTargets(s.Id);
-        foreach(var t in Targets(s))
+        foreach(var t in Targets(db,s))
         {
             try
             {

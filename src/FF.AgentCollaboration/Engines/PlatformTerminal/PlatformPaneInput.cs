@@ -131,7 +131,8 @@ internal static partial class PlatformTerminalHost
                     || turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
                 receipt?.TrySetResult(completed);
                 introduced |= completed || receipt?.Task is {IsCompletedSuccessfully:true,Result:true};
-                if (!completed && stopReason is not ("cancelled" or "interrupted"))
+                if (stopReason=="refusal") failure="引擎拒绝完成本轮请求。";
+                else if (!completed)
                     failure=FormatError(new(null));
             }
             catch (EngineRpcError error)

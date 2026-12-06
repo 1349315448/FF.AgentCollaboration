@@ -221,3 +221,17 @@
   font-variant-numeric:tabular-nums;
   white-space:nowrap;
 }
+.chat-quick-reply { color:var(--accent-text); min-height:30px; padding-inline:6px; }
+.chat-message-links { display:flex; flex-wrap:wrap; gap:var(--space-1); }
+.chat-forward-body { display:grid; gap:var(--space-2); }
+.chat-forward-list {
+  display:grid; gap:var(--space-1); max-height:min(42dvh,20rem); overflow:auto;
+  min-width:0; border:0; margin:0; padding:0;
+}
+.chat-forward-list > label {
+  display:flex; gap:var(--space-2); align-items:center; min-width:0;
+  padding:var(--space-1) var(--space-2); border-radius:var(--radius-small);
+}
+.chat-forward-list > label:hover { background:var(--stage); }
+.chat-forward-list > label input { flex:none; }
+.chat-forward-list small { display:block; color:var(--muted); }

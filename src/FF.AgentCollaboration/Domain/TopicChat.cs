@@ -1,6 +1,8 @@
 namespace FF.AgentCollaboration.Domain;
 
 internal sealed record ChatInput(string? Text, string[]? Targets, string[]? Files, bool RequestReply = false, string? HumanPeer = null, bool Temporary = false, string? RequestId = null);
+internal sealed record ChatForwardInput(string[]? Targets,string? HumanPeer,string? RequestId);
+internal sealed record ChatForwardSource(string Id,string Text,string[] FileKeys,long? ExpiresAt);
 internal sealed record TeamRoleEdit(string AgentId, string? Role);
 internal sealed record ChatLink(string Id,string Name,string? LeaderId,string? LeaderName);
 internal sealed record ChatLinkInput(string Group);
@@ -12,7 +14,8 @@ internal sealed record ChatAttachment(string Name, string Key, string? Project =
 internal sealed record ChatPost(string Id, string Topic, string Source, string Sender, string Text, string CreatedAt,
     string? ReplyTo, ChatAttachment[] Attachments, ChatReceipt[] Receipts, long? PeerSeq = null, string? Kind = null,
     string? Application = null, string? ReplyTopic = null, string[]? Recipients = null,
-    UpdateAuthorization[]? Authorizations = null, UserConfirmation? Confirmation = null);
+    UpdateAuthorization[]? Authorizations = null, UserConfirmation? Confirmation = null,
+    bool CanForward = false,string? ForwardedFrom = null);
 internal sealed record UpdateAuthorization(string Id,string Post,string Window,string Name,string Action,string Version,string Mode,string Status,string? Operation)
 {
     public bool Remembered { get; init; }

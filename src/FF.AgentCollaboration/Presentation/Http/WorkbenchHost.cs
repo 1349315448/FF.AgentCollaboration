@@ -98,6 +98,13 @@ internal static class WorkbenchHost
         if (OperatingSystem.IsWindows()) protection.ProtectKeysWithDpapi();
         var events = new WorkbenchEvents();
         builder.Services.AddSingleton(events);
+        builder.Services.AddSingleton(_=>new ChatForwarding(startup,events));
+        builder.Services.AddSingleton(services=>new SecretVault(startup,events,services.GetRequiredService<IDataProtectionProvider>()));
+        builder.Services.AddSingleton(services=>new SecretMcpLaunches(services.GetRequiredService<SecretVault>(),startup,
+            services.GetRequiredService<ILogger<SecretMcpLaunches>>()));
+        builder.Services.AddHostedService(services=>services.GetRequiredService<SecretMcpLaunches>());
+        builder.Services.AddSingleton(services=>new PluginService(startup,events,services.GetRequiredService<SecretVault>(),
+            services.GetRequiredService<SecretMcpLaunches>(),services.GetRequiredService<ILogger<PluginService>>()));
         builder.Services.AddSingleton(services=>new UserConfirmations(startup,events,services.GetRequiredService<ILogger<UserConfirmations>>()));
         builder.Services.AddSingleton(new PrivacyLock(startup,events));
         builder.Services.AddSingleton(services=>new SmtpEmailChannel(startup,services.GetRequiredService<IDataProtectionProvider>(),
@@ -106,6 +113,8 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton(services=>new NotificationService(startup,events,services.GetRequiredService<INotificationChannel>(),
             services.GetRequiredService<ILogger<NotificationService>>()));
         builder.Services.AddHostedService(services=>services.GetRequiredService<NotificationService>());
+        builder.Services.AddSingleton(services=>new AgentInterruptMonitor(startup,events,services.GetRequiredService<NotificationService>(),
+            services.GetRequiredService<ILogger<AgentInterruptMonitor>>(),TimeProvider.System));
         builder.Services.AddSingleton(services => new SignalingSettings(startup,
             services.GetRequiredService<IDataProtectionProvider>()));
         builder.Services.AddSingleton(services=>new RemoteDevices(startup,services.GetRequiredService<SignalingSettings>(),
@@ -118,9 +127,11 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton(services => new FederationClient(startup, events, services.GetRequiredService<RtcTransport>()));
         builder.Services.AddHostedService(services => services.GetRequiredService<FederationClient>());
         builder.Services.AddSingleton(_ => new SessionCatalog(startup));
-        builder.Services.AddSingleton(services => new Workbench(startup, services.GetRequiredService<SessionCatalog>(), services.GetRequiredService<ILogger<Workbench>>(), events, services.GetRequiredService<RtcTransport>()));
+        builder.Services.AddSingleton(services => new Workbench(startup, services.GetRequiredService<SessionCatalog>(), services.GetRequiredService<ILogger<Workbench>>(), events,
+            services.GetRequiredService<RtcTransport>(), services.GetRequiredService<SecretMcpLaunches>(),services.GetRequiredService<AgentInterruptMonitor>()));
         builder.Services.AddHostedService(services => services.GetRequiredService<Workbench>());
         await using var app = builder.Build();
+        _ = app.Services.GetRequiredService<PluginService>();
         var rtc = app.Services.GetRequiredService<RtcTransport>();
         var devices=app.Services.GetRequiredService<RemoteDevices>();
         using var federation = new FederationEndpoints(startup, network, events, rtc, app.Services.GetRequiredService<SignalingSettings>());
@@ -253,6 +264,8 @@ internal static class WorkbenchHost
         app.MapPost("/api/events/wake", (HttpRequest request) =>
             request.Headers["X-FF-Notify"] == "1" ? Results.NoContent() : Results.StatusCode(403));
         WorkbenchEndpoints.Map(app, startup, location);
+        SecretEndpoints.Map(app);
+        PluginEndpoints.Map(app);
         UpdateEndpoints.Map(app,startup);
         EmailEndpoints.Map(app);
         AccessEndpoints.Map(app);

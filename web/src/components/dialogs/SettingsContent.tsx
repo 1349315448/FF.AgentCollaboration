@@ -6,6 +6,8 @@ import { EmailReminderSettings } from "./EmailReminderSettings";
 import { RemoteDeviceSettings } from "./RemoteDeviceSettings";
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { ResourceManager } from "./ResourceManager";
+import { SecretSettings } from "./SecretSettings";
+import { PluginSettings } from "./PluginSettings";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
 import { setOfficeStylePreference, useOfficeStyle, type OfficeStyle } from "../../services/officeStyle";
 
@@ -67,6 +69,12 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
     </div>
     <div id="settings-section-skills" className="settings-resource" hidden={category!=="skills"}>
       {category==="skills"&&<ResourceManager kind="Skills"/>}
+    </div>
+    <div id="settings-section-plugins" hidden={category!=="plugins"}>
+      {category==="plugins" && active && <PluginSettings/>}
+    </div>
+    <div id="settings-section-secrets" hidden={category!=="secrets"}>
+      {category==="secrets" && active && <SecretSettings/>}
     </div>
     <section id="settings-section-shortcuts" hidden={category!=="shortcuts"}><h3>快捷键</h3>
     <div className="mention-setting"><label htmlFor="mention-record">提及 Agent</label>

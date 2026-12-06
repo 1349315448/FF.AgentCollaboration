@@ -4,6 +4,7 @@ import { engineNames } from "../../services/engines";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
 import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenchStore";
 import { agentActivity } from "../workspace/agentSupervision";
+import type { SecretKind,SecretMetadata } from "../../services/secrets";
 
 export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean; retryCount?:number; stalledReason?:string|null; deliveredBy?:string|null }
 export interface Attachment { name:string; key:string; project?:string; path?:string; expiresAt?:number|null }
@@ -11,20 +12,22 @@ export interface UpdateAuthorization { id:string; name:string; status:string; ac
 export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
 export interface UserConfirmation {
   id:string; name:string; status:"pending"|"running"|"completed"|"failed"|"rejected"; canDecide:boolean;
-  request:{kind:"approval"|"release_sign"|"local_command"; title:string; summary:string; confirmLabel:string; rejectLabel:string;
+  request:{kind:"approval"|"release_sign"|"local_command"|"secret_create"; title:string; summary:string; confirmLabel:string; rejectLabel:string;
     details?:string; command?:string; workingDirectory?:string; riskNote?:string;
+    secretName?:string; secretScope?:"project"|"global"; secretKind?:SecretKind;
     fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[]};
-  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string};
+  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string; secret?:SecretMetadata};
 }
 export interface ChatPost {
   id:string; topic:string; source:string; sender:string; text:string; createdAt:string; replyTo?:string;
   attachments:Attachment[]; receipts:Receipt[]; recipients?:string[]; peerSeq?:number; kind?:string; application?:string; replyTopic?:string;
   authorizations?:UpdateAuthorization[];
   confirmation?:UserConfirmation;
+  canForward?:boolean; forwardedFrom?:string;
 }
 export const confirmationStatus = (card:UserConfirmation) => ({
   pending: "待确认", running: "执行中…", rejected: "已拒绝", failed: "执行失败",
-  completed: card.result?.choiceId ? "已选择" : card.request.kind==="release_sign" ? "已签名" : card.request.kind==="approval" ? "已确认" : "执行完成"
+  completed: card.result?.choiceId ? "已选择" : card.request.kind==="release_sign" ? "已签名" : card.request.kind==="approval" ? "已确认" : card.request.kind==="secret_create" ? "已保存" : "执行完成"
 })[card.status];
 export type ChatFlight = ChatPost & {finalResult?:boolean};
 export interface ChatArrival { topic:string; receipt:Receipt }

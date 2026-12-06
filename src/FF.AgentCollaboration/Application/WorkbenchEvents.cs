@@ -73,6 +73,12 @@ internal sealed class WorkbenchEvents
         lock (ownerLock) return CurrentView(device,id,false)?.Lifetime.Token ?? new CancellationToken(true);
     }
 
+    internal bool ActivePage(Guid id,string device)
+    {
+        lock (ownerLock) return (device!=LocalDevice || !localLocked) &&
+            CurrentView(device,id,false) is { Streams:>0 } view && !view.Lifetime.IsCancellationRequested;
+    }
+
     internal bool DeviceOnline(string device)
     {
         lock (ownerLock) return owners.TryGetValue(device, out var view) && view.Streams > 0;
