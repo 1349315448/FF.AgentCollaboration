@@ -4,8 +4,8 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { workspaceUrl } from "./workspaceFiles";
 
 interface Entry {name:string; path:string; directory:boolean}
-interface Props {project:string; open:(path:string)=>void; active:string; version:number; reveal?:{path:string;sequence:number}}
-function Directory({project,path,ignored,open,active,version,reveal}:Props & {path:string; ignored:boolean}) {
+interface Props {project:string; open:(path:string)=>void; onSelectDirectory?:(path:string)=>void; active:string; selectedDir?:string|null; version:number; reveal?:{path:string;sequence:number}}
+function Directory({project,path,ignored,open,onSelectDirectory,active,selectedDir,version,reveal}:Props & {path:string; ignored:boolean}) {
   const [entries,setEntries]=useState<Entry[]>([]), [error,setError]=useState("");
   const [expanded,setExpanded]=useState<string[]>([]);
   useEffect(() => {
@@ -31,8 +31,13 @@ function Directory({project,path,ignored,open,active,version,reveal}:Props & {pa
   return <ul>{error && <li role="status">{error}</li>}{entries.map(e=><li key={e.path}>
     <div className="file-tree-row">
       <button type="button" title={e.path} aria-expanded={e.directory?expanded.includes(e.path):undefined}
-        aria-current={!e.directory && active===e.path?"page":undefined}
-        onClick={()=>e.directory?setExpanded(xs=>xs.includes(e.path)?xs.filter(x=>x!==e.path):[...xs,e.path]):open(e.path)}>
+        aria-current={e.directory?(selectedDir===e.path?"page":undefined):(!selectedDir && active===e.path?"page":undefined)}
+        onClick={()=>{
+          if (e.directory) {
+            setExpanded(xs=>xs.includes(e.path)?xs.filter(x=>x!==e.path):[...xs,e.path]);
+            onSelectDirectory?.(e.path);
+          } else open(e.path);
+        }}>
         <WorkspaceIcon name={e.directory?(expanded.includes(e.path)?"down":"right"):"docs"}/><span>{e.name}</span>
       </button>
       {e.directory&&location.hostname==="127.0.0.1"&&<button type="button" className="file-folder-open"
@@ -40,7 +45,7 @@ function Directory({project,path,ignored,open,active,version,reveal}:Props & {pa
         <WorkspaceIcon name="files"/>
       </button>}
     </div>
-    {e.directory && expanded.includes(e.path) && <Directory {...{project,open,active,ignored,version,reveal}} path={e.path}/>}
+    {e.directory && expanded.includes(e.path) && <Directory {...{project,open,onSelectDirectory,active,selectedDir,ignored,version,reveal}} path={e.path}/>}
   </li>)}</ul>;
 }
 export const FileTreeView=memo(function FileTreeView(props:Props) {

@@ -65,7 +65,8 @@ internal static class ChatEndpoints
             return db.ChatHistory(WorkbenchInput.Id(id),before,refresh?.Split(','),WorkbenchAccess.IsLoopback(http));
         });
         app.MapPost("/api/topics/{topic}/confirmations/{id}/decide", (string topic,string id,
-            UserConfirmationDecision input,UserConfirmations confirmations)=>confirmations.Decide(topic,id,input))
+            UserConfirmationDecision input,HttpContext http,UserConfirmations confirmations)=>
+            confirmations.Decide(topic,id,input,SecretEndpoints.Page(http)))
             .RequireFullControlPage("请在本机工作台页面处理确认卡片");
         chat.MapGet("/links",(string id) =>
         {
@@ -133,7 +134,11 @@ internal static class ChatEndpoints
             using var db = new WorkbenchStore(startup.Root);
             string topic = WorkbenchInput.Id(id);
             var (path,name) = db.ChatFile(topic,message,key);
-            if (view == "text") return Results.Ok(ProjectFileBrowser.ReadDocument(path,name));
+            if (view == "text")
+            {
+                var file = ProjectFileBrowser.ReadDocument(path,name);
+                return Results.Ok(WorkbenchAccess.IsLoopback(context) ? file with { FullPath = Path.GetFullPath(path) } : file);
+            }
             if (view == "inline")
                 return WorkspaceFileEndpoints.Preview(context,ProjectFileBrowser.OpenDocumentPreview(path,name));
             // Some WebKit ports use the ASCII fallback even when filename* is present.
@@ -141,5 +146,13 @@ internal static class ChatEndpoints
             context.Response.Headers.ContentDisposition=disposition.ToString();
             return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",enableRangeProcessing:true);
         });
+        chat.MapPost("/{message}/attachments/{key}/open-folder",(string id,string message,string key) =>
+        {
+            using var db = new WorkbenchStore(startup.Root);
+            var (path,_) = db.ChatFile(WorkbenchInput.Id(id),message,key);
+            using var verified = ProjectFileBrowser.OpenVerified(path);
+            Infrastructure.Processes.HostCommand.OpenContainingFolder(Path.GetFullPath(path));
+            return Results.NoContent();
+        }).RequireLoopback();
     }
 }

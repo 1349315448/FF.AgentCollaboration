@@ -69,7 +69,8 @@ internal static class AgentOperations
                 type = "object",
                 properties = new
                 {
-                    kind = new { type = "string", @enum = new[] { "approval", "local_command", "release_sign", "secret_create" } },
+                    kind = new { type = "string", @enum = new[] { "approval", "local_command", "release_sign", "secret_create", "schedule_create",
+                        "plugin_install", "plugin_uninstall", "plugin_grant" } },
                     title = new { type = "string", maxLength = 120 }, summary = new { type = "string", maxLength = 2000 },
                     details = new { type = "string", maxLength = 6000 }, command = new { type = "string", maxLength = 12000 },
                     workingDirectory = new { type = "string", maxLength = 4096 }, riskNote = new { type = "string", maxLength = 1000 },
@@ -79,6 +80,19 @@ internal static class AgentOperations
                     publicKeyPath = new { type = "string", maxLength = 4096 }, trustAnchorSha256 = new { type = "string", maxLength = 64 },
                     secretName = new { type = "string", maxLength = 64 }, secretScope = new { type = "string", @enum = new[] { "project", "global" } },
                     secretKind = new { type = "string", @enum = new[] { "text", "file" } },
+                    pluginPath = new { type = "string", maxLength = 4096, description = "Existing plugin ZIP in this project, group archive or attachment." },
+                    pluginId = new { type = "string", maxLength = 64 },
+                    deleteData = new { type = "boolean", description = "Delete plugin data when uninstalling. Defaults to false." },
+                    targetWindowId = new { type = "string", description = "Full ID of a writable local window in the current group. Defaults to yourself." },
+                    schedule = new { type="object", properties=new {
+                        name=new {type="string",maxLength=120}, target=new {type="string",description="Exact local Agent window ID in the current group."},
+                        kind=new {type="string",@enum=new[] {"once","interval","cron"}}, message=new {type="string",maxLength=6000},
+                        delaySeconds=new {type="integer",minimum=1}, runAt=new {type="string",description="ISO 8601 with explicit UTC offset."},
+                        intervalSeconds=new {type="integer",minimum=ScheduleRule.MinimumInterval},
+                        activeWindow=new {type="object",properties=new {start=new {type="string"},end=new {type="string"}},
+                            required=new[] {"start","end"},additionalProperties=false},
+                        cron=new {type="string",maxLength=120}, maxRuns=new {type="integer",minimum=1}
+                    },required=new[] {"name","target","kind","message"},additionalProperties=false},
                     fields = new { type = "array", maxItems = 12, items = new {
                         type = "object", properties = new {
                             label = new { type = "string", maxLength = 40 }, value = new { type = "string", maxLength = 2000 },
@@ -96,6 +110,10 @@ internal static class AgentOperations
             }
         },
         new { name=CollaborationTools.ListSecrets, description="List text secret metadata available to this window. Values are never returned.",
+            inputSchema=new { type="object", additionalProperties=false } },
+        new { name=CollaborationTools.ListSchedules, description="List scheduled task metadata in the current group.",
+            inputSchema=new { type="object", additionalProperties=false } },
+        new { name=CollaborationTools.ListPlugins, description="List installed plugin metadata and readiness for this project and window. Values are never returned.",
             inputSchema=new { type="object", additionalProperties=false } },
         new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. If a reply was requested send the final result with send-to-agent and replyTo instead of completed.",
             inputSchema=new { type="object", properties=new { messageId=new {type="string"}, status=new {type="string", @enum=new[]{"working","replying","need_info","completed"}} },
@@ -256,12 +274,20 @@ internal static class AgentOperations
                     ?? throw new WorkbenchError("缺少确认卡片参数");
                 return JsonSerializer.Serialize(new
                 {
-                    id = state.RequestUserConfirmation(grant, (window,project)=>confirmation.Kind=="secret_create"
-                        ? SecretVault.SecretCard(state,window,confirmation) : ConfirmationExecution.Validate(confirmation,project)),
+                    id = state.RequestUserConfirmation(grant,(window,project,confirmationId)=>confirmation.Kind switch {
+                        "secret_create" => SecretVault.SecretCard(state,window,confirmation),
+                        "schedule_create" => TaskSchedulerService.Card(state,window,confirmation),
+                        "plugin_install" or "plugin_uninstall" or "plugin_grant" => PluginService.Card(state,window,confirmation,confirmationId),
+                        _ => ConfirmationExecution.Validate(confirmation,project)
+                    }),
                     status = "pending"
                 });
             case CollaborationTools.ListSecrets:
                 return JsonSerializer.Serialize(SecretVault.AgentCatalog(state,caller),KnowledgeJson);
+            case CollaborationTools.ListSchedules:
+                return JsonSerializer.Serialize(TaskSchedulerService.AgentCatalog(state,caller),KnowledgeJson);
+            case CollaborationTools.ListPlugins:
+                return JsonSerializer.Serialize(PluginService.AgentCatalog(state,caller),KnowledgeJson);
             case CollaborationTools.WorkbenchUpdate:
                 if(port==null || state.DedicatedReader(caller.Id))
                     throw new WorkbenchError("当前终端没有工作台更新通道",WorkbenchFailure.Forbidden);

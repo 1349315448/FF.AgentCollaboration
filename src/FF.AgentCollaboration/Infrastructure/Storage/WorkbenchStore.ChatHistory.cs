@@ -23,7 +23,7 @@ internal sealed partial class WorkbenchStore
                     WHEN i.native_offer IN ('queued','immediate','manual') AND i.state='pending' THEN 'offered' ELSE i.state END,
                i.work_state,i.acknowledged,NULL,0,i.retry_count,i.stalled_reason,i.delivered_by,NULL
         FROM inbox i JOIN windows t ON t.id=i.target LEFT JOIN windows s ON s.id=i.source
-        WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5)
+        WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5,$p6)
           AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
           AND NOT EXISTS(SELECT 1 FROM fed_mail f WHERE f.task_id=i.id AND f.topic=$p0)
         UNION ALL
@@ -58,7 +58,8 @@ internal sealed partial class WorkbenchStore
                 r.GetString(5),r.GetString(6),Optional(r,7),JsonSerializer.Deserialize<string[]>(r.GetString(8))!,
                 r.GetString(9),r.IsDBNull(10) ? null : r.GetInt64(10),Optional(r,11),
                 r.IsDBNull(14) ? null : new(r.GetString(0),r.GetString(12),r.GetString(13),r.GetString(14),
-                    Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13),Optional(r,22)), topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser);
+                    Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13),Optional(r,22)),
+                topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser,InboxItem.ConfirmationSource);
     }
 
     internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null, bool canDecide = false)

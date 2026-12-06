@@ -132,9 +132,12 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
                 else
                 {
                     var window=db.Window(card.Requester);
-                    RequireAgent(db,window,manage:true);
                     if(window.TopicId!=card.Topic || !ProjectFolders.Same(db.LogicalProject(window.Project),card.Project))
                         throw new WorkbenchError("密钥申请所属项目已变化",WorkbenchFailure.Forbidden);
+                    if(card.Request.PluginId is { } pluginId)
+                        PluginService.MissingSecretTarget(db,window,pluginId,card.Request.TargetWindowId,
+                            card.Request.SecretName!,SecretReference.Kind(card.Request.SecretKind));
+                    else RequireAgent(db,window,manage:true);
                 }
                 return Create(db,card.Request.SecretName,card.Request.SecretScope,card.Project,null,decision.Value,
                     SecretReference.Kind(card.Request.SecretKind),file);
@@ -147,10 +150,17 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
 
     internal static UserConfirmationRequest SecretCard(WorkbenchStore db,AgentWindow window,UserConfirmationRequest input)
     {
-        RequireAgent(db,window,manage:true);
+        if(input.PluginId==null) RequireAgent(db,window,manage:true);
+        string name=SecretReference.Name(input.SecretName),scope=Scope(input.SecretScope??"project"),kind=SecretReference.Kind(input.SecretKind);
+        string? target=null;
+        if(input.PluginId is { } pluginId)
+        {
+            if(scope!="project") throw new WorkbenchError("插件卡片仅可补充当前项目密钥",WorkbenchFailure.Forbidden);
+            target=PluginService.MissingSecretTarget(db,window,pluginId,input.TargetWindowId,name,kind);
+        }
         return new("secret_create",WorkbenchInput.Text(input.Title,"标题",120),WorkbenchInput.Text(input.Summary,"用途",2000),
-            ConfirmLabel:"保存密钥",RejectLabel:"拒绝",SecretName:SecretReference.Name(input.SecretName),
-            SecretScope:Scope(input.SecretScope??"project"),SecretKind:SecretReference.Kind(input.SecretKind));
+            ConfirmLabel:"保存密钥",RejectLabel:"拒绝",SecretName:name,
+            SecretScope:scope,SecretKind:kind,PluginId:input.PluginId,TargetWindowId:target);
     }
 
     internal static SecretMetadata[] AgentCatalog(WorkbenchStore db,AgentWindow window)

@@ -4,6 +4,7 @@ import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { openRemoteDetails,viewApplication } from "../federation/Federation";
 import { request } from "../../services/api";
+import { remoteWorkbench } from "../../services/workbenchPage";
 import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollaboration,groupConnectionLabel,
   openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
 import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
@@ -157,11 +158,16 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
   }
   return <div className="chat-thread" aria-label="群聊消息" ref={listRef} onScroll={onScroll} aria-busy={busy}>
     {hasOlder&&<button className="chat-history text-button" type="button" onClick={loadOlder} disabled={busy}>查看更早消息</button>}
+    {!posts.length&&busy&&<div className="chat-sync-empty" role="status" aria-live="polite"><span className="chat-sync-spinner" aria-hidden="true"/>正在同步群消息…</div>}
     {!posts.length&&!busy&&<p className="chat-empty">可以发消息，也可以 @ 组员分派任务。</p>}
     {posts.map(post=>{
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
       const system=!!post.application || post.source==="workbench-system" || ["audit","blocked","permission"].includes(post.kind??"");
       const quickReply=canReply && !mine && !system && !post.confirmation && sendable.get(post.source);
+      const followupKeys=canReply && mine && !system && !post.confirmation
+        ? [...new Set(post.receipts.map(r=>r.target).filter(key=>sendable.has(key)))]
+        : [];
+      const followupSummary=post.text.replace(/\s+/g," ").trim().slice(0,48)+(post.text.replace(/\s+/g," ").trim().length>48?"…":"");
       const group=post.kind==="group-application"&&post.application?groupApplications.get(post.application):undefined;
       const reply=post.replyTo && quoted.get(post.replyTo);
       const sender=post.kind==="human-in" ? undefined : presence.get(post.source);
@@ -209,13 +215,19 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
                 onClick={()=>locate(post,file)}><img loading="lazy" src={"/api"+route+"?view=inline"} alt={file.name}/></button>}
               <button type="button" className="chat-attachment-name" title={file.path??file.name}
                 onClick={()=>locate(post,file)}><WorkspaceIcon name="docs"/><span>{file.name}</span></button>
-              <div className="chat-attachment-tools"><button type="button" className="attachment-link" onClick={()=>locate(post,file)}>立即查看</button><a className="attachment-link" download={file.name} href={"/api"+route}>立即下载</a></div>
+              <div className="chat-attachment-tools">
+                <button type="button" className="attachment-link" onClick={()=>locate(post,file)}>立即查看</button>
+                {!remoteWorkbench&&<button type="button" className="attachment-link" onClick={()=>void request(route+"/open-folder",{method:"POST"}).catch(e=>notice((e as Error).message))}>打开文件夹</button>}
+                <a className="attachment-link" download={file.name} href={"/api"+route}>立即下载</a>
+              </div>
             </div>;
           })}</div>}
           <Receipts post={post} presence={presence}/>
-          {(quickReply||canReply&&post.canForward)&&<div className="chat-message-links">
+          {(quickReply||followupKeys.length>0||canReply&&post.canForward)&&<div className="chat-message-links">
             {quickReply&&<button type="button" className="text-button chat-quick-reply" aria-label={"回复给 "+quickReply}
               onClick={()=>void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"))}>回复</button>}
+            {followupKeys.length>0&&<button type="button" className="text-button chat-quick-reply" aria-label="追加补充到原收件人"
+              onClick={()=>window.dispatchEvent(new CustomEvent("ff:chat-followup",{cancelable:true,detail:{topic,keys:followupKeys,postId:post.id,summary:followupSummary||"原消息"}}))}>追加</button>}
             {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>setForward(post)}>转发</button>}
           </div>}
         </div>

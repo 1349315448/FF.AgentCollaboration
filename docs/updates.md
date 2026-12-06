@@ -25,6 +25,10 @@
 
 将工作台安装和数据目录放在受信任的本机位置，保持签名公钥与维护配置的写权限由管理人员控制。
 
+## 本地发布目录
+
+发布时复用 `output/.release-work/`。正式安装目录使用 `output/<运行时>/`，压缩包使用固定文件名。Windows 使用 ZIP，macOS 和 Linux 使用 tar.gz。每次核验后覆盖上一份。待签清单保留到发布完成。公开下载和验签通过后，清理本批构建中间件和临时备份。本地发布记录只保留提交、校验摘要及 GitHub Release 链接。共享缓存和发布凭据独立保管。
+
 ## 生成发布清单
 
 发布机为每个目标系统和架构打好自包含包。Windows 使用 ZIP，Linux 和 macOS 使用带执行权限的 tar.gz。清单版本需要和包内应用版本一致。清单中的 `notes` 字段会直接展示在工作台更新弹窗内，须与 GitHub Release 更新说明一并使用简洁、用户可读的**中文**撰写。发布可共用一份清单，`assets` 逐项填写程序和架构。
@@ -51,6 +55,13 @@ python scripts/sign_update.py release-input.json /secure/path/release-private.pe
 ```
 
 上传清单和它列出的发布包。签名私钥存放于发布环境。客户端通过配置的公钥验证清单，并校验下载包的 SHA-256。内部开发可使用独立 HTTPS 发布渠道和独立签名密钥。
+
+## 运维插件
+
+使用「设置 → 插件管理」分别导入 `ff-workbench-release-1.0.0.zip` 和 `ff-signaling-updater-1.0.0.zip`，在协作平台项目启用并只授权负责运维的窗口。窗口需要开启「允许使用密钥」，同时安装 Node.js 18 或更新版本。源码构建入口是 `python scripts/package_ops_plugins.py`，输出位于 `output/plugins/`。
+
+- **工作台版本发布**设置发布仓库与验签公钥，从群聊密钥卡填 GitHub Fine-grained Token。发布目录固定复用，五平台包沿用原文件名，`release-input.json` 原地更新。中文说明随载荷签署。运维 Agent 收到用户签署和发布授权后上传草稿，核对服务器摘要后公开，再实测下载和验签。历史发布目录与构建缓存可通过 `clean_release_cache` 预览和清理。
+- **信令服务器更新**设置 HTTPS 源地址，从密钥卡填维护密钥并上传 PEM 公共证书或 CA。使用实际信令服务的 `/api/signaling/v1/updates` 检查受管版本，经用户批准后提交更新或重启，再按受理 ID 核对启动结果。
 
 ## Agent 更新闭环
 

@@ -74,6 +74,7 @@ internal sealed partial class Workbench : BackgroundService
                 inbox.Count>1 && state.CanMergeBatch(agent));
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
+        var schedules = state.ScheduleCounts();
         var topics = state.Topics().Select(topic =>
         {
             var members = byTopic[topic.Id];
@@ -83,7 +84,7 @@ internal sealed partial class Workbench : BackgroundService
                 members.Any(w => w.Activity == "waiting" || w.Inbox.Any(i => i.State is "pending" or "delivery_uncertain")) ? "waiting" :
                 members.Any(w => w.Activity == "reading") ? "reading" :
                 members.Any(w => w.Activity == "starting") ? "starting" : "idle";
-            return topic with { Activity = activity };
+            return topic with { Activity = activity, EnabledScheduleCount = schedules.GetValueOrDefault(topic.Id) };
         }).ToArray();
         var (current, projects) = state.ProjectList(topics.Select(t => t.Project).Concat(windows.Select(w => w.Agent.Project)));
         if (topicId != null && !topics.Any(topic => topic.Id == topicId)) topicId = null;
@@ -1204,7 +1205,7 @@ internal sealed partial class Workbench : BackgroundService
         finally { lifecycle.Release(); }
     }
 
-    private bool HasLiveTerminal(string id) => terminals.GetValueOrDefault(id)?.Online==true;
+    internal bool HasLiveTerminal(string id) => terminals.GetValueOrDefault(id)?.Online==true;
 
     private static void RememberUnusedQwen(WorkbenchStore state, AgentWindow window, TerminalSession terminal)
     {

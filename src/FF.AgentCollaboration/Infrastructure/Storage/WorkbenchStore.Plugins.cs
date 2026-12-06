@@ -22,8 +22,11 @@ internal sealed partial class WorkbenchStore
     internal ManagedPlugin? FindPlugin(string id) =>
         Read($"SELECT {PluginColumns} FROM managed_plugins WHERE id=$p0",ReadPlugin,id).SingleOrDefault();
 
-    internal void SavePlugin(ManagedPlugin plugin,string? previousRevision,
-        IReadOnlyList<(ManagedSkill Skill,Dictionary<string,byte[]> Files)> skills,string[] affected) => Atomic(()=>{
+    internal void ChangePlugin(Action change) => Atomic(change);
+
+    internal void SavePluginCore(ManagedPlugin plugin,string? previousRevision,
+        IReadOnlyList<(ManagedSkill Skill,Dictionary<string,byte[]> Files)> skills,string[] affected)
+    {
         string id=plugin.Manifest.Id;
         if(FindPlugin(id)?.Revision!=previousRevision) throw PluginChanged();
         Exec("""
@@ -40,13 +43,14 @@ internal sealed partial class WorkbenchStore
         }
         foreach(var skill in previous.Values) RetireSkill(skill.Id,skill.Revision);
         foreach(string window in affected) MarkSecretMcpChange(window);
-    });
+    }
 
-    internal void DeletePlugin(string id,string revision,string[] affected) => Atomic(()=>{
+    internal void DeletePluginCore(string id,string revision,string[] affected)
+    {
         if(Exec("DELETE FROM managed_plugins WHERE id=$p0 AND revision=$p1",id,revision)!=1) throw PluginChanged();
         foreach(var skill in Skills().Where(s=>s.PluginId==id)) RetireSkill(skill.Id,skill.Revision);
         foreach(string window in affected) MarkSecretMcpChange(window);
-    });
+    }
 
     private static WorkbenchError PluginChanged() => new("插件已变更，请重新打开配置",WorkbenchFailure.Conflict);
 }

@@ -21,7 +21,10 @@ workbench-location.json*
 workbench.lock
 coordinator.lock
 /handoffs/
-/plugins/
+/plugins/*
+!/plugins/shared/
+!/plugins/workbench-release/
+!/plugins/signaling-updater/
 /engine-profiles/
 /chat-uploads/
 /records/

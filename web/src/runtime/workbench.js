@@ -68,13 +68,19 @@ function refresh() {
 
 function normalizeActivities(data) {
   for (const view of data.windows) {
+    // 平台托管终端由后端协议流直接给出权威 activity 与工作计时，禁止用 xterm 屏幕启发式覆盖。
+    if (view.platformTerminal) continue;
     const pane = panes.get(view.agent.id);
     // 终端代际不一致时，画面还属于上一代进程；不能用它判定新终端的开机状态。
     if (!pane || pane.replaying || pane.generation !== view.terminal || !view.agent.online || pane.socket?.readyState !== WebSocket.OPEN) continue;
     const screen = cachedPrompt(pane).screen;
     if (screen === "blocked") view.activity = "waiting";
     else if (screen === "running" || screen === "active") view.activity = "working";
-    else if (screen === "clear" || screen === "draft" || screen === "idle") view.activity = "idle";
+    else if (screen === "clear" || screen === "draft" || screen === "idle") {
+      view.activity = "idle";
+      view.workingSince = null;
+      view.workingMs = null;
+    }
   }
   const byTopic = new Map(data.topics.map(t => [t.id, []]));
   for (const view of data.windows) byTopic.get(view.agent.topicId)?.push(view);

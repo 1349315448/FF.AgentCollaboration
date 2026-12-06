@@ -4,6 +4,7 @@ import { confirmAction } from "../../services/feedback";
 import { useWorkbench } from "../../store/workbenchStore";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { MarkdownBody } from "./MarkdownBody";
+import { PreviewTitleBar } from "./PreviewTitleBar";
 import type { KnowledgeMode } from "../../services/knowledge";
 
 interface Entry {
@@ -14,7 +15,7 @@ interface Entry {
   owner?:string;
   theme?:string;
 }
-interface KnowledgeDocument { path:string; content:string; body?:string; version?:string; frontmatter?:{topicId?:string} }
+interface KnowledgeDocument { path:string; fullPath?:string; content:string; body?:string; version?:string; frontmatter?:{topicId?:string} }
 const recordsPageSize=40;
 
 function knowledgeUrl(route:string, project:string, topicId?:string, params:Record<string,string> = {}) {
@@ -98,7 +99,8 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
       const saved=await request<KnowledgeDocument|null>("/knowledge/document",{method:"PUT",body:{
         project,topicId:topic,path:document.path,content:draft,version:document.version
       }});
-      setDocument(saved ?? await request<KnowledgeDocument>(knowledgeUrl("document",project,topic,{path:document.path})));
+      const next = saved ?? await request<KnowledgeDocument>(knowledgeUrl("document",project,topic,{path:document.path}));
+      setDocument(prev=>({...next, fullPath: next.fullPath ?? prev?.fullPath}));
       setDraft(undefined);
       setRevision(value=>value+1);
     } catch (e) {
@@ -161,7 +163,8 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
       </div>
     </nav>
     <section className="code-workspace" aria-label="知识库文档">
-      {document && <div className="file-caption" title={document.path}>{document.path}</div>}
+      {document && <PreviewTitleBar path={document.fullPath??document.path}
+        openFolderRoute={"/knowledge/open-folder?"+new URLSearchParams({project,path:document.path})} onError={setDocumentError}/>}
       {documentError && <p className="file-error" role="alert">{documentError}</p>}
       {draft!==undefined?<textarea className="source-editor" aria-label="知识库 Markdown" value={draft}
         disabled={saving} spellCheck={false} onChange={event=>setDraft(event.target.value)}/>:

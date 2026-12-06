@@ -1,25 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { canSendChat } from "../../store/workbenchStore";
+import { MemberPicker } from "./ComposerPicker";
 import type { ChatPost, ChatTarget } from "./chatModel";
 
 export function ChatForwardDialog({topic,post,targets,onClose,onSent}:{
   topic:string; post:ChatPost; targets:ChatTarget[]; onClose:()=>void; onSent:()=>void;
 }) {
-  const dialog=useRef<HTMLDialogElement>(null);
+  const listId=useId();
   const attempt=useRef<string|undefined>(undefined);
   const submitting=useRef(false);
   const [selected,setSelected]=useState<string[]>([]);
-  const [query,setQuery]=useState("");
+  const [active,setActive]=useState(0);
   const [error,setError]=useState("");
   const [busy,setBusy]=useState(false);
-  useEffect(()=>{dialog.current?.showModal();},[]);
   const textOnly=post.attachments.length===0&&post.text.length<=8000;
   const choices=[...new Map(targets.filter(target=>!target.referenceOnly&&(target.kind!=="human"||textOnly))
     .map(target=>[target.key,target])).values()];
   const chosen=choices.filter(target=>selected.includes(target.key));
-  const matches=choices.filter(target=>[target.name,target.detail,target.groupName].some(value=>
-    value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
 
   function toggle(target:ChatTarget) {
     attempt.current=undefined;
@@ -43,32 +41,36 @@ export function ChatForwardDialog({topic,post,targets,onClose,onSent}:{
         humanPeer:chosen.find(target=>target.kind==="human")?.key
       }});
       onSent();
-      dialog.current?.close();
+      onClose();
     } catch (cause) {setError((cause as Error).message);}
     finally {submitting.current=false;setBusy(false);}
   }
 
-  return <dialog ref={dialog} className="ui-dialog ui-dialog--small chat-forward-dialog" aria-labelledby="chat-forward-title"
-    onClose={onClose} onCancel={event=>{if(submitting.current)event.preventDefault();}}>
-    <form onSubmit={event=>{event.preventDefault();void send();}}>
-      <header className="dialog-header"><h2 id="chat-forward-title">转发消息</h2></header>
-      <div className="ui-dialog-body chat-forward-body">
-        <label className="ui-field">收件人<input type="search" value={query} onChange={event=>setQuery(event.target.value)}/></label>
-        <fieldset className="chat-forward-list" aria-label="可发送收件人" disabled={busy}>
-          {matches.map(target=><label key={target.key}>
-            <input type="checkbox" checked={selected.includes(target.key)} onChange={()=>toggle(target)}
-              disabled={chosen.length>=50&&!selected.includes(target.key)}/>
-            <span>{target.name}{target.detail&&<small>{target.detail}</small>}</span>
-          </label>)}
-          {!matches.length&&<p className="chat-empty">{query?"没有匹配的收件人":"暂无可发送的收件人"}</p>}
-        </fieldset>
+  return <MemberPicker
+    id={listId}
+    marker="@"
+    title="转发消息"
+    presentation="sheet"
+    choices={choices}
+    active={active}
+    setActive={setActive}
+    selectedKeys={selected}
+    maxSelected={50}
+    disabled={busy}
+    choose={toggle}
+    close={onClose}
+    footer={<div className="chat-forward-footer">
+      <div className="chat-forward-meta">
         {post.attachments.length>0&&<small>随消息转发 {post.attachments.length} 个附件</small>}
-        {error&&<p className="form-error" role="alert">{error}</p>}
+        {chosen.length>0&&<small>已选 {chosen.length} 位</small>}
       </div>
-      <footer className="ui-dialog-footer">
-        <button type="button" className="button" disabled={busy} onClick={()=>dialog.current?.close()}>取消</button>
-        <button type="submit" className="button primary" disabled={!chosen.length||busy}>{busy?"转发中…":"确认转发"}</button>
-      </footer>
-    </form>
-  </dialog>;
+      {error&&<p className="form-error" role="alert">{error}</p>}
+      <div className="chat-forward-actions">
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={onClose}>取消</button>
+        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={!chosen.length||busy} onClick={()=>void send()}>
+          {busy?"转发中…":"确认转发"}
+        </button>
+      </div>
+    </div>}
+  />;
 }

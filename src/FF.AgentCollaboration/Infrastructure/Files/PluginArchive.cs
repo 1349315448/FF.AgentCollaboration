@@ -16,6 +16,21 @@ internal static class PluginArchive
     private const int EntryLimit=500;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
 
+    internal static byte[] ReadFile(string path)
+    {
+        TopicArchive.CheckPath(path);
+        using var stream=ProjectFileBrowser.OpenVerified(path);
+        long length=stream.Length;
+        if(length is 0 or >UploadLimit) throw new WorkbenchError("插件 ZIP 必须非空且不超过 16 MiB");
+        var bytes=new byte[checked((int)length)];
+        try { stream.ReadExactly(bytes); }
+        catch(EndOfStreamException) { throw new WorkbenchError("读取期间插件 ZIP 发生变化，请重试",WorkbenchFailure.Conflict); }
+        if(stream.ReadByte()!=-1) throw new WorkbenchError("读取期间插件 ZIP 发生变化，请重试",WorkbenchFailure.Conflict);
+        return bytes;
+    }
+
+    internal static string Digest(byte[] archive) => Convert.ToHexString(SHA256.HashData(archive));
+
     internal static PluginPackage Inspect(byte[] zip)
     {
         if(zip.Length is 0 or >UploadLimit) throw new WorkbenchError("插件 ZIP 必须非空且不超过 16 MiB");

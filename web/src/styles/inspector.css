@@ -40,6 +40,15 @@
 .dirty-dot { width:6px; height:6px; background:var(--danger); border-radius:50%; flex:none; }
 .file-caption,.file-notice,.file-error,.file-actions { padding:5px 8px; font-size:var(--font-caption); }
 .file-caption { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--muted); }
+.preview-titlebar { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:30px; padding:4px 8px; border-bottom:1px solid var(--line-soft); background:var(--stage); overflow:visible; }
+.preview-titlebar-path { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-family:Consolas,monospace; font-size:11.5px; direction:ltr; }
+.preview-titlebar-actions { flex:none; display:flex; align-items:center; gap:4px; }
+.preview-titlebar-actions button,.preview-titlebar-actions a { display:inline-flex; align-items:center; gap:4px; padding:3px 6px; font-size:var(--font-caption); border-radius:4px; color:var(--muted); text-decoration:none; white-space:nowrap; }
+.preview-titlebar-actions button:hover,.preview-titlebar-actions a:hover { color:var(--text); background:var(--raised); }
+.preview-titlebar-actions svg { width:13px; height:13px; flex:none; }
+.inspector-tab-attachments { display:inline-flex; align-items:center; border-radius:6px; }
+.inspector-tab-attachments[data-active=true] { background:var(--selected); }
+.inspector-tab-close { padding-inline:4px !important; min-width:22px; }
 .file-error { color:var(--danger); }
 .file-notice { color:var(--muted); }
 .source-scroll,.source-editor { flex:1; min-width:0; min-height:0; font:12px/1.6 Consolas,monospace; tab-size:4; background:var(--terminal); }

@@ -5,7 +5,7 @@ using FF.AgentCollaboration.Infrastructure.Processes;
 namespace FF.AgentCollaboration.Infrastructure.Files;
 
 internal sealed record WorkspaceEntry(string Name, string Path, bool Directory);
-internal sealed record WorkspaceFile(string Path, string Kind, DateTime MtimeUtc, long Size, string? Content = null);
+internal sealed record WorkspaceFile(string Path, string Kind, DateTime MtimeUtc, long Size, string? Content = null, string? FullPath = null);
 internal sealed record WorkspaceEdit(string Project, string Path, string Content, DateTimeOffset? ExpectedMtimeUtc);
 
 // 只接受宿主已登记的根。交接文档由消息授权入口解析，不给文件树扩展目录权限。
@@ -37,9 +37,15 @@ internal sealed class ProjectFileBrowser(string root)
 
     internal void OpenFolder(string path)
     {
-        string directory = Resolve(path);
-        using var guard = WorkspaceDirectoryGuard.Open(directory);
-        HostCommand.OpenDirectory(directory);
+        string target = Resolve(path);
+        if (File.Exists(target))
+        {
+            using var verified = OpenVerified(target);
+            HostCommand.OpenContainingFolder(Path.GetFullPath(target));
+            return;
+        }
+        using var guard = WorkspaceDirectoryGuard.Open(target);
+        HostCommand.OpenDirectory(target);
     }
 
     private IEnumerable<FileSystemInfo> Children(string directory, bool showIgnored)

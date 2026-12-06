@@ -13,7 +13,7 @@ internal sealed partial class WorkbenchStore
         );
         """);
 
-    internal string RequestUserConfirmation(string grant, Func<AgentWindow,string,UserConfirmationRequest> freeze)
+    internal string RequestUserConfirmation(string grant, Func<AgentWindow,string,string,UserConfirmationRequest> freeze)
     {
         string id = Guid.NewGuid().ToString("N");
         Atomic(() =>
@@ -22,7 +22,7 @@ internal sealed partial class WorkbenchStore
             if (DedicatedReader(caller.Id))
                 throw new WorkbenchError("专用审阅终端不能申请本机确认", WorkbenchFailure.Forbidden);
             var topic = Topic(caller.TopicId);
-            var frozen = freeze(caller,topic.Project);
+            var frozen = freeze(caller,topic.Project,id);
             WriteConfirmation(id,ChatOrigin.From(caller),topic.Project,frozen);
         });
         return id;
@@ -66,6 +66,8 @@ internal sealed partial class WorkbenchStore
             ReadConfirmation, topic, id).SingleOrDefault()
         ?? throw new WorkbenchError("找不到确认卡片", WorkbenchFailure.NotFound);
 
+    internal string? ConfirmationKind(string topic,string id) => Confirmation(topic,id).Request.Kind;
+
     private Dictionary<string, UserConfirmation> Confirmations(string topic, string[] posts) =>
         Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE topic=$p0 AND id IN (SELECT value FROM json_each($p1))",
             ReadConfirmation, topic, JsonSerializer.Serialize(posts)).ToDictionary(card => card.Id);
@@ -78,6 +80,10 @@ internal sealed partial class WorkbenchStore
             var card=ClaimConfirmationCore(topic,id);
             if (card.Request.Kind=="secret_create")
                 throw new WorkbenchError("请在创建密钥卡片中填写密钥");
+            if (card.Request.Kind=="schedule_create")
+                throw new WorkbenchError("请在定时任务卡片中确认创建");
+            if (PluginConfirmation.Handles(card.Request.Kind))
+                throw new WorkbenchError("请在插件卡片中确认");
             claimed=(card,decision.Resolve(card.Request));
         });
         return claimed;
@@ -122,10 +128,10 @@ internal sealed partial class WorkbenchStore
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
             Exec("""
                 INSERT INTO inbox(id,source,target,sender,text,files,document,state,topic_id,created_at,wake_requested,reply_policy)
-                SELECT $p0,'workbench-confirmation',w.id,'工作台', $p1,'[]',0,'pending',w.topic_id,CURRENT_TIMESTAMP,
+                SELECT $p0,$p3,w.id,'工作台', $p1,'[]',0,'pending',w.topic_id,CURRENT_TIMESTAMP,
                        w.auto_receive AND w.closed=0 AND t.status='active','none'
                 FROM windows w LEFT JOIN topics t ON t.id=w.topic_id WHERE w.id=$p2
-                """, Guid.NewGuid().ToString("N"), summary, card.Requester);
+                """, Guid.NewGuid().ToString("N"), summary, card.Requester, InboxItem.ConfirmationSource);
         return card with { Status = status, Result = result };
     }
 

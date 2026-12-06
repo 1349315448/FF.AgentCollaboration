@@ -18,6 +18,8 @@ internal static class WorkbenchMcp
         AgentOperations.Commands[CollaborationTools.ReportTask],
         AgentOperations.Commands[CollaborationTools.Receive],
         AgentOperations.Commands[CollaborationTools.ListSecrets],
+        AgentOperations.Commands[CollaborationTools.ListSchedules],
+        AgentOperations.Commands[CollaborationTools.ListPlugins],
         new { name="collab_call", description="Run a workbench command as this window. Use collab_help for its arguments.",
             inputSchema=new { type="object", properties=new { command=new {type="string"}, args=new {type="object"} },
                 required=new[] {"command"}, additionalProperties=false } },
@@ -45,7 +47,7 @@ internal static class WorkbenchMcp
                 name = ((string?)input["command"] ?? "").Replace('-', '_');
                 input = input["args"] ?? new JsonObject();
             }
-            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets))
+            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets or CollaborationTools.ListSchedules or CollaborationTools.ListPlugins))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
             AgentOperations.Validate(Definition(name)["inputSchema"]!,input);
             AgentReply reply;

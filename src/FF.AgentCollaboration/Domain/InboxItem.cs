@@ -7,6 +7,8 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     internal const string PaneUser = "workbench-pane-user";
     internal const string ChatUserAddress = "@工作台用户";
     internal const string RestartSource = "workbench-restart";
+    internal const string ScheduleSource = "workbench-schedule";
+    internal const string ConfirmationSource = "workbench-confirmation";
 
     internal bool ProjectDocument { get; init; }
     public string? FromTopic { get; init; }

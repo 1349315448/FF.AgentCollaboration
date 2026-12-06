@@ -16,9 +16,10 @@ const GitPanel=lazy(()=>import("./GitPanel"));
 
 const sections=[["files","文件","files"],["changes","变更","changes"],["docs","文档","docs"],["knowledge","知识库","knowledge"]] as const;
 type SectionId=(typeof sections)[number][0];
+type TabId=SectionId|"attachments";
 
 export function InspectorShell() {
-  const [current,select]=useState<SectionId>("files");
+  const [current,select]=useState<TabId>("files");
   const [visited,setVisited]=useState<SectionId[]>(["files"]);
   const [location,locate]=useState<{project:string;path:string;line?:number;sequence:number}>();
   const [attachments,setAttachments]=useState<ChatFileSelection>();
@@ -28,47 +29,57 @@ export function InspectorShell() {
   const project=topic?.project??snapshot?.project;
   const fileProject=taskPath??project;
   const previousFocus=useRef<HTMLElement>(null);
-  const tabRefs=useRef(new Map<SectionId,HTMLButtonElement>());
-  const previewClose=useRef<HTMLButtonElement>(null);
+  const tabRefs=useRef(new Map<TabId,HTMLButtonElement>());
 
-  function show(id:SectionId) {
+  function show(id:TabId) {
     if (id==="knowledge"&&!knowledgeUiLocal) return;
     select(id);
-    setVisited(items=>items.includes(id)?items:[...items,id]);
+    if (id!=="attachments") setVisited(items=>items.includes(id)?items:[...items,id]);
   }
 
-  function closePreview() {
+  function closeAttachments() {
     setAttachments(undefined);
+    select(prev=>prev==="attachments"?"files":prev);
     window.requestAnimationFrame(()=>previousFocus.current?.focus({preventScroll:true}));
   }
-  useLayoutEffect(()=>{if (attachments) previewClose.current?.focus();},[attachments]);
   useLayoutEffect(()=>{
-    if (!inspectorOpen) setAttachments(undefined);
+    if (!inspectorOpen) {
+      setAttachments(undefined);
+      select(prev=>prev==="attachments"?"files":prev);
+    }
   },[inspectorOpen]);
 
   useEffect(()=>{
     locate(undefined);
     setAttachments(undefined);
+    select(prev=>prev==="attachments"?"files":prev);
     const reveal=(event:Event)=>{
       const file=(event as CustomEvent<{project:string;path:string;line?:number}>).detail;
-      navigation.openInspector();show("files");setAttachments(undefined);
+      navigation.openInspector();show("files");
       locate(previous=>({...file,sequence:(previous?.sequence??0)+1}));
     };
     const openAttachments=(event:Event)=>{
+      const detail=(event as CustomEvent<ChatFileSelection>).detail;
+      const picked=detail.files.find(f=>f.key===detail.selected);
+      if (picked?.project && picked?.path) {
+        navigation.openInspector();show("files");
+        locate(previous=>({project:picked.project!,path:picked.path!,sequence:(previous?.sequence??0)+1}));
+        return;
+      }
       previousFocus.current=document.activeElement as HTMLElement|null;
       navigation.openInspector();
-      setAttachments((event as CustomEvent<ChatFileSelection>).detail);
+      setAttachments(detail);
+      show("attachments");
     };
     const openDocument=(event:Event)=>{
       const {topic:owner,id}=(event as CustomEvent<{topic:string;id:string}>).detail;
       if (owner!==topic?.id) return;
-      navigation.openInspector();show("docs");setAttachments(undefined);
+      navigation.openInspector();show("docs");
       setDocumentLink(v=>({topic:owner,id,sequence:v.sequence+1}));
     };
     const openSection=(event:Event)=>{
       navigation.openInspector();
       show((event as CustomEvent<SectionId>).detail);
-      setAttachments(undefined);
     };
     window.addEventListener("ff:open-chat-files",openAttachments);
     window.addEventListener("ff:locate-file",reveal);
@@ -81,34 +92,41 @@ export function InspectorShell() {
       window.removeEventListener("ff:inspector-section",openSection);
     };
   },[topic?.id]);
-  useEffect(()=>{locate(undefined);setAttachments(undefined);},[taskPath]);
+  useEffect(()=>{locate(undefined);setAttachments(undefined);select(prev=>prev==="attachments"?"files":prev);},[taskPath]);
 
-  function handleKeyDown(id:SectionId,event:React.KeyboardEvent) {
-    const options=sections.filter(([section])=>section!=="knowledge"||knowledgeUiLocal);
-    const index=options.findIndex(([section])=>section===id);
+  function handleKeyDown(id:TabId,event:React.KeyboardEvent) {
+    const options:TabId[]=sections.filter(([section])=>section!=="knowledge"||knowledgeUiLocal).map(([section])=>section);
+    if (attachments) options.push("attachments");
+    const index=options.indexOf(id);
     const next={ArrowLeft:(index+options.length-1)%options.length,ArrowRight:(index+1)%options.length,Home:0,End:options.length-1}[event.key];
     if (next===undefined) return;
     event.preventDefault();
-    const target=options[next][0];
+    const target=options[next];
     show(target);
     tabRefs.current.get(target)?.focus();
   }
 
   return <aside id="inspector-shell" aria-label="预览与文件" hidden onKeyDown={event=>{
-    if (attachments&&event.key==="Escape") {event.stopPropagation();closePreview();}
+    if (current==="attachments"&&attachments&&event.key==="Escape") {event.stopPropagation();closeAttachments();}
   }}>
     <div id="inspector-toolbar-host" className="inspector-header">
-      {attachments?<div className="inspector-preview-heading">
-        <button ref={previewClose} className="ui-button ui-button--ghost ui-button--compact" type="button"
-          title="返回侧栏（Esc）" onClick={closePreview}><WorkspaceIcon name="back"/><span>返回</span></button>
-        <strong>附件预览</strong>
-      </div>:<div role="tablist" aria-label="右侧视图">{sections.map(([id,label,icon])=>
+      <div role="tablist" aria-label="右侧视图">{sections.map(([id,label,icon])=>
         <button key={id} id={"inspector-tab-"+id} type="button" role="tab" aria-controls={"inspector-panel-"+id}
           className="ui-button ui-button--ghost ui-button--compact" aria-selected={current===id} tabIndex={current===id?0:-1}
           ref={element=>{if (element) tabRefs.current.set(id,element);else tabRefs.current.delete(id);}}
           disabled={id==="knowledge"&&!knowledgeUiLocal} aria-label={label} title={label}
-          onClick={()=>show(id)} onKeyDown={event=>handleKeyDown(id,event)}><WorkspaceIcon name={icon}/><span>{label}</span></button>)}</div>}
-      {!!taskWorkspaces?.length && !attachments && ["files","changes"].includes(current)&&
+          onClick={()=>show(id)} onKeyDown={event=>handleKeyDown(id,event)}><WorkspaceIcon name={icon}/><span>{label}</span></button>)}
+        {attachments&&<span className="inspector-tab-attachments" data-active={current==="attachments"}>
+          <button id="inspector-tab-attachments" type="button" role="tab" aria-controls="inspector-panel-attachments"
+            className="ui-button ui-button--ghost ui-button--compact" aria-selected={current==="attachments"} tabIndex={current==="attachments"?0:-1}
+            ref={element=>{if (element) tabRefs.current.set("attachments",element);else tabRefs.current.delete("attachments");}}
+            aria-label="附件预览" title="附件预览"
+            onClick={()=>show("attachments")} onKeyDown={event=>handleKeyDown("attachments",event)}><WorkspaceIcon name="docs"/><span>附件</span></button>
+          <button type="button" className="ui-button ui-button--ghost ui-button--compact inspector-tab-close"
+            aria-label="关闭附件预览" title="关闭附件预览（Esc）" onClick={closeAttachments}><WorkspaceIcon name="close"/></button>
+        </span>}
+      </div>
+      {!!taskWorkspaces?.length && ["files","changes"].includes(current)&&
         <select aria-label="代码工作区" value={taskPath??""} onChange={event=>selectTask?.(event.target.value)}>
           <option value="">项目目录</option>
           {taskWorkspaces.map(task=><option key={task.path} value={task.path} title={task.branch}>{task.name}</option>)}
@@ -120,11 +138,11 @@ export function InspectorShell() {
         aria-label="关闭右侧抽屉" title="关闭右侧抽屉（Ctrl+Alt+B）"
         onClick={()=>navigation.toggleInspector()}><WorkspaceIcon name="close"/></button>
     </div>
-    <div id="inspector-content" data-section={attachments?"preview":current}>
+    <div id="inspector-content" data-section={current==="attachments"?"preview":current}>
       {!project?<p className="inspector-empty">请先选择项目</p>:
         <Suspense fallback={<p className="inspector-empty">正在打开…</p>}>
           {sections.filter(([id])=>visited.includes(id)).map(([id])=>
-            <section key={id} id={"inspector-panel-"+id} className="inspector-view" hidden={!!attachments||id!==current}
+            <section key={id} id={"inspector-panel-"+id} className="inspector-view" hidden={id!==current}
               role="tabpanel" aria-labelledby={"inspector-tab-"+id}>
               {id==="files"?<CodeViewer key={location?.project??fileProject} project={location?.project??fileProject!} reveal={location}/>:
                id==="changes"?<GitPanel key={fileProject}/>:
@@ -133,7 +151,10 @@ export function InspectorShell() {
                  initial={documentLink.topic===topic?.id?documentLink.id:""}/>:
                <KnowledgeBrowser project={project} topic={topic?.id} mode={knowledgeModeFor(snapshot?.knowledgeModes,project)}/>}
             </section>)}
-          {attachments&&<ChatFilePreview key={attachments.selected} selection={attachments}/>}
+          {attachments&&<section id="inspector-panel-attachments" className="inspector-view" hidden={current!=="attachments"}
+            role="tabpanel" aria-labelledby="inspector-tab-attachments">
+            <ChatFilePreview key={attachments.selected} selection={attachments}/>
+          </section>}
         </Suspense>}
     </div>
   </aside>;

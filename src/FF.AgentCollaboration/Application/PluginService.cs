@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
 using FF.AgentCollaboration.Infrastructure.Storage;
@@ -6,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace FF.AgentCollaboration.Application;
 
-internal sealed class PluginService : IDisposable
+internal sealed partial class PluginService : IDisposable
 {
     private sealed record Preview(SecretPage Owner,DateTimeOffset Expiry,byte[] Archive,string Id,string Sha256,string? Revision);
     private readonly WorkbenchStartup startup;
@@ -68,7 +67,7 @@ internal sealed class PluginService : IDisposable
     {
         vault.RequirePage(page);
         var package=PluginArchive.Inspect(archive);
-        string digest=Convert.ToHexString(SHA256.HashData(archive));
+        string digest=PluginArchive.Digest(archive);
         lock(vault.LaunchGate)
         {
             vault.RequirePage(page);
@@ -101,15 +100,11 @@ internal sealed class PluginService : IDisposable
             var prior=db.FindPlugin(preview.Id);
             CheckRevision(prior,preview.Revision);
             var package=PluginArchive.Inspect(preview.Archive);
-            var previousBindings=(prior?.Bindings??[]).Select(b=>RetainBindings(b,package.Manifest)).ToArray();
-            var binding=input.Binding==null ? null : ValidateBinding(db,package.Manifest,input.Binding);
-            var bindings=binding==null?previousBindings:ReplaceBinding(previousBindings,binding);
-            var plugin=new ManagedPlugin(package.Manifest,NewId(),NewId(),preview.Sha256,bindings);
-            CheckMcpNames(db,package.Manifest);
+            var plugin=PrepareInstall(db,package,preview.Sha256,prior,input.Binding);
             try
             {
                 PluginArchive.Write(startup.Root,plugin,package,preview.Archive);
-                Save(db,plugin,prior,package.Skills);
+                db.ChangePlugin(()=>Save(db,plugin,prior,package.Skills));
             }
             catch
             {
@@ -117,8 +112,7 @@ internal sealed class PluginService : IDisposable
                 throw;
             }
             previews.Remove(token);
-            launches.StopPlugin(plugin.Manifest.Id);
-            if(prior!=null) Cleanup(()=>PluginArchive.RemoveSlot(startup.Root,prior),plugin.Manifest.Id);
+            RetirePreviousInstall(plugin.Manifest.Id,prior);
             return Publish(plugin);
         }
     }
@@ -133,9 +127,8 @@ internal sealed class PluginService : IDisposable
             CheckRevision(prior,edit.Revision);
             var binding=ValidateBinding(db,prior.Manifest,edit.Binding);
             var plugin=prior with {Revision=NewId(),Bindings=ReplaceBinding(prior.Bindings,binding)};
-            var skills=db.Skills().Where(s=>s.PluginId==id)
-                .Select(s=>new PluginSkillPackage(s.Name,s.Description,db.SkillPackage(s.Id))).ToArray();
-            Save(db,plugin,prior,skills);
+            var skills=InstalledSkills(db,id);
+            db.ChangePlugin(()=>Save(db,plugin,prior,skills));
             launches.StopPlugin(id,project=>PluginProjection.BindingChanged(prior,plugin,project));
             return Publish(plugin);
         }
@@ -159,14 +152,8 @@ internal sealed class PluginService : IDisposable
             using var db=new WorkbenchStore(startup.Root);
             var plugin=Find(db,id);
             CheckRevision(plugin,revision);
-            string installed=PluginArchive.InstallPath(startup.Root,id), data=PluginArchive.DataPath(startup.Root,id);
-            TopicArchive.CheckPath(installed);
-            if(deleteData) TopicArchive.CheckPath(data);
-            db.DeletePlugin(id,revision,Affected(db,plugin,null));
-            launches.StopPlugin(id);
-            var issues=new ManagedSkills(startup.Root).PublishPlugin(id);
-            if(!Cleanup(()=>PluginArchive.Remove(installed),id)) issues.Add("安装目录暂未清理");
-            if(deleteData && !Cleanup(()=>PluginArchive.Remove(data),id)) issues.Add("数据目录暂未清理");
+            db.ChangePlugin(()=>Delete(db,plugin,deleteData));
+            var issues=RetireUninstalled(id,deleteData);
             events.Changed();
             return new {issues};
         }
@@ -209,7 +196,41 @@ internal sealed class PluginService : IDisposable
             plugin.Manifest.Id),s.Files)).ToArray();
         if(views.Any(s=>PlatformSkill.All.Any(reserved=>reserved.Name==s.Item1.Name)))
             throw new WorkbenchError("插件 Skill 与平台内置技能同名",WorkbenchFailure.Conflict);
-        db.SavePlugin(plugin,prior?.Revision,views,Affected(db,prior,plugin));
+        db.SavePluginCore(plugin,prior?.Revision,views,Affected(db,prior,plugin));
+    }
+
+    private static PluginSkillPackage[] InstalledSkills(WorkbenchStore db,string id) =>
+        db.Skills().Where(s=>s.PluginId==id).Select(s=>new PluginSkillPackage(s.Name,s.Description,db.SkillPackage(s.Id))).ToArray();
+
+    private static ManagedPlugin PrepareInstall(WorkbenchStore db,PluginPackage package,string digest,ManagedPlugin? prior,PluginBinding? requested)
+    {
+        var bindings=(prior?.Bindings??[]).Select(binding=>RetainBindings(binding,package.Manifest)).ToArray();
+        if(requested!=null) bindings=ReplaceBinding(bindings,ValidateBinding(db,package.Manifest,requested));
+        CheckMcpNames(db,package.Manifest);
+        return new(package.Manifest,NewId(),NewId(),digest,bindings);
+    }
+
+    private void RetirePreviousInstall(string id,ManagedPlugin? prior)
+    {
+        launches.StopPlugin(id);
+        if(prior!=null) Cleanup(()=>PluginArchive.RemoveSlot(startup.Root,prior),id);
+    }
+
+    private void Delete(WorkbenchStore db,ManagedPlugin plugin,bool deleteData)
+    {
+        string id=plugin.Manifest.Id;
+        TopicArchive.CheckPath(PluginArchive.InstallPath(startup.Root,id));
+        if(deleteData) TopicArchive.CheckPath(PluginArchive.DataPath(startup.Root,id));
+        db.DeletePluginCore(id,plugin.Revision,Affected(db,plugin,null));
+    }
+
+    private List<string> RetireUninstalled(string id,bool deleteData)
+    {
+        launches.StopPlugin(id);
+        var issues=new ManagedSkills(startup.Root).PublishPlugin(id);
+        if(!Cleanup(()=>PluginArchive.Remove(PluginArchive.InstallPath(startup.Root,id)),id)) issues.Add("安装目录暂未清理");
+        if(deleteData && !Cleanup(()=>PluginArchive.Remove(PluginArchive.DataPath(startup.Root,id)),id)) issues.Add("数据目录暂未清理");
+        return issues;
     }
 
     private static string[] Affected(WorkbenchStore db,ManagedPlugin? prior,ManagedPlugin? next) =>

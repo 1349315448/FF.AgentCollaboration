@@ -904,18 +904,35 @@ textarea { resize: vertical; min-height: 64px; }
 #settings-dialog .dialog-head, .health-title, .health-row { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .settings-content section:not(.mcp-manager) { border-top:1px solid var(--line); margin-top:12px; }
 .settings-content h3 { font-size:12.5px; margin:10px 0; }
-.secret-settings,.secret-form,.secret-permissions { display:grid; min-width:0; gap:8px; }
-.secret-settings > button,.secret-permissions > button { justify-self:start; }
-.secret-permissions { border:1px solid var(--line); border-radius:var(--radius-small); padding:8px; }
-.secret-settings p,.secret-group small { color:var(--muted); }
-.secret-group h4 { margin:8px 0; overflow-wrap:anywhere; }
-.secret-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:6px 0; }
-.secret-row > div:first-child { display:grid; min-width:0; overflow-wrap:anywhere; }
-.secret-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.secret-settings,.secret-form,.secret-permissions { display:grid; min-width:0; gap:10px; }
+.secret-permissions > button { justify-self:start; }
+.secret-permissions { border:1px solid var(--line); border-radius:var(--radius-small); padding:10px; background:var(--surface); }
+.secret-heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:8px 12px; }
+.secret-heading h3 { margin:0 0 2px; font-size:14px; }
+.secret-subtitle { margin:0; font-size:12px; color:var(--muted); line-height:1.45; }
+.secret-form-card { border:1px solid var(--line-hover); border-radius:10px; padding:12px 14px; background:var(--surface); display:grid; gap:10px; }
+.secret-form-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.secret-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr)); gap:10px; align-items:end; }
+.secret-form-actions { justify-content:flex-end; padding-top:4px; border-top:1px solid var(--line); }
+.settings-content .secret-group { border:1px solid var(--line); border-radius:10px; padding:10px 14px; background:var(--surface); margin-top:0; display:grid; gap:4px; }
+.secret-group-head { display:flex; align-items:baseline; justify-content:space-between; gap:8px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+.secret-group-title { display:grid; gap:2px; min-width:0; }
+.secret-group h4 { margin:0; font-size:13px; overflow-wrap:anywhere; }
+.secret-group-title small { color:var(--muted); font-size:11.5px; overflow-wrap:anywhere; }
+.secret-count { font-size:11.5px; color:var(--muted); white-space:nowrap; }
+.secret-empty { margin:6px 0 2px; font-size:12.5px; color:var(--muted); }
+.secret-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; padding:8px 0; border-bottom:1px solid var(--line); }
+.secret-row:last-child { border-bottom:0; padding-bottom:2px; }
+.secret-row-main { display:grid; gap:2px; min-width:0; flex:1 1 180px; overflow-wrap:anywhere; }
+.secret-row-title { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.secret-row-main small { color:var(--muted); font-size:12px; }
+.secret-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; flex:none; }
 .secret-form input,.secret-form select { min-width:0; max-width:100%; }
-.secret-kind { display:flex; flex-wrap:wrap; gap:6px 16px; min-width:0; border:0; margin:0; padding:0; color:var(--muted); }
-.secret-kind label { display:flex; align-items:center; gap:4px; }
-.secret-kind-badge { border:1px solid var(--line); border-radius:var(--radius-small); color:var(--muted); padding:1px 5px; font-size:var(--font-caption); }
+.secret-kind { display:flex; flex-wrap:wrap; gap:6px 14px; min-width:0; border:0; margin:0; padding:0; color:var(--muted); font-size:12.5px; }
+.secret-kind legend { font-size:12px; margin-bottom:4px; color:var(--muted); }
+.secret-kind label { display:flex; align-items:center; gap:4px; color:var(--text); cursor:pointer; }
+.secret-kind-badge { border:1px solid var(--line); border-radius:999px; color:var(--muted); padding:1px 7px; font-size:11px; line-height:1.4; background:var(--elevated); }
+.secret-kind-badge[data-kind="file"] { color:var(--accent-text); border-color:color-mix(in srgb,var(--accent) 35%,var(--line)); }
 .secret-file-field { overflow-wrap:anywhere; }
 .secret-file-field input { width:100%; }
 @media (pointer:coarse) {

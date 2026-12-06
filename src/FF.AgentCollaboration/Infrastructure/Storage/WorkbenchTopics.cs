@@ -202,7 +202,11 @@ internal sealed partial class WorkbenchStore
                 finish_summary=CASE WHEN $p1='finished' THEN coalesce(finish_summary,$p2) END WHERE id=$p0
             """, id, finished ? "finished" : "active", summary);
         var topic = Topic(id);
-        if (finished) WriteCollaborationLog(topic);
+        if (finished)
+        {
+            StopTopicSchedules(id);
+            WriteCollaborationLog(topic);
+        }
         return topic;
     }
 

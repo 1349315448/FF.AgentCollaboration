@@ -141,6 +141,14 @@ internal sealed partial class WorkbenchStore
         "SELECT id FROM chat_post WHERE topic=$p0 AND source=$p1 AND request_id=$p2",
         row=>row.GetString(0),topic,InboxItem.ChatUser,requestId).SingleOrDefault();
 
+    private string DeliverLocalChat(string post,ChatOrigin source,AgentWindow target,string text,IReadOnlyList<string> attachments,
+        string? hint,List<string> created,IReadOnlyList<string>? uploaded=null,string? replyPolicy=null)
+    {
+        var item=EnqueueLocal(source,target,text,attachments,hint,null,false,null,true,created,uploaded,replyPolicy:replyPolicy);
+        LinkChat(item.Id,post,target.TopicId,target.Id,target.Name);
+        return item.Id;
+    }
+
     internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null)
     {
         string body = forwarded?.Text ?? (string.IsNullOrWhiteSpace(input.Text) && ((input.Files?.Length ?? 0) + uploads.Length > 0)
@@ -188,10 +196,7 @@ internal sealed partial class WorkbenchStore
                     ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
                     : null;
                 foreach (var agent in local)
-                {
-                    var item = EnqueueLocal(source,agent,body,attachments,hint,null,false,null,true,created,uploaded);
-                    LinkChat(item.Id,post,agent.TopicId,agent.Id,agent.Name);
-                }
+                    DeliverLocalChat(post,source,agent,body,attachments,hint,created,uploaded);
                 foreach (var remote in targets.Where(remotes.ContainsKey).Select(id => remotes[id]))
                     QueueChatRemote(post,topic,remote,body,input.RequestReply,[..attachments,..uploaded],input.Temporary);
                 foreach (string id in targets.Where(groups.ContainsKey))
@@ -326,7 +331,8 @@ internal sealed partial class WorkbenchStore
             string destination = topic.Id;
             if (task != null)
             {
-                if (task.Source != InboxItem.ChatUser) throw new WorkbenchError("原消息的发件人不是工作台用户",WorkbenchFailure.Forbidden);
+                if (task.Source is not (InboxItem.ChatUser or InboxItem.ScheduleSource))
+                    throw new WorkbenchError("原消息的发件人不是工作台用户",WorkbenchFailure.Forbidden);
                 (replyPost,destination) = Read("SELECT p.id,p.topic FROM chat_post p JOIN chat_delivery d ON d.post=p.id WHERE d.id=$p0",
                     row => (row.GetString(0),row.GetString(1)), task.Id).Single();
                 if (destination != topic.Id && !GroupRoute(Topic(destination),null,source))
@@ -343,7 +349,7 @@ internal sealed partial class WorkbenchStore
             if (task != null)
             {
                 ConfirmTaskDelivered(task.Id);
-                if (task.ExpectsReply) RecordTaskReply(task,final);
+                if (task.ExpectsReply || task.Source==InboxItem.ScheduleSource) RecordTaskReply(task,final);
                 else NoteInterruptReply(task.Id);
             }
         });

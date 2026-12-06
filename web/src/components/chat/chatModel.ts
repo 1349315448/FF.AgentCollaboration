@@ -12,11 +12,15 @@ export interface UpdateAuthorization { id:string; name:string; status:string; ac
 export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
 export interface UserConfirmation {
   id:string; name:string; status:"pending"|"running"|"completed"|"failed"|"rejected"; canDecide:boolean;
-  request:{kind:"approval"|"release_sign"|"local_command"|"secret_create"; title:string; summary:string; confirmLabel:string; rejectLabel:string;
+  request:{kind:"approval"|"release_sign"|"local_command"|"secret_create"|"schedule_create"|"plugin_install"|"plugin_uninstall"|"plugin_grant";
+    title:string; summary:string; confirmLabel:string; rejectLabel:string;
     details?:string; command?:string; workingDirectory?:string; riskNote?:string;
     secretName?:string; secretScope?:"project"|"global"; secretKind?:SecretKind;
-    fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[]};
-  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string; secret?:SecretMetadata};
+    fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[];
+    plugin?:{commands?:{name:string;command:string;args:string[]}[];missingSecrets?:string[];missingEnv?:string[]}};
+  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string; secret?:SecretMetadata;
+    schedule?:{id:string;name:string;target:string;kind:string;nextRunUtc?:number};
+    plugin?:{ready?:boolean;missingSecrets?:string[];missingEnv?:string[]}};
 }
 export interface ChatPost {
   id:string; topic:string; source:string; sender:string; text:string; createdAt:string; replyTo?:string;

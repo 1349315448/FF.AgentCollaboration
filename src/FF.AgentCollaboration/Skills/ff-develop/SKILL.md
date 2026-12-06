@@ -56,7 +56,7 @@ description: 开发任务的统一入口。按需求查源码、定方案、按�
 
 ## 3. 按需加载配套 Skill
 
-工作台内通过 `FF.AgentCollaboration agent read-development-skill --kind <技能名>` 读取（或在「工具 → Skills 管理 → 平台配置」查看）：
+工作台内通过 `FF.AgentCollaboration agent read-development-skill --kind <技能名>` 读取（或在「设置 → Skills 管理」查看）：
 
 | 技能名 | 什么时候用 |
 | --- | --- |

@@ -1,0 +1,27 @@
+{
+  "id": "ff-workbench-release",
+  "name": "工作台版本发布",
+  "version": "1.0.0",
+  "description": "校验五平台产物，准备用户签署载荷，上传并核验 GitHub Release。",
+  "requiredSecrets": [
+    {"name": "GITHUB_TOKEN", "kind": "text", "description": "在 GitHub 官方 https://github.com/settings/personal-access-tokens/new 创建 Fine-grained Token。选择发布仓库，允许 Contents: Read and write，把令牌粘贴到群聊密钥卡片的密码输入框并保存。"}
+  ],
+  "requiredEnv": [
+    {"name": "RELEASE_REPO", "description": "GitHub 发布仓库，格式为 owner/repo，例如 1349315448/FF.AgentCollaboration"},
+    {"name": "PUBLIC_KEY_PATH", "description": "发布签名的 P-256 验签公钥，路径相对于当前项目", "defaultValue": "docs/update-public.pem"}
+  ],
+  "skills": [{"path": "skills/workbench-release/SKILL.md"}],
+  "mcps": [
+    {
+      "name": "workbench-release",
+      "transport": "stdio",
+      "command": "node",
+      "args": ["${pluginDir}/mcp/server.mjs"],
+      "env": {
+        "GITHUB_TOKEN": "${secret:GITHUB_TOKEN}",
+        "RELEASE_REPO": "${env:RELEASE_REPO}",
+        "PUBLIC_KEY_PATH": "${env:PUBLIC_KEY_PATH}"
+      }
+    }
+  ]
+}

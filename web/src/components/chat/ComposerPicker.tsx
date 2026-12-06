@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { activityLabels, projectKey } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
@@ -19,16 +19,22 @@ interface MemberPickerProps {
   anchor?:RefObject<HTMLTextAreaElement|null>;
   close?:()=>void;
   hideKeyboard?:()=>void;
+  title?:string;
+  selectedKeys?:string[];
+  maxSelected?:number;
+  disabled?:boolean;
+  footer?:ReactNode;
 }
 
-export function MemberPicker({id,marker,choices,active,setActive,choose,presentation="inline",anchor,close,hideKeyboard}:MemberPickerProps) {
+export function MemberPicker({id,marker,choices,active,setActive,choose,presentation="inline",anchor,close,hideKeyboard,title:customTitle,selectedKeys,maxSelected,disabled,footer}:MemberPickerProps) {
   const viewport=useRef<HTMLDivElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const hovered=useRef<number|null>(null);
   const [more,setMore]=useState(false);
   const [filter,setFilter]=useState("");
   const [position,setPosition]=useState<CSSProperties>();
-  const title=marker==="@"?"选择收件人":"引用成员";
+  const multi=selectedKeys!==undefined;
+  const title=customTitle??(marker==="@"?"选择收件人":"引用成员");
   const shown=presentation==="sheet" && filter.trim() ? choices.filter(member=>
     [member.name,member.engine,member.project,member.groupName,member.detail].join(" ").toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())) : choices;
   useLayoutEffect(()=>{
@@ -81,24 +87,28 @@ export function MemberPicker({id,marker,choices,active,setActive,choose,presenta
     measure();
   },[active]);
   function closeSheet() {
+    if (disabled) return;
     dialog.current?.close();
     close?.();
   }
-  const panel=<div className="chat-popover chat-member-picker" data-presentation={presentation} style={presentation==="keyboard"?position:undefined}>
+  const panel=<div className="chat-popover chat-member-picker" data-presentation={presentation} data-multi={multi||undefined} style={presentation==="keyboard"?position:undefined}>
     {presentation!=="inline" && <header className="chat-member-picker-header">
       <strong>{title}</strong>
       {presentation==="keyboard" && <button type="button" onMouseDown={e=>e.preventDefault()}
         onClick={hideKeyboard}>收起键盘</button>}
-      <button type="button" aria-label="关闭成员选择" onClick={closeSheet}><WorkspaceIcon name="close"/></button>
+      <button type="button" aria-label="关闭成员选择" disabled={disabled} onClick={closeSheet}><WorkspaceIcon name="close"/></button>
     </header>}
     {presentation==="sheet" && <input className="chat-member-search" type="search" aria-label="搜索成员" placeholder="搜索成员"
-      value={filter} onChange={event=>{setFilter(event.currentTarget.value);setActive(0);}}/>}
-    <div ref={viewport} className="chat-member-options" id={id} role="listbox"
+      value={filter} disabled={disabled} onChange={event=>{setFilter(event.currentTarget.value);setActive(0);}}/>}
+    <div ref={viewport} className="chat-member-options" id={id} role={multi?"group":"listbox"}
       aria-label={title} onScroll={measure}>
       {shown.length ? shown.map((member,index)=>{
         const newProject = Boolean(member.project && (index===0 || projectKey(member.project)!==projectKey(shown[index-1].project??"")));
         const newGroup = index===0 || member.groupId!==shown[index-1].groupId;
         const hasProject = Boolean(member.project);
+        const labelText=marker+member.name.slice(1);
+        const checked=multi && selectedKeys.includes(member.key);
+        const limitReached=multi && maxSelected!=null && selectedKeys.length>=maxSelected && !checked;
         return <Fragment key={(member.groupId??"users")+":"+member.key}>
           {newProject && <div className="chat-member-project" data-first={index===0||undefined} role="presentation" title={member.project}>
             <WorkspaceIcon name="files"/>
@@ -107,18 +117,28 @@ export function MemberPicker({id,marker,choices,active,setActive,choose,presenta
           {newGroup && <div className="chat-member-divider" data-nested={hasProject||undefined} role="presentation">
             <span>{member.groupName||"跨端用户"}</span>
           </div>}
-          <button type="button" role="option" aria-selected={active===index}
+          {multi ? <label className="chat-recipient chat-recipient--check" data-activity={member.activity} data-nested={hasProject||undefined}
+            data-selected={checked||undefined}>
+            <input type="checkbox" aria-label={labelText} checked={checked} disabled={disabled||limitReached} onChange={()=>choose(member)}/>
+            <span className="chat-recipient-main">
+              {member.linked ? <span className="chat-member-link" role="img" aria-label="协作成员"><WorkspaceIcon name="network"/></span>
+                : member.activity&&<span className="nav-dot" aria-hidden="true"/>}
+              <span className="chat-recipient-name" title={member.name}>{labelText}</span>
+              {(member.detail||member.engine)&&<small title={member.detail??member.engine}>{member.detail??member.engine}</small>}
+            </span>
+            {member.activity&&<small className="chat-recipient-status">{member.status??activityLabels[member.activity]}</small>}
+          </label> : <button type="button" role="option" aria-selected={active===index}
             className="chat-recipient" data-activity={member.activity} data-nested={hasProject||undefined}
             onMouseDown={e=>e.preventDefault()} onMouseMove={()=>{if(index!==active){hovered.current=index;setActive(index);}}}
             onClick={()=>{dialog.current?.close();choose(member);}}>
             <span className="chat-recipient-main">
               {member.linked ? <span className="chat-member-link" role="img" aria-label="协作成员"><WorkspaceIcon name="network"/></span>
                 : member.activity&&<span className="nav-dot" aria-hidden="true"/>}
-              <span className="chat-recipient-name" title={member.name}>{marker+member.name.slice(1)}</span>
+              <span className="chat-recipient-name" title={member.name}>{labelText}</span>
               {(member.detail||member.engine)&&<small title={member.detail??member.engine}>{member.detail??member.engine}</small>}
             </span>
             {member.activity&&<small className="chat-recipient-status">{member.status??activityLabels[member.activity]}</small>}
-          </button>
+          </button>}
         </Fragment>;
       }) : <p>{marker==="@"?"没有匹配的收件人":"没有匹配的成员"}</p>}
     </div>
@@ -126,6 +146,7 @@ export function MemberPicker({id,marker,choices,active,setActive,choose,presenta
       onMouseDown={e=>e.preventDefault()} onClick={()=>{const list=viewport.current!;list.scrollTop+=list.clientHeight;}}>
       <WorkspaceIcon name="down"/>
     </button>}
+    {footer && <footer className="chat-member-picker-footer">{footer}</footer>}
   </div>;
   if (presentation==="inline") return panel;
   return createPortal(presentation==="sheet" ? <dialog ref={dialog} className="chat-member-dialog" aria-label={title} style={position}

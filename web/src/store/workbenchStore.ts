@@ -5,7 +5,7 @@ import type { KnowledgeMode } from "../services/knowledge";
 import type { TeamProposal } from "../services/teamProposals";
 
 export type Activity = "offline" | "idle" | "starting" | "waking" | "reading" | "working" | "waiting" | "finished";
-export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null }
+export interface Topic { id: string; name: string; project: string; status: string; activity: Activity; goal?: string; finishSummary?: string; leaderWindowId?: string|null; enabledScheduleCount?:number }
 export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; sessionModel?:string|null; online: boolean; project: string; autoReceive: boolean; autoBatch?:boolean; receiveMode?: "queued" | "immediate"; supportsImmediateReceive?:boolean; isLeader?: boolean; dedicatedReadOnly?: boolean; allowSecretManage?:boolean; allowSecretAccess?:boolean }
 type AgentModel = Pick<Agent,"sessionModel"|"model"|"online">;
 export function modelLabel(agent?: AgentModel) {

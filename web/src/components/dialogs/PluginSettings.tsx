@@ -13,7 +13,8 @@ const emptyBinding=(projectPath:string|null):PluginBinding=>({
   scope:projectPath?"project":"global",projectPath,enabled:false,secrets:{},environment:{},allowedWindows:[],
 });
 const sameProject=(a:string|null,b:string|null)=>a===b || a!==null && b!==null && projectKey(a)===projectKey(b);
-const projectLabel=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)+" · "+path;
+const shortProject=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??path;
+const projectLabel=(path:string)=>shortProject(path)+" · "+path;
 const zipLimit=16*1024*1024;
 
 export function PluginSettings() {
@@ -48,7 +49,10 @@ export function PluginSettings() {
   if(!fullControlWorkbench) return <p>请在本机或已绑定的远程工作台管理插件。</p>;
   return <section className="plugin-settings">
     <header className="plugin-heading">
-      <h3>插件管理</h3>
+      <div>
+        <h3>插件管理</h3>
+        <p className="plugin-subtitle">平台统一导入 ZIP 插件，按项目启用并绑定密钥。</p>
+      </div>
       <div className="plugin-actions">
         <input ref={input} type="file" accept=".zip,application/zip" aria-label="选择插件 ZIP" hidden onChange={event=>{
           const file=event.currentTarget.files?.[0];
@@ -60,34 +64,46 @@ export function PluginSettings() {
             setEditor({plugin:preview.catalog,preview});
           });
         }}/>
-        <button type="button" className="ui-button ui-button--primary" disabled={busy||!catalog} onClick={()=>input.current?.click()}>导入插件</button>
-        <button type="button" className="ui-button" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>刷新</button>
+        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={busy||!catalog} onClick={()=>input.current?.click()}>导入插件</button>
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>刷新</button>
       </div>
     </header>
     {error && <p role="alert" className="form-error">{error}</p>}
-    {note && <p role="status">{note}</p>}
-    {busy && <p role="status">正在处理插件…</p>}
-    {!catalog&&!error && <p role="status">正在读取插件列表…</p>}
-    {catalog?.plugins.length===0 && <p>暂无已安装插件</p>}
+    {note && <p role="status" className="plugin-status-note">{note}</p>}
+    {busy && <p role="status" className="plugin-status-note">正在处理插件…</p>}
+    {!catalog&&!error && <p role="status" className="plugin-status-note">正在读取插件列表…</p>}
+    {catalog?.plugins.length===0 && <div className="plugin-empty">
+      <strong>暂无已安装插件</strong>
+      <small>点击右上角「导入插件」选择 .zip 插件包，预览确认后即可安装。</small>
+    </div>}
     {catalog?.plugins.map(plugin=>{
       const {manifest,bindings}=plugin;
       const enabled=bindings.filter(item=>item.binding.enabled);
       const status=enabled.length===0?(bindings.length===0?"仅安装":"已停用"):enabled.some(item=>!item.status.ready)?"待补全":"就绪";
+      const stateKey=status==="就绪"?"ready":status==="待补全"?"pending":"idle";
       return <article className="plugin-row" key={manifest.id}>
-        <div className="plugin-info">
-          <strong>{manifest.name}</strong> <span>{manifest.version}</span>
-          {manifest.description && <div>{manifest.description}</div>}
-          <small>{manifest.skills.length} 个 Skill · {manifest.mcps.length} 个 MCP · {status}</small>
-          <ul className="plugin-scopes">{bindings.map(({binding,status})=><li key={binding.projectPath??""}>
-            {binding.projectPath?projectLabel(binding.projectPath):"全局"} · {binding.enabled?"启用":"停用"}
-            {binding.enabled&&!status.ready && " · 待补全 "+[...status.missingSecrets,...status.missingEnv].join("、")}
-          </li>)}</ul>
+        <div className="plugin-row-top">
+          <div className="plugin-title-group">
+            <strong>{manifest.name}</strong>
+            <span className="plugin-version">v{manifest.version}</span>
+            <span className="plugin-badge" data-state={stateKey}>{status}</span>
+          </div>
+          <div className="plugin-actions">
+            <button type="button" className="ui-button ui-button--compact" disabled={busy} onClick={()=>setEditor({plugin})}>配置</button>
+            <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={()=>void run(()=>exportPlugin(manifest.id))}>导出 ZIP</button>
+            <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy} onClick={()=>setEditor({plugin,remove:true})}>卸载</button>
+          </div>
         </div>
-        <div className="plugin-actions">
-          <button type="button" className="ui-button ui-button--compact" disabled={busy} onClick={()=>setEditor({plugin})}>配置</button>
-          <button type="button" className="ui-button ui-button--compact" disabled={busy} onClick={()=>void run(()=>exportPlugin(manifest.id))}>导出 ZIP</button>
-          <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy} onClick={()=>setEditor({plugin,remove:true})}>卸载</button>
-        </div>
+        {manifest.description && <p className="plugin-desc">{manifest.description}</p>}
+        <div className="plugin-meta">{manifest.skills.length} 个 Skill · {manifest.mcps.length} 个 MCP</div>
+        {bindings.length>0 && <ul className="plugin-scopes">{bindings.map(({binding,status:entryStatus})=>{
+          const missing=[...entryStatus.missingSecrets,...entryStatus.missingEnv];
+          const scopeState=binding.enabled?(entryStatus.ready?"ready":"pending"):"idle";
+          return <li key={binding.projectPath??""} data-state={scopeState} title={binding.projectPath?projectLabel(binding.projectPath):"全局"}>
+            <span>{binding.projectPath?shortProject(binding.projectPath):"全局"}</span>
+            <small>{binding.enabled?"启用":"停用"}{binding.enabled&&!entryStatus.ready?` · 待补全 ${missing.join("、")}`:""}</small>
+          </li>;
+        })}</ul>}
       </article>;
     })}
     {editor && catalog && <PluginDialog editor={editor} catalog={catalog} topic={topic}

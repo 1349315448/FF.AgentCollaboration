@@ -1,10 +1,13 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
+import { fullControlWorkbench } from "../../services/workbenchPage";
 import { initialChatReads, navigation, peerPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { approvedGroupRecipients, openGroupCollaboration } from "../../services/permanentGroups";
 import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
 import { ChatThread } from "./ChatThread";
+import { replaceText } from "./chatDraft";
+import { ScheduleDialog } from "./ScheduleDialog";
 import { TopicActions } from "../layout/TopicActions";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { chatArrivals, chatTargets, groupLinks, mergePosts, position, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
@@ -22,7 +25,9 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
   const [posts,setPosts]=useState<ChatPost[]>([]), [history,setHistory]=useState<ChatPost[]>([]);
   const [more,setMore]=useState(true), [loading,setLoading]=useState(false);
+  const [syncing,setSyncing]=useState(true), [syncedOnce,setSyncedOnce]=useState(false);
   const [notice,setNotice]=useState(""), [unread,setUnread]=useState(0);
+  const [schedules,setSchedules]=useState(false);
   const list = useRef<HTMLDivElement>(null), atBottom=useRef(true);
   const known=useRef<Set<string>|null>(null), restoreTop=useRef<{height:number;top:number}|null>(null);
   const previousFloor=useRef(""),pendingFlights=useRef<ChatFlight[]>([]),synchronized=useRef(0),requests=useRef(0);
@@ -74,23 +79,38 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   },[route]);
   useLayoutEffect(()=>{
     const control = new AbortController();
-    let task:Promise<void>|undefined, pending=false, scheduled:number|undefined;
-    const read=()=>{
+    let task:Promise<void>|undefined, pending=false, pendingIndicator=false, scheduled:number|undefined;
+    const read=(showIndicator=false)=>{
       if(control.signal.aborted)return;
-      if(task){pending=true;return;}
+      if(task){pending=true;pendingIndicator=pendingIndicator||showIndicator;return;}
+      if(showIndicator) setSyncing(true);
       task=sync(control.signal).catch(error=>{if(!control.signal.aborted)setNotice(error.message);}).finally(()=>{
-        task=undefined;if(pending){pending=false;schedule();}
+        if(!control.signal.aborted){setSyncing(false);setSyncedOnce(true);}
+        task=undefined;
+        if(pending){const nextIndicator=pendingIndicator;pending=false;pendingIndicator=false;schedule(nextIndicator);}
       });
       return task;
     };
-    const schedule=()=>{if(scheduled==null)scheduled=window.setTimeout(()=>{scheduled=undefined;read();},160);};
-    const initial=read();
+    const schedule=(showIndicator=false)=>{
+      if(showIndicator) pendingIndicator=true;
+      if(scheduled==null)scheduled=window.setTimeout(()=>{
+        const flag=pendingIndicator;pendingIndicator=false;scheduled=undefined;read(flag);
+      },160);
+    };
+    const onStateChanged=()=>schedule(false);
+    const onResume=()=>{if(document.visibilityState==="visible") void read(true);};
+    const onOnline=()=>void read(true);
+    const initial=read(true);
     if(initial) initialChatReads.set(topic.id,initial);
-    window.addEventListener("ff:state-changed",schedule);
+    window.addEventListener("ff:state-changed",onStateChanged);
+    document.addEventListener("visibilitychange",onResume);
+    window.addEventListener("online",onOnline);
     return ()=>{
       control.abort();window.clearTimeout(scheduled);
       initialChatReads.delete(topic.id);
-      window.removeEventListener("ff:state-changed",schedule);
+      window.removeEventListener("ff:state-changed",onStateChanged);
+      document.removeEventListener("visibilitychange",onResume);
+      window.removeEventListener("online",onOnline);
     };
   },[sync,topic.id]);
   const bottom=useCallback(()=>{if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);},[]);
@@ -152,6 +172,8 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
         <small>{onlineCount}/{totalCount} 在线</small>
       </div>
       <div className="chat-header-actions">
+        {fullControlWorkbench && <button type="button" className="ui-button ui-button--ghost ui-button--compact" aria-haspopup="dialog"
+          onClick={()=>setSchedules(true)}>定时任务{(topic.enabledScheduleCount??0)>0 && ` ${topic.enabledScheduleCount}`}</button>}
         {active && <button type="button" className="ui-button ui-button--ghost ui-button--compact"
           onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}>
           <WorkspaceIcon name="network"/><span>协作</span>{pending>0&&<small className="chat-collab-pending">{pending} 待审</small>}
@@ -163,7 +185,15 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
         <TopicActions topic={topic}/>
       </div>
     </header>
-    <ChatThread topic={topic.id} posts={displayed} busy={loading} hasOlder={more&&displayed.length>=40} targets={targets}
+    {schedules && <ScheduleDialog topic={topic.id} archived={!active} close={()=>setSchedules(false)} preset={template=>{
+      const value=replaceText(draft,draft.text.length,draft.text.length,(draft.text?"\n":"")+template);
+      drafts.set(topic.id,value);setDraft(value);
+      requestAnimationFrame(()=>document.getElementById("group-chat-input")?.focus());
+    }}/>}
+    {syncedOnce && syncing && <div className="chat-sync-bar" role="status" aria-live="polite">
+      <span className="chat-sync-spinner" aria-hidden="true"/>正在同步最新消息…
+    </div>}
+    <ChatThread topic={topic.id} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
       canReply={active&&!switchingTopic&&topic.id===selectedTopicId}
       loadOlder={()=>void loadOlder()} applications={applications} agentApplications={agentApplications}
       groupApplications={groupApplications} groupPresence={snapshot?.federation?.presence}

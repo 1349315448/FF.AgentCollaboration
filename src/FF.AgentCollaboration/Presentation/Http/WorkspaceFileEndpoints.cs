@@ -51,11 +51,21 @@ internal static class WorkspaceFileEndpoints
             using var store = new WorkbenchStore(startup.Root);
             return store.WorkspaceDocuments(WorkbenchInput.Id(topic));
         });
-        files.MapGet("/documents/{id}", (string topic, string id) =>
+        files.MapGet("/documents/{id}", (HttpContext context, string topic, string id) =>
         {
             using var store = new WorkbenchStore(startup.Root);
-            return ProjectFileBrowser.ReadDocument(store.WorkspaceDocument(WorkbenchInput.Id(topic), WorkbenchInput.Id(id)));
+            string path = store.WorkspaceDocument(WorkbenchInput.Id(topic), WorkbenchInput.Id(id));
+            var file = ProjectFileBrowser.ReadDocument(path);
+            return WorkbenchAccess.IsLoopback(context) ? file with { FullPath = Path.GetFullPath(path) } : file;
         });
+        files.MapPost("/documents/{id}/open-folder", (string topic, string id) =>
+        {
+            using var store = new WorkbenchStore(startup.Root);
+            string path = store.WorkspaceDocument(WorkbenchInput.Id(topic), WorkbenchInput.Id(id));
+            using var verified = ProjectFileBrowser.OpenVerified(path);
+            Infrastructure.Processes.HostCommand.OpenContainingFolder(Path.GetFullPath(path));
+            return Results.NoContent();
+        }).RequireLoopback();
     }
 
     private sealed record TaskWorkspaceRequest(string Topic,string Name);

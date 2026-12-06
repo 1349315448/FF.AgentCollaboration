@@ -14,7 +14,13 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ConfirmationChoice[]? Choices = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretName = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretScope = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretKind = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SecretKind = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScheduleRequest? Schedule = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PluginPath = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PluginId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DeleteData = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetWindowId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmation? Plugin = null)
 {
     // 旧签名卡不必迁移。显示项始终取自实际用于签名的参数。
     internal UserConfirmationRequest WithDisplayFields()
@@ -46,7 +52,9 @@ internal sealed record UserConfirmation(string Id, string Topic, string Requeste
 internal sealed record UserConfirmationResult(string Summary, int? ExitCode = null, string? Output = null,
     string? ManifestPath = null, string? ManifestSha256 = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChoiceId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SecretMetadata? Secret = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SecretMetadata? Secret = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScheduleCreated? Schedule = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmationResult? Plugin = null);
 
 internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null)
 {

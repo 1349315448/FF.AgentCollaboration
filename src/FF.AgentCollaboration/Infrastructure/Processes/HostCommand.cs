@@ -59,6 +59,28 @@ internal static class HostCommand
         }
     }
 
+    internal static void OpenContainingFolder(string filePath)
+    {
+        if (filePath.IndexOfAny(['"', '\r', '\n', '\0']) >= 0) throw NoFileManager();
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsMacOS())
+        {
+            OpenDirectory(Path.GetDirectoryName(filePath) ?? throw NoFileManager());
+            return;
+        }
+        var start = OperatingSystem.IsWindows()
+            ? new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+                { Arguments = "/select,\"" + filePath + "\"" }
+            : Resolve("/usr/bin/open", ["-R", filePath]);
+        try
+        {
+            using var process = Process.Start(start) ?? throw NoFileManager();
+        }
+        catch (Win32Exception)
+        {
+            throw NoFileManager();
+        }
+    }
+
     private static WorkbenchError NoFileManager() =>
         new("无法打开本机文件管理器。", WorkbenchFailure.Unavailable);
 

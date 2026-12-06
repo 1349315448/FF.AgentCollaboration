@@ -31,8 +31,15 @@ internal static class KnowledgeEndpoints
         group.MapGet("/document", (string project, string path) =>
         {
             using var state = new WorkbenchStore(startup.Root);
-            return WorkbenchKnowledge.Read(state, project, path);
+            var (document, fullPath) = WorkbenchKnowledge.ReadWithPath(state, project, path);
+            return new { document.Path, document.Content, document.Body, document.Frontmatter, document.Version, fullPath };
         });
+        group.MapPost("/open-folder", (string project, string path) =>
+        {
+            using var state = new WorkbenchStore(startup.Root);
+            WorkbenchKnowledge.OpenFolder(state, project, path);
+            return Results.NoContent();
+        }).RequireLoopback();
         group.MapPut("/document", (DocumentEdit input) =>
         {
             using var state = new WorkbenchStore(startup.Root);

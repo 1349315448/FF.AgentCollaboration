@@ -95,7 +95,7 @@ internal static class WorkbenchKnowledge
         });
     }
 
-    internal static KnowledgeDocument Read(WorkbenchStore db, string project, string path, AgentWindow? caller = null)
+    internal static (KnowledgeDocument Document, string FullPath) ReadWithPath(WorkbenchStore db, string project, string path, AgentWindow? caller = null)
     {
         project = Project(db, project, caller);
         return InProject(project, () =>
@@ -107,7 +107,25 @@ internal static class WorkbenchKnowledge
                 address.Scope == "agent" && address.AgentId != caller.Id)) throw Forbidden();
             var document = files.Read(path, address.Scope, address.TopicId, address.AgentId);
             KnowledgeIndex.Open(files, index => { index.Update(document); return true; });
-            return document;
+            return (document, Path.GetFullPath(Path.Combine(files.Root, document.Path)));
+        });
+    }
+
+    internal static KnowledgeDocument Read(WorkbenchStore db, string project, string path, AgentWindow? caller = null) =>
+        ReadWithPath(db, project, path, caller).Document;
+
+    internal static void OpenFolder(WorkbenchStore db, string project, string path)
+    {
+        project = Project(db, project, null);
+        InProject(project, () =>
+        {
+            var files = RequireFiles(db, project);
+            path = files.MarkdownPath(WorkbenchInput.Text(path, "知识库文档位置", 512));
+            if (new ProjectScope(db, project, files).Identify(path) is null) throw Forbidden();
+            string full = Path.GetFullPath(Path.Combine(files.Root, path));
+            using var verified = ProjectFileBrowser.OpenVerified(full);
+            Infrastructure.Processes.HostCommand.OpenContainingFolder(full);
+            return true;
         });
     }
 

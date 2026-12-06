@@ -105,7 +105,8 @@ internal static class WorkbenchHost
         builder.Services.AddHostedService(services=>services.GetRequiredService<SecretMcpLaunches>());
         builder.Services.AddSingleton(services=>new PluginService(startup,events,services.GetRequiredService<SecretVault>(),
             services.GetRequiredService<SecretMcpLaunches>(),services.GetRequiredService<ILogger<PluginService>>()));
-        builder.Services.AddSingleton(services=>new UserConfirmations(startup,events,services.GetRequiredService<ILogger<UserConfirmations>>()));
+        builder.Services.AddSingleton(services=>new UserConfirmations(startup,events,services.GetRequiredService<PluginService>(),
+            services.GetRequiredService<ILogger<UserConfirmations>>()));
         builder.Services.AddSingleton(new PrivacyLock(startup,events));
         builder.Services.AddSingleton(services=>new SmtpEmailChannel(startup,services.GetRequiredService<IDataProtectionProvider>(),
             services.GetRequiredService<ILogger<SmtpEmailChannel>>()));
@@ -130,6 +131,9 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton(services => new Workbench(startup, services.GetRequiredService<SessionCatalog>(), services.GetRequiredService<ILogger<Workbench>>(), events,
             services.GetRequiredService<RtcTransport>(), services.GetRequiredService<SecretMcpLaunches>(),services.GetRequiredService<AgentInterruptMonitor>()));
         builder.Services.AddHostedService(services => services.GetRequiredService<Workbench>());
+        builder.Services.AddSingleton(services => new TaskSchedulerService(startup,services.GetRequiredService<Workbench>(),
+            events,services.GetRequiredService<ILogger<TaskSchedulerService>>()));
+        builder.Services.AddHostedService(services => services.GetRequiredService<TaskSchedulerService>());
         await using var app = builder.Build();
         _ = app.Services.GetRequiredService<PluginService>();
         var rtc = app.Services.GetRequiredService<RtcTransport>();
@@ -266,6 +270,7 @@ internal static class WorkbenchHost
         WorkbenchEndpoints.Map(app, startup, location);
         SecretEndpoints.Map(app);
         PluginEndpoints.Map(app);
+        ScheduleEndpoints.Map(app);
         UpdateEndpoints.Map(app,startup);
         EmailEndpoints.Map(app);
         AccessEndpoints.Map(app);

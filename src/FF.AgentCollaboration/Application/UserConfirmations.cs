@@ -4,14 +4,31 @@ using Microsoft.Extensions.Logging;
 
 namespace FF.AgentCollaboration.Application;
 
-internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvents events, ILogger<UserConfirmations> logger)
+internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvents events, PluginService plugins, ILogger<UserConfirmations> logger)
 {
-    internal async Task<UserConfirmation> Decide(string topic,string id,UserConfirmationDecision decision)
+    internal static void RequireActivePage(WorkbenchEvents events,SecretPage? page)
+    {
+        if(page is not { } view || !events.ActivePage(view.Id,view.Device))
+            throw new WorkbenchError("请在当前已连接的工作台页面处理确认卡片",WorkbenchFailure.Forbidden);
+    }
+
+    internal async Task<UserConfirmation> Decide(string topic,string id,UserConfirmationDecision decision,SecretPage? page)
     {
         if (decision.ChoiceId==null && decision.Decision is not ("confirm" or "reject"))
             throw new WorkbenchError("请选择确认或拒绝");
         using var db=new WorkbenchStore(startup.Root);
-        var (card,choice)=db.ClaimConfirmation(WorkbenchInput.Id(topic),WorkbenchInput.Id(id),decision);
+        topic=WorkbenchInput.Id(topic);
+        id=WorkbenchInput.Id(id);
+        var kind=db.ConfirmationKind(topic,id);
+        if (PluginConfirmation.Handles(kind)) return plugins.DecideCard(db,page,topic,id,decision);
+        if (kind=="schedule_create")
+        {
+            var scheduled=db.CompleteScheduleCard(topic,id,decision,card=>TaskSchedulerService.Create(db,card),
+                ()=>RequireActivePage(events,page));
+            events.Changed();
+            return scheduled;
+        }
+        var (card,choice)=db.ClaimConfirmation(topic,id,decision);
         events.Changed();
 
         UserConfirmation Finish(string status,UserConfirmationResult result)

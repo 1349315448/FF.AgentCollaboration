@@ -15,7 +15,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 - `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
 - `REPLY_POLICY: result_only` 仅回最终结果。派单时可显式指定此档，使用旧 `autoReturnHint` 的派单沿用这一默认。开始工作用 `report_task_status` 上报，不发送「收到」回信。
 - `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 简短确认，完成时使用 `finalReply: true`，两条都关联原来信。Agent 的明确提问直接答复。
-- 需要用户决策、发布签名或执行本机命令时，调用 `request_user_confirmation`（CLI 为 `agent request-user-confirmation`）。类型分别为 `approval`、`release_sign` 和 `local_command`。卡片可用 `fields: [{label, value, code?}]` 展示最多 12 项详情，`code: true` 以代码样式显示值。由用户在本机群聊处理，卡片自动回送结果。不要把命令贴给用户让其复制执行。
+- 需要用户决策、录入密钥、创建定时任务、安装/授权/卸载插件、发布签名或执行本机命令时，调用 `request_user_confirmation`（CLI 为 `agent request-user-confirmation`）。类型分别为 `approval`、`secret_create`、`schedule_create`、`plugin_install`、`plugin_grant`、`plugin_uninstall`、`release_sign` 和 `local_command`。卡片可用 `fields: [{label, value, code?}]` 展示最多 12 项详情，`code: true` 以代码样式显示值。由用户在群聊处理（`local_command` 与 `release_sign` 仅限本机，其余本机与已绑定手机远程均可确认），卡片自动回送结果。不要把命令贴给用户让其复制执行，也不要让用户在聊天中粘贴密值。
 - `approval` 可传 `choices: [{id, label, style?}]`，提供 2 至 6 个选项，每个 `id` 唯一。用户选中一项后，回执通过 `result.choiceId` 返回该编号。省略 `choices` 时，卡片沿用确认与拒绝按钮。
 
 ## 回答用户如何操作工作台
@@ -24,16 +24,17 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 | 用户想做什么 | 工作台入口及结果 |
 | --- | --- |
-| 添加项目、设置知识库 | 左侧「＋ 项目」→ 打开目录 → 选知识库模式 →「选用此文件夹」；以后双击左侧项目可修改。知识库管理使用运行工作台的电脑。 |
-| 新建或恢复 Agent | 打开小组 →「本组成员」旁点「＋Agent」→ 选引擎并按提示登录 → 新建或恢复会话。电源按钮停止或恢复原窗格。 |
-| 删除已归档小组 | 左侧展开「已归档」，在小组行点「删除」并确认。该组终端会关闭，项目文件、归档文档和原生会话会保留。 |
-| 更换模型与会话 | 双击 Agent →「基本设置」→「启动模型」→ 保存，下次开启同一 Agent 时应用。改会话用「会话管理」。原生 `/model` 在当前 CLI 会话生效，是否记住由引擎决定。 |
-| 小组交接、查看结果 | 用户在群聊输入 `@` 并确认收件人，可选多人或附文件。消息下方显示接收和处理进度。Agent 在 CLI 用 `send-to-agent` 指定收件人，回信关联原消息 ID。 |
-| 组长发通知 | 红旗组长从本话题的 `@Agent` 选择器选 `@全部`。用户明确要求群发时调用 `send-to-agent --target "@全部" --broadcast true --message "通知正文"`，每位本地组员有自己的消息 ID。只有用户点名的授权外部组员才写入 `externalTargets`。群发保留此前的待办。 |
-| 添加外部 Agent | 提供方从目标 Agent 分享链接。申请方点自己小组的「＋Agent → 协作 Agent」，粘贴链接并发送申请。提供方在群聊点「同意」，确认权限和次数后生效，结果回到申请方群聊。 |
-| 跨端整组合作 | 提供方点小组行的「协作分享」并复制邀请。申请方点自己小组的「＋协作小组 → 外部小组」并发送申请。双方全组参与，提供方在群聊审批，结果回到申请方群聊。通过群聊 `@` 或 CLI 联系获批成员，正文 `#` 仅引用名称。 |
-| 分工、移交和查任务记录 | 组长按 `read-team-skill` 发起团队提案，由用户确认。点顶栏「知识库」打开总计划与成员任务记录。知识库接口与写权限通过 `read-knowledge-skill` 查看。 |
-| 看文件、Git、MCP 与技能 | 「查看 → 代码模式」打开项目文件、差异和只读媒体预览。MCP 管理和 Skills 管理在「工具」菜单，按引擎、项目查看或设置。 |
+| 添加项目、切换/设置知识库 | 顶栏左上角「当前项目」切换器 →「＋ 添加项目」→ 选知识库模式；悬停项目行点设置可修改。知识库管理使用运行工作台的电脑。 |
+| 新建或恢复 Agent | 进入小组 → 底部工位栏或成员列表点「＋ 添加 Agent」→ 选引擎并按提示登录 → 新建或恢复会话。电源按钮停止或恢复原窗格。 |
+| 删除已归档小组 | 顶栏项目切换器展开「已归档」，在小组行点「删除」并确认。该组终端会关闭，项目文件、归档文档和原生会话会保留。 |
+| 更换模型与会话 | 打开 Agent 设置 →「基本设置」→「启动模型」→ 保存，下次开启同一 Agent 时应用。改会话用「会话管理」。原生 `/model` 在当前 CLI 会话生效，是否记住由引擎决定。 |
+| 群聊交接、回复、追加与转发 | 在群聊输入 `@` 选收件人（可选多人或附文件），消息下方显示回执与处理进度。Agent 消息尾部点「回复」自动 `@`；自己发出的消息尾部点「追加」自动 `@` 原收件人并附原摘要补充；任意普通消息尾部点「转发」复用 `@`/`#` 成员选择器带原文与附件转发。 |
+| 定时任务管理 | 点群聊头部「定时任务」（带启用数量）查看本组任务，用开关启停、立即触发或删除；也可以直接在群聊让 Agent 发起 `schedule_create` 卡片确认创建（支持单次、含时间区间的间隔循环与 Cron）。 |
+| 密钥与插件管理 | 顶栏「设置 → 密钥管理」按全局/项目维护文本与文件密钥（≤ 2 MiB，全程盲用）；「设置 → 插件管理」平台导入 `.zip`、按项目启用、导出零密钥包与卸载，或在群聊直接让 Agent 发 `plugin_install` / `plugin_grant` / `plugin_uninstall` 卡片确认。 |
+| 组长发通知与停工监控 | 红旗组长从 `@Agent` 选择器选 `@全部`，CLI 用 `send-to-agent --target "@全部" --broadcast true`。Agent 处理中异常中止或意外退出时，平台优先通知在线组长，无组长或组长离线时兜底群聊与离线邮件提醒。 |
+| 外部 Agent 与跨端整组协作 | 点击群聊头部「协作」或「设置 → 协作连接」分享邀请、提交或审批外部成员与跨端整组协作。通过群聊 `@` 或 CLI 联系获批成员，正文 `#` 仅引用名称。 |
+| 分工、移交和查任务记录 | 组长按 `read-team-skill` 发起团队提案，由用户确认。打开右侧文件栏（`Ctrl+Alt+B`）→「知识库」查看总计划与成员任务记录；接口与写权限通过 `read-knowledge-skill` 查看。 |
+| 看文件、Git、预览与打开目录 | 打开右侧文件栏（`Ctrl+Alt+B`）查看项目文件、Git 差异、话题文档、群聊附件与知识库；所有文件预览页顶部均支持本机一键「打开所在文件夹」。MCP 管理与 Skills 管理统一在「设置」中按引擎/项目配置。 |
 
 ## 1. 身份与寻址
 
@@ -70,10 +71,12 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 |---|---|---|
 | `list-windows` | `detail?`、`allTopics?` 均为布尔值，默认 false。本地条目含 name、online，按需返回 role 和 leader。detail 增加 id、engine、project；allTopics 增加 topic。显式查询授权范围时远程条目含胶囊 id、node，detail 时带 remote。 | 窗口对象数组 |
 | `list-secrets` | 空对象。窗口获得密钥管理或访问授权后可查询。MCP 使用 `list_secrets` 或 `collab_call`。 | 全局和当前项目的名称、类型、范围，以及文件名、内容类型和字节数等元数据 |
+| `list-schedules` | 空对象。MCP 使用 `list_schedules` 或 `collab_call`。专用审阅窗口禁止调用。 | 本组定时任务、启停状态、次数与下次触发时间 |
+| `list-plugins` | 空对象。MCP 使用 `list_plugins` 或 `collab_call`。专用审阅窗口禁止调用。 | 已装插件元数据、当前项目启用状态、当前窗口授权及待补项 |
 | `send-to-agent` | 新消息必填字符串 target、message。可选 document 为项目或所属话题归档内已有 Markdown 路径，此时摘要最多 500 字符。files 为发件项目内已有文件路径数组，最多 20 个。受限协助使用单份 document，常驻协作使用 document 或已获授权的 files。replyPolicy 可取 none、result_only、required。autoReturnHint 为布尔值或不超过 1000 字符的自定义回信要求，未指定策略时采用 result_only。supersedePrevious 默认 true，独立任务显式设 false。replyTo 为原 MSG_ID（8 位或完整），finalReply 默认 true，仅用于关联回信。 | `{"id":"…","status":"queued","document":null}`，可能附 hint |
 | `send-to-agent` 重发／撤回 | resend 为自己原消息的完整 ID，可附 target 改投；原文档与附件复用。cancel 传完整 ID，或传 true 加 target 撤回最近一条可撤回消息。 | 重发返回新的 queued 编号；撤回返回 id、status 为 cancelled |
 | `send-to-agent` 多收件人 | 新消息可用 `targets` 指定多个收件地址。默认保留已有待办，可用 `supersedePrevious: true` 覆盖同方向待办。 | 每位收件人有单独的投递编号 |
-| `request-user-confirmation` | 必填 `kind`、`title`、`summary`。可选 `fields` 展示结构化详情，`approval` 可用 `choices` 提供 2 至 6 个单选项。`local_command` 传 `command` 和可选 `workingDirectory`，`release_sign` 传 `payloadPath` 与 `expectedSha256`。CLI 可用 `--stdin` 传入完整 JSON。 | `{"id":"…","status":"pending"}`。用户在本机群聊处理后自动回传结果，选择一个选项时结果含 `result.choiceId`。 |
+| `request-user-confirmation` | 必填 `kind`、`title`、`summary`。支持 `approval`（可选 `choices` 2–6 项）、`secret_create`（文本/文件）、`schedule_create`（定时任务）、`plugin_install` / `plugin_grant` / `plugin_uninstall`（插件管理）、`local_command` 与 `release_sign`。可选 `fields` 展示结构化详情；CLI 可用 `--stdin` 传入完整 JSON。 | `{"id":"…","status":"pending"}`。用户在群聊处理后自动回传结果。 |
 | `update-team-context` | 当前组长可传 `goal` 更新小组目标，或传 `roles` 数组更新本组成员职责。每项含 `agentId` 和 `role`。 | `{"status":"updated"}` |
 | `send-peer-files` | 用于受限协助。新消息传远程 `target` 和 `message`，追加附件传原 `attachTo` ID。常驻协作通过 `send-to-agent` 的 `document` 发送 Markdown，普通文件可由工作台用户直接发送，或在 Agent 已获本机发文件授权时通过 `files` 发送。 | `awaiting_user` 时提醒用户核对接收方和文件。`queued` 表示已入队。 |
 | `show-external-collaboration-approval` | `applicationId` 是系统通知给出的完整编号，只能打开本窗口收到的待审申请。 | `status: "awaiting_user"`。请让用户在工作台决定。 |
@@ -87,13 +90,39 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 | `list-available-engines` | 空对象。查看本机已安装引擎及工作台已缓存的登录、额度和模型信息。 | 引擎目录，尚未检查的项目显示为未知 |
 | `propose-team-agents` | 本话题组长可调用。必填 `summary` 和 `members`。每次提议 1 至 8 名成员，名称在话题内唯一。成员有 `name`、`role`（最多 200 字）和 `taskSummary`（最多 500 字），可带 `suggestedEngine`、`suggestedModel`、`suggestedEffort`。 | `proposalId`、`status: "awaiting_user_confirmation"`、`count` |
 
+### 定时任务
+
+先用 `list_schedules` 核对本组已有任务。为用户发 `request_user_confirmation(kind: "schedule_create")`，传入 `title`、`summary` 与 `schedule: {name, target, kind, message, ...}`。用本组窗口完整 ID 指定 `target`，`message` 写清到点派发的任务正文。用户在本机或已绑定的远程工作台确认后生效。
+
+- `once` 单次使用正整数 `delaySeconds`，或带 UTC 偏移的 ISO 8601 `runAt`，两者选一。
+- `interval` 填 `intervalSeconds`（至少 60 秒），可以填 `activeWindow: {start:"22:00", end:"06:00"}` 和 `maxRuns`。
+- `cron` 填五段 `cron`（例如 `0 9 * * MON`），可带 `maxRuns`。时间窗口和 Cron 按工作台时区运行。
+
+到期消息显示在群聊并点名目标 Agent。执行结束后用原 MSG_ID 调用 `report_task_status(status: "completed")` 结案。需要回传结果时可以直接关联原 MSG_ID 向 @工作台用户 发最终回信结案。上一轮未结案或目标离线时跳过本轮，小组归档后暂停。暂停、恢复、立即触发及删除由用户在群聊「定时任务」中操作。
+
+### 平台流程设计建议与插件开发要点（统一内置参考）
+
+帮用户设计自动化、运维、审批或定时流程时，优先遵循平台统一原则：**「用户提需求 → Agent 发起结构化群聊卡片 → 用户一键确认生效」**；存量查看、开关启停与撤权留给设置页或群聊头部面板：
+
+- **交互卡片选型**：决策/多选审批用 `approval`（带 `choices`）；录入 Token/密码/证书文件用 `secret_create`（文本或 ≤ 2 MiB 文件，全程盲用零明文）；周期巡检或延后提醒用 `schedule_create`（支持单次、含跨午夜时间区间的间隔与 Cron）；安装/授权/卸载插件用 `plugin_install` / `plugin_grant` / `plugin_uninstall`；本机命令用 `local_command`；发布清单签名用 `release_sign`。
+- **插件包（`.zip`）开发要点**：根目录放 `ff-plugin.json`（声明 `id`、`name`、`version`、`requiredSecrets` 文本/文件、`requiredEnv`、`skills`、`mcps`），推荐零外部依赖 stdio MCP + 中文 Skill；运行时仅用占位符 `${pluginDir}`、`${pluginDataDir}`（升级保留数据、导出不含）、`${env:NAME}`、`${secret:NAME}`、`${secretFile:NAME}`，严禁硬编码密钥或绝对路径（单包 ≤ 16 MiB、解压 ≤ 32 MiB、≤ 500 条目，禁路径穿越、符号链接与 Windows 设备名）。
+- **技能加载统一入口**：本手册由平台自动内置并可通过 `read-collaboration-skill` 读取；组队分工用 `read-team-skill`，知识库读写用 `read-knowledge-skill`，开发流程用 `read-development-skill`，无需在各处重复引用外部路径。
+
 ### 文本与文件密钥
 
 需要用户创建密钥时，调用 `request_user_confirmation`（CLI 为 `request-user-confirmation`），传 `kind: "secret_create"`、`secretName`、`title` 和 `summary`。`secretKind` 默认为 `text`，需要证书或凭证文件时用 `file`。`secretScope` 默认为 `project`，跨项目共用时明确申请 `global`。用户在本机或已绑定远程页面的卡片中填写文本或选择非空文件（最多 2 MiB）。回执只包含密钥元数据，用 `list_secrets` 核对。两个密钥权限默认关闭，专用审阅窗格不开放。
 
 仅由用户把 `${secret:密钥名}` 或 `${secretFile:密钥名}` 配置到受信托管 stdio MCP 的环境变量。宿主启动工具时分别注入文本值或私有进程租约路径。项目同名密钥优先，类型不符时启动被拒。Agent 通过工具盲用。进程退出、密钥撤回或授权取消时清理文件租约，下次启动清扫残留。密值和原文件只由用户通过密钥设置或创建卡片提交。
 
-插件由用户在「设置 → 插件管理」导入、按项目启用和授权。待补全时请引导用户发群聊创建卡片，或按上述 `secret_create` 流程申请所需密钥。通过 `list_secrets` 核对元数据，工具用已绑定密钥运行。安装包仅携带引用，实际凭据由宿主按当前项目与窗口授权解析。
+### 群聊插件管理
+
+先用 `list_plugins` 核对插件 ID、启用状态和待补项。在群聊调用 `request_user_confirmation`，同时填写 `title` 与 `summary`。用户从当前已连接的本机或已绑定远程工作台确认。
+
+- `plugin_install` 使用 `pluginPath` 指向当前项目、本组归档或附件中的 ZIP。确认安装卡片列出 SHA-256、Skills 和 MCP 命令参数。安装放入平台插件库，升级保留配置和数据。
+- `plugin_grant` 填写 `pluginId`，可用 `targetWindowId` 指定本组可写窗口，省略时授权自己。确认一次即可在当前项目启用并授权窗口。如果插件 MCP 使用密钥，卡片会同时请求目标窗口的盲用权限。
+- `plugin_uninstall` 填写 `pluginId`，`deleteData` 默认为 `false`。用户可在卡片上核对是否清理数据。
+
+授权回执列出 `missingSecrets` 和 `missingEnv`。缺密钥时，发 `secret_create` 并携带同一 `pluginId`、`targetWindowId`、缺失的 `secretName` 和对应的 `secretKind`，由用户在卡片中补齐当前项目密钥。已授权的插件窗口可通过这条路径申请本插件所缺的密钥。环境值由用户在「设置 → 插件管理」的项目配置填写。
 
 ### 组队与交接
 

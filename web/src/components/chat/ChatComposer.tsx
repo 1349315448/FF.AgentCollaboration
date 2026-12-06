@@ -34,6 +34,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
   const [composing,setComposing]=useState(false);
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
   const [busy,setBusy] = useState(false), [error,setError] = useState("");
+  const [followup,setFollowup] = useState<{id:string;summary:string}|null>(null);
   const submitting = useRef(false);
   const disabled = archived || switching;
   const pickerMarker=mode==="@"||mode==="#"?mode:null;
@@ -108,7 +109,35 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
       choose(target,"@",false);
     }
     window.addEventListener("ff:chat-recipient",address);
-    return ()=>window.removeEventListener("ff:chat-recipient",address);
+    function onFollowup(event:Event) {
+      const {topic:owner,keys,postId,summary}=(event as CustomEvent<{topic:string;keys:string[];postId:string;summary:string}>).detail;
+      if (owner!==topic.id || !canSendChat(owner)) return;
+      const valid=targets.filter(item=>keys.includes(item.key)&&!item.referenceOnly&&item.kind!=="human");
+      if (!valid.length) return;
+      event.preventDefault();
+      navigation.showWorkspaceSurface("chat");
+      if (busy) return;
+      if (human) {setError("请先清除草稿中已选的收件人。");return;}
+      let next=draft;
+      let pos=next.text.length;
+      for (const target of valid) {
+        if (next.mentions.some(m=>m.marker==="@" && m.target.key===target.key)) continue;
+        const prefix=pos>0 && !/\s/.test(next.text[pos-1]) ? " " : "";
+        const token="@"+target.name.slice(1)+" ";
+        const value=prefix+token;
+        next=replaceText(next,pos,pos,value);
+        next.mentions.push({marker:"@",target,start:pos+prefix.length});
+        pos+=value.length;
+      }
+      setFollowup({id:postId,summary});
+      if (next!==draft) write(next,pos);
+      else input.current?.focus();
+    }
+    window.addEventListener("ff:chat-followup",onFollowup);
+    return ()=>{
+      window.removeEventListener("ff:chat-recipient",address);
+      window.removeEventListener("ff:chat-followup",onFollowup);
+    };
   });
 
   function changeText(field:HTMLTextAreaElement) {
@@ -150,7 +179,8 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     if (human && draft.files.length) {setError("跨端用户聊天支持文本。项目附件可在本群发送。");return;}
     const temporary=draft.files.reduce((size,file)=>size+file.size,0)>limitBytes;
     const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
-    const payload = {requestId,temporary,text:draft.text,targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),humanPeer:human?.key};
+    const text=followup ? `【追加补充（原消息 ${followup.id.slice(0,8)}）：${followup.summary}】\n${draft.text}` : draft.text;
+    const payload = {requestId,temporary,text,targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),humanPeer:human?.key};
     let body:typeof payload | FormData = payload;
     if (draft.files.length) {
       const form = new FormData();
@@ -164,7 +194,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
       if (!input.current?.isConnected || !canSendChat(topic.id)) return;
       if (!draft.requestId) update({...draft,requestId});
       await request("/topics/"+topic.id+"/chat",{method:"POST",body});
-      update(emptyDraft());setMode(null);sent();input.current?.focus();
+      update(emptyDraft());setFollowup(null);setMode(null);sent();input.current?.focus();
     } catch(e) {setError((e as Error).message);}
     finally {submitting.current=false;setBusy(false);}
   }
@@ -191,6 +221,10 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
     {draft.files.length>0 && <div className="chat-chips" aria-label="待发送的附件">{draft.files.map((file,index)=>
       <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
         update({...draft,files:draft.files.filter((_,i)=>i!==index),requestId:undefined})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}</div>}
+    {followup && <div className="chat-followup-bar" role="status">
+      <span title={followup.summary}>追加至：{followup.summary}</span>
+      <button type="button" className="text-button" aria-label="取消追加" disabled={busy} onClick={()=>setFollowup(null)}>×</button>
+    </div>}
     <div className="chat-compose-box">
       <div className="chat-editor" data-highlight={draft.mentions.length>0&&!composing}>
         <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">

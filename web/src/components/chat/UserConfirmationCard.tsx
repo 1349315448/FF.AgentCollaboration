@@ -4,6 +4,7 @@ import { copyText } from "../../services/clipboard";
 import { MarkdownBody } from "../inspector/MarkdownBody";
 import { SecretFileField } from "../common/SecretFileField";
 import { secretFileSize,secretUpload } from "../../services/secrets";
+import { scheduleTime } from "../../services/schedules";
 import { confirmationStatus, type UserConfirmation } from "./chatModel";
 
 export function UserConfirmationCard({topic, confirmation, notice}:{
@@ -16,6 +17,10 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
   useEffect(()=>setCard(confirmation),[confirmation]);
   const {request:action,result}=card;
   const secretCard=action.kind==="secret_create";
+  const scheduleCard=action.kind==="schedule_create";
+  const pluginCard=action.kind.startsWith("plugin_");
+  const pluginCommands=action.plugin?.commands;
+  const pluginReadiness=result?.plugin ?? action.plugin;
   const fileCard=action.secretKind==="file";
   const route=`/topics/${topic}/confirmations/${card.id}`;
   async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string) {
@@ -47,12 +52,20 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     <p>{action.summary}</p>
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
-    {action.details && <MarkdownBody content={action.details}/>}
+    {action.details && !scheduleCard && <MarkdownBody content={action.details}/>}
     {!!action.fields?.length && <dl>
       {action.fields.map((field,index)=><Fragment key={index}>
         <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : field.value}</dd>
       </Fragment>)}
     </dl>}
+    {!!pluginCommands?.length && <details className="chat-plugin-commands" open>
+      <summary>MCP 命令与参数</summary>
+      {pluginCommands.map(({name,command,args})=><div key={name}>
+        <strong>{name}</strong>
+        <pre>{JSON.stringify([command,...args],null,2)}</pre>
+      </div>)}
+    </details>}
+    {scheduleCard && action.details && <div className="chat-confirmation-command"><pre>{action.details}</pre></div>}
     {action.workingDirectory && <dl><dt>工作目录</dt><dd>{action.workingDirectory}</dd></dl>}
     {action.command && <div className="chat-confirmation-command">
       <pre>{action.command}</pre>
@@ -66,8 +79,13 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
         <dt>清单 SHA-256</dt><dd><code>{result.manifestSha256}</code></dd>
       </dl>}
       {result.secret?.fileName && <dl><dt>文件</dt><dd>{result.secret.fileName} · {secretFileSize(result.secret.byteSize??0)}</dd></dl>}
+      {result.schedule?.nextRunUtc!=null && <dl><dt>下次触发</dt><dd>{scheduleTime(result.schedule.nextRunUtc)}（浏览器时区）</dd></dl>}
       {result.output && <details><summary>查看输出摘要</summary><pre>{result.output}</pre></details>}
     </div>}
+    {(!!pluginReadiness?.missingSecrets?.length || !!pluginReadiness?.missingEnv?.length) && <dl>
+      {!!pluginReadiness.missingSecrets?.length && <><dt>待补密钥</dt><dd>{pluginReadiness.missingSecrets.join("、")}</dd></>}
+      {!!pluginReadiness.missingEnv?.length && <><dt>待补环境</dt><dd>{pluginReadiness.missingEnv.join("、")}</dd></>}
+    </dl>}
     {card.status==="pending" && (card.canDecide ? secretCard ? <form className="secret-form" autoComplete="off" onSubmit={event=>{
       event.preventDefault();void decideSecret("save");
     }}>
@@ -85,6 +103,6 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>
       </>}
-    </div> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":"请在本机工作台确认"}</p>)}
+    </div> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":scheduleCard||pluginCard?"请在本机或已绑定的远程工作台确认":"请在本机工作台确认"}</p>)}
   </section>;
 }
