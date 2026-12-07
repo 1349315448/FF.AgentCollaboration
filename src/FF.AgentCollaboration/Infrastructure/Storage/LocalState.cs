@@ -70,6 +70,14 @@ internal abstract class LocalState : IDisposable
         }
     }
 
+    protected T ReadSnapshot<T>(Func<T> read)
+    {
+        // Keep authorization and data reads on the same snapshot without reserving the write lock.
+        Exec("BEGIN");
+        try { return read(); }
+        finally { Exec("ROLLBACK"); }
+    }
+
     protected static string? Optional(SqliteDataReader row, int column) =>
         row.IsDBNull(column) ? null : row.GetString(column);
 

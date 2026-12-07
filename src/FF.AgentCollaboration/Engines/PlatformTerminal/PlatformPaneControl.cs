@@ -207,8 +207,10 @@ internal static partial class PlatformTerminalHost
                     foreach (var (key,value) in new[]{("model",change.Model),("reasoning_effort",change.Effort)})
                     {
                         if (value==null) continue;
-                        await pane.tui.Select(pane.rpc,pane.session,key,value,ct);
-                        if (!pane.tui.Matches(key,value)) throw new WorkbenchError("引擎未确认该模型或推理档位");
+                        string label=key=="model" ? "启动模型" : "推理档位";
+                        var (confirmed,notice,error)=await pane.tui.Select(pane.rpc,pane.session,key,value,ct);
+                        if (!confirmed)
+                            throw new WorkbenchError(label+"未确认："+(error==null ? notice : pane.FormatError(error)),WorkbenchFailure.Conflict);
                     }
                     return;
                 }

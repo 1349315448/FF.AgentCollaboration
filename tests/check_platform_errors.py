@@ -22,7 +22,7 @@ from check_workbench import host, http
 
 
 @contextmanager
-def capture_transcript(base):
+def capture_transcript(base, options=None):
     latest, statuses = {}, []
     wakeups=Queue()
 
@@ -56,6 +56,8 @@ def capture_transcript(base):
                     latest.update((entry["id"], entry) for entry in batch["entries"])
                 if self.path.endswith("/status"):
                     statuses.append(json.loads(body))
+                if self.path.endswith("/options") and options is not None:
+                    options.update(json.loads(body))
                 self.send_response(204)
                 self.end_headers()
                 return

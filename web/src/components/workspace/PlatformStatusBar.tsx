@@ -57,7 +57,8 @@ export function PlatformStatusBar() {
   const reconnecting = status?.phase === "reconnecting";
   const phase = running || recovery ? status?.phase : null;
   const action = phase === "thinking" ? "思考中" : phase === "tool" ? `工具调用中 (${status?.toolCount})` : running ? phase === "working" ? "正在处理" : "等待模型响应…"
-    : activity === "waiting" ? "等待审批" : activity === "reading" ? "查看中" : activity === "starting" ? "开机中" : "待命";
+    : activity === "waiting" ? "等待审批" : activity === "reading" ? "查看中" : activity === "starting" ? "开机中"
+      : pane.backgroundWorking ? pane.status : "待命";
   const description = recovery ? status?.detail ?? action : [action, running && status?.detail].filter(Boolean).join(" · ");
   const percent = status && status.size > 0 ? `${(status.used / status.size * 100).toFixed(1)}%` : null;
   const usage = percent && status ? `上下文 ${tokens(status.used)}/${tokens(status.size)} · ${percent}` : null;

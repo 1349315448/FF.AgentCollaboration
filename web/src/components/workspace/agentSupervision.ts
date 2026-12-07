@@ -12,11 +12,14 @@ export interface AgentSupervision {
   supervision:Supervision;
   status:string;
   statusDetail?:string;
+  backgroundWorking?:boolean;
   badge?:AgentBadge;
 }
 
-export function agentActivity({agent,activity}:Pick<WindowView,"agent"|"activity">):Activity {
-  return activity==="waking" || agent.online ? activity : "offline";
+export function agentActivity({agent,activity,backgroundWorking}:Pick<WindowView,"agent"|"activity"|"backgroundWorking">):Activity {
+  if (activity==="waking") return activity;
+  if (!agent.online) return "offline";
+  return activity==="idle" && backgroundWorking ? "working" : activity;
 }
 
 function messageBadge(view:WindowView,snapshot?:Snapshot):AgentBadge|undefined {
@@ -44,7 +47,9 @@ export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupe
     case "offline": return {supervision:"offline",status:"离线",badge};
     case "starting": return {supervision:"starting",status:"开机中",statusDetail:"正在启动终端与加载会话",badge};
     case "reading": return {supervision:"reading",status:"正在查看信息",statusDetail:"消息已投递，等待 Agent 开始处理",badge};
-    case "working": return {supervision:"working",status:"工作中",badge};
+    case "working": return view.activity==="idle" && view.backgroundWorking
+      ? {supervision:"working",status:"后台执行中",statusDetail:"终端已待命，仍有正在执行的任务",backgroundWorking:true,badge}
+      : {supervision:"working",status:"工作中",badge};
     case "waiting": return {supervision:"attention",status:"待介入",statusDetail:"终端等待审批或选择",badge};
     default: return {supervision:"idle",status:"空闲",statusDetail:view.deliveryWait??undefined,badge};
   }

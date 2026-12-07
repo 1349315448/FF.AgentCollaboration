@@ -111,6 +111,15 @@ internal static class AgentOperations
         },
         new { name=CollaborationTools.ListSecrets, description="List text secret metadata available to this window. Values are never returned.",
             inputSchema=new { type="object", additionalProperties=false } },
+        new { name=CollaborationTools.ListTopicChat, description="Read chat records in your own topic. Current topic leader only.",
+            inputSchema=new { type="object", properties=new {
+                query=new {type="string",maxLength=200,description="Literal keyword in message text or sender name."},
+                sender=new {type="string",maxLength=200,description="Exact sender name or source."},
+                before=new {type="string",maxLength=90,description="Pass nextBefore from the previous page."},
+                limit=new {type="integer",minimum=1,maximum=50,@default=20},
+                topicId=new {type="string",description="Optional scope check. Must be your current topic."},
+                messageId=new {type="string",maxLength=64,description="Use the record's exact id to read its full text without filters."}
+            }, additionalProperties=false } },
         new { name=CollaborationTools.ListSchedules, description="List scheduled task metadata in the current group.",
             inputSchema=new { type="object", additionalProperties=false } },
         new { name=CollaborationTools.ListPlugins, description="List installed plugin metadata and readiness for this project and window. Values are never returned.",
@@ -296,6 +305,8 @@ internal static class AgentOperations
                 return JsonSerializer.Serialize(SecretVault.AgentCatalog(state,caller),KnowledgeJson);
             case CollaborationTools.ListSchedules:
                 return JsonSerializer.Serialize(TaskSchedulerService.AgentCatalog(state,caller),KnowledgeJson);
+            case CollaborationTools.ListTopicChat:
+                return JsonSerializer.Serialize(state.ListTopicChat(grant,input.Deserialize<TopicChatQuery>(KnowledgeJson)!),KnowledgeJson);
             case CollaborationTools.ListPlugins:
                 return JsonSerializer.Serialize(PluginService.AgentCatalog(state,caller),KnowledgeJson);
             case CollaborationTools.WorkbenchUpdate:

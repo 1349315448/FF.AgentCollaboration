@@ -9,7 +9,7 @@ internal sealed partial class WorkbenchStore
     private sealed record GroupLink(string Id, string Topic, string Node, string InvitedWindow, string User,
         GroupRoster Remote, string RemoteStatus, string[] Members, PeerQuota? RemoteQuota, bool RemoteUpload,
         string? Endpoint, string? Pin, string? Share, string? Claim, string? Token, bool Connected, bool ReviewRequired,string MemberMode,string? SuggestedMember,long? ExpiresAt,
-        GroupSelection? Proposal);
+        GroupSelection? Proposal,bool RemoteCommandAuthorized);
 
     private static readonly JsonSerializerOptions GroupJson = new(JsonSerializerDefaults.Web);
 
@@ -49,7 +49,12 @@ internal sealed partial class WorkbenchStore
         if (!columns.Contains("expires_at")) Exec("ALTER TABLE fed_group_link ADD COLUMN expires_at INTEGER");
         if (!columns.Contains("member_mode")) Exec("ALTER TABLE fed_group_link ADD COLUMN member_mode TEXT NOT NULL DEFAULT 'legacy'");
         if (!columns.Contains("suggested_member")) Exec("ALTER TABLE fed_group_link ADD COLUMN suggested_member TEXT");
-        if (!Read("PRAGMA table_info(fed_grant)",r=>r.GetString(1)).Contains("kind"))
+        if (!columns.Contains("peer_command_authorized"))
+            Exec("ALTER TABLE fed_group_link ADD COLUMN peer_command_authorized INTEGER NOT NULL DEFAULT 0");
+        var grantColumns=Read("PRAGMA table_info(fed_grant)",r=>r.GetString(1));
+        if (!grantColumns.Contains("command_authorized"))
+            Exec("ALTER TABLE fed_grant ADD COLUMN command_authorized INTEGER NOT NULL DEFAULT 0");
+        if (!grantColumns.Contains("kind"))
             Exec("""
                 ALTER TABLE fed_grant ADD COLUMN kind TEXT NOT NULL DEFAULT 'agent';
                 DROP INDEX fed_open_peer;
@@ -77,7 +82,7 @@ internal sealed partial class WorkbenchStore
 
     private const string GroupFields = """
         id,topic,peer_node,invited_window,peer_user,roster,peer_status,members,peer_quota,peer_upload,
-        endpoint,pin,share,claim,token,seen>unixepoch()-12,review_required,member_mode,suggested_member,expires_at,proposal
+        endpoint,pin,share,claim,token,seen>unixepoch()-12,review_required,member_mode,suggested_member,expires_at,proposal,peer_command_authorized
         """;
 
     private static GroupLink ReadGroup(Microsoft.Data.Sqlite.SqliteDataReader row) =>
@@ -85,7 +90,7 @@ internal sealed partial class WorkbenchStore
             GroupDecode<GroupRoster>(row.GetString(5)),row.GetString(6),GroupDecode<string[]>(row.GetString(7)),
             row.IsDBNull(8)?null:GroupDecode<PeerQuota>(row.GetString(8)),row.GetBoolean(9),
             Optional(row,10),Optional(row,11),Optional(row,12),Optional(row,13),Optional(row,14),row.GetBoolean(15),row.GetBoolean(16),row.GetString(17),Optional(row,18),row.IsDBNull(19)?null:row.GetInt64(19),
-            row.IsDBNull(20)?null:GroupDecode<GroupSelection>(row.GetString(20)));
+            row.IsDBNull(20)?null:GroupDecode<GroupSelection>(row.GetString(20)),row.GetBoolean(21));
 
     private static string GroupEncode<T>(T value) => JsonSerializer.Serialize(value,GroupJson);
     private static T GroupDecode<T>(string value) => JsonSerializer.Deserialize<T>(value,GroupJson)!;
@@ -96,7 +101,8 @@ internal sealed partial class WorkbenchStore
     {
         var topic = Topic(link.Topic, includeDeleted: true);
         string leader = topic.LeaderWindowId ?? grant.WindowId;
-        var members = Windows().Where(window=>window.TopicId==topic.Id && (link.MemberMode=="all" || link.Members.Contains(window.Id)) && !DedicatedReader(window.Id))
+        bool all=grant.CommandAuthorized || link.MemberMode=="all";
+        var members = Windows().Where(window=>window.TopicId==topic.Id && (all || link.Members.Contains(window.Id)) && !DedicatedReader(window.Id))
             .Select(window=>new GroupMember(window.Id,window.Name,window.Engine,window.Online)).ToArray();
         bool active = topic.Status=="active" && topic.LeaderWindowId==grant.WindowId && grant.Status=="approved" && !grant.Paused && !link.ReviewRequired
             && (link.ExpiresAt==null || link.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()) && members.Length is >0 and <=50;
@@ -269,7 +275,8 @@ internal sealed partial class WorkbenchStore
         var node=FederationNode();
         var roster=LocalGroupRoster(link,grant);
         if (grant.Status!="approved") roster=roster with { Members=[] };
-        return new(link.Id,grant.Status,node.NodeId,node.NodeName!,roster,grant.Status=="approved"?PeerQuota.From(grant):null,grant.AllowUpload,token);
+        return new(link.Id,grant.Status,node.NodeId,node.NodeName!,roster,grant.Status=="approved"?PeerQuota.From(grant):null,
+            grant.GroupAllowsUpload,token,grant.CommandAuthorized);
     }
 
     internal void DecideGroupCollaboration(string id,GroupSelection selection) => Atomic(()=>{
@@ -284,8 +291,23 @@ internal sealed partial class WorkbenchStore
             StopGroupLink(id,action=="reject"?"rejected":"revoked");
             return;
         }
+        if (action=="configure" && grant.Status=="approved" && selection.CommandAuthorized!=grant.CommandAuthorized)
+        {
+            if (selection.CommandAuthorized)
+            {
+                var currentLeader=ExternalLeader(link.Topic);
+                if (link.ReviewRequired || currentLeader.Id!=grant.WindowId)
+                    throw new WorkbenchError("请先重新确认该小组的协作权限",WorkbenchFailure.Conflict);
+                SelectGroupMembers(currentLeader,[],"all");
+            }
+            // Switching the override never rewrites the policy it will fall back to.
+            Exec("UPDATE fed_grant SET command_authorized=$p1 WHERE id=$p0",id,selection.CommandAuthorized);
+            RecheckGroupInbox(link,Grant(id));
+            return;
+        }
         var leader=ExternalLeader(link.Topic);
         var members=SelectGroupMembers(leader,selection.Members,selection.MemberMode);
+        if (selection.CommandAuthorized && selection.MemberMode!="all") SelectGroupMembers(leader,[],"all");
         if (!(action=="approve" && grant.Status=="pending" || action=="configure" && grant.Status=="approved"))
             throw new FederationException(409,"invalid_transition");
         if (action=="approve" && link.Proposal is {MemberMode:"selected"} proposal &&
@@ -299,7 +321,7 @@ internal sealed partial class WorkbenchStore
             WithdrawPeerInbox(id);
         Exec("UPDATE fed_group_link SET members=$p1,member_mode=$p2,expires_at=$p3,review_required=0 WHERE id=$p0",id,GroupEncode(members),selection.MemberMode??"legacy",selection.ExpiresAt);
         Exec("UPDATE fed_grant SET window_id=$p1 WHERE id=$p0",id,leader.Id);
-        SavePeerPolicy(id,selection.Policy);
+        SavePeerPolicy(id,selection.Policy,selection.CommandAuthorized);
         RecheckGroupInbox(Group(id),Grant(id));
     });
 
@@ -329,7 +351,7 @@ internal sealed partial class WorkbenchStore
         return Group(id);
     }
 
-    private bool SetRemoteGroup(GroupLink link,GroupRoster roster,string user,string status,PeerQuota? quota,bool upload,string? token)
+    private bool SetRemoteGroup(GroupLink link,GroupRoster roster,string user,string status,PeerQuota? quota,bool upload,string? token,bool commandAuthorized)
     {
         CheckRemoteRoster(roster);
         if (link.Remote.Topic.Length>0 && link.Remote.Topic!=roster.Topic)
@@ -339,10 +361,10 @@ internal sealed partial class WorkbenchStore
         var packed=GroupEncode(roster);
         bool change=Exec("""
             UPDATE fed_group_link SET peer_user=$p1,roster=$p2,peer_status=$p3,peer_quota=$p4,peer_upload=$p5,
-              token=coalesce($p6,token),share=NULL,seen=unixepoch()
+              token=coalesce($p6,token),share=NULL,seen=unixepoch(),peer_command_authorized=$p7
             WHERE id=$p0 AND (peer_user!=$p1 OR roster!=$p2 OR peer_status!=$p3 OR peer_quota IS NOT $p4
-               OR peer_upload!=$p5 OR ($p6 IS NOT NULL AND token IS NOT $p6) OR seen<=unixepoch()-12)
-            """,link.Id,user,packed,status,quota==null?null:GroupEncode(quota),upload,token)>0;
+               OR peer_upload!=$p5 OR ($p6 IS NOT NULL AND token IS NOT $p6) OR peer_command_authorized!=$p7 OR seen<=unixepoch()-12)
+            """,link.Id,user,packed,status,quota==null?null:GroupEncode(quota),upload,token,commandAuthorized && status=="approved")>0;
         if (!change) Exec("UPDATE fed_group_link SET seen=unixepoch() WHERE id=$p0",link.Id);
         if (status is "revoked" or "rejected") StopGroupLink(link.Id,status,remote:true);
         else if (change) RecheckGroupInbox(Group(link.Id),Grant(link.Id));
@@ -362,7 +384,7 @@ internal sealed partial class WorkbenchStore
                     """,_=>true,link.Endpoint[6..]).Any();
             return new GroupView(link.Id,link.Topic,status,link.Endpoint!=null,link.Connected,link.User,link.Remote,LocalGroupRoster(link,grant).Members.Select(m=>m.Id).ToArray(),
                 grant,link.RemoteQuota,link.RemoteUpload,grant.Purpose,contacts,link.MemberMode,link.SuggestedMember,link.ExpiresAt,needsInvitation,
-                grant.Status=="pending"?link.Proposal:null);
+                grant.Status=="pending"?link.Proposal:null,link.Members,link.RemoteCommandAuthorized);
         }).ToList();
 
     private static IEnumerable<GroupRouteMember> GroupMembers(GroupLink link) =>

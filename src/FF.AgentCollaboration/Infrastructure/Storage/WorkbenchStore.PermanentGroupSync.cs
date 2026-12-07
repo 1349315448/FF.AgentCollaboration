@@ -39,10 +39,11 @@ internal sealed partial class WorkbenchStore
             if (link.Token==null && session.Token==null && session.Status=="approved")
                 throw new FederationException(409,"invalid_group_session");
             changed=SetRemoteGroup(link,session.Roster,FederationPolicy.Name(session.User),session.Status,session.Quota,
-                session.AllowUpload,session.Token);
+                session.AllowUpload,session.Token,session.CommandAuthorized);
             if (link.RemoteStatus is "applying" or "pending" && session.Status is "approved" or "rejected")
                 Mail(link.Topic,"permission",link.Id,InboxItem.ChatUser,session.User,
-                    $"{session.User} 已{(session.Status=="approved"?"同意":"拒绝")}你与「{session.Roster.Name}」的小组协作申请。");
+                    $"{session.User} 已{(session.Status=="approved"?"同意":"拒绝")}你与「{session.Roster.Name}」的小组协作申请。"+
+                    (session.Status=="approved" && session.CommandAuthorized?"对方已开启指挥授权。":""));
         });
         return changed;
     }
@@ -83,8 +84,8 @@ internal sealed partial class WorkbenchStore
         var receipts=GroupReceipts(id,track);
         if (next!=null) receipts=[..receipts,next];
         var files=packet==null?[]:OutgoingGroupFiles(packet.Id);
-        return new(new(roster,PeerQuota.From(grant),grant.AllowUpload,grant.Status=="revoked",
-            packet,GroupTracking(id),receipts),files);
+        return new(new(roster,PeerQuota.From(grant),grant.GroupAllowsUpload,grant.Status=="revoked",
+            packet,GroupTracking(id),receipts,grant.CommandAuthorized),files);
     }
 
     internal GroupExchangeResult ExchangeGroup(string id,string token,string node,string user,GroupExchange pull,out bool changed)
@@ -101,7 +102,7 @@ internal sealed partial class WorkbenchStore
                 return;
             }
             if (pull.Roster==null) throw new FederationException(400,"invalid_group_roster");
-            updated=SetRemoteGroup(link,pull.Roster,user,"approved",pull.Quota,pull.AllowUpload,null);
+            updated=SetRemoteGroup(link,pull.Roster,user,"approved",pull.Quota,pull.AllowUpload,null,pull.CommandAuthorized);
             link=Group(id);
             updated|=ApplyGroupReceipts(id,pull.Receipts);
             var receipts=GroupReceipts(id,pull.Track);

@@ -37,6 +37,7 @@ internal sealed record ReturnContact(string Id, string WindowId, string Name, st
 internal sealed record PeerQuota(string Mode, int? Limit, long? Remaining, bool Paused, long? ResetsAt)
 {
     internal static PeerQuota From(PeerGrant grant) =>
+        grant.CommandAuthorized ? new("unlimited",null,null,grant.Paused,null) :
         new(grant.QuotaMode, grant.QuotaLimit, grant.QuotaLimit is int limit ? Math.Max(0L, limit - grant.Used) : null,
             grant.Paused, grant.ResetAt);
 }
@@ -50,7 +51,10 @@ internal sealed record PeerAttachmentApproval(string Id, string AgentId, string 
 internal sealed record PeerUpload(string UploadId, string PathHint);
 internal sealed record PeerGrant(string Id, string WindowId, string NodeId, string NodeName, string Ip, string Purpose,
     string Status, string PermissionMode, string QuotaMode, int? QuotaLimit, bool Paused, bool AllowUpload, long Used,
-    long? ResetAt, long? LastReceived, long Blocked, bool Connected);
+    long? ResetAt, long? LastReceived, long Blocked, bool Connected, bool CommandAuthorized = false)
+{
+    internal bool GroupAllowsUpload => CommandAuthorized || AllowUpload;
+}
 internal sealed record RemoteCapsule(string Id, string TopicId, string NodeId, string NodeName, string AgentName,
     string Status, bool Online, bool Connected, string? LastReply, string? Error, PeerQuota? Quota, string? ContactAgentId, string[] DeniedAgentIds, bool TeamMember,string? GroupName,string? Engine);
 internal sealed record RemoteConnection(string Id, string WindowId, string Endpoint, string Pin, string Provider, string? Share,

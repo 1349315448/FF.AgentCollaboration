@@ -42,6 +42,19 @@ switch (args[2])
         string token = (string)Call(provider, "CreateGroupShare", id, Get(scope, "Selection"))!;
         result = new { link = Link(token) };
         break;
+    case "exchange":
+        result = Call(provider,"ExchangeGroup",id,args[4],args[5],"测试设备",Deserialize("GroupExchange"),false);
+        break;
+    case "stage-upload":
+        var route=Deserialize("GroupFileRoute")!;
+        void Authorize()=>Call(provider,"CheckGroupUpload",id,args[4],args[5],route);
+        Authorize();
+        var saveFile=provider.GetType().GetMethod("SavePeerFile",BindingFlags.NonPublic | BindingFlags.Instance,
+            [typeof(string),typeof(string),typeof(string),typeof(string),typeof(byte[]),typeof(Action)])!;
+        var upload=saveFile.Invoke(provider,[id,args[5],Get(route,"Message"),"fixture.txt","upload"u8.ToArray(),(Action)Authorize])!;
+        Call(provider,"StageGroupUpload",id,route,Get(upload,"UploadId"));
+        result=upload;
+        break;
     case "sync-agent":
         using (var requester = Store(args[4]))
         {

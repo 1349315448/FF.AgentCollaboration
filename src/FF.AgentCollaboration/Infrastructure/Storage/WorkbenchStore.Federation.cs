@@ -239,7 +239,7 @@ internal sealed partial class WorkbenchStore
     }
 
     private const string GrantFields = """
-        id,window_id,node,name,ip,purpose,status,permission,quota,quota_limit,paused,upload,total,hour,hourly,day,daily,last_received,blocked,streams
+        id,window_id,node,name,ip,purpose,status,permission,quota,quota_limit,paused,upload,total,hour,hourly,day,daily,last_received,blocked,streams,command_authorized
         """;
     private static PeerGrant GrantView(SqliteDataReader r)
     {
@@ -253,7 +253,8 @@ internal sealed partial class WorkbenchStore
         };
         return new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
             r.GetString(6), r.GetString(7), mode, r.IsDBNull(9) ? null : r.GetInt32(9), r.GetBoolean(10), r.GetBoolean(11),
-            used, period.End, r.IsDBNull(17) ? null : r.GetInt64(17), r.GetInt64(18), r.GetInt64(19) > 0 && r.GetString(6) == "approved");
+            used, period.End, r.IsDBNull(17) ? null : r.GetInt64(17), r.GetInt64(18), r.GetInt64(19) > 0 && r.GetString(6) == "approved",
+            r.GetBoolean(20) && r.GetString(6) == "approved");
     }
 
     private PeerGrant Grant(string id) => Read($"SELECT {GrantFields} FROM fed_grant WHERE id=$p0", GrantView, id).SingleOrDefault()
@@ -321,12 +322,12 @@ internal sealed partial class WorkbenchStore
             decision.QuotaMode != "unlimited" && decision.QuotaLimit is not > 0) throw new WorkbenchError("请选择有效的次数配额");
     }
 
-    private void SavePeerPolicy(string id,PeerDecision decision) =>
+    private void SavePeerPolicy(string id,PeerDecision decision,bool commandAuthorized=false) =>
         Exec("""
             UPDATE fed_grant SET status='approved',salt=coalesce(salt,$p1),permission=$p2,quota=$p3,quota_limit=$p4,
-            paused=$p5,upload=$p6,total=CASE WHEN $p7 THEN 0 ELSE total END WHERE id=$p0
+            paused=$p5,upload=$p6,total=CASE WHEN $p7 THEN 0 ELSE total END,command_authorized=$p8 WHERE id=$p0
             """, id, NewGrant(), decision.PermissionMode, decision.QuotaMode, decision.QuotaMode == "unlimited" ? null : decision.QuotaLimit,
-            decision.Paused, decision.AllowUpload, decision.ResetTotal && decision.QuotaMode == "total");
+            decision.Paused, decision.AllowUpload, decision.ResetTotal && decision.QuotaMode == "total",commandAuthorized);
 
     internal PeerSession ApplyPeer(string shareToken, string node, string name, string ip, PeerApplication input)
     {
@@ -491,6 +492,11 @@ internal sealed partial class WorkbenchStore
     private void ChargePeerQuota(PeerGrant grant,string name)
     {
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (grant.CommandAuthorized)
+        {
+            Exec("UPDATE fed_grant SET last_received=$p1,name=$p2 WHERE id=$p0",grant.Id,now,name);
+            return;
+        }
         Exec("""
             UPDATE fed_grant SET total=total+1,hourly=CASE WHEN hour=$p1 THEN hourly+1 ELSE 1 END,hour=$p1,
             daily=CASE WHEN day=$p2 THEN daily+1 ELSE 1 END,day=$p2,last_received=$p3,name=$p4 WHERE id=$p0

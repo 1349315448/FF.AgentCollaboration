@@ -3,6 +3,7 @@ import { activityLabels, navigation, openChatRecipient } from "../../services/na
 import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { openRemoteDetails,viewApplication } from "../federation/Federation";
+import { CommandAuthorizationBadge, CommandAuthorizationChoice } from "../federation/CommandAuthorization";
 import { request } from "../../services/api";
 import { remoteWorkbench } from "../../services/workbenchPage";
 import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollaboration,groupConnectionLabel,
@@ -54,6 +55,7 @@ function Receipts({post,presence}:{post:ChatPost;presence:Map<string,ChatPresenc
 function ApplicationActions({id,status,group,presence,notice}:{id:string;status?:string;group?:GroupCollaborationView;presence?:string;notice:(message:string)=>void}) {
   const [sending,setSending]=useState(false);
   const [decision,setDecision]=useState("");
+  const [commandAuthorized,setCommandAuthorized]=useState(false);
   const current=status==="pending"&&decision?decision:status;
   const details=()=>openGroupCollaboration(id);
   if (group?.requester) {
@@ -68,6 +70,7 @@ function ApplicationActions({id,status,group,presence,notice}:{id:string;status?
     return <div className="ui-artifact chat-application-card chat-application-actions">
       <span role="status">{collaborationDecisionLabel(group)}
         {group.status==="paused"?" · 已暂停":group.status==="approved"?" · "+groupConnectionLabel(group,presence):""}</span>
+      <CommandAuthorizationBadge group={group}/>
       <button type="button" className="text-button" onClick={details}>{withdraw?"查看详情":"查看协作"}</button>
       {withdraw&&<button type="button" className="text-button danger" disabled={sending} onClick={()=>void cancel()}>撤回申请</button>}
     </div>;
@@ -76,6 +79,7 @@ function ApplicationActions({id,status,group,presence,notice}:{id:string;status?
     const label:Record<string,string>={approved:"已同意",rejected:"已拒绝",revoked:"已解除",paused:"已同意 · 合作暂停"};
     return <div className="ui-artifact chat-application-card chat-application-actions">
       <span role="status">{label[current??""]??"正在同步申请…"}</span>
+      {group&&<CommandAuthorizationBadge group={group}/>}
       {group&&<button type="button" className="text-button" onClick={details}>查看协作</button>}
     </div>;
   }
@@ -87,7 +91,7 @@ function ApplicationActions({id,status,group,presence,notice}:{id:string;status?
     setSending(true);
     try {
       await request(group?"/peers/groups/"+id:"/peers/grants/"+id,
-        {method:"PUT",body:group?{memberMode:"all",members:[],expiresAt:draft?.expiresAt,policy:{...policy,action}}:{action}});
+        {method:"PUT",body:group?{memberMode:"all",members:[],expiresAt:draft?.expiresAt,commandAuthorized,policy:{...policy,action}}:{action}});
       setDecision(action==="approve"?"approved":"rejected");
     } catch(error) {notice((error as Error).message);}
     finally {setSending(false);}
@@ -95,6 +99,7 @@ function ApplicationActions({id,status,group,presence,notice}:{id:string;status?
   return <div className="ui-artifact chat-application-card chat-application-actions">
     {group&&<small>{group.memberMode==="all"?"整个小组":"审核时确认成员"} · {policy?.permissionMode==="read_write"?"允许修改":"只读审阅"}
       {policy?.quotaLimit!=null?" · 配额 "+policy.quotaLimit+" 次":""}</small>}
+    {quick&&<CommandAuthorizationChoice checked={commandAuthorized} disabled={sending} onChange={setCommandAuthorized}/>}
     <button className="button compact" type="button" disabled={sending} onClick={()=>{
       if (!group) viewApplication(id);
       else if (quick) void decide("approve");

@@ -6,6 +6,12 @@ internal sealed partial class WorkbenchStore
 {
     private sealed record ReceivedTask(string Id, string Source, string? State, bool ExpectsReply);
 
+    internal HashSet<string> WindowsWithWorkingTasks() => Read("""
+        SELECT DISTINCT i.target FROM inbox i JOIN windows w ON w.id=i.target AND w.topic_id=i.topic_id
+        JOIN topics t ON t.id=w.topic_id AND t.status='active'
+        WHERE w.closed=0 AND i.state='delivered' AND i.work_state='working' AND i.acknowledged=0
+        """,r=>r.GetString(0)).ToHashSet(StringComparer.Ordinal);
+
     private ReceivedTask ReceivedTaskFor(string window, string reference)
     {
         if (reference.Length is not (8 or 32) || !reference.All(Uri.IsHexDigit))

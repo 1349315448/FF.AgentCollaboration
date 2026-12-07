@@ -119,7 +119,6 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         return Choices(option).FirstOrDefault(x=>x.Value==(string?)option?["currentValue"])?.Name ?? fallback;
     }
 
-    internal bool Matches(string key,string value) => MatchesIn(config,key,value);
     private static bool MatchesIn(JsonArray? list,string key,string value)
     {
         if (list==null) return false;
@@ -140,13 +139,15 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         var list=configNode as JsonArray;
         var option=list==null ? null : OptionIn(list,key);
         var choices=Choices(option).ToArray();
-        if (choices.Length==0) return new(false,null,key=="model" ? "当前会话未提供模型菜单。" : "当前模型未提供思考强度选项。");
+        if (choices.Length==0) return new(false,null,key=="model" ? "当前会话未提供模型菜单。" : "当前模型未提供推理档位。");
         var match=choices.FirstOrDefault(x=>x.Value==value);
         if (match==null && int.TryParse(value,out int n) && n>=1 && n<=choices.Length) match=choices[n-1];
+        bool ambiguous=false;
         if (match==null)
         {
             var candidates=choices.Where(x=>ChoiceMatches(x,key,value)).ToArray();
             if (candidates.Length==1) match=candidates[0];
+            ambiguous=candidates.Length>1;
         }
         if (match==null && key=="model" && qwenModels!=null)
         {
@@ -157,7 +158,9 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             var candidates=choices.Where(choice=>routes.Contains(choice.Value)).ToArray();
             match=candidates.Length==1 ? candidates[0] : candidates.FirstOrDefault(choice=>choice.Value==(string?)option?["currentValue"]);
         }
-        if (match==null) return new(false,null,"没有唯一匹配的选项，请按菜单编号选择。");
+        if (match==null)
+            return new(false,null,ambiguous ? "有多个同名选项，请从菜单选择。" :
+                key=="model" ? "当前会话未包含该模型，请刷新列表或重启窗格。" : "当前模型不支持所选推理档位，请重新选择。");
         if (match.Value==(string?)option?["currentValue"]) return new(true,null);
         try
         {
@@ -183,13 +186,16 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         Config(options, modes);
         StatusChanged?.Invoke();
     }
-    internal async Task<bool> Select(IPlatformTerminalDriver rpc,string session,string key,string value,CancellationToken ct)
+    internal async Task<(bool Confirmed,string? Notice,EngineProtocolError? Error)> Select(
+        IPlatformTerminalDriver rpc,string session,string key,string value,CancellationToken ct)
     {
-        var selection=await SelectOption(rpc,session,config,key,value,ct);
+        Selection selection;
+        try { selection=await SelectOption(rpc,session,config,key,value,ct); }
+        catch (WorkbenchError failure) { selection=new(false,null,Error:new(failure.Message,null)); }
         Config(selection.Config);
         if (selection.Notice!=null) Console.WriteLine(selection.Notice);
         if (selection.Error is { } error) EngineError?.Invoke(error);
-        return selection.Confirmed;
+        return (selection.Confirmed,selection.Notice,selection.Error);
     }
 
     internal async Task<bool> Command(string text,IPlatformTerminalDriver rpc,string session,CancellationToken ct)

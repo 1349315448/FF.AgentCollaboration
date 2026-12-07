@@ -21,3 +21,10 @@ internal sealed record UpdateAuthorization(string Id,string Post,string Window,s
     public bool Remembered { get; init; }
 }
 internal sealed record ChatUpload(string Name, Stream Content);
+
+internal sealed record TopicChatQuery(string? Query, string? Sender, string? Before, int? Limit, string? TopicId, string? MessageId);
+internal sealed record TopicChatPage(TopicChatRecord[] Messages, bool HasMore, string? NextBefore);
+internal sealed record TopicChatRecord(string Id, string CreatedAt, string Sender, string Source, string[] Recipients, string Text,
+    bool Truncated, TopicChatAttachment[] Attachments, TopicChatConfirmation? Confirmation);
+internal sealed record TopicChatAttachment(string Name, string? Path, bool Expired);
+internal sealed record TopicChatConfirmation(string Title, string? Kind, string Status, string? ResultSummary);

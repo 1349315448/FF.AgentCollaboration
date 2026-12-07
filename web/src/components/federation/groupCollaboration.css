@@ -44,6 +44,16 @@
 .group-collab-checks,.group-collab-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .group-collab-actions { justify-content:flex-end; }
 .group-collab-actions span { margin-right:auto; min-width:0; overflow-wrap:anywhere; color:var(--muted); }
+.group-command-choice { display:grid; gap:2px; min-width:0; max-width:100%; }
+.group-command-choice label,.group-collab-form .group-command-choice label {
+  display:flex; align-items:center; gap:6px; min-block-size:44px; cursor:pointer;
+}
+.group-command-choice small { color:var(--muted); }
+.chat-application-actions .group-command-choice { flex:1 0 100%; }
+.group-command-badge {
+  display:inline-block; margin-inline-start:6px; padding:1px 5px; border:1px solid var(--line);
+  border-radius:4px; white-space:nowrap;
+}
 #project-tabs .tree-members {margin-inline-start:20px;border-inline-start:1px solid var(--line);}
 .tree-members > li > .tree-agent-line > .tree-agent {padding-inline-start:9px;}
 .tree-members details .tree-agent {padding-inline-start:23px;}

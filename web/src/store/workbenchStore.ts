@@ -23,7 +23,7 @@ export interface PlatformTerminalStatus {
   detail?: string | null; toolCount: number; used: number; size: number;
   pendingApproval?: PlatformApproval | null; canSteer?: boolean; hasModelOptions?: boolean; hasEffortOptions?: boolean;
 }
-export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null; platformStatus?: PlatformTerminalStatus | null; deliveryWait?:string|null; canMergeBatch?: boolean }
+export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]; terminal?: string; exitCode?: number; wakeError?: string; continuation?:string; workingMs?: number | null; workingSince?: string | null; platformStatus?: PlatformTerminalStatus | null; deliveryWait?:string|null; canMergeBatch?: boolean; backgroundWorking?:boolean }
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }
 export interface HandoffRoute { id: string; source: string; target: string; state: string; acknowledged: boolean; sourceTopic?:string|null; targetTopic?:string|null; post?:string|null }
 export interface GroupPair { first:string; second:string; firstMembers?:string[]; secondMembers?:string[]; firstMode?:string; secondMode?:string }
@@ -91,7 +91,7 @@ function buildFrame() {
     total.agents++;
     total.unread += unread;
     if (unread && total.activity === "idle") total.activity = "waiting";
-    if (view.activity === "idle") total.idle++;
+    if (view.activity === "idle" && !view.backgroundWorking) total.idle++;
     else if (view.activity === "offline") total.offline++;
     else if (view.activity === "starting" || view.activity === "waking") total.starting++;
     else total.working++;

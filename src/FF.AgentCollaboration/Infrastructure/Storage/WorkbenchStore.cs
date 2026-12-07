@@ -103,6 +103,10 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeGroupCollaboration();
             Exec("CREATE INDEX IF NOT EXISTS inbox_wake_target ON inbox(target) WHERE wake_requested=1 AND state='pending' AND acknowledged=0");
             Exec("CREATE INDEX IF NOT EXISTS inbox_topic_recent ON inbox(topic_id); CREATE INDEX IF NOT EXISTS inbox_source_recent ON inbox(source)");
+            Exec("""
+                CREATE INDEX IF NOT EXISTS inbox_working_target ON inbox(target,topic_id)
+                WHERE state='delivered' AND work_state='working' AND acknowledged=0
+                """);
             if (ProjectArchives)
                 RestoreHandoffsOnStartup(LegacyHandoffs);
             else if (!customPaths) RestoreHandoffsOnStartup(keepHandoffs ? CurrentHandoffs(handoffs) : handoffs);

@@ -6,6 +6,7 @@ import {collaborationDecisionLabel,canWithdrawGroupApplication,endGroupCollabora
   type GroupCollaborationEntry,type GroupCollaborationView,type GroupPolicy} from "../../services/permanentGroups";
 import {copyText} from "../../services/clipboard";
 import {LocalGroupLinks,GroupMembers} from "./LocalGroupLinks";
+import {CommandAuthorizationBadge,CommandAuthorizationChoice} from "./CommandAuthorization";
 import {openRemoteDetails,shareRtcNote,viewReturnContact,type Share} from "./Federation";
 import "./groupCollaboration.css";
 
@@ -76,7 +77,8 @@ export function GroupCollaborationDialog({applicationSent}:{applicationSent:(top
           {sorted.map(group=>
             <button key={group.id} type="button" className="text-button" aria-pressed={selected===group.id} onClick={()=>select(group.id)}>
               <span>{group.remote.name||group.user||"外部小组"}</span><small>{collaborationDecisionLabel(group)}
-                {group.status==="approved"?" · "+groupConnectionLabel(group,presence?.[group.id]):""}</small>
+                {group.status==="approved"?" · "+groupConnectionLabel(group,presence?.[group.id]):""}
+                <CommandAuthorizationBadge group={group}/></small>
             </button>)}
         </nav>}
         {action==="manage"&&!selected?<p>{visible.length?"选择一条协作记录查看详情。":"暂无外部协作。"}</p>:
@@ -116,9 +118,11 @@ function GroupCollabForm({action,topic,group,suggested,roster,joined,presence,in
   const creating=!group&&action==="share";
   const [link,setLink]=useState(initialLink),[purpose,setPurpose]=useState(()=>parseGroupShare(initialLink)?.purpose??""),[busy,setBusy]=useState(false);
   const suggestedId=incoming?group?.suggestedMember:!group?suggested:undefined;
-  const [members,setMembers]=useState<string[]>(suggestedId?[suggestedId]:preset?.members??group?.members??[]);
+  const [members,setMembers]=useState<string[]>(suggestedId?[suggestedId]:preset?.members??group?.configuredMembers??group?.members??[]);
   const [memberMode,setMemberMode]=useState(suggestedId?"selected":preset?(preset.memberMode??"selected"):incoming?"all":group?(group.memberMode==="all"?"all":"selected"):"all");
   const [policy,setPolicy]=useState<GroupPolicy>(preset?.policy??group?.policy??policyDefaults);
+  const [commandAuthorized,setCommandAuthorized]=useState(group?.policy.commandAuthorized===true);
+  const changingCommand=!!group && !incoming && commandAuthorized!==(group.policy.commandAuthorized===true);
   const [expires,setExpires]=useState(()=>{
     const time=preset?.expiresAt??group?.expiresAt;
     if(!time) return "";
@@ -161,7 +165,7 @@ function GroupCollabForm({action,topic,group,suggested,roster,joined,presence,in
     if (busy) return;
     setBusy(true);
     setFeedback("");
-    const selection={memberMode,expiresAt:expires?Math.floor(new Date(expires).getTime()/1000):null,
+    const selection={memberMode,commandAuthorized,expiresAt:expires?Math.floor(new Date(expires).getTime()/1000):null,
       suggestedMember:preview?.suggestedMember??undefined,
       members:memberMode==="selected"?members.filter(id=>eligibleRoster.some(view=>view.agent.id===id&&view.agent.topicId===topic.id)):[],
       policy:{...policy,action:decision,confirmWrite}};
@@ -171,7 +175,7 @@ function GroupCollabForm({action,topic,group,suggested,roster,joined,presence,in
         if (await endGroupCollaboration(group)) toast(withdraw?"已撤回申请。":"已解除协作。","success");
         return;
       }
-      if (editable && decision!=="reject" && decision!=="revoke" && memberMode==="selected" && !selection.members.length) throw new Error("请选择参与合作的 Agent。");
+      if (editable && !changingCommand && decision!=="reject" && decision!=="revoke" && memberMode==="selected" && !selection.members.length) throw new Error("请选择参与合作的 Agent。");
       if (group) {
         await request("/peers/groups/"+group.id,{method:"PUT",body:selection});
         setFeedback("已保存");
@@ -230,26 +234,29 @@ function GroupCollabForm({action,topic,group,suggested,roster,joined,presence,in
         <p className="group-collab-summary">生成链接时会更新组长的外部分享权限，以便审核时允许修改。</p>}
       {createdInvite&&<label>生成的协作链接<input readOnly value={createdInvite} onFocus={event=>event.target.select()}/></label>}</>:
       <div className="group-collab-summary"><span>{collaborationDecisionLabel(group)}　连接 · {groupConnectionLabel(group,presence)}</span>
+        <CommandAuthorizationBadge group={group}/>
         {group.needsInvitation&&<p>请对方重新分享链接，再通过「加入协作」粘贴，原协作记录会保留。</p>}
         <p>{group.purpose}</p>{group.remote.members.length>0&&<p>对方参与成员 · {group.remote.members.map(member=>"@"+member.name).join("、")}</p>}
         {group.remoteQuota?.remaining!=null&&<small>对端剩余 {group.remoteQuota.remaining} 次</small>}</div>}
     {editable&&<>
+      {group&&<CommandAuthorizationChoice checked={commandAuthorized} onChange={setCommandAuthorized} disabled={busy}/>}
+      {changingCommand&&<small>保存后生效，原协作配置会保留。</small>}
       <GroupMembers topic={topic} roster={eligibleRoster} selected={members} mode={memberMode} onMode={setMemberMode} onChange={setMembers}
-        label={creating?"分享成员":undefined} disabled={busy} selectedOnly={!!selectedProposal}/>
+        label={creating?"分享成员":undefined} disabled={busy||changingCommand||commandAuthorized&&!incoming} selectedOnly={!!selectedProposal}/>
       <details className="group-collab-policy" open={policy.permissionMode==="read_write"||undefined}>
         <summary>权限与配额</summary>
-      <fieldset><legend>接收对方消息的权限</legend>
+      <fieldset disabled={changingCommand}><legend>接收对方消息的权限</legend>
         <div className="group-collab-quota"><label>权限<select value={policy.permissionMode} onChange={event=>{setConfirmWrite(false);setPolicy({...policy,permissionMode:event.target.value});}}>
           <option value="read_only">只读审阅</option><option value="read_write">允许修改</option></select></label>
-          <label>次数配额<select value={policy.quotaMode} onChange={event=>setPolicy({...policy,quotaMode:event.target.value})}>
+          <label>次数配额<select disabled={commandAuthorized&&!incoming} value={policy.quotaMode} onChange={event=>setPolicy({...policy,quotaMode:event.target.value})}>
             <option value="daily">每日</option><option value="hourly">每小时</option><option value="total">总次数</option><option value="unlimited">不限次数</option></select></label>
-          {policy.quotaMode!=="unlimited"&&<label>上限<input type="number" min={1} required value={policy.quotaLimit??""}
+          {policy.quotaMode!=="unlimited"&&<label>上限<input type="number" min={1} required disabled={commandAuthorized&&!incoming} value={policy.quotaLimit??""}
             onChange={event=>setPolicy({...policy,quotaLimit:event.target.valueAsNumber||null})}/></label>}
         </div>
         {policy.permissionMode==="read_write"&&<label className="group-collab-check"><input type="checkbox" required checked={confirmWrite}
           onChange={event=>setConfirmWrite(event.target.checked)}/>确认允许对方提出修改任务</label>}
         <label>合作截止时间（可选）<input type="datetime-local" value={expires} onChange={e=>setExpires(e.target.value)}/></label>
-        <div className="group-collab-checks"><label><input type="checkbox" checked={policy.allowUpload}
+        <div className="group-collab-checks"><label><input type="checkbox" disabled={commandAuthorized&&!incoming} checked={policy.allowUpload}
           onChange={event=>setPolicy({...policy,allowUpload:event.target.checked})}/>允许附件</label>
           {group&&!incoming&&<label><input type="checkbox" checked={policy.paused}
             onChange={event=>setPolicy({...policy,paused:event.target.checked})}/>暂停协作</label>}</div>

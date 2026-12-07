@@ -56,6 +56,7 @@ internal sealed partial class Workbench : BackgroundService
         using var state = new WorkbenchStore(Root);
         var pendingMcps = state.McpRevisions();
         var continuations=state.SessionContinuations().ToDictionary(job=>job.Window,job=>job.Stage);
+        var workingTasks=state.WindowsWithWorkingTasks();
         var windows = state.Windows().Select(agent =>
         {
             terminals.TryGetValue(agent.Id, out var terminal);
@@ -71,7 +72,7 @@ internal sealed partial class Workbench : BackgroundService
                 backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
                 workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
                 terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
-                inbox.Count>1 && state.CanMergeBatch(agent));
+                inbox.Count>1 && state.CanMergeBatch(agent),online && activity=="idle" && workingTasks.Contains(agent.Id));
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var schedules = state.ScheduleCounts();
@@ -80,7 +81,7 @@ internal sealed partial class Workbench : BackgroundService
             var members = byTopic[topic.Id];
             // 开机中不并入工作：话题先反映进行中与需要处理，其次是正在查看信息与成员正在启动。
             string activity = topic.Status == "finished" ? "finished" :
-                members.Any(w => w.Activity == "working") ? "working" :
+                members.Any(w => w.Activity == "working" || w.BackgroundWorking) ? "working" :
                 members.Any(w => w.Activity == "waiting" || w.Inbox.Any(i => i.State is "pending" or "delivery_uncertain")) ? "waiting" :
                 members.Any(w => w.Activity == "reading") ? "reading" :
                 members.Any(w => w.Activity == "starting") ? "starting" : "idle";

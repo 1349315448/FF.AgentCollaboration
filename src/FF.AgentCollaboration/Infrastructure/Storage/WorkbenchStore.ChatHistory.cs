@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
+using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Infrastructure.Storage;
 
@@ -45,7 +46,8 @@ internal sealed partial class WorkbenchStore
             (Source==InboxItem.ChatUser || !Source.StartsWith("workbench-",StringComparison.Ordinal));
     }
 
-    private List<ChatRow> ChatRecords(string topic, string? before, string? exact, int limit, string[]? changes = null)
+    private List<ChatRow> ChatRecords(string topic, string? before, string? exact, int limit, string[]? changes = null,
+        bool ownTopicOnly = false, string? query = null, string? sender = null)
     {
         RegisteredProject(Topic(topic).Project);
         if (before?.Length > 90 || exact?.Length > 64) throw new WorkbenchError("消息编号无效");
@@ -53,14 +55,63 @@ internal sealed partial class WorkbenchStore
             WITH rows AS ({ChatRows}), marked AS (SELECT *, created_at||'/'||id AS position FROM rows)
             SELECT * FROM marked WHERE ($p1 IS NULL OR position<$p1) AND ($p2 IS NULL OR id=$p2)
             AND ($p4 IS NULL OR id IN (SELECT value FROM json_each($p4)))
+            AND (NOT $p7 OR topic=$p0)
+            AND ($p8 IS NULL OR instr(lower(body),lower($p8))>0 OR instr(lower(sender),lower($p8))>0)
+            AND ($p9 IS NULL OR lower(sender)=lower($p9) OR lower(source)=lower($p9))
             ORDER BY position DESC LIMIT $p3
             """, r => new ChatRow(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),
                 r.GetString(5),r.GetString(6),Optional(r,7),JsonSerializer.Deserialize<string[]>(r.GetString(8))!,
                 r.GetString(9),r.IsDBNull(10) ? null : r.GetInt64(10),Optional(r,11),
                 r.IsDBNull(14) ? null : new(r.GetString(0),r.GetString(12),r.GetString(13),r.GetString(14),
                     Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13),Optional(r,22)),
-                topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser,InboxItem.ConfirmationSource);
+                topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser,InboxItem.ConfirmationSource,
+                ownTopicOnly,query,sender);
     }
+
+    internal TopicChatPage ListTopicChat(string grant,TopicChatQuery input) => ReadSnapshot(() =>
+    {
+        var caller=Caller(grant);
+        if (!caller.IsLeader || DedicatedReader(caller.Id) ||
+            input.TopicId!=null && !input.TopicId.Equals(caller.TopicId,StringComparison.OrdinalIgnoreCase))
+            throw new WorkbenchError("仅当前小组组长可查询本组群聊记录",WorkbenchFailure.Forbidden);
+        int limit=input.Limit??20;
+        if (limit is <1 or >50) throw new WorkbenchError("每页条数须为 1 至 50");
+        string? OptionalText(string? value,string label,int max) =>
+            string.IsNullOrWhiteSpace(value) ? null : WorkbenchInput.Text(value,label,max);
+        string? query=OptionalText(input.Query,"搜索关键词",200), sender=OptionalText(input.Sender,"发件人",200),
+            before=OptionalText(input.Before,"翻页游标",90);
+        string? message=input.MessageId==null ? null : WorkbenchInput.Text(input.MessageId,"消息编号",64);
+        if (message!=null && (query!=null || sender!=null || before!=null))
+            throw new WorkbenchError("按消息编号读取时，请省略搜索条件和游标");
+        var rows=ChatRecords(caller.TopicId,before,message,message==null ? limit+1 : 1,ownTopicOnly:true,query:query,sender:sender);
+        if (message!=null && rows.Count==0)
+            throw new WorkbenchError("消息不在当前小组",WorkbenchFailure.Forbidden);
+        bool more=rows.Count>limit;
+        if (more) rows.RemoveAt(limit);
+        var ids=rows.Where(row=>row.Kind=="post").Select(row=>row.Id).ToArray();
+        var confirmations=Confirmations(caller.TopicId,ids);
+        var addresses=ChatAddresses(caller.TopicId,ids);
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var entries=rows.Select(row=>
+        {
+            var card=confirmations.GetValueOrDefault(row.Id);
+            var summary=card==null ? null : new TopicChatConfirmation(DiagnosticText.EngineMessage(card.Request.Title ?? ""),
+                card.Request.Kind,card.Status,card.Result==null ? null : DiagnosticText.EngineMessage(card.Result.Summary));
+            string body=summary?.Title ?? row.Body;
+            const int previewLimit=1200;
+            bool truncated=message==null && body.Length>previewLimit;
+            if (truncated) body=body[..(char.IsHighSurrogate(body[previewLimit-1]) ? previewLimit-1 : previewLimit)];
+            var attachments=ChatFiles(row,caller.TopicId).Select(file=>
+            {
+                bool expired=file.ExpiresAt<=now;
+                string? path=expired || file.FullPath==null ? null : Attachment(file,row.GroupIncoming?null:row.Project).Path
+                    ?? $"/api/topics/{caller.TopicId}/chat/{Uri.EscapeDataString(row.Id)}/attachments/{Uri.EscapeDataString(file.Key)}";
+                return new TopicChatAttachment(file.Name,path,expired);
+            }).ToArray();
+            return new TopicChatRecord(row.Id,row.At,row.Sender,row.Source,ChatRecipients(row,addresses),body,truncated,attachments,summary);
+        }).ToArray();
+        return new TopicChatPage(entries,more,more ? rows[^1].At+"/"+rows[^1].Id : null);
+    });
 
     internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null, bool canDecide = false)
     {
@@ -70,13 +121,7 @@ internal sealed partial class WorkbenchStore
         var postIds = rows.Where(row=>row.Kind=="post").Select(row=>row.Id).ToArray();
         var approvals=UpdateApprovals(postIds);
         var confirmations = Confirmations(topic, postIds);
-        var addresses = Read("""
-            SELECT d.post,CASE WHEN d.target=$p2 THEN '工作台用户' ELSE d.name END
-            FROM chat_delivery d JOIN chat_post p ON p.id=d.post
-            WHERE d.post IN (SELECT value FROM json_each($p0)) AND (d.topic=$p1 OR p.topic=$p1)
-            ORDER BY d.rowid
-            """,r=>(Post:r.GetString(0),Name:r.GetString(1)),JsonSerializer.Serialize(postIds),topic,InboxItem.ChatUser)
-            .ToLookup(address=>address.Post,address=>address.Name);
+        var addresses = ChatAddresses(topic,postIds);
         long[] peerRows = rows.Where(row => row.Peer.HasValue).Select(row => row.Peer!.Value).ToArray();
         Dictionary<long,PeerMail> peerReceipts = peerRows.Length == 0 ? [] : RecentPeerMail(topic,peerRows).ToDictionary(mail => mail.Seq);
         return rows.Select(row =>
@@ -88,17 +133,28 @@ internal sealed partial class WorkbenchStore
                     ? [new(row.Id,mail.Target,mail.Label,state,mail.WorkState,false)] : [];
             var files = ChatFiles(row,topic);
             string sender = row.Source == InboxItem.ChatUser && row.Kind != "human-in" ? "我" : row.Source=="peer-mailbox" && row.Kind == "outgoing" ? "本机组长" : row.Sender;
-            var recipients = row.Kind == "post" ? addresses[row.Id].ToArray()
-                : row.Recipient is string recipient ? [recipient] : Array.Empty<string>();
-            // 本组 Agent 直接给用户的消息和跨端发给本机用户的消息没有终端投递记录。
-            if (recipients.Length==0 && row.Kind=="post" && row.Source!=InboxItem.ChatUser)
-                recipients=["工作台用户"];
             return new ChatPost(row.Id,row.Topic,row.Source,sender,row.Body,row.At,row.Reply,
-                files.Select(file => Attachment(file,row.GroupIncoming?null:row.Project)).ToArray(),receipts,row.Peer,row.Kind,row.Application,row.ReplyTopic,recipients,
+                files.Select(file => Attachment(file,row.GroupIncoming?null:row.Project)).ToArray(),receipts,row.Peer,row.Kind,row.Application,row.ReplyTopic,ChatRecipients(row,addresses),
                 approvals[row.Id].Any()?approvals[row.Id].ToArray():null,
                 confirmations.TryGetValue(row.Id, out var confirmation) ? confirmation with { CanDecide = canDecide } : null,
                 row.IsOrdinary && confirmation==null && !approvals[row.Id].Any(),row.ForwardedFrom);
         }).ToArray();
+    }
+
+    private ILookup<string,string> ChatAddresses(string topic,string[] postIds) => Read("""
+        SELECT d.post,CASE WHEN d.target=$p2 THEN '工作台用户' ELSE d.name END
+        FROM chat_delivery d JOIN chat_post p ON p.id=d.post
+        WHERE d.post IN (SELECT value FROM json_each($p0)) AND (d.topic=$p1 OR p.topic=$p1)
+        ORDER BY d.rowid
+        """,r=>(Post:r.GetString(0),Name:r.GetString(1)),JsonSerializer.Serialize(postIds),topic,InboxItem.ChatUser)
+        .ToLookup(address=>address.Post,address=>address.Name);
+
+    private static string[] ChatRecipients(ChatRow row,ILookup<string,string> addresses)
+    {
+        if (row.Kind!="post") return row.Recipient is string recipient ? [recipient] : [];
+        var recipients=addresses[row.Id].ToArray();
+        // Agent 直接给用户的消息没有终端投递记录。
+        return recipients.Length==0 && row.Source!=InboxItem.ChatUser ? ["工作台用户"] : recipients;
     }
 
     private ChatReceipt[] Receipts(string message,string topic,string origin) => Read("""

@@ -32,7 +32,7 @@ internal sealed partial class WorkbenchStore
                 throw new WorkbenchError("请选择分享范围和权限");
             var members = SelectGroupMembers(leader, selection.Members, selection.MemberMode);
             CheckPeerPolicy(selection.Policy, share.Permission);
-            var proposal = selection with { Members = members, SuggestedMember = null };
+            var proposal = selection with { Members = members, SuggestedMember = null, CommandAuthorized = false };
             Exec("INSERT INTO fed_group_share(token_hash,window_id,parent_token,selection) VALUES($p0,$p1,$p2,$p3)",
                 Hash(token),id,share.Token,GroupEncode(proposal));
         });

@@ -20,6 +20,7 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 | 操作名 | CLI 子命令 | 用途 |
 |---|---|---|
 | `list_windows` | `list-windows` | 查本组成员，获授权后可加 --allTopics true |
+| `list_topic_chat` | `list-topic-chat` | 当前小组的红旗组长分页查询本组群聊 |
 | `send_to_agent` | `send-to-agent` | 发送、回信、撤回、重发、附件或交接 |
 | `receive_message` | `receive-message` | 领取原生通知中的消息并登记送达 |
 | `resume_after_restart` | `resume-after-restart` | 保存重启任务 |
@@ -41,6 +42,16 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 | `list_available_engines` | `list-available-engines` | 查看可用引擎 |
 | `propose_team_agents` | `propose-team-agents` | 提出待确认的组队提案 |
 | `update_team_context` | `update-team-context` | 由组长更新团队职责 |
+
+### 查询本组群聊
+
+```shell
+FF.AgentCollaboration agent list-topic-chat --query "验收" --limit 10
+```
+
+用 `--sender` 按发件人名或来源精确筛选。每页默认 20 条，最多 50 条。返回 `messages`、`hasMore` 和 `nextBefore`。翻页时保留筛选条件，把 `nextBefore` 原样传给 `--before`。
+
+列表正文最多 1,200 字符。看到 `truncated: true` 时，单独传 `--messageId` 及返回的完整 `id` 读取原文。附件路径是项目相对路径或工作台下载路径，过期项标记 `expired`。确认卡只返回标题、类型、状态和结果摘要。组员、专用审阅窗和指定其他小组的请求返回权限错误。
 
 ### 按需读取内置手册
 

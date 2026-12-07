@@ -151,9 +151,11 @@ internal sealed partial class WorkbenchStore
             UPDATE inbox SET acknowledged=1,wake_requested=0 WHERE state='pending' AND id IN (
                 SELECT m.inbox FROM fed_group_mail m WHERE m.link=$p0 AND m.incoming=1 AND
                 (m.target NOT IN (SELECT value FROM json_each($p1))
-                 OR (m.sender IS NOT NULL AND m.sender NOT IN (SELECT value FROM json_each($p2))))
+                 OR (m.sender IS NOT NULL AND m.sender NOT IN (SELECT value FROM json_each($p2)))
+                 OR (NOT $p3 AND json_array_length(m.packet,'$.files')>0))
             )
-            """,link.Id,GroupEncode(roster.Members.Select(member=>member.Id)),GroupEncode(link.Remote.Members.Select(member=>member.Id)));
+            """,link.Id,GroupEncode(roster.Members.Select(member=>member.Id)),GroupEncode(link.Remote.Members.Select(member=>member.Id)),
+            grant.GroupAllowsUpload);
     }
 
     private GroupReceipt ReceiveGroupMessage(GroupLink link,GroupPacket packet)
@@ -237,8 +239,8 @@ internal sealed partial class WorkbenchStore
         if (packet.Files is not {Length:<=20} || packet.Files.Any(file=>file==null) ||
             packet.Files.Select(file=>file.Id).Distinct().Count()!=packet.Files.Length)
             throw new FederationException(400,"invalid_group_files");
-        if (packet.Files.Length>0 && !grant.AllowUpload) return "upload_disabled";
-        if (grant.QuotaLimit is int limit && grant.Used>=limit && packet.ReplyTo==null) return "quota_exceeded";
+        if (packet.Files.Length>0 && !grant.GroupAllowsUpload) return "upload_disabled";
+        if (!grant.CommandAuthorized && grant.QuotaLimit is int limit && grant.Used>=limit && packet.ReplyTo==null) return "quota_exceeded";
         return null;
     }
 
@@ -325,7 +327,7 @@ internal sealed partial class WorkbenchStore
     private void CheckGroupIncomingFile(GroupLink link,GroupFileRoute route)
     {
         var grant=Grant(link.Id);
-        if (!grant.AllowUpload || !GroupCanReceive(link,grant,route.Sender,route.Recipient))
+        if (!grant.GroupAllowsUpload || !GroupCanReceive(link,grant,route.Sender,route.Recipient))
             throw new FederationException(403,"upload_disabled");
     }
 

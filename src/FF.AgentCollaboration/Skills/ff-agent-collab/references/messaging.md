@@ -4,6 +4,7 @@
 
 - 同组用 `@名称`。发件身份由当前窗口凭据决定。只在用户授权范围内操作。
 - 跨本机小组，先请用户在「协作小组 → 本机小组」选双方可访问成员。获准后用 `list-windows --allTopics true --detail true` 查地址。可发给 `@小组/名称`。同名时用完整窗口或远程胶囊 ID。
+- 跨设备小组可由用户在协作审批或连接管理开启「指挥授权」。对方可派单给本组全部可协作成员，包括后续新增成员，允许传附件且次数不限。发信仍用本次查询返回的 `target`。关闭后恢复原名单、配额和附件设置。
 - 受限协助联系人带 `returnContact: true`。来信的 `RETURN_CONTACT` 是发件 Agent 的联系人 ID。
 - 常驻协作对象带 `permanentGroup: true`。用返回的 `target` 精确寻址。双方已选成员都可主动发信。
 - 跨机回原任务时沿用信封的 `@reply-…` 和 `replyTo`，可附获准的 Markdown。专用审阅窗只处理当前授权来信。遇到 `READ_ONLY`，只审阅和回信，禁止写文件、提交或推送。
@@ -58,6 +59,16 @@ FF.AgentCollaboration agent report-task-status --messageId 1258ab45 --status com
 ```sh
 FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","message":"操作视频、说明与安装包","files":["output/demo.mp4","docs/usage.md","output/workbench.zip"]}'
 ```
+
+## 查本组群聊
+
+本组红旗组长用 `collab_call` 查记录。组员和专用审阅窗不可查。查询不会领取消息或改变回执。
+
+```json
+{"command":"list_topic_chat","args":{"query":"验收","limit":10}}
+```
+
+用 `sender` 按发件人名或来源筛选。结果按时间倒序。需要旧消息时，把 `nextBefore` 原样传给 `before`。正文被截断时，单独传 `messageId` 读取原文。有独立交接文档时，仍按原信封用 `read-handoff-doc`。
 
 ## 撤回与重发
 

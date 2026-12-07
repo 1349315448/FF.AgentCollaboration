@@ -31,7 +31,7 @@ if (args[2]=="manual-batch")
 {
     var location=New("Infrastructure.Storage.WorkbenchLocation",args[1],true,null,null);
     var startup=New("Application.WorkbenchStartup",location,args[1],null,null,null);
-    var bench=New("Application.Workbench",startup,null,null,New("Application.WorkbenchEvents"),null);
+    var bench=New("Application.Workbench",startup,null,null,New("Application.WorkbenchEvents"),null,null,null);
     var terminalType=Type("Infrastructure.Terminal.TerminalSession");
     var terminal=RuntimeHelpers.GetUninitializedObject(terminalType);
     terminalType.GetField("ProtocolActivity",flags)!.SetValue(terminal,"idle");

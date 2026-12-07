@@ -10,6 +10,7 @@ import "./federation.css";
 import {ReturnAgentSelect} from "./ReturnAgentSelect";
 import {RevokeCooperation} from "./RevokeCooperation";
 import {openGroupCollaboration,type GroupCollaborationView} from "../../services/permanentGroups";
+import {CommandAuthorizationBadge} from "./CommandAuthorization";
 
 type Mode = "unlimited" | "daily" | "hourly" | "total";
 export interface Grant {
@@ -203,6 +204,9 @@ function Provider({id,run,close}:{id:string;run:Run;close:()=>void}) {
   }
   useEffect(()=>{let current=true;void run(async()=>{const data=await request<Share>("/peers/"+path);if(current)apply(data);});return ()=>{current=false;};},[path]);
   const grants=snapshot?.federation?.grants.filter(g=>g.windowId===id)??[];
+  const agent=snapshot?.windows.find(view=>view.agent.id===id)?.agent;
+  const groupLinks=agent?.isLeader?snapshot?.federation?.groups?.filter(group=>
+    group.topic===agent.topicId && !["revoked","rejected"].includes(group.status))??[]:[];
   const current=grants.filter(g=>g.status==="approved"),past=grants.filter(g=>["rejected","revoked"].includes(g.status));
   const shown=history?past:current;
   const detail=shown.find(g=>g.id===selectedGrant);
@@ -278,7 +282,13 @@ function Provider({id,run,close}:{id:string;run:Run;close:()=>void}) {
         </tr>)}
       </tbody></table>:<small>{history?"暂无历史协作。":"暂无正在协作的对象。"}</small>}
       {detail&&<GrantPolicy key={detail.id+detail.status+detail.permissionMode} grant={detail} canWrite={share.permissionMode==="read_write"} run={run}/>}
-    </section></>;
+    </section>
+    {groupLinks.length>0&&<section className="fed-authorization-list" aria-label="跨端小组协作">
+      {groupLinks.map(group=><div className="fed-row" key={group.id}>
+        <span>{group.remote.name||group.user||"外部小组"}</span><CommandAuthorizationBadge group={group}/>
+        <button type="button" className="text-button" onClick={()=>{close();openGroupCollaboration(group.id);}}>管理协作</button>
+      </div>)}
+    </section>}</>;
 }
 
 export function FederationDialog() {

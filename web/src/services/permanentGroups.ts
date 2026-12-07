@@ -5,16 +5,17 @@ export interface GroupRecipient {
   key:string; link:string; window:string; name:string; topic:string; user:string; engine?:string; leader:boolean; online:boolean;
 }
 export interface GroupPolicy {
-  permissionMode:string; quotaMode:string; quotaLimit?:number|null; paused:boolean; allowUpload:boolean; used?:number; status?:string;
+  permissionMode:string; quotaMode:string; quotaLimit?:number|null; paused:boolean; allowUpload:boolean; used?:number; status?:string; commandAuthorized?:boolean;
 }
 export interface GroupSelection {
-  members:string[]; memberMode:string; expiresAt?:number|null; policy:GroupPolicy & {confirmWrite?:boolean};
+  members:string[]; memberMode:string; expiresAt?:number|null; policy:GroupPolicy & {confirmWrite?:boolean}; commandAuthorized?:boolean;
 }
 export interface GroupCollaborationView {
   id:string; topic:string; status:string; requester:boolean; connected:boolean; needsInvitation?:boolean; user:string; purpose:string;
   memberMode?:string; suggestedMember?:string; expiresAt?:number|null; members:string[]; policy:GroupPolicy & {nodeId:string}; remoteAllowsUpload:boolean; remoteQuota?:{remaining?:number|null};
   remote:{topic:string;name:string;leader:string;active:boolean;members:{id:string;name:string;online:boolean;engine:string}[]};
   recipients:GroupRecipient[];
+  configuredMembers?:string[]; remoteCommandAuthorized?:boolean;
   proposal?:GroupSelection|null;
 }
 
