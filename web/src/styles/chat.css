@@ -30,16 +30,30 @@
 .chat-header-actions .ui-button svg { width:13px;height:13px; }
 .chat-header .row-actions-trigger { opacity:1; pointer-events:auto; }
 .chat-header-title {overflow:hidden}
-.schedule-dialog .dialog-header {position:sticky;inset-block-start:0;z-index:1;background:var(--surface)}
-.schedule-body {overflow-wrap:anywhere}
+.schedule-dialog { height:min(520px,calc(100dvh - 32px)); overflow:hidden; }
+.schedule-dialog[open] { display:flex; flex-direction:column; }
+.schedule-dialog .dialog-header { flex:none; background:var(--surface); }
+.schedule-body { flex:1; min-height:0; align-content:start; overflow:auto; overflow-wrap:anywhere; }
+.schedule-empty {
+  display:grid; gap:4px; padding:18px 16px; text-align:center;
+  border:1px dashed var(--line-hover); border-radius:var(--radius-medium); background:var(--stage);
+}
+.schedule-empty p { margin:0; color:var(--muted); font-size:var(--font-control); }
 .schedule-item {min-width:0;display:grid;gap:var(--space-2);padding:var(--space-3);
   border:1px solid var(--line);border-radius:var(--radius-small)}
 .schedule-item-main {display:flex;align-items:start;justify-content:space-between;gap:var(--space-2)}
 .schedule-item-title {display:grid;gap:var(--space-1);min-width:0}
 .schedule-item p,.schedule-item pre {margin:0}
-.schedule-item p,.schedule-item small,.schedule-body > small,.schedule-presets > span {color:var(--muted)}
+.schedule-item p,.schedule-item small,.schedule-body > small {color:var(--muted)}
 .schedule-item pre {margin-block-start:var(--space-2);white-space:pre-wrap;overflow-wrap:anywhere}
-.schedule-actions,.schedule-presets {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2)}
+.schedule-actions {display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2)}
+.schedule-presets {
+  display:grid; gap:var(--space-2); padding:12px 14px;
+  border:1px solid var(--line); border-radius:var(--radius-medium); background:var(--stage);
+}
+.schedule-presets-head { display:grid; gap:2px; }
+.schedule-presets-head small { color:var(--muted); font-size:var(--font-caption); }
+.schedule-presets-list { display:flex; flex-wrap:wrap; gap:var(--space-2); }
 .schedule-toggle {display:flex;flex:none;align-items:center;gap:var(--space-1);font-size:var(--font-control)}
 .schedule-toggle input {
   appearance:none;position:relative;inline-size:32px;block-size:18px;margin:0;border:1px solid var(--line-hover);

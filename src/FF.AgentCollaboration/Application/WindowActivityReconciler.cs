@@ -4,7 +4,7 @@ namespace FF.AgentCollaboration.Application;
 
 internal sealed class WindowActivityReconciler(TimeProvider clock, Action changed)
 {
-    internal readonly record struct Observation(bool Online, string Activity, string? Phase, string? GrantHash, long LastActivity);
+    internal readonly record struct Observation(bool Online, string Activity, string? Phase, string? GrantHash, long LastActivity, bool HasInProgress = false);
     internal readonly record struct Appearance(string Activity, bool BackgroundWorking)
     {
         internal bool Active => Activity is "working" or "waiting" || BackgroundWorking;
@@ -38,7 +38,7 @@ internal sealed class WindowActivityReconciler(TimeProvider clock, Action change
 
         (int Calls, long Timestamp) plugin;
         lock (pluginLock) plugin = plugins.GetValueOrDefault((window, observed.GrantHash));
-        bool busy = observed.Phase is "requesting" or "thinking" or "tool" or "working" || plugin.Calls > 0;
+        bool busy = observed.Phase is "requesting" or "thinking" or "tool" or "working" || observed.HasInProgress || plugin.Calls > 0;
         if (observed.Activity != "idle")
         {
             var current = new Appearance(observed.Activity, false);

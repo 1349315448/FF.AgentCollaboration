@@ -62,7 +62,10 @@ export function ScheduleDialog({topic,archived,close,preset}:{
       {error && <p role="alert" className="form-error">{error} <button type="button" className="text-button"
         onClick={()=>{setError("");setReload(value=>value+1);}}>重试</button></p>}
       {notice && <p role="status">{notice}</p>}
-      {catalog && !catalog.tasks.length && <p>当前小组没有定时任务。可以在群聊指定 Agent，请它发起创建确认。</p>}
+      {catalog && !catalog.tasks.length && <div className="schedule-empty">
+        <strong>当前小组暂无定时任务</strong>
+        <p>可点下方模板快速填入群聊，发给指定 Agent 生成确认卡。</p>
+      </div>}
       {catalog?.tasks.map(item=><article className="schedule-item" key={item.id} aria-label={item.name}>
         <div className="schedule-item-main">
           <div className="schedule-item-title"><strong>{item.name}</strong><small>{item.targetName??"已移除的 Agent"}</small></div>
@@ -86,11 +89,20 @@ export function ScheduleDialog({topic,archived,close,preset}:{
         </div>
       </article>)}
       {catalog?.tasks.length ? <small>按工作台时区 {catalog.timeZone} 执行</small> : null}
-      {!archived && <div className="schedule-presets" aria-label="定时任务模板">
-        <span>填入群聊草稿</span>
-        {schedulePresets.map(({label,example})=><button key={label} type="button" className="ui-button ui-button--compact ui-button--ghost"
-          disabled={!!busy} onClick={()=>{preset(example);dialog.current?.close();}}>{label}</button>)}
-      </div>}
+      {!archived && <section className="schedule-presets" aria-label="快速新增定时任务">
+        <div className="schedule-presets-head">
+          <strong>快速新增定时任务</strong>
+          <small>点击模板填入群聊输入框，补全任务内容并 @目标 Agent 即可发起确认</small>
+        </div>
+        <div className="schedule-presets-list">
+          {schedulePresets.map(({label,example})=><button key={label} type="button" className="ui-button ui-button--compact ui-button--secondary"
+            disabled={!!busy} onClick={()=>{
+              preset(example);
+              dialog.current?.close();
+              window.requestAnimationFrame(()=>document.getElementById("group-chat-input")?.focus());
+            }}>{label}</button>)}
+        </div>
+      </section>}
     </div>
   </dialog>;
 }

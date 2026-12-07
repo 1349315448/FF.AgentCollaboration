@@ -98,7 +98,16 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
                     tool.Category is not ("read" or "write" or "command" or "collab" or "other") ||
                     tool.Status is not ("running" or "completed" or "failed"))==true))
             throw new WorkbenchError("终端对话增量格式不正确");
-        if (terminal.Transcript.Apply(batch)) interrupts.PlatformBatch(id,terminal,batch,IsOnline);
+        bool wasInProgress = terminal.Transcript.HasInProgress;
+        if (terminal.Transcript.Apply(batch))
+        {
+            if (terminal.Transcript.HasInProgress != wasInProgress)
+            {
+                events.WindowActivity.Signal(id);
+                events.Changed();
+            }
+            interrupts.PlatformBatch(id,terminal,batch,IsOnline);
+        }
     }
 
     private bool IsOnline(string id) => findTerminal(id)?.Online==true;

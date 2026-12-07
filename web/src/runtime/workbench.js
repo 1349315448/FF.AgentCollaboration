@@ -69,7 +69,7 @@ function refresh() {
 function normalizeActivities(data) {
   for (const view of data.windows) {
     // 平台托管终端由后端协议流直接给出权威 activity 与工作计时，禁止用 xterm 屏幕启发式覆盖。
-    if (view.platformTerminal) continue;
+    if (view.effectiveTerminalMode === "platform") continue;
     const pane = panes.get(view.agent.id);
     // 终端代际不一致时，画面还属于上一代进程；不能用它判定新终端的开机状态。
     if (!pane || pane.replaying || pane.generation !== view.terminal || !view.agent.online || pane.socket?.readyState !== WebSocket.OPEN) continue;

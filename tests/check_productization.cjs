@@ -387,6 +387,8 @@ async function verify() {
     page.setDefaultTimeout(8500);
     const errors=[];
     const extraId="d".repeat(32);
+    const checkPlatformActivity=process.env.FF_CHECK_PLATFORM_ACTIVITY==="1";
+    let platformWorking=true;
     let testOfficeExtension=false;
     page.on("pageerror",error=>errors.push(error.message));
     await page.addInitScript(({topic,project})=>{
@@ -401,6 +403,12 @@ async function verify() {
         view.terminal=view.agent.online?view.agent.id:null;
         view.activity=["working","idle","offline","waiting","idle","idle"][position];
         view.agent.model="gpt-5.3-codex";
+        if (checkPlatformActivity && position<2) {
+          view.effectiveTerminalMode=position===0 ? "platform" : "native";
+          view.activity=position===1 || platformWorking ? "working" : "idle";
+          view.platformStatus=position===0 ? {phase:platformWorking ? "working" : null,toolCount:0,used:0,size:0} : null;
+          view.inputReady=true;
+        }
         if (process.env.FF_CHECK_TERMINAL_MODES === "1") {
           view.agent.terminalMode="platform";
           view.effectiveTerminalMode="native";
@@ -416,8 +424,33 @@ async function verify() {
       await route.fulfill({response,json:data});
     });
     await page.route("**/api/quota/codex",route=>route.fulfill({json:{supported:true,primary:{remainingPercent:82}}}));
-    await page.routeWebSocket(/\/api\/windows\/[^/]+\/terminal/,socket=>socket.send(JSON.stringify({cols:80,rows:24,replayThrough:0})));
+    await page.routeWebSocket(/\/api\/windows\/[^/]+\/terminal/,socket=>{
+      socket.send(JSON.stringify({cols:80,rows:24,replayThrough:checkPlatformActivity ? 1 : 0}));
+      if (checkPlatformActivity) {
+        const revision=Buffer.alloc(8);
+        revision.writeBigUInt64LE(1n);
+        socket.send(Buffer.concat([revision,Buffer.from("\x1b[?2004h› ")]));
+      }
+    });
     await page.goto(base);
+    if (checkPlatformActivity) {
+      const [platform,native]=members;
+      const card=id=>page.locator('[data-workstation="'+id+'"]');
+      await card(platform).waitFor();
+      // The native desk going idle proves xterm replay has been applied before checking the platform desk.
+      await page.waitForFunction(id=>{
+        window.dispatchEvent(new Event("ff:state-changed"));
+        return document.querySelector('[data-workstation="'+id+'"]')?.dataset.supervision==="idle";
+      },native,{polling:150});
+      assert.equal(await card(platform).getAttribute("data-supervision"),"working");
+      assert.equal(await card(platform).locator(".cubicle-scene").getAttribute("data-pose"),"typing");
+      platformWorking=false;
+      await page.evaluate(()=>window.dispatchEvent(new Event("ff:state-changed")));
+      await card(platform).and(page.locator('[data-supervision="idle"]')).locator('.cubicle-scene[data-pose="phone"]').waitFor();
+      assert.deepEqual(errors,[]);
+      console.log("PASS platform desk follows the protocol while native desk follows the idle xterm prompt");
+      return;
+    }
     if (process.env.FF_CHECK_TERMINAL_MODES === "1") {
       await page.locator(".workstation-open").first().click();
       await page.locator('.workstation-add-agent[aria-label="添加 Agent"]:visible').first().click();

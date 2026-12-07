@@ -33,9 +33,10 @@ export const scheduleOutcomes:Record<string,string>={
 };
 
 export const schedulePresets=[
-  {label:"每小时",example:"请创建一个每小时整点执行的定时任务"},
-  {label:"每天",example:"请创建一个每天 09:00 执行的定时任务"},
-  {label:"每周",example:"请创建一个每周一 09:00 执行的定时任务"}
+  {label:"＋ 单次提醒",example:"请创建一个 10 分钟后执行的单次提醒定时任务："},
+  {label:"＋ 每小时巡检",example:"请创建一个每小时整点执行的定时任务："},
+  {label:"＋ 每日定时",example:"请创建一个每天 09:00 执行的定时任务："},
+  {label:"＋ 每周定时",example:"请创建一个每周一 09:00 执行的定时任务："}
 ];
 
 export function scheduleTime(value:number,timeZone?:string) {

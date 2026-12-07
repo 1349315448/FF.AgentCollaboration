@@ -97,7 +97,8 @@ internal sealed partial class Workbench : BackgroundService
     }
 
     private static WindowActivityReconciler.Observation ObserveActivity(TerminalSession? terminal,bool online,string activity) =>
-        new(online,activity,terminal?.PlatformStatus?.Phase,terminal?.GrantHash,terminal?.LastViewActivity??0);
+        new(online,activity,terminal?.PlatformStatus?.Phase,terminal?.GrantHash,terminal?.LastViewActivity??0,
+            terminal?.ControlName!=null && terminal.Transcript.HasInProgress);
 
     private WindowActivityReconciler.Observation ObserveActivity(string id)
     {

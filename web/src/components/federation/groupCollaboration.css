@@ -1,5 +1,6 @@
-#group-collaboration-dialog { width:min(720px,calc(100vw - 24px)); }
-.group-collab-body { padding:14px; display:grid; gap:12px; overflow:auto; max-height:calc(100dvh - 76px); }
+#group-collaboration-dialog { width:min(720px,calc(100vw - 24px)); height:min(560px,calc(100dvh - 32px)); overflow:hidden; }
+#group-collaboration-dialog[open] { display:flex; flex-direction:column; }
+.group-collab-body { flex:1; min-height:0; align-content:start; padding:14px; display:grid; gap:12px; overflow:auto; }
 .group-collab-tabs { display:flex; gap:18px; border-bottom:1px solid var(--line); }
 .group-collab-tabs button {
   position:relative; padding:8px 2px; border:0; border-radius:0; background:transparent; color:var(--muted);
