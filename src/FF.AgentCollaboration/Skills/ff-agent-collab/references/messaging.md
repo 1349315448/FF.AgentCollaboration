@@ -16,6 +16,7 @@
 | `MSG_ID`、`FROM_AGENT`、`MSG` | 消息编号、发件人、正文。有正文即可直接处理。 |
 | `SUMMARY`、`HANDOFF_DOC`、`ATTACH_FILES` | 交接摘要、文档路径、附件路径。 |
 | `RETURN_HINT`、`GROUP_REPLY` | 回复要求及原话题回信地址。本机用户用 `@工作台用户`。 |
+| `PANE_INPUT` | 表示消息来自当前终端输入框，直接在本终端回复即可；普通交互无需发群聊，仅交付文件或网址时用 `send_to_agent` 发给 `@工作台用户`（不填 `replyTo`）。 |
 | `REPLY_TO`、`REPLY_KIND` | 原任务编号、进展或最终结果。 |
 | `REPLY_POLICY` | `none` 无需回复。 `result_only` 只回最终结果。 `required` 必须回复。 |
 

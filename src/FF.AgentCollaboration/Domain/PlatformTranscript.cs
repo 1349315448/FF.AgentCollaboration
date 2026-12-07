@@ -25,6 +25,7 @@ internal sealed class PlatformTranscriptLog
     private bool closed;
     internal long Revision { get { lock (gate) return revision; } }
     internal bool HasInProgress { get { lock (gate) return entries.Values.Any(e => e.Entry.InProgress); } }
+    internal DateTimeOffset? ActiveTurnStartedAtUtc { get { lock (gate) return entries.Values.LastOrDefault(e => e.Entry.InProgress).Entry?.StartedAtUtc; } }
 
     private static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 

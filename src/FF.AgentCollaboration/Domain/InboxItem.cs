@@ -57,6 +57,8 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         if (ReturnHint != null && ReplyPolicy != "none") sections.Add("RETURN_HINT: " + ReturnHint);
         else if (Source == ChatUser)
             sections.Add($"GROUP_REPLY: 优先使用 ff_collab 的 send_to_agent 向 {ChatUserAddress} 回复，MCP 不可用时运行 FF.AgentCollaboration agent send-to-agent。replyTo 填本条 MSG_ID，确认或进展传 finalReply=false，最终答复传 finalReply=true。");
+        else if (Source == PaneUser)
+            sections.Add($"PANE_INPUT: 本条来自当前终端输入框，直接在本终端答复即可；普通对话、询问或确认无需发群聊，仅交付文件或网址时再用 send_to_agent 发给 {ChatUserAddress}（不填 replyTo）。");
         var text = string.Join(" | ", sections).ReplaceLineEndings(" ");
         var clean = text.Select(character => char.IsControl(character) ? ' ' : character);
         return new string(clean.ToArray());

@@ -329,8 +329,8 @@ button.desk-quota--float:hover { border-color:var(--line-accent); background:var
 
 /* Monitor bottom-right status LED */
 .monitor-led { fill:var(--agent-signal,var(--muted)); }
-.monitor-led-halo { fill:var(--agent-signal,transparent); opacity:.28; }
-[data-supervision=working] .monitor-led-halo { opacity:.62; transform-box:fill-box; transform-origin:center; }
+.monitor-led-halo { fill:var(--agent-signal,transparent); opacity:.28; transform-box:fill-box; transform-origin:center; }
+[data-supervision=working] .monitor-led-halo { opacity:.62; }
 /* 开机中只保留柔和的呼吸灯，不触发工作的闪屏与打字动画。 */
 [data-supervision=starting] .monitor-led-halo { opacity:.34; }
 [data-supervision=offline] .monitor-led { fill:var(--faint); opacity:.5; }

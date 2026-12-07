@@ -3,7 +3,6 @@ import { request } from "../../services/api";
 import { toast } from "../../services/feedback";
 import { refresh } from "../../runtime/workbench.js";
 import { usePane } from "./panePresentation";
-import { useWorkDuration } from "./workDuration";
 
 interface OptionChoice { value: string; name: string; group?: string | null }
 interface PlatformOptions {
@@ -22,7 +21,6 @@ function tokens(value: number) {
 export function PlatformStatusBar() {
   const pane = usePane();
   const platform = pane?.platform;
-  const duration = useWorkDuration(platform && pane?.workingMs, platform && pane?.workingSince);
   const barRef = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
   const [pending, setPending] = useState("");
@@ -112,6 +110,9 @@ export function PlatformStatusBar() {
     <span className="platform-status-action" title={description}>
       {(running && !recovery || reconnecting) && <span className="platform-status-spin" aria-hidden="true" />}
       <span>{description}</span>
+      {running && !recovery && <button type="button" className="text-button danger save-progress platform-interrupt-btn"
+        aria-busy={pending === "interrupt" || undefined} disabled={!!pending} title="停止当前正在执行的轮次"
+        onClick={() => void control("interrupt")}>{pending === "interrupt" ? "停止中…" : "停止"}</button>}
     </span>
     {recovery ? <div className="platform-controls">
       <button type="button" className="text-button save-progress" aria-busy={pending === "reconnect" || undefined}
@@ -156,7 +157,6 @@ export function PlatformStatusBar() {
         </button>
       </div>
       {percent && <span className="platform-status-usage" title={usage ?? undefined}>{percent}</span>}
-      {duration && <time className="platform-status-time" title={duration.paused ? "审批期间暂停计时" : "本轮耗时"}>{duration.text}</time>}
     </div>}
     {openMenu && !recovery && <div className="platform-option-menu" role="menu"
       aria-label={openMenu === "model" ? "切换模型" : openMenu === "effort" ? "切换推理档位" : "切换审批策略"}>

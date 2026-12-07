@@ -64,6 +64,11 @@ internal sealed partial class Workbench : BackgroundService
             var appearance=events.WindowActivity.View(agent.Id,ObserveActivity(terminal,online,activity),workingTasks.GetValueOrDefault(agent.Id));
             activity=WakeActivity(agent.Id,appearance.Activity);
             var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
+            if (online && terminal?.ControlName != null && terminal.Transcript.ActiveTurnStartedAtUtc is { } turnStart)
+            {
+                workingMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - turnStart).TotalMilliseconds);
+                workingSince = turnStart.ToString("O");
+            }
             var inbox=state.Inbox(agent.Id);
             string? deliveryWait=online && !inputReady && terminal is {NativeInbox:false,Enqueue:null}
                 && inbox.Any(item=>item.State=="pending") ? terminal.DeliveryWaitReason() : null;
