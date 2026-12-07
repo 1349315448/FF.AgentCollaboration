@@ -58,10 +58,10 @@ python scripts/sign_update.py release-input.json /secure/path/release-private.pe
 
 ## 运维插件
 
-使用「设置 → 插件管理」分别导入 `ff-workbench-release-1.0.0.zip` 和 `ff-signaling-updater-1.0.0.zip`，在协作平台项目启用并只授权负责运维的窗口。窗口需要开启「允许使用密钥」，同时安装 Node.js 18 或更新版本。源码构建入口是 `python scripts/package_ops_plugins.py`，输出位于 `output/plugins/`。
+使用「设置 → 插件管理」分别导入 `ff-workbench-release-1.0.1.zip` 和 `ff-signaling-updater-1.0.1.zip`，在协作平台项目启用并只授权负责运维的窗口。窗口需要开启「允许使用密钥」，同时安装 Node.js 18 或更新版本。源码构建入口是 `python scripts/package_ops_plugins.py`，输出位于 `output/plugins/`。
 
 - **工作台版本发布**设置发布仓库与验签公钥，从群聊密钥卡填 GitHub Fine-grained Token。发布目录固定复用，五平台包沿用原文件名，`release-input.json` 原地更新。中文说明随载荷签署。运维 Agent 收到用户签署和发布授权后上传草稿，核对服务器摘要后公开，再实测下载和验签。历史发布目录与构建缓存可通过 `clean_release_cache` 预览和清理。
-- **信令服务器更新**设置 HTTPS 源地址，从密钥卡填维护密钥并上传 PEM 公共证书或 CA。使用实际信令服务的 `/api/signaling/v1/updates` 检查受管版本，经用户批准后提交更新或重启，再按受理 ID 核对启动结果。
+- **信令服务器更新**设置 HTTPS 源地址，从密钥卡填维护密钥。公网受信证书留空 `SIGNALING_TLS_SHA256`，自签证书填写经核对的 SHA-256 证书指纹。自签证书更换后更新指纹。指纹选填需要支持可选环境项的工作台版本。使用实际信令服务的 `/api/signaling/v1/updates` 检查受管版本，经用户批准后提交更新或重启，再按受理 ID 核对启动结果。
 
 ## Agent 更新闭环
 

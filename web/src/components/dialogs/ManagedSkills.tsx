@@ -5,6 +5,7 @@ import {useWorkbench} from "../../store/workbenchStore";
 import { ResourceCatalog, CatalogItem } from "./ResourceCatalog";
 import { engineNames as labels } from "../../services/engines";
 import { MarkdownBody } from "../inspector/MarkdownBody";
+import { BuiltinSkillPreview, type BuiltinSkillDocument } from "./BuiltinSkillPreview";
 
 type Scope="global"|"project";
 interface Skill {id:string;revision:string;name:string;description:string;scope:Scope;projectPath?:string;engines:string[];enabled:boolean}
@@ -34,7 +35,7 @@ export function ManagedSkills() {
   const project=projects.includes(selected)?selected:"";
   const [catalog,setCatalog]=useState<Catalog>(),[generation,refresh]=useState(0);
   const [source,chooseSource]=useState("platform"),[filter,search]=useState("");
-  const [builtin,showBuiltin]=useState<{name:string;content:string}>();
+  const [builtin,showBuiltin]=useState<{name:string;url:string;index:BuiltinSkillDocument}>();
   const [edit,setEdit]=useState<Detail>(),[native,openNative]=useState<NativeDetail>(),[upload,setUpload]=useState<Upload[]>();
   const [confirming,confirm]=useState(false),[typed,type]=useState(""),[notice,tell]=useState(""),[busy,wait]=useState(false);
   const md=useRef<HTMLInputElement>(null),folder=useRef<HTMLInputElement>(null);
@@ -102,7 +103,7 @@ export function ManagedSkills() {
         {catalog?.pendingCleanup.map(s=><button key={s.id} className="text-button" disabled={busy} onClick={()=>void act(async()=>updated(
           await request<Result>(base+"/"+s.id+"/sync",{method:"POST"}),"已核对待清理目录"))}>{s.name} · 重试清理</button>)}
     </>}
-    {builtin!==undefined?<article className="markdown-preview" aria-label="Skill 正文"><MarkdownBody content={builtin.content}/></article>:
+    {builtin!==undefined?<BuiltinSkillPreview key={builtin.name} url={builtin.url} index={builtin.index}/>:
      edit?<form onSubmit={e=>{e.preventDefault();void act(save);}}><fieldset disabled={busy}>
           <label htmlFor="managed-skill-document">SKILL.md</label><textarea id="managed-skill-document" className="skill-editor" spellCheck={false}
             value={edit.content} onChange={e=>setEdit({...edit,content:e.target.value})}/>
@@ -130,7 +131,9 @@ export function ManagedSkills() {
             <button type="button" className="text-button danger" onClick={()=>confirm(true)}>删除原生 Skill</button>)} </>:
       <div className="catalog-list">
         {platform && builtins.map(s=><CatalogItem key={s.name} name={s.name} meta={"平台原生 · "+s.title} onClick={()=>void act(async()=>{
-          const doc=await request<{content:string}>(base+"/platform/"+s.name);showBuiltin({name:s.name,content:doc.content});
+          const url=base+"/platform/"+s.name;
+          const index=await request<BuiltinSkillDocument>(url);
+          showBuiltin({name:s.name,url,index});
         })}/>)}
         {platform ? managed.map(s=><CatalogItem key={s.id} name={s.name} meta={[s.enabled?"已启用":"已停用",s.description].filter(Boolean).join(" · ")}
           onClick={()=>void act(async()=>setEdit(await request<Detail>(base+"/"+s.id)))}/>) :

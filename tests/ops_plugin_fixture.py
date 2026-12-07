@@ -159,7 +159,7 @@ def wait_for(read, condition, timeout=35):
 
 
 @contextmanager
-def signaling(source, case, key):
+def signaling(source, case, key, managed=True):
     install = case / "signal"
     shutil.copytree(source, install)
     private, pem = case / "tls-key.pem", case / "信令 [测试] + CA.pem"
@@ -197,8 +197,12 @@ def signaling(source, case, key):
         update_root.mkdir(parents=True)
         env = dict(os.environ, InternalService__Key=os.urandom(32).hex(), Signaling__PublicOrigin=network,
                    Signaling__StunPort=str(port), Signaling__CertificatePath="",
-                   Updates__AdminKeyHash=sha256(key.encode()).hexdigest(),
-                   Updates__PublicKeyFile="", Updates__ManifestUrl=network + "/no-feed", FF_UPDATE_ROOT=str(update_root))
+                   Updates__AdminKeyHash=sha256(key.encode()).hexdigest(), Updates__PublicKeyFile="",
+                   Updates__ManifestUrl=network + "/no-feed")
+        if managed:
+            env["FF_UPDATE_ROOT"] = str(update_root)
+        else:
+            env.pop("FF_UPDATE_ROOT", None)
         env.pop("FF_UPDATE_BOOT", None)
         entry = ["dotnet", install / "FF.AgentCollaboration.Signaling.dll", "--urls", backend,
                  "--Logging:EventLog:LogLevel:Default", "None"]

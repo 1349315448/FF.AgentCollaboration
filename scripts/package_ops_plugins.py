@@ -1,7 +1,9 @@
 """Assemble the two importable operations plugins from an explicit source list."""
 import hashlib
+import json
 import os
 from pathlib import Path
+import re
 from uuid import uuid4
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
@@ -21,7 +23,11 @@ def package(name, modules, destination):
         "mcp/stdio.mjs": ROOT / "plugins" / "shared" / "stdio.mjs",
         **{f"mcp/{module}": source / "mcp" / module for module in ["server.mjs", *modules]},
     }
-    output = destination / f"ff-{name}-1.0.0.zip"
+    manifest = json.loads(files["ff-plugin.json"].read_text(encoding="utf8"))
+    version = manifest["version"]
+    if manifest["id"] != f"ff-{name}" or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("Invalid operations plugin ID or version")
+    output = destination / f"ff-{name}-{version}.zip"
     temporary = destination / (output.name + "." + uuid4().hex + ".tmp")
     try:
         with ZipFile(temporary, "x", ZIP_DEFLATED) as archive:

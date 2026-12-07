@@ -42,3 +42,5 @@ description: 对照需求和真实差异审核代码，重点检查逻辑链、�
 
 - [代码审核细项清单](references/review-checklist.md)
 
+在工作台 Agent 窗口，运行 `FF.AgentCollaboration agent read-development-skill --kind review --topic review-checklist` 读取清单。
+

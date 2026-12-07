@@ -17,6 +17,10 @@ from urllib.request import urlopen
 from check_workbench import host, http, mcp, new_id
 
 
+def entry(exe):
+    return ["dotnet", exe] if exe.suffix == ".dll" else [exe]
+
+
 def verify_missing_skill(exe, case):
     install = case / "incomplete-install"
     install.mkdir()
@@ -28,7 +32,7 @@ def verify_missing_skill(exe, case):
     decoy.parent.mkdir()
     decoy.write_text("wrong directory", encoding="utf8")
     data = case / "missing-skill-state"
-    result = subprocess.run([install / exe.name, "workbench", data, "--fixed-data-dir", "--port", "0"],
+    result = subprocess.run([*entry(install / exe.name), "workbench", data, "--fixed-data-dir", "--port", "0"],
                             cwd=case, capture_output=True, text=True, encoding="utf8", timeout=10)
     assert result.returncode == 1 and "缺少协作平台技能文件" in result.stderr, result
     assert os.path.normcase(str(install / "plugins/skills/ff-agent-collab/SKILL.md")) in os.path.normcase(result.stderr)
@@ -204,7 +208,7 @@ def verify(exe, case):
         assert backup.read_text(encoding="utf8") == old and skill_files[2].read_text(encoding="utf8") == "my own skill"
         init = {"jsonrpc":"2.0","method":"initialize","id":1}
         for grant, name in ((sender, "CTO"), (peer, "Dev"), (third, "QA"), (new_id(), None)):
-            data = subprocess.run([exe, "workbench-mcp", root], input=json.dumps(init) + "\n", text=True,
+            data = subprocess.run([*entry(exe), "workbench-mcp", root], input=json.dumps(init) + "\n", text=True,
                                   encoding="utf8", capture_output=True, check=True,
                                   env=dict(os.environ, FF_P0_WINDOW_GRANT=grant))
             reply = json.loads(data.stdout)
@@ -213,7 +217,7 @@ def verify(exe, case):
                 assert "error" in reply and "result" not in reply and skill["isError"]
             else:
                 rule = reply["result"]["instructions"]
-                assert "@" + name in rule and "协作测试" in rule and "FF.AgentCollaboration agent" in rule and "read-collaboration-skill" in rule
+                assert "@" + name in rule and "协作测试" in rule and "FF.AgentCollaboration agent" in rule and "collab_help" in rule
                 assert skill["content"][0]["text"].splitlines() == canonical.splitlines()
         pending = send("survives host restart", supersedePrevious=False)
 
@@ -247,7 +251,7 @@ def verify_receipts(exe, case):
 
         def instructions(grant):
             invocation=json.dumps({"jsonrpc":"2.0","method":"initialize","id":1})+"\n"
-            proc=subprocess.run([exe,"workbench-mcp",root],input=invocation,text=True,encoding="utf8",capture_output=True,check=True,
+            proc=subprocess.run([*entry(exe),"workbench-mcp",root],input=invocation,text=True,encoding="utf8",capture_output=True,check=True,
                                 env=dict(os.environ,FF_P0_WINDOW_GRANT=grant))
             return json.loads(proc.stdout)["result"]["instructions"]
         name=peer[:5]
@@ -261,7 +265,7 @@ def verify_receipts(exe, case):
         assert "当前窗口身份：核验协议。" in instructions(peer)
         assert http(url,config,{"name":name,"role":"x"*201},"PUT")[0]==400
         # Keep the same initialized stdio connection alive during a hot identity edit.
-        with subprocess.Popen([exe,"workbench-mcp",root],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf8",
+        with subprocess.Popen([*entry(exe),"workbench-mcp",root],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf8",
                               env=dict(os.environ,FF_P0_WINDOW_GRANT=peer)) as process:
             def rpc(method,params):
                 process.stdin.write(json.dumps({"id":1,"jsonrpc":"2.0","method":method,"params":params})+"\n")
@@ -269,9 +273,21 @@ def verify_receipts(exe, case):
                 return json.loads(process.stdout.readline())["result"]
             assert "核验协议" in rpc("initialize",{})["instructions"]
             assert http(url,config,{"name":name,"role":" "},"PUT")[0]==204
-            assert {tool["name"] for tool in rpc("tools/list",{})["tools"]} == {
+            assert {tool["name"] for tool in rpc("tools/list",{})["tools"]} >= {
                 "send_to_agent","report_task_status","receive_message","collab_call","collab_help"}
             assert json.loads(rpc("tools/call",{"name":"collab_call","arguments":{"command":"list-windows"}})["content"][0]["text"])
+            def tool(name, **arguments):
+                return rpc("tools/call",{"name":name,"arguments":arguments})
+            schema=json.loads(tool("collab_help",command="read-collaboration-skill")["content"][0]["text"])["inputSchema"]
+            assert {"messaging","plugins"} <= set(schema["properties"]["topic"]["enum"])
+            for command,args,skill,reference in (
+                ("read_collaboration_skill",{"topic":"messaging"},"ff-agent-collab","messaging.md"),
+                ("read_development_skill",{"kind":"review","topic":"review-checklist"},"ff-code-review","review-checklist.md"),
+            ):
+                document=tool("collab_call",command=command,args=args)["content"][0]["text"]
+                expected=exe.parent/"plugins/skills"/skill/"references"/reference
+                assert document.splitlines()==expected.read_text("utf8").splitlines()
+                assert tool("collab_call",command=command,args=dict(args,topic="../SKILL.md"))["isError"]
             assert "role" not in next(w for w in call(sender,"list_windows") if w["name"]=="@"+name)
             process.stdin.close()
         assert "当前窗口身份" not in instructions(peer)

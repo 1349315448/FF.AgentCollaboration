@@ -3,31 +3,69 @@ using FF.AgentCollaboration.Infrastructure.Files;
 
 namespace FF.AgentCollaboration.Application;
 
+internal sealed record SkillTopic(string Id,string Title);
+internal sealed record PlatformSkillDocument(string Content,IReadOnlyList<SkillTopic> Topics);
+
 internal static class CollaborationSkill
 {
     internal const string Id = "collab_skill";
     private const string Marker = "<!-- Managed by FF.AgentCollaboration -->";
-    internal static string Read() => ReadFile(PlatformSkill.Collaboration);
+    private static readonly Dictionary<string,IReadOnlyList<SkillTopic>> References=new(StringComparer.Ordinal)
+    {
+        [PlatformSkill.Collaboration]=[
+            new("messaging","消息与交付"),
+            new("cards-and-workflows","确认卡与流程"),
+            new("secrets","密钥管理"),
+            new("schedules","定时任务"),
+            new("plugins","插件管理"),
+            new("workbench-guide","工作台操作"),
+            new("cli-reference","CLI 命令与示例")
+        ],
+        [PlatformSkill.Review]=[new("review-checklist","代码审核细项清单")],
+        ["ff-frontend-design"]=[
+            new("ui-details","UI 细节质量指南"),
+            new("interaction-and-self-review","交互健壮性与交付自检")
+        ],
+        ["ff-systematic-debugging"]=[
+            new("root-cause-tracing","根因回溯指南"),
+            new("condition-based-waiting","条件等待替代固定延时")
+        ],
+        ["ff-test-driven-development"]=[new("testing-anti-patterns","测试反模式清单")]
+    };
 
-    internal static string ReadPlatform(string name)
+    internal static IReadOnlyList<SkillTopic> Topics(string skill) => References.GetValueOrDefault(skill)??[];
+    internal static string Read(string? topic=null) => ReadDocument(PlatformSkill.Collaboration,topic);
+
+    internal static PlatformSkillDocument ReadPlatform(string name,string? topic)
     {
         var skill = PlatformSkill.All.FirstOrDefault(skill => StringComparer.OrdinalIgnoreCase.Equals(skill.Name, name))
             ?? throw new WorkbenchError("未找到该平台技能", WorkbenchFailure.NotFound);
-        return ReadFile(skill.Name);
+        return new(ReadDocument(skill.Name,topic),Topics(skill.Name));
     }
 
-    internal static string ReadDevelopment(string? kind)
+    internal static string ReadDevelopment(string? kind,string? topic=null)
     {
         if (kind == null || !PlatformSkill.DevelopmentKinds.Contains(kind, StringComparer.Ordinal))
             throw new WorkbenchError("请选择已列出的开发技能");
-        return ReadFile(kind switch
+        return ReadDocument(kind switch
         {
             "develop" => PlatformSkill.Development,
             "review" => PlatformSkill.Review,
             _ => kind
-        });
+        },topic);
     }
     internal static string ReadTeam(bool leader) => ReadFile(leader ? "ff-team-leader" : "ff-team-member");
+
+    private static string ReadDocument(string skill,string? topic)
+    {
+        if(topic==null) return ReadFile(skill);
+        var reference=Topics(skill).FirstOrDefault(item=>StringComparer.Ordinal.Equals(item.Id,topic))
+            ?? throw new WorkbenchError("请选择该技能目录中列出的专题");
+        string path=Path.Combine(Plugins.PluginLayout.Under(AppContext.BaseDirectory,"skills"),skill,"references",reference.Id+".md");
+        using var file=ProjectFileBrowser.OpenVerified(path);
+        using var reader=new StreamReader(file);
+        return reader.ReadToEnd();
+    }
 
     internal static string ReadFile(string folder)
     {

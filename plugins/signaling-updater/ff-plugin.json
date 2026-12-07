@@ -1,14 +1,14 @@
 {
   "id": "ff-signaling-updater",
   "name": "信令服务器更新",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "检查信令更新、查看进度、提交已授权更新或重启并复核健康。",
   "requiredSecrets": [
-    {"name": "SIGNALING_ADMIN_KEY", "kind": "text", "description": "信令维护密钥原文，其 UTF-8 SHA-256 写入服务器 Updates:AdminKeyHash。"},
-    {"name": "SIGNALING_TLS_CA", "kind": "file", "description": "信令 HTTPS 端点的受信 CA 或自签公共证书，PEM 格式。"}
+    {"name": "SIGNALING_ADMIN_KEY", "kind": "text", "description": "信令维护密钥原文，其 UTF-8 SHA-256 写入服务器 Updates:AdminKeyHash。"}
   ],
   "requiredEnv": [
-    {"name": "SIGNALING_BASE_URL", "description": "信令 HTTPS 源地址，包含实际域名或 IP 和端口"}
+    {"name": "SIGNALING_BASE_URL", "description": "信令 HTTPS 源地址，包含实际域名或 IP 和端口"},
+    {"name": "SIGNALING_TLS_SHA256", "optional": true, "description": "公网受信证书留空。自签证书填从服务器核对的 64 位 SHA-256 证书指纹。"}
   ],
   "skills": [{"path": "skills/signaling-updater/SKILL.md"}],
   "mcps": [
@@ -19,8 +19,8 @@
       "args": ["${pluginDir}/mcp/server.mjs"],
       "env": {
         "SIGNALING_ADMIN_KEY": "${secret:SIGNALING_ADMIN_KEY}",
-        "SIGNALING_TLS_CA": "${secretFile:SIGNALING_TLS_CA}",
-        "SIGNALING_BASE_URL": "${env:SIGNALING_BASE_URL}"
+        "SIGNALING_BASE_URL": "${env:SIGNALING_BASE_URL}",
+        "SIGNALING_TLS_SHA256": "${env:SIGNALING_TLS_SHA256}"
       }
     }
   ]

@@ -1,0 +1,64 @@
+# 消息与交付
+
+## 找收件人
+
+- 同组用 `@名称`。发件身份由当前窗口凭据决定。只在用户授权范围内操作。
+- 跨本机小组，先请用户在「协作小组 → 本机小组」选双方可访问成员。获准后用 `list-windows --allTopics true --detail true` 查地址。可发给 `@小组/名称`。同名时用完整窗口或远程胶囊 ID。
+- 受限协助联系人带 `returnContact: true`。来信的 `RETURN_CONTACT` 是发件 Agent 的联系人 ID。
+- 常驻协作对象带 `permanentGroup: true`。用返回的 `target` 精确寻址。双方已选成员都可主动发信。
+- 跨机回原任务时沿用信封的 `@reply-…` 和 `replyTo`，可附获准的 Markdown。专用审阅窗只处理当前授权来信。遇到 `READ_ONLY`，只审阅和回信，禁止写文件、提交或推送。
+
+## 读信封
+
+| 字段 | 含义 |
+| --- | --- |
+| `MSG_ID`、`FROM_AGENT`、`MSG` | 消息编号、发件人、正文。有正文即可直接处理。 |
+| `SUMMARY`、`HANDOFF_DOC`、`ATTACH_FILES` | 交接摘要、文档路径、附件路径。 |
+| `RETURN_HINT`、`GROUP_REPLY` | 回复要求及原话题回信地址。本机用户用 `@工作台用户`。 |
+| `REPLY_TO`、`REPLY_KIND` | 原任务编号、进展或最终结果。 |
+| `REPLY_POLICY` | `none` 无需回复。 `result_only` 只回最终结果。 `required` 必须回复。 |
+
+## 投递、领取和结案
+
+- 发送成功返回 `queued`。收到短编号或原生通知时用 `receive_message`。省略编号领取最早可收的一封。返回 null 时结束。
+- `MSG_BATCH` 通知传 `batch: true` 和提醒中的 `messageId`。返回的 `items` 各有编号和回复要求。先读完本批，再逐条处理。
+- 平台登记送达。开始办某条任务用 `report_task_status` 上报 `working`。真缺信息才报 `need_info`。准备回复时可报 `replying`。
+- 无需回信的任务结束时上报 `completed`。需回信的任务用原编号和 `finalReply: true` 结案。普通关联回信无需再回执。
+- `required` 的用户任务可用 `finalReply: false` 确认下一步，完成后回最终结果。明确提问直接答复。
+- `result_only` 任务接单上报 `working`。受阻无法继续时，用最终回信说清缺什么。普通 Agent 同步和关联回信默认 `none`，使用旧 `autoReturnHint` 派单默认 `result_only`。
+- 短编号冲突时用完整编号。文档路径错误或超范围时先更正路径。
+
+```sh
+FF.AgentCollaboration agent receive-message --batch true --messageId 1258ab45
+FF.AgentCollaboration agent report-task-status --messageId 1258ab45 --status working
+FF.AgentCollaboration agent report-task-status --messageId 1258ab45 --status completed
+```
+
+最后一行只用于无需回信的任务。
+
+## 派单与执行
+
+- 写清项目、模块、入口、目标、约束和验收方式。长说明用 `document` 附原文，正文保留摘要。
+- 询问或派单必须有 `target` 或 `targets`。群聊无 @ 的消息只留在本组。独立任务用 `supersedePrevious: false`。
+- 负责人从接单做到验证和回报。遇到问题先排查，按授权直接推进。缺权限就在原话题发确认卡，写清目标和影响。用户确认后续办，拒绝时说明结果。登录或密钥解锁由用户操作。
+- 已验证同一版本和条件时复用证据。内容变了或证据缺项时，只补相关验证。另派测试或复核由用户指定。发布由指定负责人执行打包、签署、上线和回报。
+- 源码和知识库能解决的问题直接处理。确需澄清时，`required` 用关联回信，`result_only` 按最终结果回报阻塞。收到「待补充」后给出缺失位置和前提，随后继续上报状态。
+- 群里只发待决定事项、影响交付的异常和最终结果。回报写明结果、验证和交付位置。已经登记的状态与同一授权请求只发一次。
+- 工作台「异常停工」会列出仍在 `working` 的任务。组长核对原信、终端与审批状态后决定接续。后续回信或上报沿用原编号。
+- 发现可复用的新入口、规则和排查结论时，按 `read-knowledge-skill` 归档。已有准确记录直接引用。
+
+## 交付文件或链接
+
+- 先核对文件存在。把图片、视频、文档、发布包和校验清单用 `files` 发给 `@工作台用户`。正文写明用途。每条最多 20 个文件，超出时分批。
+- 群聊交办带 `replyTo`。用户在 CLI 直接交办时省略。跨端按获准的回信和附件权限处理。
+- 用户发截图提问时直接回答。交付成果时再发送清单。可在 CLI 同时展示结果。
+- 用户点击文件名可预览支持的格式。发布包等文件可定位到项目文件夹。
+- 在线文档和下载地址用可访问的完整 HTTP 或 HTTPS 地址，每行一个。单独交付链接也发群聊。用户点开会进入浏览器新标签。
+
+```sh
+FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","message":"操作视频、说明与安装包","files":["output/demo.mp4","docs/usage.md","output/workbench.zip"]}'
+```
+
+## 撤回与重发
+
+`delivery_uncertain` 表示终端可能已收到消息。先查原会话，确认未执行后再重发。重发会产生新编号。撤回和重发各自单独调用。撤回字段不能与正文或文档混传。覆盖只影响同一发件人与同一目标之间可撤回的消息，已开工的任务继续执行。示例见 `cli-reference`。

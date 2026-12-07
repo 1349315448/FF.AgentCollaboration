@@ -294,6 +294,8 @@
   border-top:1px solid var(--line); padding:8px 8px 4px; margin-top:4px; flex:none;
 }
 .chat-forward-footer { display:grid; gap:8px; }
+.chat-confirmation a { color:var(--accent-text); text-decoration:underline; overflow-wrap:anywhere; }
+.chat-confirmation-hint { margin:4px 0 0; color:var(--muted); font-size:12px; }
 .chat-forward-meta {
   display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px;
   color:var(--muted); font-size:12px;

@@ -49,6 +49,9 @@ const permissionChecks=[
  {command:["FF.AgentCollaboration","agent","receive-message"],allow:true},
  {command:["FF.AgentCollaboration","agent","report-task-status","--messageId","12345678","--status","working"],allow:true},
  {command:["FF.AgentCollaboration","agent","read-development-skill","--kind","develop"],allow:true},
+ {command:["FF.AgentCollaboration","agent","read-collaboration-skill","--topic","messaging"],allow:true},
+ {command:["FF.AgentCollaboration","agent","read-development-skill","--kind","review","--topic","review-checklist"],allow:true},
+ {command:["FF.AgentCollaboration","agent","read-collaboration-skill","--topic","../SKILL.md"],allow:false},
  {command:["FF.AgentCollaboration","agent","kb-search","--query","test"],allow:true},
  {command:["FF.AgentCollaboration","agent","kb-read","--path","docs/example.md"],allow:true},
  {command:["FF.AgentCollaboration","agent","workbench-update","--action","restart"],allow:false},
@@ -399,7 +402,7 @@ def verify(dll, case, port, engine):
                                       text=True,encoding="utf-8",capture_output=True,timeout=25)
                 assert result.returncode==0 and "CONFIRMED_FIXTURE_OUTPUT" in result.stdout, result.stderr
             trusted={**env,"TEST_CLI_PERMISSIONS":"1","PATH":str(dll.parent)+os.pathsep+env["PATH"]}
-            for denied_count,extra in ((3,{}),(8,{"TEST_CLI_SHADOW":"1"})):
+            for denied_count,extra in ((4,{}),(11,{"TEST_CLI_SHADOW":"1"})):
                 if extra and os.name=="nt":
                     (folder/"FF.AgentCollaboration.exe").touch()
                 elif extra:
@@ -410,7 +413,7 @@ def verify(dll, case, port, engine):
                 result=subprocess.run(entry,cwd=folder,env={**trusted,**extra},input="hello\n"+"n\n"*denied_count+"/trace\n/exit\n",
                                       text=True,encoding="utf-8",capture_output=True,timeout=25)
                 assert result.returncode==0 and "CLI_PERMISSION_FIXTURE_OK" in result.stdout, result.stdout[-1000:]
-                assert result.stdout.count("[自动审批]")==8-denied_count, result.stdout[-1000:]
+                assert result.stdout.count("[自动审批]")==11-denied_count, result.stdout[-1000:]
     return engine
 
 

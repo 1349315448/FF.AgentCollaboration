@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { request } from 'node:https';
+import { isIP } from 'node:net';
+import { checkServerIdentity, connect } from 'node:tls';
 import { assert, serve, tool, ToolError, versionNumber } from './stdio.mjs';
 
 const sessionPath = '/api/signaling/v1';
@@ -7,28 +9,60 @@ const operationPattern = /^[0-9a-f]{32}$/;
 const versionPattern = /^\d+(?:\.\d+){2,3}$/;
 const phases = new Set(['idle', 'check_failed', 'downloading', 'verifying', 'installing',
   'waiting', 'restarting', 'failed', 'cancelled']);
+const fingerprintPattern = /^[0-9a-f]{64}$/i;
+const setupHint = '请一次性升级到支持托管更新的信令版本，使用受管启动器运行，并配置 Updates:AdminKeyHash、更新清单地址与验签公钥。';
 
 async function client() {
   const base = new URL(process.env.SIGNALING_BASE_URL ?? '');
   assert(base.protocol === 'https:' && base.pathname === '/' && !base.username && !base.password &&
     !base.search && !base.hash, 'SIGNALING_BASE_URL 必须是信令 HTTPS 源地址');
   const key = process.env.SIGNALING_ADMIN_KEY;
-  assert(/^[0-9a-f]{64}$/i.test(key ?? ''), '请通过密钥卡片绑定 64 位十六进制信令维护密钥');
+  assert(fingerprintPattern.test(key ?? ''), '请通过密钥卡片绑定 64 位十六进制信令维护密钥');
+  const suppliedPin = process.env.SIGNALING_TLS_SHA256?.trim();
+  const pin = suppliedPin?.replace(/[:\s]/g, '').toLowerCase();
+  assert(!suppliedPin || fingerprintPattern.test(pin), 'SIGNALING_TLS_SHA256 必须是 64 位十六进制证书指纹');
   const file = process.env.SIGNALING_TLS_CA;
-  assert(file, '请通过文件密钥卡片绑定 TLS 公共证书或 CA');
-  const ca = await readFile(file);
-  assert(ca.includes('-----BEGIN CERTIFICATE-----'), 'TLS 文件密钥应为 PEM 公共证书或 CA');
-  return (route, method = 'GET', data) => send(new URL(sessionPath + route, base), ca, key, method, data);
+  const ca = !pin && file ? await readFile(file).catch(() => {
+    throw new ToolError('无法读取 SIGNALING_TLS_CA，请检查 PEM 公共证书路径');
+  }) : undefined;
+  assert(!ca || ca.includes('-----BEGIN CERTIFICATE-----'), 'SIGNALING_TLS_CA 应为 PEM 公共证书或 CA');
+  return (route, method = 'GET', data) => send(new URL(sessionPath + route, base), { ca, pin, key }, method, data);
 }
 
-function send(url, ca, key, method, data) {
+function pinnedConnection(pin, signal) {
+  return ({ host, port }, ready) => {
+    const socket = connect({ host, port, servername: isIP(host) ? undefined : host, signal, rejectUnauthorized: false });
+    socket.once('error', ready);
+    socket.once('secureConnect', () => {
+      socket.removeListener('error', ready);
+      const certificate = socket.getPeerCertificate();
+      const now = Date.now();
+      let failure;
+      if (certificate.fingerprint256?.replace(/:/g, '').toLowerCase() !== pin)
+        failure = '信令 TLS 证书指纹不匹配，请从服务器核对 SIGNALING_TLS_SHA256';
+      else if (checkServerIdentity(host, certificate) ||
+        !(Date.parse(certificate.valid_from) <= now && now <= Date.parse(certificate.valid_to)))
+        failure = '信令 TLS 证书名称或有效期不匹配，请核对 HTTPS 地址及服务端证书';
+      // 自签模式也必须先验证证书，再把连接交给 HTTP，避免提前发送维护密钥。
+      if (failure) {
+        socket.destroy();
+        ready(new ToolError(failure));
+        return;
+      }
+      ready(null, socket);
+    });
+  };
+}
+
+function send(url, { ca, pin, key }, method, data) {
   const body = data === undefined ? null : Buffer.from(JSON.stringify(data));
   const headers = { accept: 'application/json' };
   if (url.pathname !== sessionPath + '/status') headers.authorization = 'Bearer ' + key;
   if (body) Object.assign(headers, { 'content-type': 'application/json', 'content-length': body.length });
   const signal = AbortSignal.timeout(18000);
   return new Promise((resolve, reject) => {
-    const req = request(url, { ca, rejectUnauthorized: true, method, headers, signal }, async response => {
+    const tlsOptions = pin ? { createConnection: pinnedConnection(pin, signal) } : { ca, rejectUnauthorized: true };
+    const req = request(url, { ...tlsOptions, method, headers, signal }, async response => {
       try {
         if (response.statusCode === 204) {
           response.resume();
@@ -50,11 +84,15 @@ function send(url, ca, key, method, data) {
       } catch (failure) { reject(failure); }
     });
     req.on('error', error => {
+      if (error instanceof ToolError) {
+        reject(error);
+        return;
+      }
       const tls = error.code?.startsWith('ERR_TLS_') || [
         'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
-        'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_HAS_EXPIRED',
+        'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID',
       ].includes(error.code);
-      reject(new ToolError(tls ? '信令 TLS 校验失败，请核对地址、证书有效期和绑定的 CA' :
+      reject(new ToolError(tls ? '信令 TLS 校验失败，请核对地址、证书有效期与信任链。自签证书请填写证书指纹' :
         '无法连接信令服务，请核对地址和网络'));
     });
     req.end(body);
@@ -65,9 +103,11 @@ function state(data) {
   assert(versionPattern.test(data?.current ?? '') && typeof data.managed === 'boolean' &&
     typeof data.configured === 'boolean' && phases.has(data.progress?.phase), '信令更新状态格式无效');
   const { current, available, configured, managed, progress, last } = data;
+  const notice = managed ? '信令服务尚未配置更新。' : '信令服务未通过受管启动器运行。';
   return {
     current, available: versionPattern.test(available ?? '') ? available : null,
     configured, managed,
+    ...(!configured || !managed ? { setupHint: notice + setupHint } : {}),
     progress: {
       phase: progress.phase,
       downloadedBytes: Number.isSafeInteger(progress.downloadedBytes) ? progress.downloadedBytes : 0,
@@ -90,16 +130,18 @@ async function apply({ action, version, dryRun = true }) {
   else assert(version === undefined, '重启不需要指定发布版本');
   const send = await client();
   const before = await status(send, action === 'restart');
-  assert(before.managed, '请使用受管启动器运行信令服务');
+  assert(before.managed && (action === 'restart' || before.configured), before.setupHint);
   if (action === 'apply')
-    assert(before.configured && before.available === version && before.progress.phase !== 'check_failed',
+    assert(before.available === version && before.progress.phase !== 'check_failed',
       '信令未报告此版本为已验签的可用更新');
   assert(['idle', 'failed', 'cancelled', 'check_failed'].includes(before.progress.phase), '信令已有更新或重启正在执行');
   const target = action === 'apply' ? version : before.current;
-  if (dryRun) return { dryRun: true, action, target, current: before.current };
+  const result = { dryRun, action, target, current: before.current };
+  if (before.setupHint) result.setupHint = before.setupHint;
+  if (dryRun) return result;
   const response = await send('/updates', 'POST', { action, version, mode: 'now' });
   assert(response.status === 202 && operationPattern.test(response.json?.id ?? ''), '信令未确认已受理更新');
-  return { dryRun: false, action, target, current: before.current, id: response.json.id };
+  return { ...result, id: response.json.id };
 }
 
 async function health({ expectedVersion, operationId }) {
@@ -113,7 +155,7 @@ async function health({ expectedVersion, operationId }) {
   return { ...result, tlsVerified: true, healthy: matchesVersion && applied };
 }
 
-await serve('signaling-updater', {
+await serve('signaling-updater', '1.0.1', {
   check_signaling_update: tool('从受信信令查询当前版本与可用签名更新', {}, [], async () => status(await client())),
   get_update_progress: tool('查看当前更新阶段与最近一次切换结果', {}, [], async () => status(await client(), true)),
   apply_signaling_update: tool('预检已确认的更新或重启，或提交信令维护请求', {

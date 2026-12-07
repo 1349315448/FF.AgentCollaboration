@@ -1,0 +1,51 @@
+# 确认卡与流程
+
+## 何时发卡
+
+用户提出需求后，由 Agent 在原小组发确认卡。用户确认后生效。查看存量、启停与撤权用设置或群聊顶栏。
+
+| `kind` | 用途和参数 |
+| --- | --- |
+| `approval` | 一般确认或选择。可用 `details` 补充说明。 |
+| `local_command` | 用户授权本机执行。填 `command`。可用 `workingDirectory` 指定项目内目录，用 `riskNote` 说明影响。 |
+| `release_sign` | 签署发布清单。填 `payloadPath` 和 `expectedSha256`。可指定 `version`、`keyName`、`publicKeyPath` 与 `trustAnchorSha256`。 |
+| `secret_create` | 让用户填写文本密钥或上传 ≤ 2 MiB 文件。详见 `secrets`。 |
+| `schedule_create` | 一次提醒或循环任务。详见 `schedules`。 |
+| `plugin_install`、`plugin_grant`、`plugin_uninstall` | 安装、授权和卸载插件。详见 `plugins`。 |
+
+`local_command` 和 `release_sign` 仅限本机用户确认。其余卡片可由本机或已绑定手机用户处理。卡片自动回传结果。请用户在卡片中操作。密值不进聊天框，本机命令交给卡片执行。
+
+## 怎么发
+
+用 `request_user_confirmation`，CLI 用 `request-user-confirmation --stdin`。都填 `kind`、`title`、`summary`。完整字段可查 `collab_help` 或命令的 `--help`。
+
+- `fields: [{label, value, code?}]` 可展示最多 12 项。`code: true` 用代码样式。
+- `approval` 可传 2 至 6 个 `choices: [{id, label, style?}]`。ID 必须唯一。样式可用 `default`、`primary`、`secondary`、`danger`。
+- 用户选择后返回 `result.choiceId`。省略 `choices` 时沿用确认与拒绝。按钮文案可通过 `confirmLabel`、`rejectLabel` 设置。
+
+```json
+{"kind":"approval","title":"验证范围","summary":"请选择回归范围","choices":[{"id":"smoke","label":"基础"},{"id":"full","label":"完整"}]}
+```
+
+用 `read-team-skill` 查分工，用 `read-knowledge-skill` 查知识记录，用 `read-development-skill` 查开发流程。
+
+## 离线邮件
+
+先在原话题通知用户。只有以下情况可调用 `notify_user_email` 或 `notify-user-email`。
+
+- 等用户决策 `decision_needed`
+- 提醒处理确认卡 `confirmation_card`
+- 向用户交付整项任务 `task_completed`
+- 需要用户处理登录、授权或严重阻塞 `blocked`
+
+内部派单、审核、测试往来和普通进度禁止发邮件。返回 `not_configured`、`ui_active` 或 `cooldown` 时结束本次发信。
+
+## 更新后接续
+
+先把进度和下一步写入原任务记录。调用 `resume-after-restart`，在正文写原任务 ID 或记录路径。
+
+```json
+{"message":"重启后继续验证 MSG_ID abcd1234，从任务记录第 3 步开始。"}
+```
+
+用 `workbench-update` 的 `{"action":"check"}` 查版本。接到群聊更新或重启任务时传原 `messageId`。更新时填查到的 `version`，默认等空闲执行。返回 `awaiting_user` 时由用户在原消息下批准。用同一编号查状态。新进程完成检查并启动原会话后，接续说明才会进入收件队列。

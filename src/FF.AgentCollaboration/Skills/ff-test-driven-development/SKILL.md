@@ -36,3 +36,5 @@ description: 用可复验的测试保护核心业务规则、接口契约与 Bug
 
 - [测试反模式清单](references/testing-anti-patterns.md)
 
+在工作台使用 `FF.AgentCollaboration agent read-development-skill --kind ff-test-driven-development --topic testing-anti-patterns`。
+

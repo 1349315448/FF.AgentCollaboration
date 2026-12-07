@@ -163,7 +163,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
     {posts.map(post=>{
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
       const system=!!post.application || post.source==="workbench-system" || ["audit","blocked","permission"].includes(post.kind??"");
-      const quickReply=canReply && !mine && !system && !post.confirmation && sendable.get(post.source);
+      const quickReply=canReply && !mine && !system && sendable.get(post.source);
       const followupKeys=canReply && mine && !system && !post.confirmation
         ? [...new Set(post.receipts.map(r=>r.target).filter(key=>sendable.has(key)))]
         : [];

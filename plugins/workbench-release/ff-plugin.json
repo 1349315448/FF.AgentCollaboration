@@ -1,10 +1,10 @@
 {
   "id": "ff-workbench-release",
   "name": "工作台版本发布",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "校验五平台产物，准备用户签署载荷，上传并核验 GitHub Release。",
   "requiredSecrets": [
-    {"name": "GITHUB_TOKEN", "kind": "text", "description": "在 GitHub 官方 https://github.com/settings/personal-access-tokens/new 创建 Fine-grained Token。选择发布仓库，允许 Contents: Read and write，把令牌粘贴到群聊密钥卡片的密码输入框并保存。"}
+    {"name": "GITHUB_TOKEN", "kind": "text", "description": "在 GitHub 官方 https://github.com/settings/personal-access-tokens/new 创建 Fine-grained Token。先选 Only select repositories 并勾选发布仓库，再展开 Repository permissions（或点 Add permissions），将 Contents 设为 Read and write。把令牌填入群聊密钥卡片并保存。"}
   ],
   "requiredEnv": [
     {"name": "RELEASE_REPO", "description": "GitHub 发布仓库，格式为 owner/repo，例如 1349315448/FF.AgentCollaboration"},

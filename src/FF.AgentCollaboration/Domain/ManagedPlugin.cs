@@ -13,7 +13,8 @@ internal sealed record PluginEdit(string? Revision,PluginBinding Binding);
 internal sealed record PluginInstall(string PreviewId,PluginBinding? Binding);
 internal sealed record PluginSecretRequest(string Topic,string? ProjectPath,string Name,string Revision);
 internal sealed record PluginSecret(string Name,string Kind,string? Description);
-internal sealed record PluginEnvironment(string Name,string? Description,string? DefaultValue);
+internal sealed record PluginEnvironment(string Name,string? Description,string? DefaultValue,
+    [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Optional=false);
 internal sealed record PluginSkill(string Path);
 internal sealed record PluginManifest(string Id,string Name,string Version,string? Description,
     PluginSecret[]? RequiredSecrets,PluginEnvironment[]? RequiredEnv,PluginSkill[]? Skills,ManagedMcp[]? Mcps,JsonElement? Ui)

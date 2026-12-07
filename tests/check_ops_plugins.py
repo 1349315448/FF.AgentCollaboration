@@ -18,12 +18,13 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-from check_file_secrets import agent, await_clean, build_hook, host, http, multipart, page, projected
+from check_file_secrets import agent, await_clean, build_hook, host, http, page, projected
 from ops_plugin_fixture import REPO, github, openssl, signaling, wait_for
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE, SIGNAL = "ff-workbench-release", "ff-signaling-updater"
+PLUGIN_VERSION = "1.0.1"
 VERSION = "1.0.50"
 PACKAGE_NAMES = ["FF.AgentCollaboration-win-x64.zip", *(
     f"FF.AgentCollaboration-{rid}.tar.gz" for rid in ("linux-x64", "linux-arm64", "osx-x64", "osx-arm64"))]
@@ -35,12 +36,12 @@ def accepted(reply, code=200):
 
 
 @contextmanager
-def operator(entry, prohibited):
+def operator(entry, prohibited, environment=None):
     assert not entry["env"]
     assert all(value not in json.dumps(entry,ensure_ascii=False) for value in prohibited)
     commands = [entry["command"], *entry["args"]]
     with subprocess.Popen(commands, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True, encoding="utf8") as process:
+                          text=True, encoding="utf8", env=environment) as process:
         index = 0
 
         def request(method, params=None, notice=False):
@@ -74,6 +75,7 @@ def operator(entry, prohibited):
         try:
             session = request("initialize", {"protocolVersion":"2024-11-05","capabilities":{}})
             assert session["protocolVersion"] == "2024-11-05"
+            assert session["serverInfo"]["version"] == PLUGIN_VERSION
             request("notifications/initialized", notice=True)
             yield call, {row["name"] for row in request("tools/list")["tools"]}
         finally:
@@ -182,14 +184,18 @@ def verify_cache(call, project):
 def verify_signaling(call, tools, origin, cert, hits, approve, restart):
     assert tools == {"check_signaling_update","get_update_progress","apply_signaling_update","check_signaling_health"}
     update = call("check_signaling_update")
-    assert update["managed"]
+    assert update["managed"] and not update["configured"]
+    assert "尚未配置更新" in update["setupHint"] and "Updates:AdminKeyHash" in update["setupHint"]
     version = update["current"]
     progress = call("get_update_progress")
     assert progress["progress"]["phase"] == "idle"
-    assert call("check_signaling_health",{"expectedVersion":version})["healthy"]
+    health = call("check_signaling_health",{"expectedVersion":version})
+    assert health["healthy"] and health["tlsVerified"] and health["setupHint"] == update["setupHint"]
     assert not call("check_signaling_health",{"expectedVersion":"9.99.1"})["healthy"]
-    assert call("apply_signaling_update",{"action":"restart"})["dryRun"]
-    call("apply_signaling_update",{"action":"apply","version":"9.99.1","dryRun":False},error=True)
+    restart_preview = call("apply_signaling_update",{"action":"restart"})
+    assert restart_preview["dryRun"] and restart_preview["setupHint"] == update["setupHint"]
+    assert call("apply_signaling_update",{"action":"apply","version":"9.99.1","dryRun":False},
+                error=True) == update["setupHint"]
     assert all(method!="POST" for method,_,_ in hits)
 
     request = Request(origin+"/api/signaling/v1/updates",b'{"action":"restart"}',
@@ -212,7 +218,49 @@ def verify_signaling(call, tools, origin, cert, hits, approve, restart):
     ready = wait_for(probe,lambda status:status.get("healthy") is True)
     assert ready["tlsVerified"] and ready["last"]["status"]=="applied"
     assert any(method=="POST" and status==202 for method,_,status in hits)
-    print("PASS signaling 4 tools, CA-validated TLS, AdminKeyHash denial, dry run and real server restart with fixture supervision")
+    print("PASS signaling 4 tools, pinned self-signed TLS, configured=false guidance, AdminKeyHash denial and isolated restart")
+
+
+def verify_trust_and_unmanaged(package, signal_folder, case, admin, prohibited):
+    unpacked = case/"direct-plugin"
+    with ZipFile(package) as archive:
+        archive.extractall(unpacked)
+    entry = {"command":"node","args":[str(unpacked/"mcp/server.mjs")],"env":{}}
+    unmanaged = case/"unmanaged"
+    unmanaged.mkdir()
+    with signaling(signal_folder,unmanaged,admin,managed=False) as (origin,cert,hits,_):
+        environment = dict(os.environ,SIGNALING_BASE_URL=origin,SIGNALING_ADMIN_KEY=admin,
+                           SIGNALING_TLS_CA="",SIGNALING_TLS_SHA256="",NODE_EXTRA_CA_CERTS="")
+        with operator(entry,prohibited,environment) as (call,_):
+            assert "TLS 校验失败" in call("check_signaling_update",error=True)
+        assert not hits
+
+        trusted = dict(environment,NODE_EXTRA_CA_CERTS=str(cert))
+        with operator(entry,prohibited,trusted) as (call,_):
+            update = call("check_signaling_update")
+            hint = update["setupHint"]
+            assert not update["managed"] and "受管启动器" in hint and "Updates:AdminKeyHash" in hint
+            health = call("check_signaling_health")
+            assert health["tlsVerified"] and health["healthy"] and health["setupHint"] == hint
+            assert call("apply_signaling_update",{"action":"restart","dryRun":False},error=True) == hint
+        assert all(method!="POST" for method,_,_ in hits)
+
+        before = len(hits)
+        for config,reason in (("0"*64,"指纹不匹配"),("0"*63,"64 位十六进制"),(" : : ","64 位十六进制")):
+            with operator(entry,prohibited,dict(trusted,SIGNALING_TLS_SHA256=config)) as (call,_):
+                assert reason in call("check_signaling_update",error=True)
+        assert len(hits)==before, "A rejected connection carried an HTTP request"
+
+        pin = sha256(openssl("x509","-in",cert,"-outform","DER")).hexdigest()
+        different_host = dict(environment,SIGNALING_BASE_URL=origin.replace("127.0.0.1","localhost"),
+                              SIGNALING_TLS_SHA256=pin)
+        with operator(entry,prohibited,different_host) as (call,_):
+            assert "证书名称或有效期不匹配" in call("check_signaling_update",error=True)
+        assert len(hits)==before
+
+        with operator(entry,prohibited,dict(environment,SIGNALING_TLS_CA=str(cert))) as (call,_):
+            assert call("check_signaling_health")["tlsVerified"]
+    print("PASS default trust, wrong/malformed pins before HTTP even with a trusted CA, host mismatch, legacy explicit CA and managed=false guidance")
 
 
 def check(workbench, signal_folder, case):
@@ -227,7 +275,7 @@ def check(workbench, signal_folder, case):
     anchor = sha256(openssl("pkey","-pubin","-in",public,"-outform","DER")).hexdigest()
     for name in PACKAGE_NAMES:
         (output/name).write_bytes(os.urandom(90) + name.encode())
-    zips = {name:ROOT/"output"/"plugins"/f"{name}-1.0.0.zip" for name in (RELEASE,SIGNAL)}
+    zips = {name:ROOT/"output"/"plugins"/f"{name}-{PLUGIN_VERSION}.zip" for name in (RELEASE,SIGNAL)}
     token, admin = "fixture_GitHub_" + os.urandom(20).hex(), os.urandom(32).hex()
     with patch.dict(os.environ,NUGET_SCRATCH=str(case/"nuget")):
         hook = build_hook(case)
@@ -274,8 +322,9 @@ def check(workbench, signal_folder, case):
                 rel_bind = {"RELEASE_REPO":REPO}
                 sig_bind = {"SIGNALING_BASE_URL":origin}
                 assert bind(RELEASE,rel_bind)["bindings"][0]["status"]["missingSecrets"]==["GITHUB_TOKEN"]
-                assert set(bind(SIGNAL,sig_bind)["bindings"][0]["status"]["missingSecrets"])=={
-                    "SIGNALING_ADMIN_KEY","SIGNALING_TLS_CA"}
+                blank = bind(SIGNAL,{})["bindings"][0]["status"]
+                assert blank["missingSecrets"]==["SIGNALING_ADMIN_KEY"] and blank["missingEnv"]==["SIGNALING_BASE_URL"]
+                assert bind(SIGNAL,sig_bind)["bindings"][0]["status"]["missingEnv"]==[]
                 assert projected(case,grant,plugins=True)==[]
                 for window in (ops,other):
                     api(f"/api/windows/{window}/secret-permissions",
@@ -283,35 +332,32 @@ def check(workbench, signal_folder, case):
                 github_card=missing(RELEASE,"GITHUB_TOKEN")
                 metadata=db.execute("SELECT request FROM user_confirmations WHERE id=?",(github_card,)).fetchone()[0]
                 assert "https://github.com/settings/personal-access-tokens/new" in metadata
+                assert all(step in metadata for step in ("Only select repositories","Repository permissions",
+                                                        "Add permissions","Contents","Read and write"))
                 api(f"/api/topics/{topic}/confirmations/{github_card}/secret",dict(decision="save",value=token))
                 admin_card=missing(SIGNAL,"SIGNALING_ADMIN_KEY")
                 api(f"/api/topics/{topic}/confirmations/{admin_card}/secret",dict(decision="save",value=admin))
-                file_card=missing(SIGNAL,"SIGNALING_TLS_CA")
-                accepted(multipart(base,f"/api/topics/{topic}/confirmations/{file_card}/secret",view,
-                                   dict(decision="save"),pem.read_bytes(),name=pem.name))
                 assert all(plugin(name)["bindings"][0]["status"]["ready"] for name in zips)
                 assert projected(case,other_grant,plugins=True)==[]
                 entries={entry["name"]:entry for entry in projected(case,grant,plugins=True)}
                 assert set(entries)=={"workbench-release","signaling-updater"}
-                print("PASS real plugin cards, project enable and only the operations window receives both tools")
+                print("PASS plugin cards, required HTTPS origin and optional pin, no TLS file secret, window authorization")
 
                 prohibited = [token,admin,pem.name,"secret-file-leases","-----BEGIN CERTIFICATE-----"]
                 with operator(entries["workbench-release"],prohibited) as (call,tools):
                     verify_release(call,tools,project,private,approve_sign,(calls,release,assets,faults))
-                with operator(entries["signaling-updater"],prohibited) as (call,tools):
+                pin = sha256(openssl("x509","-in",pem,"-outform","DER")).hexdigest().upper()
+                bind(SIGNAL,dict(sig_bind,SIGNALING_TLS_SHA256=" : ".join(pin[index:index+2] for index in range(0,64,2))))
+                pinned = next(entry for entry in projected(case,grant,plugins=True) if entry["name"]=="signaling-updater")
+                with operator(pinned,prohibited) as (call,tools):
                     verify_signaling(call,tools,origin,pem,hits,lambda:confirmation("approval"),restart)
-                wrong_pem = case/"wrong-ca.pem"
-                openssl("req","-x509","-new","-key",private,"-days",1,"-out",wrong_pem,
-                        "-subj","/CN=Different Fixture CA")
-                accepted(multipart(base,"/api/secrets",view,dict(name="OTHER_CA",scope="project",
-                    projectPath=str(project),kind="file"),wrong_pem.read_bytes(),name=wrong_pem.name))
-                bind(SIGNAL,sig_bind,{"SIGNALING_TLS_CA":"OTHER_CA"})
+                bind(SIGNAL,dict(sig_bind,SIGNALING_TLS_SHA256="0"*64))
                 rejected = next(entry for entry in projected(case,grant,plugins=True) if entry["name"]=="signaling-updater")
                 before = len(hits)
-                with operator(rejected,prohibited+[wrong_pem.name]) as (call,_):
-                    assert "TLS 校验失败" in call("check_signaling_health",error=True)
+                with operator(rejected,prohibited) as (call,_):
+                    assert "指纹不匹配" in call("check_signaling_update",error=True)
                 assert len(hits)==before
-                print("PASS a different CA is rejected before any signaling API request")
+                print("PASS incorrect pinned certificate rejected before any signaling API request")
                 await_clean(state/"secret-file-leases")
                 for name, original in zips.items():
                     data=state/"plugins"/"data"/name/"fixture-runtime-auth.txt"
@@ -323,9 +369,10 @@ def check(workbench, signal_folder, case):
                     with ZipFile(BytesIO(raw)) as archive:
                         contents=b"".join(archive.read(file) for file in archive.namelist())
                         assert not any(value.encode() in contents for value in prohibited[:-1])
-                        assert pem.read_bytes() not in contents and wrong_pem.read_bytes() not in contents
+                        assert pem.read_bytes() not in contents
                         assert str(project).encode() not in contents
                 print("PASS credential-free stdio/HTTP responses, lease cleanup and exact zero-runtime-data ZIP exports")
+    verify_trust_and_unmanaged(zips[SIGNAL],signal_folder,case,admin,prohibited)
 
 
 if __name__ == "__main__":

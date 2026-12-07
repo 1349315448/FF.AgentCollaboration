@@ -39,6 +39,9 @@
 .catalog-body textarea {min-height:116px;resize:vertical}
 .catalog-body textarea.skill-editor {min-height:clamp(220px,41dvh,520px);font:13px/1.55 var(--font-mono)}
 .catalog-body .markdown-preview {padding:4px 0;line-height:1.65;overflow-wrap:anywhere}
+.builtin-skill-topics {display:flex;flex-wrap:wrap;gap:var(--space-1);margin-block-end:var(--space-2)}
+.builtin-skill-topics button[aria-pressed=true] {background:var(--selected);color:var(--text)}
+.builtin-skill-content pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .mcp-fields>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px;margin-bottom:4px}
 .mcp-restart,.native-config em {color:var(--amber);font-size:var(--font-caption)}
 .skill-status,.skill-path {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);margin:6px 0}

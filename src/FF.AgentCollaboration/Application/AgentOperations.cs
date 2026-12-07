@@ -154,15 +154,25 @@ internal static class AgentOperations
                     agentId = new { type = "string" }, role = new { type = new[] { "string", "null" }, maxLength = 200 }
                 }, required = new[] { "agentId", "role" }, additionalProperties = false } }
             }, additionalProperties = false } },
-        Mcp.Tool(CollaborationTools.ReadSkill, "Read workbench UI instructions for answering user questions, plus collaboration tools and examples for this FF.CP window."),
+        new
+        {
+            name=CollaborationTools.ReadSkill,
+            description="Read the workbench collaboration index or a single topic guide.",
+            inputSchema=new {type="object",properties=new {
+                topic=new {type="string",@enum=CollaborationSkill.Topics(PlatformSkill.Collaboration).Select(item=>item.Id).ToArray()}
+            },additionalProperties=false}
+        },
         Mcp.Tool(CollaborationTools.ReadKnowledgeSkill, "Read the ff-acp-knowledge skill for finding and preserving knowledge and requesting clarification."),
         Mcp.Tool(CollaborationTools.ReadTeamSkill, "Read this window's current leader or member guide for team assignments, shared and personal records, and leadership handover."),
         new
         {
             name = CollaborationTools.ReadDevelopmentSkill,
-            description = "Read a built-in development guide. Start with develop for workflow routing, use review for code review, or pass a listed ff-* skill name for a specific step.",
+            description = "Read a built-in development guide or a topic listed in that guide. Use develop for workflow routing or review for code review.",
             inputSchema = new { type = "object", properties = new {
-                kind = new { type = "string", @enum = PlatformSkill.DevelopmentKinds }
+                kind = new { type = "string", @enum = PlatformSkill.DevelopmentKinds },
+                topic = new { type = "string", description = "Optional topic ID listed in this skill.",
+                    @enum=PlatformSkill.All.Where(skill=>skill.Name!=PlatformSkill.Collaboration)
+                        .SelectMany(skill=>CollaborationSkill.Topics(skill.Name)).Select(item=>item.Id).Distinct().ToArray() }
             }, required = new[] { "kind" }, additionalProperties = false }
         },
         Mcp.Tool(CollaborationTools.KnowledgeTeam, "Get this topic's leader, roster, shared plan, query for member task records, and your own memory summary."),
@@ -345,11 +355,11 @@ internal static class AgentOperations
                 var status=state.ReportTask(grant,WorkbenchInput.Text((string?)input["messageId"],"MSG_ID",32),WorkbenchInput.Text((string?)input["status"],"协作状态",16));
                 return JsonSerializer.Serialize(new {status});
             case CollaborationTools.ReadSkill:
-                return CollaborationSkill.Read();
+                return CollaborationSkill.Read((string?)input["topic"]);
             case CollaborationTools.ReadTeamSkill:
                 return CollaborationSkill.ReadTeam(caller.IsLeader);
             case CollaborationTools.ReadDevelopmentSkill:
-                return CollaborationSkill.ReadDevelopment((string?)input["kind"]);
+                return CollaborationSkill.ReadDevelopment((string?)input["kind"],(string?)input["topic"]);
             case CollaborationTools.ReadKnowledgeSkill:
                 return CollaborationSkill.ReadFile(PlatformSkill.Knowledge);
             case CollaborationTools.KnowledgeSearch:

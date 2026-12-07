@@ -132,7 +132,7 @@ CLI 显示的上下文用量达到 80% 时，Agent 可在个人知识库保存�
 
 ## 开发与审核 Skill
 
-打开「工具 → Skills 管理 → 平台配置」，可以查看通用开发流程和配套 Skill，包含需求定稿与逻辑链、任务计划、工程规范、模块和界面设计、测试、调试、交付验证、审核及知识沉淀。在 Agent 窗口运行 `FF.AgentCollaboration agent read-development-skill --kind develop` 进入流程。把 kind 改为 `ff-logic-chain` 可读取逻辑链指南，改为 `review` 可读取审核指南。项目具体规则按各自约定读取。
+打开「设置 → Skills 管理 → 平台配置」，可以查看窗口协作规范、开发流程和配套 Skill。有专题的技能可在预览顶部切换主目录与分册。Agent 用 `FF.AgentCollaboration agent read-collaboration-skill --topic workbench-guide` 查询用户操作入口，用 `read-development-skill --kind develop` 读取开发流程，或用 `read-development-skill --kind review --topic review-checklist` 直接读取审核清单。项目具体规则按各自约定读取。
 
 ## 从另一台电脑操作同一个工作台
 

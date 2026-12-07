@@ -37,3 +37,5 @@ description: 排查根因不明、反复出现、跨组件或高风险故障的�
 - [根因回溯指南](references/root-cause-tracing.md)
 - [条件等待替代固定延时](references/condition-based-waiting.md)
 
+在工作台使用 `FF.AgentCollaboration agent read-development-skill --kind ff-systematic-debugging --topic root-cause-tracing`，或将专题改为 `condition-based-waiting`。
+

@@ -10,7 +10,7 @@ description: 按已有发布授权校验工作台产物、申请签署并上传�
 ## 一次准备
 
 - 配置 `RELEASE_REPO`（`owner/repo`）和 `PUBLIC_KEY_PATH`（默认 `docs/update-public.pem`）。
-- 缺 `GITHUB_TOKEN` 时，在插件配置页点「发群聊创建卡片」。从 [GitHub 官方入口](https://github.com/settings/personal-access-tokens/new) 新建 Fine-grained Token。选择发布仓库，勾选 **Contents: Read and write**，把令牌粘贴到卡片密码输入框并保存。真实令牌只填密钥卡。
+- 缺 `GITHUB_TOKEN` 时，在插件配置页点「发群聊创建卡片」。新建 Fine-grained Token 时先选仓库所属账号，再选 **Only select repositories** 并勾选发布仓库。打开 **Repository permissions**（或点 **Add permissions**），将 **Contents** 设为 **Read and write**。生成的令牌只填密钥卡。[创建令牌](https://github.com/settings/personal-access-tokens/new)
 - 发布认证只用密钥管理器注入的令牌，发布操作走 GitHub REST API。
 
 ## 每次发布

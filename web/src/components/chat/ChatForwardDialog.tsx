@@ -46,6 +46,19 @@ export function ChatForwardDialog({topic,post,targets,onClose,onSent}:{
     finally {submitting.current=false;setBusy(false);}
   }
 
+  function composeWithNote() {
+    if(!chosen.length||busy||!canSendChat(topic))return;
+    const raw=post.text.replace(/\s+/g," ").trim();
+    const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
+    window.dispatchEvent(new CustomEvent("ff:chat-forward-compose",{detail:{
+      topic,postId:post.id,summary,attachmentCount:post.attachments.length,
+      targets:chosen.filter(target=>target.kind!=="human").map(target=>target.key),
+      humanPeer:chosen.find(target=>target.kind==="human")?.key,
+      recipientLabel:chosen.map(target=>target.name).join("、")
+    }}));
+    onClose();
+  }
+
   return <MemberPicker
     id={listId}
     marker="@"
@@ -67,8 +80,9 @@ export function ChatForwardDialog({topic,post,targets,onClose,onSent}:{
       {error&&<p className="form-error" role="alert">{error}</p>}
       <div className="chat-forward-actions">
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={onClose}>取消</button>
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={!chosen.length||busy} onClick={composeWithNote}>写附言</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={!chosen.length||busy} onClick={()=>void send()}>
-          {busy?"转发中…":"确认转发"}
+          {busy?"转发中…":"直接转发"}
         </button>
       </div>
     </div>}

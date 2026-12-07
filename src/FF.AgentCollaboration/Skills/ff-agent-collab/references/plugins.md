@@ -1,0 +1,29 @@
+# 插件管理
+
+## 查状态和发卡
+
+先用 `list_plugins` 查插件 ID、项目启用状态、窗口权限和缺项。管理操作走 `request_user_confirmation`。每张卡填 `title` 与 `summary`。用户在本机或已绑定远程工作台的活跃页处理。
+
+| 卡片 | 参数与结果 |
+| --- | --- |
+| `plugin_install` | `pluginPath` 选当前项目、本组归档或附件的 ZIP。卡片展示 SHA-256、Skills 和 MCP 命令参数。按卡片对应的 ZIP 字节安装到平台。升级保留数据和仍适用的配置。 |
+| `plugin_grant` | 填 `pluginId`。可用 `targetWindowId` 指定本组可写窗口，省略时授权自己。确认后启用当前项目并授权窗口。若 MCP 用密钥，卡片会说明同时授予盲用权限。 |
+| `plugin_uninstall` | 填 `pluginId`。`deleteData` 默认 `false`。用户在卡片核对数据去留。 |
+
+授权完成后看 `missingSecrets` 和 `missingEnv`。缺密钥时，为已授权窗口发 `secret_create`。填同一 `pluginId`、`targetWindowId`、缺少的 `secretName` 与 `secretKind`。请用户补齐本项目密钥。环境值在「设置 → 插件管理」的项目配置填写。
+
+以下对象每次选一个。替换包路径、插件 ID 与窗口 ID。CLI 用 `request-user-confirmation --stdin` 提交。
+
+```jsonl
+{"kind":"plugin_install","title":"安装插件","summary":"核对包内容","pluginPath":"output/ff-tool.zip"}
+{"kind":"plugin_grant","title":"授权插件","summary":"在当前项目使用","pluginId":"ff-tool"}
+{"kind":"secret_create","title":"补齐密钥","summary":"供已授权插件使用","pluginId":"ff-tool","targetWindowId":"<本组窗口完整ID>","secretName":"TOOL_TOKEN","secretKind":"text"}
+{"kind":"plugin_uninstall","title":"卸载插件","summary":"保留插件数据","pluginId":"ff-tool"}
+```
+
+## 制作插件 ZIP
+
+- 根目录放 `ff-plugin.json`，填写 `id`、`name`、`version`、`requiredSecrets`、`requiredEnv`、`skills` 与 `mcps`。密钥类型是文本或文件。推荐零外部依赖的 stdio MCP 和中文 Skill。
+- 包内路径用 `${pluginDir}`。持久数据用 `${pluginDataDir}`，升级保留，导出时不包含。
+- 环境变量使用 `${env:NAME}`。`${secret:NAME}` 和 `${secretFile:NAME}` 用于托管 MCP 的环境变量，严禁硬编码密值和本机绝对路径。
+- ZIP 最大 16 MiB，解压最大 32 MiB，最多 500 条目。路径须在包内。禁止符号链接和 Windows 保留设备名。

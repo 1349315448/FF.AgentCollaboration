@@ -40,7 +40,8 @@ internal static class PluginProjection
         IReadOnlyList<SecretMetadata> secrets,string? project) => new(
         manifest.RequiredSecrets!.Where(item=>SecretVault.Effective(secrets,project,Alias(binding,item.Name))?.Kind!=item.Kind)
             .Select(item=>item.Name).ToArray(),
-        manifest.RequiredEnv!.Where(item=>string.IsNullOrWhiteSpace(Env(binding,item))).Select(item=>item.Name).ToArray());
+        manifest.RequiredEnv!.Where(item=>!item.Optional && string.IsNullOrWhiteSpace(Env(binding,item)))
+            .Select(item=>item.Name).ToArray());
 
     internal static ManagedMcp[] Mcps(WorkbenchStore db,AgentWindow window,ILogger logger)
     {

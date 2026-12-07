@@ -192,7 +192,8 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
             {!!manifest.skills.length && <p>Skills · {preview.skillNames.join("、")}</p>}
             {!enableOnInstall && !!manifest.requiredSecrets.length && <p>所需密钥 · {manifest.requiredSecrets.map(item=>
               item.name+"（"+(item.kind==="file"?"文件":"文本")+"，"+(effectiveSecret(item.name)?.kind===item.kind?"已匹配":"待补全")+"）").join("、")}</p>}
-            {!enableOnInstall && !!manifest.requiredEnv.length && <p>环境项 · {manifest.requiredEnv.map(item=>item.name).join("、")}</p>}
+            {!enableOnInstall && !!manifest.requiredEnv.length && <p>环境项 · {manifest.requiredEnv.map(item=>
+              item.name+(item.optional?"（选填）":"")).join("、")}</p>}
             {!!manifest.mcps.length && <p>授权后，插件 MCP 会在工作台主机上执行以下命令。</p>}
             {manifest.mcps.map(mcp=><div className="plugin-command" key={mcp.name}>
               <strong>{mcp.name}</strong>
@@ -248,10 +249,10 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
           </fieldset>}
           {!!manifest.requiredEnv.length && <fieldset>
             <legend>环境配置</legend>
-            {manifest.requiredEnv.map(item=><label className="ui-field" key={item.name}>{item.name}
+            {manifest.requiredEnv.map(item=><label className="ui-field" key={item.name}>{item.name}{item.optional?"（选填）":""}
               <input value={binding.environment[item.name]??item.defaultValue??""} maxLength={8192}
                 onChange={event=>setBinding({...binding,environment:{...binding.environment,[item.name]:event.target.value}})}/>
-              <small>{(binding.environment[item.name]??item.defaultValue??"").trim()?"":"待补全"}{item.description && " "+item.description}</small>
+              <small>{item.optional || (binding.environment[item.name]??item.defaultValue??"").trim()?"":"待补全"}{item.description && " "+item.description}</small>
             </label>)}
           </fieldset>}
           {!!manifest.mcps.length && <fieldset>

@@ -72,6 +72,26 @@ def verify(exe, case):
             assert titles["ff-develop"] == "开发流程" and titles["ff-code-review"] == "代码审核"
             docs = {name: call("/platform/" + name)["content"] for name in titles}
             assert call("/platform/FF-AGENT-COLLAB")["content"] == docs["ff-agent-collab"]
+            expected_topics={
+                "ff-agent-collab":{"messaging","cards-and-workflows","secrets","schedules","plugins","workbench-guide","cli-reference"},
+                "ff-code-review":{"review-checklist"},
+                "ff-frontend-design":{"ui-details","interaction-and-self-review"},
+                "ff-systematic-debugging":{"root-cause-tracing","condition-based-waiting"},
+                "ff-test-driven-development":{"testing-anti-patterns"},
+            }
+            for skill_name in titles:
+                route="/platform/"+skill_name
+                topics=call(route)["topics"]
+                assert {entry["id"] for entry in topics} == expected_topics.get(skill_name,set()),(skill_name,topics)
+                for entry in topics:
+                    assert entry["title"]
+                    topic=entry["id"]
+                    ref=exe.parent/"plugins/skills"/skill_name/"references"/(topic+".md")
+                    page=call(route+"?"+urlencode({"topic":topic}))
+                    assert page["content"].splitlines()==ref.read_text("utf8").splitlines()
+            for invalid in ("unknown","../SKILL.md","..\\SKILL.md","/references/messaging.md"):
+                call("/platform/ff-agent-collab?"+urlencode({"topic":invalid}),expected=400)
+            call("/platform/ff-code-review?topic=ui-details",expected=400)
             for builtin in ("ff-develop", "ff-code-review"):
                 call("", dict(document, content=markdown.replace(name, builtin)), "POST", 400)
             call("/platform/unknown", expected=404)
@@ -96,6 +116,7 @@ def verify(exe, case):
             assert mcp(exe, state, grant, "read_knowledge_skill")["content"][0]["text"] == docs["ff-acp-knowledge"]
             assert mcp(exe, state, grant, "read_development_skill", kind="../ff-agent-collab")["isError"]
             assert mcp(exe, state, new_id(), "read_development_skill", kind="develop")["isError"]
+            print("PASS platform catalogue and all 13 deployed references match after on-demand reads")
             print("PASS full development suite via the local catalog and authorized MCP")
             all_item=call("",dict(document,scope="global",engines=[],content=markdown.replace(name,"all-engines")),"POST")
             assert not all_item["issues"], all_item["issues"]

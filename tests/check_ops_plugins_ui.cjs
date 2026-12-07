@@ -14,14 +14,17 @@ const [base, release, signaling] = process.argv.slice(2);
     const settings = page.locator('.plugin-settings:visible');
     const examples = [
       [release, '工作台版本发布', 'GITHUB_TOKEN'],
-      [signaling, '信令服务器更新', 'SIGNALING_TLS_CA'],
+      [signaling, '信令服务器更新', 'SIGNALING_TLS_SHA256（选填）'],
     ];
     for (const [zip, name, marker] of examples) {
       await settings.getByLabel('选择插件 ZIP').setInputFiles(zip);
       const dialog = page.locator('.plugin-dialog[open]');
       await dialog.getByRole('heading', { name: '预览安装 · ' + name }).waitFor();
       assert.equal(await dialog.getByLabel('导入方式').inputValue(), 'platform');
-      assert.match(await dialog.innerText(), new RegExp(marker));
+      const preview = await dialog.innerText();
+      assert.ok(preview.includes(marker));
+      assert.ok(preview.includes('1.0.1'));
+      if (zip === signaling) assert.doesNotMatch(preview, /SIGNALING_TLS_CA/);
       await dialog.getByRole('button', { name: '安装到平台', exact: true }).click();
       await dialog.waitFor({ state: 'detached' });
       await settings.getByText(name, { exact: true }).waitFor();

@@ -15,6 +15,54 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from check_workbench import host, http
+from check_group_chat import agent
+
+
+def run_cli(exe, base, key, args, code=0, body=None):
+    entry = ["dotnet", exe] if exe.suffix == ".dll" else [exe]
+    run = subprocess.run([*entry, "agent", *args], text=True, encoding="utf8", capture_output=True, timeout=25,
+                         input=body, env=dict(os.environ, FF_P0_WINDOW_GRANT=key, FF_AGENT_PORT=str(urlsplit(base).port)))
+    assert run.returncode == code, (args, run.returncode, run.stdout, run.stderr)
+    return json.loads(run.stderr if code else run.stdout)
+
+
+def verify_skill_commands(exe, case):
+    project, state = case / "source", case / "state"
+    project.mkdir(parents=True)
+    with host(exe, state, project) as base, closing(sqlite3.connect(state / "workbench.sqlite")) as db:
+        def cli(key, args, code=0, body=None):
+            return run_cli(exe, base, key, args, code, body)
+
+        commands = cli("", ["--help"])["commands"]
+        assert len(set(commands)) == len(commands)
+        assert {"list-windows","send-to-agent","receive-message","read-collaboration-skill","read-development-skill",
+                "report-task-status","request-user-confirmation","finish-topic"} <= set(commands)
+        for command in commands:
+            assert cli("", [command,"--help"])["name"] == command
+        for command in ("read-collaboration-skill","read-development-skill"):
+            help_schema = cli("", [command,"--help"])["inputSchema"]
+            assert help_schema["properties"]["topic"]["type"] == "string"
+            assert "topic" not in help_schema.get("required", [])
+
+        topic = http(base, "/api/topics", {"name":"读取手册","project":str(project)})[1]["id"]
+        _, grant = agent(db, topic, project, "文档读取")
+        db.commit()
+        deployed = exe.parent / "plugins/skills"
+        for command, skill, args in (
+            ("read-collaboration-skill","ff-agent-collab",[]),
+            ("read-development-skill","ff-code-review",["--kind","review"]),
+        ):
+            root = deployed / skill
+            assert cli(grant, [command,*args])["text"].splitlines() == (root/"SKILL.md").read_text("utf8").splitlines()
+            for reference in (root/"references").glob("*.md"):
+                result = cli(grant, [command,*args,"--topic",reference.stem])
+                assert result["text"].splitlines() == reference.read_text("utf8").splitlines()
+            for invalid in ("unknown", "../SKILL.md", "..\\SKILL.md", "references/plugins.md", "../../appsettings.json"):
+                cli(grant, [command,*args,"--topic",invalid], 64)
+        cli(grant, ["read-development-skill","--kind","review","--topic","ui-details"], 64)
+        cli("", ["read-collaboration-skill","--topic","messaging"], 77)
+        assert cli(grant, ["read-development-skill","--stdin"], body='{"kind":"ff-frontend-design","topic":"ui-details"}')["text"]
+    print("PASS unique CLI help, legacy indexes, all collaboration topics, development topics and allowlist")
 
 
 def verify(exe, case):
@@ -28,15 +76,8 @@ def verify(exe, case):
     (project / "agent-cli-probe.fixture").touch()
     with patch.dict(os.environ, CODEX_HOME=str(home), FF_CODEX_EXE=str(fixture)), host(exe, state, project) as base:
         def cli(key, args, code=0, body=None):
-            run = subprocess.run([exe, "agent", *args], text=True, encoding="utf8", capture_output=True, timeout=25,
-                                 input=body, env=dict(os.environ, FF_P0_WINDOW_GRANT=key, FF_AGENT_PORT=str(urlsplit(base).port)))
-            assert run.returncode == code, (args, run.returncode, run.stdout, run.stderr)
-            return json.loads(run.stderr if code else run.stdout)
+            return run_cli(exe, base, key, args, code, body)
 
-        commands = cli("", ["--help"])["commands"]
-        assert len(set(commands)) == 22
-        for command in commands:
-            assert cli("", [command,"--help"])["name"] == command
         cli("", ["list-windows"], 77)
         cli("", ["list-windows","--stdin"], 64, '{"allTopics":"yes"}')
         assert http(base,"/api/project",{"path":str(other)},"PUT")[0] == 200
@@ -107,9 +148,12 @@ def verify(exe, case):
         assert restored["id"]!=old["id"] and restored["session"]==sid and restored["topicId"]==dest
         launches(2)
         assert history.is_file() and http(base,"/api/windows/"+restored["id"]+"/stop",{})[0]==204
-    print("PASS 22 CLI help entries, JSON and exit codes, denied update, archived chat and grants, cross-project resume and concurrent occupancy")
+    print("PASS CLI JSON and exit codes, denied update, archived chat and grants, cross-project resume and concurrent occupancy")
 
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="ff-cli-archive-") as tmp:
-        verify(Path(sys.argv[1]).resolve(),Path(tmp).resolve())
+        exe, case = Path(sys.argv[1]).resolve(), Path(tmp).resolve()
+        verify_skill_commands(exe, case/"skills")
+        if "--skills-only" not in sys.argv:
+            verify(exe,case)

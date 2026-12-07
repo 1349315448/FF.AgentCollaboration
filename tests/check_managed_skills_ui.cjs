@@ -25,7 +25,34 @@ const markdown="---\nname: drawer-test\ndescription: Inspect the drawer\n---\n\n
     await ui.getByRole("button",{name:"ff-agent-collab",exact:true}).click();
     await ui.getByRole("article",{name:"Skill 正文"}).waitFor();
     assert((await ui.getByRole("article",{name:"Skill 正文"}).innerText()).includes("send-to-agent"));
+    const topics=ui.getByRole("navigation",{name:"技能专题"});
+    const content=ui.getByRole("article",{name:"Skill 正文"});
+    assert.equal(await topics.getByRole("button").count(),8);
+    const response=page.waitForResponse(r=>r.url().endsWith("/platform/ff-agent-collab?topic=messaging"));
+    await topics.getByRole("button",{name:"消息与交付"}).click();
+    assert((await response).ok());
+    await content.getByRole("heading",{name:"消息与交付",exact:true}).waitFor();
+    assert.equal(await topics.getByRole("button",{name:"消息与交付"}).getAttribute("aria-pressed"),"true");
+    if (process.env.FF_SKILL_PREVIEW_PROOF)
+      await page.screenshot({path:path.join(process.env.FF_SKILL_PREVIEW_PROOF,"桌面协作分册.png")});
+    await topics.getByRole("button",{name:"主目录"}).click();
+    await content.getByRole("heading",{name:"FF.Agent 工作台协作",exact:true}).waitFor();
     await ui.getByRole("button",{name:"返回列表"}).click();
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole("navigation",{name:"手机工作区"}).getByRole("button",{name:"设置",exact:true}).click();
+    const mobileSettings=page.locator(".mobile-settings");
+    await mobileSettings.waitFor();
+    if (!await ui.isVisible()) await mobileSettings.getByRole("button",{name:/^Skills 管理/}).click();
+    await ui.getByRole("button",{name:"ff-code-review",exact:true}).click();
+    await topics.getByRole("button",{name:"代码审核细项清单"}).click();
+    await content.getByRole("heading",{name:"代码审核细项清单",exact:true}).waitFor();
+    assert(await topics.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+    if (process.env.FF_SKILL_PREVIEW_PROOF)
+      await page.screenshot({path:path.join(process.env.FF_SKILL_PREVIEW_PROOF,"手机审核分册.png")});
+    await ui.getByRole("button",{name:"返回列表"}).click();
+    await page.setViewportSize({width:1340,height:880});
+    await page.locator("#open-settings").click();
+    await page.getByRole("button",{name:"Skills 管理",exact:true}).click();
     await ui.getByLabel("选择技能目录").setInputFiles(sample);
     await ui.getByLabel("作用范围").selectOption("project");
     await ui.getByLabel("目标项目").selectOption(project);
@@ -60,7 +87,9 @@ const markdown="---\nname: drawer-test\ndescription: Inspect the drawer\n---\n\n
     assert((await ui.getByLabel("SKILL.md",{exact:true}).inputValue()).includes("edited in browser"));
     await page.setViewportSize({width:390,height:800});
     assert(await ui.evaluate(el=>el.scrollWidth<=el.clientWidth+2));
-    console.log("PASS Chromium directory import, edit, scope, disable, native exact-name confirmation, mobile drawer");
+    assert.deepEqual(errors,[]);
+    console.log("PASS Chromium desktop and mobile built-in topic switches, on-demand requests and managed skill UI");
+    if (process.argv.includes("--preview-only")) return;
 
     async function post(route,data) {
       const reply=await page.request.post(base+"/api/"+route,{data});

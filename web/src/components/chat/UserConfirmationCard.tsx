@@ -7,6 +7,14 @@ import { secretFileSize,secretUpload } from "../../services/secrets";
 import { scheduleTime } from "../../services/schedules";
 import { confirmationStatus, type UserConfirmation } from "./chatModel";
 
+const urlPattern=/(https?:\/\/[^\s<>"'`）)。，、；！？]+)/g;
+function LinkText({text}:{text:string}) {
+  const parts=text.split(urlPattern);
+  return <>{parts.map((part,index)=>/^https?:\/\//.test(part)
+    ? <a key={index} href={part} target="_blank" rel="noopener noreferrer">{part}</a>
+    : <Fragment key={index}>{part}</Fragment>)}</>;
+}
+
 export function UserConfirmationCard({topic, confirmation, notice}:{
   topic:string; confirmation:UserConfirmation; notice:(message:string)=>void;
 }) {
@@ -49,13 +57,13 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
       <strong>{action.title}</strong>
       <span role="status" data-status={card.status}>{busy && card.status==="pending" ? "处理中…" : confirmationStatus(card)}</span>
     </div>
-    <p>{action.summary}</p>
+    <p><LinkText text={action.summary}/></p>
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
     {action.details && !scheduleCard && <MarkdownBody content={action.details}/>}
     {!!action.fields?.length && <dl>
       {action.fields.map((field,index)=><Fragment key={index}>
-        <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : field.value}</dd>
+        <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : <LinkText text={field.value}/>}</dd>
       </Fragment>)}
     </dl>}
     {!!pluginCommands?.length && <details className="chat-plugin-commands" open>
@@ -74,6 +82,7 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     {action.riskNote && <p className="chat-confirmation-risk">{action.riskNote}</p>}
     {result && <div className="chat-confirmation-result">
       <p>{result.summary}{result.exitCode!=null && ` · 退出码 ${result.exitCode}`}</p>
+      {action.kind==="plugin_grant" && card.status==="completed" && <p className="chat-confirmation-hint">提示：已授权生效；若目标 Agent 当前在线，重启其窗格后即可加载新插件工具。</p>}
       {result.manifestPath && <dl>
         <dt>更新清单</dt><dd>{result.manifestPath}</dd>
         <dt>清单 SHA-256</dt><dd><code>{result.manifestSha256}</code></dd>

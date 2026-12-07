@@ -35,6 +35,9 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
   const [busy,setBusy] = useState(false), [error,setError] = useState("");
   const [followup,setFollowup] = useState<{id:string;summary:string}|null>(null);
+  const [pendingForward,setPendingForward] = useState<{
+    postId:string;summary:string;attachmentCount:number;targets:string[];humanPeer?:string;recipientLabel:string;
+  }|null>(null);
   const submitting = useRef(false);
   const disabled = archived || switching;
   const pickerMarker=mode==="@"||mode==="#"?mode:null;
@@ -129,16 +132,36 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
         next.mentions.push({marker:"@",target,start:pos+prefix.length});
         pos+=value.length;
       }
+      setPendingForward(null);
       setFollowup({id:postId,summary});
       if (next!==draft) write(next,pos);
       else input.current?.focus();
     }
+    function onForwardCompose(event:Event) {
+      const detail=(event as CustomEvent<{
+        topic:string;postId:string;summary:string;attachmentCount:number;targets:string[];humanPeer?:string;recipientLabel:string;
+      }>).detail;
+      if (detail.topic!==topic.id || !canSendChat(detail.topic)) return;
+      event.preventDefault();
+      navigation.showWorkspaceSurface("chat");
+      if (busy) return;
+      setFollowup(null);
+      setPendingForward({
+        postId:detail.postId,summary:detail.summary,attachmentCount:detail.attachmentCount,
+        targets:detail.targets,humanPeer:detail.humanPeer,recipientLabel:detail.recipientLabel
+      });
+      setError("");
+      input.current?.focus();
+    }
     window.addEventListener("ff:chat-followup",onFollowup);
+    window.addEventListener("ff:chat-forward-compose",onForwardCompose);
     return ()=>{
       window.removeEventListener("ff:chat-recipient",address);
       window.removeEventListener("ff:chat-followup",onFollowup);
+      window.removeEventListener("ff:chat-forward-compose",onForwardCompose);
     };
   });
+  useEffect(()=>{setPendingForward(null);setFollowup(null);},[topic.id]);
 
   function changeText(field:HTMLTextAreaElement) {
     const previous=edit.current;
@@ -172,7 +195,22 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
   }
   async function send(event?:FormEvent) {
     event?.preventDefault();
-    if (disabled || submitting.current || !canSendChat(topic.id) || (!draft.text.trim() && !draft.files.length)) return;
+    if (disabled || submitting.current || !canSendChat(topic.id)) return;
+    if (pendingForward) {
+      const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+      submitting.current=true;setBusy(true);setError("");
+      try {
+        if (!draft.requestId) update({...draft,requestId});
+        await request("/topics/"+topic.id+"/chat/"+encodeURIComponent(pendingForward.postId)+"/forward",{method:"POST",body:{
+          requestId,targets:pendingForward.targets,humanPeer:pendingForward.humanPeer,
+          note:draft.text.trim()||undefined
+        }});
+        update(emptyDraft());setPendingForward(null);setMode(null);sent();input.current?.focus();
+      } catch(e) {setError((e as Error).message);}
+      finally {submitting.current=false;setBusy(false);}
+      return;
+    }
+    if (!draft.text.trim() && !draft.files.length) return;
     if (pickerMarker==="@" && match?.marker==="@" && matches.length) {
       setError("请选择要 @ 的收件人。");input.current?.focus();return;
     }
@@ -225,6 +263,12 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
       <span title={followup.summary}>追加至：{followup.summary}</span>
       <button type="button" className="text-button" aria-label="取消追加" disabled={busy} onClick={()=>setFollowup(null)}>×</button>
     </div>}
+    {pendingForward && <div className="chat-followup-bar" role="status">
+      <span title={`转发至 ${pendingForward.recipientLabel}：${pendingForward.summary}`}>
+        转发至 {pendingForward.recipientLabel}：{pendingForward.summary}{pendingForward.attachmentCount>0?`（附 ${pendingForward.attachmentCount} 个文件）`:""}
+      </span>
+      <button type="button" className="text-button" aria-label="取消转发" disabled={busy} onClick={()=>setPendingForward(null)}>×</button>
+    </div>}
     <div className="chat-compose-box">
       <div className="chat-editor" data-highlight={draft.mentions.length>0&&!composing}>
         <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
@@ -232,7 +276,7 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
         <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
-        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":"@ 选收件人 · # 引用成员"} value={draft.text}
+        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?"输入转发附言（可留空直接发送）":"@ 选收件人 · # 引用成员"} value={draft.text}
         aria-expanded={!!pickerMarker} aria-controls={pickerMarker?"chat-recipients":undefined}
         onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
         onCompositionEnd={()=>setComposing(false)}
@@ -257,8 +301,8 @@ export function ChatComposer({topic, targets, draft, update, sent, archived, swi
           aria-expanded={pickerMarker==="#"}
           onClick={()=>openMembers("#")}>#</button>
         <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
-        <button type="submit" className="button compact chat-send" disabled={disabled || busy || (!draft.text.trim() && !draft.files.length)}
-          title="回车发送 · Shift+回车换行">{busy?"发送中…":"发送"}</button>
+        <button type="submit" className="button compact chat-send" disabled={disabled || busy || (!pendingForward && !draft.text.trim() && !draft.files.length)}
+          title="回车发送 · Shift+回车换行">{busy?"发送中…":pendingForward?"转发":"发送"}</button>
       </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

@@ -30,9 +30,9 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 | `send_peer_files` | `send-peer-files` | 向授权跨端成员发送文件 |
 | `read_handoff_doc` | `read-handoff-doc` | 读取已收发的交接文档 |
 | `finish_topic` | `finish-topic` | 归档并释放本组成员 |
-| `read_collaboration_skill` | `read-collaboration-skill` | 读取协作手册 |
+| `read_collaboration_skill` | `read-collaboration-skill` | 读取协作主目录，可加 `--topic` 读取其中一份专题 |
 | `read_team_skill` | `read-team-skill` | 读取组长或组员手册 |
-| `read_development_skill` | `read-development-skill` | 读取指定开发手册 |
+| `read_development_skill` | `read-development-skill` | 用 `--kind` 指定开发技能，可加 `--topic` 读取该技能列出的专题 |
 | `kb_search` | `kb-search` | 搜索授权知识范围 |
 | `kb_read` | `kb-read` | 读取知识和版本 |
 | `kb_write` | `kb-write` | 按权限和版本写知识 |
@@ -41,6 +41,16 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 | `list_available_engines` | `list-available-engines` | 查看可用引擎 |
 | `propose_team_agents` | `propose-team-agents` | 提出待确认的组队提案 |
 | `update_team_context` | `update-team-context` | 由组长更新团队职责 |
+
+### 按需读取内置手册
+
+~~~shell
+FF.AgentCollaboration agent read-collaboration-skill
+FF.AgentCollaboration agent read-collaboration-skill --topic messaging
+FF.AgentCollaboration agent read-development-skill --kind review --topic review-checklist
+~~~
+
+MCP 调用示例为 `collab_call` 的 `{"command":"read_collaboration_skill","args":{"topic":"messaging"}}`。用 `collab_help` 查看命令的可选参数。专题编号见各技能主目录。也可在「设置 → Skills 管理 → 平台配置」中切换正文与专题。
 
 ## 隔离试用
 

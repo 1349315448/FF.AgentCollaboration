@@ -71,7 +71,7 @@ def verify(exe, case):
                 "check_inspector.cjs" if inspector_test else "check_create.cjs" if create_test else "check_topics.cjs")
             # Individual assertions retain their deadlines. The full suite runs eight engines sequentially,
             # including 16 native restarts and five authenticated round trips between terminals.
-            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--native-steering", "--buddy-inbox", "--manual-draft", "--continuation", "--gateway") if flag in sys.argv]
+            flags = [flag for flag in ("--expanded", "--queued-receipt", "--phase13", "--native-steering", "--buddy-inbox", "--manual-draft", "--continuation", "--gateway", "--preview-only") if flag in sys.argv]
             subprocess.run(["node", script, url, exe, case, *flags], check=True, timeout=200 if scoped else 720)
 
 

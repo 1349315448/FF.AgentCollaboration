@@ -5,7 +5,7 @@ import { pageId } from "./workbenchPage";
 export interface PluginManifest {
   id:string; name:string; version:string; description?:string;
   requiredSecrets: {name:string; kind:SecretKind; description?:string}[];
-  requiredEnv: {name:string; description?:string; defaultValue?:string}[];
+  requiredEnv: {name:string; description?:string; defaultValue?:string; optional?:boolean}[];
   skills: {path:string}[];
   mcps: {name:string; command:string; args:string[]; env:Record<string,string>}[];
 }

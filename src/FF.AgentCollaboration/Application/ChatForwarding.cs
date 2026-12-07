@@ -25,9 +25,12 @@ internal sealed class ChatForwarding(WorkbenchStartup startup,WorkbenchEvents ev
                 var (path,name)=db.ChatFile(topic,original.Id,key);
                 uploads.Add(new(name,ProjectFileBrowser.OpenVerified(path)));
             }
+            string? note=string.IsNullOrWhiteSpace(input.Note) ? null : WorkbenchInput.Text(input.Note,"转发附言",4000);
+            var forwarded=note==null ? original : original with { Text=$"【转发附言】{note}\n\n【转发原文】\n{original.Text}" };
+            if (forwarded.Text.Length > 120_000) throw new WorkbenchError("转发内容超过上限");
             var outgoing=new ChatInput(null,input.Targets,null,HumanPeer:input.HumanPeer,
                 Temporary:original.ExpiresAt.HasValue,RequestId:requestId);
-            string id=db.PostUserChat(topic,outgoing,uploads.ToArray(),original);
+            string id=db.PostUserChat(topic,outgoing,uploads.ToArray(),forwarded);
             events.Changed();
             return id;
         }

@@ -40,3 +40,5 @@ description: 前端界面、交互体验与视觉细节开发及审查规范。�
 - [UI 细节质量指南](references/ui-details.md)
 - [交互健壮性与交付自检](references/interaction-and-self-review.md)
 
+在工作台使用 `FF.AgentCollaboration agent read-development-skill --kind ff-frontend-design --topic ui-details`，或将专题改为 `interaction-and-self-review`。
+

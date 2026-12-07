@@ -18,7 +18,7 @@ export function tool(description, properties, required, run) {
 
 const protocolVersions = ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'];
 
-export async function serve(name, tools) {
+export async function serve(name, version, tools) {
   const inventory = Object.entries(tools).map(([name, { description, inputSchema }]) => ({
     name, description, inputSchema,
   }));
@@ -46,7 +46,7 @@ export async function serve(name, tools) {
       const requested = params?.protocolVersion;
       send({ id, result: {
         protocolVersion: protocolVersions.includes(requested) ? requested : protocolVersions.at(-1),
-        capabilities: { tools: {} }, serverInfo: { name, version: '1.0.0' },
+        capabilities: { tools: {} }, serverInfo: { name, version },
       } });
     } else if (method === 'ping') {
       send({ id, result: {} });

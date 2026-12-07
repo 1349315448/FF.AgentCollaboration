@@ -7,7 +7,7 @@ const directory = { type: 'string', description: '固定产物目录，默认当
 const version = { type: 'string', description: '发布版本号，例如 1.0.32' };
 const dryRun = { type: 'boolean', description: '默认 true。经用户明确批准后才传 false' };
 
-await serve('workbench-release', {
+await serve('workbench-release', '1.0.1', {
   prepare_release_manifest: tool('扫描固定目录五平台包，原地更新签署载荷', {
     directory, version,
     notes: { type: 'string', description: '面向用户的中文发布说明' },
