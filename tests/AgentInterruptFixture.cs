@@ -49,7 +49,22 @@ Set(terminal,"<Transcript>k__BackingField",New("Domain.PlatformTranscriptLog"));
 var process=(TerminalFixtureProcess)DispatchProxy.Create(Type("Infrastructure.Terminal.ITerminalProcess"),typeof(TerminalFixtureProcess));
 Set(terminal,"process",process);
 
-if(scenario.StartsWith("platform",StringComparison.Ordinal))
+if(scenario is "exit" or "platform-exit" or "platform-exit-old")
+{
+    process.Code=9;
+    if(scenario!="exit")
+    {
+        Set(terminal,"<ControlName>k__BackingField","control");
+        Set(terminal,"<GrantHash>k__BackingField","current-grant");
+        Set(terminal,"PlatformReady",true);
+    }
+    foreach(string field in new[]{"screens","replay"})
+        Set(terminal,field,Activator.CreateInstance(terminal.GetType().GetField(field,flags)!.FieldType));
+    var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
+    Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
+    Call(monitor,"TerminalExited",worker,terminal,null,online);
+}
+else if(scenario.StartsWith("platform",StringComparison.Ordinal))
 {
     Set(terminal,"<ControlName>k__BackingField","control");
     Func<string,bool> known=id=>id==worker||online(id);
@@ -63,19 +78,10 @@ if(scenario.StartsWith("platform",StringComparison.Ordinal))
     if(approval!=null) Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus","tool",null,0,0L,0L,approval,false,false,false));
     bool retry=scenario=="platform-retry";
     entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,null,null,null,0L,null,null,null,retry,
-        retry?null:sample,null,null,false),0);
+        retry?null:sample,null,null,false,null,null),0);
     var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
     Call(coordinator,"UpdateTranscript",worker,"control",batch);
     Call(coordinator,"UpdateTranscript",worker,"control",batch);
-}
-else if(scenario=="exit")
-{
-    process.Code=9;
-    foreach(string field in new[]{"screens","replay"})
-        Set(terminal,field,Activator.CreateInstance(terminal.GetType().GetField(field,flags)!.FieldType));
-    var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
-    Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
-    Call(monitor,"NativeExited",worker,terminal,online);
 }
 else
 {

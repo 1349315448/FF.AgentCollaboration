@@ -21,6 +21,9 @@ internal sealed class WorkbenchEvents
     private bool localLocked;
     private CancellationTokenSource localExposure = new();
     internal int? NotifyPort { get; set; }
+    internal WindowActivityReconciler WindowActivity { get; }
+
+    internal WorkbenchEvents() => WindowActivity = new(TimeProvider.System, Changed);
 
     internal bool LocalLocked { get { lock (ownerLock) return localLocked; } }
     internal CancellationToken LocalExposure { get { lock (ownerLock) return localExposure.Token; } }

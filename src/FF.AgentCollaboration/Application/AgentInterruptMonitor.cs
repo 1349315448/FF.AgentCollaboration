@@ -35,10 +35,14 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         Publish(window,"平台终端本轮失败",Sanitize(failure.Error!),online);
     }
 
-    internal void NativeExited(string window,TerminalSession terminal,Func<string,bool> online)
+    internal void TerminalExited(string window,TerminalSession terminal,string? session,Func<string,bool> online)
     {
-        if (terminal.ControlName==null && !terminal.NativeApprovalVisible)
-            Publish(window,$"原生终端意外退出（退出码 {terminal.ExitCode?.ToString()??"未知"}）",Tail(terminal.DiagnosticTail()),online);
+        bool platform=terminal.ControlName!=null;
+        if (platform ? !terminal.PlatformReady || terminal.PlatformStatus?.PendingApproval!=null : terminal.NativeApprovalVisible)
+            return;
+        string kind=platform ? "平台终端" : "原生终端";
+        string? run=platform ? $"{terminal.GrantHash}:{session}" : null;
+        Publish(window,$"{kind}意外退出（退出码 {terminal.ExitCode?.ToString()??"未知"}）",Tail(terminal.DiagnosticTail()),online,run:run);
     }
 
     internal void ObserveNative(IEnumerable<KeyValuePair<string,TerminalSession>> terminals,Func<string,bool> online)
@@ -97,12 +101,12 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         }
     }
 
-    private void Publish(string window,string reason,string summary,Func<string,bool> online,long? workStarted=null,IReadOnlySet<string>? observedTasks=null)
+    private void Publish(string window,string reason,string summary,Func<string,bool> online,long? workStarted=null,IReadOnlySet<string>? observedTasks=null,string? run=null)
     {
         try
         {
             using var db=new WorkbenchStore(startup.Root);
-            if (db.RecordInterrupt(window,reason,summary,online,workStarted,observedTasks) is not { } alert) return;
+            if (db.RecordInterrupt(window,reason,summary,online,workStarted,observedTasks,run) is not { } alert) return;
             events.Changed();
             if (alert.UserNotice!=null) notices.QueueBlocked(alert.Topic,alert.Post,alert.UserNotice);
         }

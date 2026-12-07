@@ -1,7 +1,6 @@
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
 using FF.AgentCollaboration.Infrastructure.Storage;
-using Microsoft.Extensions.Logging;
 
 namespace FF.AgentCollaboration.Application;
 
@@ -22,13 +21,6 @@ internal static class PluginProjection
     internal static bool BindingChanged(ManagedPlugin? before,ManagedPlugin? after,string project) =>
         Origin(before,Binding(before,project))!=Origin(after,Binding(after,project));
 
-    internal static bool CanStart(WorkbenchStore db,PluginMcpOrigin origin,AgentWindow window,string project)
-    {
-        var plugin=db.FindPlugin(origin.Id);
-        var binding=Binding(plugin,project);
-        return Origin(plugin,binding)==origin && Allows(binding,window) && db.ProjectList().Paths.Contains(project,ProjectFolders.Comparer);
-    }
-
     internal static bool Allows(PluginBinding? binding,AgentWindow window) =>
         binding is {Enabled:true} && (binding.AllowedWindows==null || binding.AllowedWindows.Contains(window.Id));
 
@@ -43,39 +35,19 @@ internal static class PluginProjection
         manifest.RequiredEnv!.Where(item=>!item.Optional && string.IsNullOrWhiteSpace(Env(binding,item)))
             .Select(item=>item.Name).ToArray());
 
-    internal static ManagedMcp[] Mcps(WorkbenchStore db,AgentWindow window,ILogger logger)
+    internal static ManagedMcp Server(WorkbenchStore db,ManagedPlugin plugin,PluginBinding binding,ManagedMcp mcp)
     {
-        if(db.DedicatedReader(window.Id)) return [];
-        string project=db.LogicalProject(window.Project);
-        if(!db.ProjectList().Paths.Contains(project,ProjectFolders.Comparer)) return [];
-        var secrets=db.Secrets();
-        var candidates=new List<ManagedMcp>();
-        foreach(var plugin in db.InstalledPlugins())
+        string package=PluginArchive.PackagePath(db.DataDirectory,plugin);
+        string data=PluginArchive.DataPath(db.DataDirectory,plugin.Manifest.Id);
+        if(!Directory.Exists(package) || !Directory.Exists(data))
+            throw new WorkbenchError("插件文件不完整，请重新安装",WorkbenchFailure.Conflict);
+        return mcp with
         {
-            var binding=Binding(plugin,project);
-            if(binding==null || !Allows(binding,window) || plugin.Manifest.Mcps!.Length==0 ||
-                !Status(plugin.Manifest,binding,secrets,project).Ready) continue;
-            string package=PluginArchive.PackagePath(db.DataDirectory,plugin);
-            string data=PluginArchive.DataPath(db.DataDirectory,plugin.Manifest.Id);
-            if(!Directory.Exists(package) || !Directory.Exists(data)) continue;
-            foreach(var mcp in plugin.Manifest.Mcps)
-            {
-                if(mcp.UsesVault && !window.AllowSecretAccess) continue;
-                try
-                {
-                    candidates.Add(mcp with
-                    {
-                        Plugin=Origin(plugin,binding),
-                        Command=Expand(mcp.Command!,plugin.Manifest,binding,package,data),
-                        Args=mcp.Args.Select(arg=>Expand(arg,plugin.Manifest,binding,package,data)).ToArray(),
-                        Env=mcp.Env.ToDictionary(pair=>pair.Key,pair=>(string?)Expand(pair.Value!,plugin.Manifest,binding,package,data))
-                    });
-                }
-                catch(WorkbenchError error)
-                { logger.LogWarning("Plugin {PluginId} MCP {McpName} not projected: {Failure}",plugin.Manifest.Id,mcp.Name,error.Failure); }
-            }
-        }
-        return candidates.ToArray();
+            Plugin=Origin(plugin,binding),
+            Command=Expand(mcp.Command!,plugin.Manifest,binding,package,data),
+            Args=mcp.Args.Select(arg=>Expand(arg,plugin.Manifest,binding,package,data)).ToArray(),
+            Env=mcp.Env.ToDictionary(pair=>pair.Key,pair=>(string?)Expand(pair.Value!,plugin.Manifest,binding,package,data))
+        };
     }
 
     private static string Expand(string value,PluginManifest manifest,PluginBinding binding,string package,string data)

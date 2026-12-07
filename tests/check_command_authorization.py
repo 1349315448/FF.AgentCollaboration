@@ -1,5 +1,6 @@
 """Exercise group authorization and background-task views with isolated workbenches."""
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from urllib.request import urlopen
 from unittest.mock import patch
@@ -15,10 +16,12 @@ from check_group_chat import agent
 from check_workbench import host, http
 
 
-def build(source, case):
+def build(source, case, *dependencies):
     folder=case/source.stem
     folder.mkdir()
     (folder/"Program.cs").write_bytes(source.read_bytes())
+    for dependency in dependencies:
+        (folder/dependency.name).write_bytes(dependency.read_bytes())
     (folder/"Fixture.csproj").write_text("""<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup>
         <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable><UseAppHost>false</UseAppHost></PropertyGroup>
@@ -36,6 +39,9 @@ def verify(exe, case, output, baseline):
     right_project.mkdir()
     pair=build(Path(__file__).with_name("GroupShareFixture.cs"),case)
     workstation=build(Path(__file__).with_name("WorkstationTaskFixture.cs"),case)
+    reconciler=Path(__file__).resolve().parents[1]/"src/FF.AgentCollaboration/Application/WindowActivityReconciler.cs"
+    activity_fixture=build(Path(__file__).with_name("WindowActivityFixture.cs"),case,reconciler)
+    subprocess.run(["dotnet",activity_fixture],check=True,timeout=15)
 
     def call(fixture,*args,payload=None,denied=False):
         process=subprocess.run(["dotnet",fixture,exe,*args],input=json.dumps(payload) if payload is not None else None,
@@ -183,7 +189,7 @@ def verify(exe, case, output, baseline):
             api(left,"agent/commands/report_task_status",{"messageId":task,"status":status},**{"X-FF-Window-Grant":lead_grant})
 
         def snapshot(mode="online"):
-            data=call(workstation,left_root,lead,home,mode)
+            data=call(workstation,left_root,lead,home,mode,sha256(lead_grant.encode()).hexdigest().upper())
             view=next(row for row in data["windows"] if row["agent"]["id"]==lead)
             return view,next(row["activity"] for row in data["topics"] if row["id"]==home)
 
@@ -192,13 +198,33 @@ def verify(exe, case, output, baseline):
         assert activity=="working" and working["backgroundWorking"] and working["activity"]=="idle" and working["inputReady"]
         offline,_=snapshot("offline")
         assert offline["activity"]=="offline" and not offline["backgroundWorking"] and not offline["inputReady"]
+        assert snapshot("pipe-ended")[0]["activity"]=="offline"
+        corrected,_=snapshot("thinking")
+        assert corrected["activity"]=="working" and corrected["inputReady"] and not corrected["backgroundWorking"]
+        db.execute("UPDATE inbox SET working_reported_at=working_reported_at-600001 WHERE id=?",(task,))
+        db.commit()
+        assert not snapshot()[0]["backgroundWorking"]
+        assert db.execute("SELECT work_state,state,acknowledged FROM inbox WHERE id=?",(task,)).fetchone()==("working","delivered",0)
+        report("working")
+        assert snapshot()[0]["backgroundWorking"]
+        lead_grant=uuid4().hex+uuid4().hex
+        db.execute("UPDATE windows SET grant_hash=? WHERE id=?",(sha256(lead_grant.encode()).hexdigest().upper(),lead))
+        db.commit()
+        assert not snapshot()[0]["backgroundWorking"]
+        report("working")
+        assert snapshot()[0]["backgroundWorking"]
+        db.execute("UPDATE windows SET session=? WHERE id=?",(uuid4().hex,lead))
+        db.commit()
+        assert not snapshot()[0]["backgroundWorking"]
+        report("working")
+        assert snapshot()[0]["backgroundWorking"]
         report("completed")
         idle,_=snapshot()
         assert idle["activity"]=="idle" and idle["inputReady"] and not idle["backgroundWorking"]
         db.execute("UPDATE inbox SET work_state='working',topic_id=? WHERE id=?",(uuid4().hex,task))
         db.commit()
         assert not snapshot()[0]["backgroundWorking"]
-        print("PASS real task receipts and snapshot: idle delivery readiness, completion, offline and topic isolation")
+        print("PASS task receipts and snapshot: current terminal generation and session, completion, offline and topic isolation")
 
         fixtures=case/"views.json"
         fixtures.write_text(json.dumps(dict(working=working,idle=idle,offline=offline)),encoding="utf8")

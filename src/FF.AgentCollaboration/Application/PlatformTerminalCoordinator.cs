@@ -2,6 +2,7 @@ using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Engines;
 using FF.AgentCollaboration.Infrastructure.Storage;
 using FF.AgentCollaboration.Infrastructure.Terminal;
+using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Application;
 
@@ -14,7 +15,12 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         var terminal=PlatformTerminal(id,control);
         if (activity is not ("working" or "idle" or "reading" or "waiting" or "starting"))
             throw new WorkbenchError("未知终端状态");
-        terminal.ProtocolActivity=activity;
+        if (terminal.ProtocolActivity!=activity)
+        {
+            terminal.ProtocolActivity=activity;
+            terminal.NoteProtocolActivity();
+            events.WindowActivity.Signal(id);
+        }
         if (activity != "starting") terminal.PlatformReady = true;
         events.Changed();
     }
@@ -37,6 +43,12 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         var previous=terminal.PlatformStatus;
         if (previous==status) return;
         terminal.PlatformStatus=status;
+        if (previous?.Phase!=status.Phase)
+        {
+            terminal.NoteProtocolActivity();
+            events.WindowActivity.Signal(id);
+            events.Wake();
+        }
         if (status is {CanSteer:true,PendingApproval:null} && previous is not {CanSteer:true,PendingApproval:null})
             events.Changed();
         else events.RefreshPages();
@@ -61,7 +73,8 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         static bool ValidChoices(PlatformOptionChoice[]? list) =>
             list is { Length: <= 200 } && list.All(item=>item!=null && item.Value?.Length is >0 and <=240 && item.Name?.Length<=240 && (item.Group==null || item.Group.Length<=120));
         if (!ValidChoices(options.Models) || !ValidChoices(options.Efforts) ||
-            options.CurrentModel?.Length>240 || options.CurrentEffort?.Length>240 || options.Approval is not ("auto" or "ask"))
+            !PlatformOptionText.ValidId(options.CurrentModel,model:true) || !PlatformOptionText.ValidId(options.CurrentEffort) ||
+            options.Approval is not ("auto" or "ask"))
             throw new WorkbenchError("终端可选配置格式不正确");
         terminal.PlatformOptions=options;
     }

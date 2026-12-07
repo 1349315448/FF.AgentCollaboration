@@ -15,8 +15,40 @@ let editingTopicId;
 const mobileProjects = matchMedia("(width < 900px)");
 let activeProjectKey;
 let projectSelection = Promise.resolve();
+function shortProjectName(path) {
+  if (!path) return "";
+  return path.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || path;
+}
+function focusChatSurface() {
+  navigation.showWorkspaceSurface("chat");
+  window.dispatchEvent(new CustomEvent("ff:mobile-surface", { detail: "chat" }));
+}
 function selectProject(path, knowledgeMode) {
-  return changeProject(() => request("/project", {method:"PUT", body:{path,knowledgeMode}}));
+  const version = ++selectionVersion;
+  const current = () => version === selectionVersion;
+  const stage = byId("workspace-stage");
+  const indicator = byId("navigation-loading");
+  clearTimeout(loadingTimer);
+  feedback("connection-error");
+  if (stage) {
+    stage.setAttribute("aria-busy", "true");
+    stage.inert = true;
+  }
+  setTopicSwitching(true);
+  flushSync(publishFrame);
+  if (indicator) {
+    indicator.dataset.mode = "group";
+    const target = byId("navigation-target");
+    if (target) target.textContent = "正在切换到项目「" + shortProjectName(path) + "」";
+    indicator.hidden = false;
+  }
+  return changeProject(() => request("/project", {method:"PUT", body:{path,knowledgeMode}})).then(() => {
+    if (current()) focusChatSurface();
+  }).catch(error => {
+    if (current()) feedback("connection-error", error?.message || "切换项目失败，请重试。");
+  }).finally(() => {
+    if (current()) endNavigation();
+  });
 }
 
 function queueSelection(action) {
@@ -120,6 +152,9 @@ function switchTopic(id, agentId) {
     await content;
     if (content && current() && snapshot.timelineTopic !== id && refreshing) await refreshing;
     if (groupSwitch && current()) await initialChatReads.get(id);
+    if (groupSwitch && current() && !agentId) focusChatSurface();
+  }).catch(error => {
+    if (current()) feedback("connection-error", error?.message || "切换小组失败，请重试。");
   }).finally(() => {
     if (!current()) return;
     endNavigation();

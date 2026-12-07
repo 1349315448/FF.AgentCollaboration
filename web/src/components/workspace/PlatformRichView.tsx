@@ -11,6 +11,7 @@ interface Entry {
   thought?:string; thoughtTail?:string; thoughtMs:number; tools?:ToolStep[]; approvals?:string[]; answer?:string; inProgress:boolean; error?:string;
   thoughtAfterAnswer?:boolean;
   notices?: {text:string; willRetry:boolean}[];
+  startedAtUtc?:string; completedAtUtc?:string;
 }
 interface TranscriptBatch {revision:number; firstId:number; reset:boolean; entries:Entry[]}
 
@@ -31,11 +32,48 @@ function formatToolPreview(tool:ToolStep) {
   return out ? `${label} · ${out}` : label;
 }
 
-function Input({input,added=false}:{input:TurnInput;added?:boolean}) {
+function formatClock(iso?:string) {
+  if (!iso) return "";
+  const date=new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([],{hour12:false,hour:"2-digit",minute:"2-digit",second:"2-digit"});
+}
+function formatElapsed(ms:number) {
+  const total=Math.max(0,Math.floor(ms/1000));
+  const hours=Math.floor(total/3600), mins=Math.floor((total%3600)/60), secs=total%60;
+  const pad=(n:number)=>String(n).padStart(2,"0");
+  return hours>0 ? `${pad(hours)}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+}
+function TurnTiming({startedAtUtc,completedAtUtc,inProgress}:{startedAtUtc?:string;completedAtUtc?:string;inProgress:boolean}) {
+  const startMs=startedAtUtc ? Date.parse(startedAtUtc) : Number.NaN;
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{
+    if (!inProgress || Number.isNaN(startMs)) return;
+    setNow(Date.now());
+    const timer=window.setInterval(()=>setNow(Date.now()),1000);
+    return ()=>window.clearInterval(timer);
+  },[inProgress,startMs]);
+  if (Number.isNaN(startMs)) return null;
+  const startLabel=formatClock(startedAtUtc);
+  if (inProgress) {
+    return <time className="platform-turn-time" dateTime={startedAtUtc} data-live="true">
+      开始 {startLabel} · 已工作 {formatElapsed(now-startMs)}
+    </time>;
+  }
+  const endLabel=formatClock(completedAtUtc);
+  return <time className="platform-turn-time" dateTime={startedAtUtc}>
+    {endLabel ? `${startLabel} – ${endLabel}` : startLabel}
+  </time>;
+}
+
+function Input({input,added=false,timing}:{input:TurnInput;added?:boolean;timing?:{startedAtUtc?:string;completedAtUtc?:string;inProgress:boolean}}) {
   const fromUser=!input.sender || input.sender==="工作台用户";
   return <div className="platform-turn-input" data-added={added||undefined} data-own={fromUser||undefined}>
-    <small>{added && "追加 · "}{fromUser?"你":"@"+input.sender}{input.shortId && " · "+input.shortId}
-      {input.attachments>0 && ` · 附件 ${input.attachments}`}{input.hasDocument && " · 交接文档"}
+    <small className="platform-turn-head">
+      <span>{added && "追加 · "}{fromUser?"你":"@"+input.sender}{input.shortId && " · "+input.shortId}
+        {input.attachments>0 && ` · 附件 ${input.attachments}`}{input.hasDocument && " · 交接文档"}
+      </span>
+      {timing && <TurnTiming {...timing}/>}
     </small>
     {input.text && <div>{input.text}</div>}
   </div>;
@@ -132,8 +170,9 @@ const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:E
   if (entry.kind!=="turn") return <div className={`platform-transcript-${entry.kind}`}>{entry.text}</div>;
   const notices=entry.notices??[];
   const liveSteps=entry.inProgress && Boolean(!entry.answer || entry.thoughtAfterAnswer || entry.tools?.some(tool=>tool.status==="running"));
+  const timing=entry.startedAtUtc ? {startedAtUtc:entry.startedAtUtc,completedAtUtc:entry.completedAtUtc,inProgress:entry.inProgress} : undefined;
   return <article className="platform-turn">
-    {entry.input && <Input input={entry.input}/>}
+    {entry.input ? <Input input={entry.input} timing={timing}/> : timing && <div className="platform-turn-time-row"><TurnTiming {...timing}/></div>}
     {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
     <Steps entry={entry} live={liveSteps}/>
     {entry.answer && <div className="platform-answer markdown-preview"><MarkdownBody content={entry.answer} project={project}/></div>}

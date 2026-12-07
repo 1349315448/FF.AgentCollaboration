@@ -180,8 +180,10 @@ internal sealed partial class PluginService
         Save(db,plugin,change.Before,skills);
         var target=change.Target!;
         if(change.GrantSecret && !target.AllowSecretAccess)
+        {
             db.SaveSecretPermissions(target.Id,new(target.AllowSecretManage,true));
-        if(plugin.Manifest.Mcps!.Length!=0) db.MarkSecretMcpChange(target.Id);
+            SecretVault.MarkNativeMcpChange(db,target);
+        }
     }
 
     private void PublishCardChange(CardChange change)

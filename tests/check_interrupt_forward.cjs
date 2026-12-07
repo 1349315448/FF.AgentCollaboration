@@ -34,9 +34,10 @@ async function verify() {
             dialog.scrollWidth<=dialog.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth;
         }),`overflow at ${width}x${height}`);
         if(index===2) await page.screenshot({path:path.join(output,`${width}x${height}-转发附件.png`)});
-        const response=page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/forward"));
-        await opened.getByRole("button",{name:"确认转发"}).click();
-        const sent=await response;
+        const [sent]=await Promise.all([
+          page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/forward")),
+          opened.getByRole("button",{name:"直接转发",exact:true}).click(),
+        ]);
         assert.equal(sent.status(),200,await sent.text());
         const {id}=await sent.json();
         await item(id).getByText("已转发",{exact:true}).waitFor();

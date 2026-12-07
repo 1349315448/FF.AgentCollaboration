@@ -608,6 +608,10 @@ button:disabled { cursor: default; opacity: .42; }
 .platform-turn-input[data-own] { border-inline-start:2px solid var(--line-hover); }
 .platform-turn-input[data-added] { padding-block:5px; }
 .platform-turn-input small { color:var(--muted); font-size:var(--font-caption); }
+.platform-turn-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; }
+.platform-turn-time { font-variant-numeric:tabular-nums; color:var(--muted); white-space:nowrap; }
+.platform-turn-time[data-live="true"] { color:var(--accent-text); }
+.platform-turn-time-row { display:flex; justify-content:flex-end; font-size:var(--font-caption); }
 .platform-turn-input div { color:var(--text); white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55; margin-top:3px; }
 .platform-transcript-divider,.platform-transcript-notice,.platform-transcript-empty { color:var(--muted); font-size:var(--font-caption); margin-block:8px; }
 .platform-transcript-divider { display:flex; align-items:center; gap:10px; }

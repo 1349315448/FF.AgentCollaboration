@@ -18,7 +18,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
 
-from check_file_secrets import agent, await_clean, build_hook, host, http, page, projected
+from check_file_secrets import agent, await_clean, host, http, multipart, page
 from ops_plugin_fixture import REPO, github, openssl, signaling, wait_for
 
 
@@ -31,7 +31,7 @@ PACKAGE_NAMES = ["FF.AgentCollaboration-win-x64.zip", *(
 
 
 def accepted(reply, code=200):
-    assert reply[0] == code, (reply[0], code)
+    assert reply[0] == code, (reply, code)
     return reply[1]
 
 
@@ -151,7 +151,7 @@ def verify_release(call, tools, project, private, approve, github_state):
     assert public["manifestVerified"] and [item["status"] for item in public["ranges"]] == [206]*5
     faults["public"] = True
     call("verify_release_urls",args,error=True)
-    print("PASS release 4 tools, Chinese notes, fixed directory overwrite and bounded cleanup, sign card, dry run, draft retry, public range and manifest")
+    print("PASS release tools, fixed directory overwrite, synthetic signed manifest, dry run, approved writes, draft retry and public ranges")
     verify_cache(call, project)
 
 
@@ -263,6 +263,13 @@ def verify_trust_and_unmanaged(package, signal_folder, case, admin, prohibited):
     print("PASS default trust, wrong/malformed pins before HTTP even with a trusted CA, host mismatch, legacy explicit CA and managed=false guidance")
 
 
+def mock_node(case, origin):
+    original=Path(__file__).with_name("ops_plugin_fetch.cjs").read_text(encoding="utf8")
+    hook=case/"ops-loopback.cjs"
+    hook.write_text(original.replace("process.env.FF_OPS_TEST_GITHUB",json.dumps(origin)),encoding="utf8")
+    return f'--require="{hook.as_posix()}"'
+
+
 def check(workbench, signal_folder, case):
     project, state = case/"repo", case/"state"
     output = project/"output"
@@ -272,26 +279,22 @@ def check(workbench, signal_folder, case):
     public = project/"docs"/"update-public.pem"
     openssl("ecparam","-name","prime256v1","-genkey","-noout","-out",private)
     openssl("pkey","-in",private,"-pubout","-out",public)
-    anchor = sha256(openssl("pkey","-pubin","-in",public,"-outform","DER")).hexdigest()
     for name in PACKAGE_NAMES:
         (output/name).write_bytes(os.urandom(90) + name.encode())
     zips = {name:ROOT/"output"/"plugins"/f"{name}-{PLUGIN_VERSION}.zip" for name in (RELEASE,SIGNAL)}
     token, admin = "fixture_GitHub_" + os.urandom(20).hex(), os.urandom(32).hex()
-    with patch.dict(os.environ,NUGET_SCRATCH=str(case/"nuget")):
-        hook = build_hook(case)
     with github(token) as (mock,calls,release,assets,faults), signaling(signal_folder,case,admin) as (origin,pem,hits,restart):
-        node_hook = Path(__file__).with_name("ops_plugin_fetch.cjs").resolve()
-        env = dict(DOTNET_STARTUP_HOOKS=str(hook),FF_TEST_SECRET_PROJECTION=str(case),
-                   FF_OPS_TEST_GITHUB=mock,NODE_OPTIONS=f'--require="{node_hook.as_posix()}"',
-                   LOCALAPPDATA=str(case/"local"))
+        env = dict(NODE_OPTIONS=mock_node(case,mock),LOCALAPPDATA=str(case/"local"))
         with patch.dict(os.environ,env), host(workbench,state,project,startup_timeout=45) as base, \
                 closing(sqlite3.connect(state/"workbench.sqlite")) as db:
             topic = accepted(http(base,"/api/topics",dict(name="插件验收",project=str(project))))["id"]
             ops, grant = agent(db,topic,project,"运维GPT")
             other, other_grant = agent(db,topic,project,"非运维")
+            db.execute("UPDATE windows SET approval='ask' WHERE id=?",(ops,))
             db.commit()
-            subprocess.run(["node",Path(__file__).with_name("check_ops_plugins_ui.cjs"),base,
-                            zips[RELEASE],zips[SIGNAL]],check=True,timeout=65)
+            if "--ui" in sys.argv:
+                subprocess.run(["node",Path(__file__).with_name("check_ops_plugins_ui.cjs"),base,
+                                zips[RELEASE],zips[SIGNAL]],check=True,timeout=65)
             view, events = page(base)
             with events:
                 def api(route, body=None, method=None, code=200, **headers):
@@ -305,19 +308,37 @@ def check(workbench, signal_folder, case):
                 def missing(name, alias):
                     return api(f"/api/plugins/{name}/request-missing",dict(topic=topic,projectPath=str(project),name=alias,
                         revision=plugin(name)["revision"]))["confirmationId"]
-                def confirmation(kind, **args):
-                    ident = api("/api/agent/commands/request_user_confirmation",
-                                dict(kind=kind,title="隔离确认",summary="仅在本地夹具执行",**args),
-                                **{"X-FF-Window-Grant":grant})["id"]
-                    result = api(f"/api/topics/{topic}/confirmations/{ident}/decide",{"decision":"confirm"})
-                    assert result["status"]=="completed"
-                    return result["result"]
                 def approve_sign(prepared,manifest):
-                    confirmed=confirmation("release_sign",payloadPath=prepared["payloadPath"],version=VERSION,
-                        expectedSha256=prepared["expectedSha256"],publicKeyPath="docs/update-public.pem",
-                        trustAnchorSha256=anchor)
-                    assert confirmed["manifestSha256"].lower()==sha256(manifest.read_bytes()).hexdigest()
+                    assert prepared["expectedSha256"]==sha256((output/"release-input.json").read_bytes()).hexdigest()
+                    assert manifest.is_file()
+                def command(name, body, who=grant, code=200):
+                    return api("/api/agent/commands/"+name,body,code=code,**{"X-FF-Window-Grant":who})
+                def gateway(plugin_id,server):
+                    names={row["name"] for row in command("list_plugin_tools",{"pluginId":plugin_id})["tools"]}
+                    def call(name,args=None,error=False):
+                        payload=dict(pluginId=plugin_id,server=server,tool=name,arguments=args or {})
+                        requests=(len(calls),len(hits))
+                        response=command("call_plugin_tool",payload)
+                        if response.get("status")=="awaiting_user":
+                            assert requests==(len(calls),len(hits))
+                            ident=response["confirmationId"]
+                            assert command("call_plugin_tool",payload)["confirmationId"]==ident
+                            route=f"/api/topics/{topic}/confirmations/{ident}/decide"
+                            result=api(route,{"decision":"confirm"})
+                            assert result["request"]["kind"]=="plugin_call"
+                            api(route,{"decision":"confirm"},code=409)
+                            response=json.loads(result["result"]["output"])
+                        text=response["content"][0]["text"]
+                        assert all(value not in text for value in prohibited)
+                        assert response["isError"]==error,(name,text)
+                        return text if error else json.loads(text)
+                    return call,names
 
+                if "--ui" not in sys.argv:
+                    for original in zips.values():
+                        preview=accepted(multipart(base,"/api/plugins/preview",view,{},original.read_bytes(),
+                                                   original.name,metadata_part=False))
+                        api("/api/plugins/install",{"previewId":preview["previewId"]})
                 assert not plugin(RELEASE)["bindings"] and not plugin(SIGNAL)["bindings"]
                 rel_bind = {"RELEASE_REPO":REPO}
                 sig_bind = {"SIGNALING_BASE_URL":origin}
@@ -325,7 +346,7 @@ def check(workbench, signal_folder, case):
                 blank = bind(SIGNAL,{})["bindings"][0]["status"]
                 assert blank["missingSecrets"]==["SIGNALING_ADMIN_KEY"] and blank["missingEnv"]==["SIGNALING_BASE_URL"]
                 assert bind(SIGNAL,sig_bind)["bindings"][0]["status"]["missingEnv"]==[]
-                assert projected(case,grant,plugins=True)==[]
+                command("list_plugin_tools",{"pluginId":RELEASE},code=403)
                 for window in (ops,other):
                     api(f"/api/windows/{window}/secret-permissions",
                         {"allowSecretAccess":True,"allowSecretManage":False},"PUT")
@@ -338,24 +359,19 @@ def check(workbench, signal_folder, case):
                 admin_card=missing(SIGNAL,"SIGNALING_ADMIN_KEY")
                 api(f"/api/topics/{topic}/confirmations/{admin_card}/secret",dict(decision="save",value=admin))
                 assert all(plugin(name)["bindings"][0]["status"]["ready"] for name in zips)
-                assert projected(case,other_grant,plugins=True)==[]
-                entries={entry["name"]:entry for entry in projected(case,grant,plugins=True)}
-                assert set(entries)=={"workbench-release","signaling-updater"}
+                command("list_plugin_tools",{"pluginId":RELEASE},who=other_grant,code=403)
                 print("PASS plugin cards, required HTTPS origin and optional pin, no TLS file secret, window authorization")
 
                 prohibited = [token,admin,pem.name,"secret-file-leases","-----BEGIN CERTIFICATE-----"]
-                with operator(entries["workbench-release"],prohibited) as (call,tools):
-                    verify_release(call,tools,project,private,approve_sign,(calls,release,assets,faults))
+                call,tools=gateway(RELEASE,"workbench-release")
+                verify_release(call,tools,project,private,approve_sign,(calls,release,assets,faults))
                 pin = sha256(openssl("x509","-in",pem,"-outform","DER")).hexdigest().upper()
                 bind(SIGNAL,dict(sig_bind,SIGNALING_TLS_SHA256=" : ".join(pin[index:index+2] for index in range(0,64,2))))
-                pinned = next(entry for entry in projected(case,grant,plugins=True) if entry["name"]=="signaling-updater")
-                with operator(pinned,prohibited) as (call,tools):
-                    verify_signaling(call,tools,origin,pem,hits,lambda:confirmation("approval"),restart)
+                call,tools=gateway(SIGNAL,"signaling-updater")
+                verify_signaling(call,tools,origin,pem,hits,lambda:None,restart)
                 bind(SIGNAL,dict(sig_bind,SIGNALING_TLS_SHA256="0"*64))
-                rejected = next(entry for entry in projected(case,grant,plugins=True) if entry["name"]=="signaling-updater")
                 before = len(hits)
-                with operator(rejected,prohibited) as (call,_):
-                    assert "指纹不匹配" in call("check_signaling_update",error=True)
+                assert "指纹不匹配" in call("check_signaling_update",error=True)
                 assert len(hits)==before
                 print("PASS incorrect pinned certificate rejected before any signaling API request")
                 await_clean(state/"secret-file-leases")

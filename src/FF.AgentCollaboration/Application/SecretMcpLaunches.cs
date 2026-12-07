@@ -6,6 +6,7 @@ using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
 using FF.AgentCollaboration.Infrastructure.Processes;
 using FF.AgentCollaboration.Infrastructure.Storage;
+using FF.AgentCollaboration.Shared;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -17,6 +18,7 @@ internal sealed class SecretMcpLaunches : BackgroundService
     {
         internal Process? Process { get; set; }
         internal SecretFileLease? Lease { get; set; }
+        internal CancellationTokenSource? Gateway { get; init; }
     }
 
     private readonly SecretVault vault;
@@ -38,8 +40,8 @@ internal sealed class SecretMcpLaunches : BackgroundService
         private bool activated;
 
         internal ManagedMcp[] Project(string project,IEnumerable<ManagedMcp> candidates) => candidates
-            .Where(m=>!m.UsesVault || window.AllowSecretAccess)
-            .Select(m=>m.UsesVault || m.Plugin!=null ? owner.Create(window,grant,project,m) : m).ToArray();
+            .Where(m=>m.Plugin==null && (!m.UsesVault || window.AllowSecretAccess))
+            .Select(m=>m.UsesVault ? owner.Create(window,grant,project,m) : m).ToArray();
 
         internal void Activate()
         {
@@ -78,7 +80,8 @@ internal sealed class SecretMcpLaunches : BackgroundService
         if(change.Alias!=null)
         {
             using var db=new WorkbenchStore(startup.Root);
-            foreach(var window in tickets.Values.Where(MatchesAlias).Select(t=>t.Window).Distinct()) db.MarkSecretMcpChange(window);
+            foreach(var window in tickets.Values.Where(t=>t.Gateway==null && MatchesAlias(t)).Select(t=>t.Window).Distinct())
+                db.MarkSecretMcpChange(window);
         }
         Remove(ticket=>ticket.Window==change.Window && ticket.Server.UsesVault ||
             change.Mcp!=null && ticket.Server.Id==change.Mcp || MatchesAlias(ticket));
@@ -90,8 +93,51 @@ internal sealed class SecretMcpLaunches : BackgroundService
             foreach(var (token,ticket) in tickets.Where(entry=>match(entry.Value)).ToArray())
             {
                 tickets.Remove(token);
+                ticket.Gateway?.Cancel();
                 if(ticket.Process is { } process) StopAndClean(process,ticket.Lease);
             }
+    }
+
+    internal sealed class PluginProcess(SecretMcpLaunches owner,string token,Process process,SecretResponseMask mask,
+        CancellationTokenSource lifetime) : IDisposable
+    {
+        internal Process Process => process;
+        internal SecretResponseMask Mask => mask;
+        internal CancellationToken Stopped => lifetime.Token;
+        internal void End() => owner.RemoveToken(token);
+
+        public void Dispose()
+        {
+            End();
+            process.Dispose();
+            lifetime.Dispose();
+        }
+    }
+
+    private void RemoveToken(string token)
+    {
+        lock(vault.LaunchGate)
+            if(tickets.TryGetValue(token,out var ticket)) Remove(entry=>ReferenceEquals(entry,ticket));
+    }
+
+    // The caller resolves the current binding under LaunchGate. Register the child before releasing that gate.
+    internal PluginProcess OpenPlugin(WorkbenchStore db,AgentWindow window,string grant,string project,ManagedMcp server)
+    {
+        var lifetime=new CancellationTokenSource();
+        string token=WorkbenchStore.NewGrant();
+        string[] aliases=server.Env.Values.Where(SecretReference.IsReference).Select(value=>SecretReference.Parse(value!).Alias).ToArray();
+        var ticket=new Ticket(window.Id,grant,project,server,aliases) {Gateway=lifetime};
+        try
+        {
+            var mask=StartProcess(db,window,ticket);
+            tickets.Add(token,ticket);
+            return new(this,token,ticket.Process!,mask,lifetime);
+        }
+        catch
+        {
+            lifetime.Dispose();
+            throw;
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -139,42 +185,10 @@ internal sealed class SecretMcpLaunches : BackgroundService
                 if(ticket.Server.UsesVault) SecretVault.RequireAgent(db,window,access:true);
                 else SecretVault.CheckWindow(db,window);
                 if(window.Id!=ticket.Window || !ProjectFolders.Same(db.LogicalProject(window.Project),ticket.Project)) return;
-                if(ticket.Server.Plugin is { } plugin && !PluginProjection.CanStart(db,plugin,window,ticket.Project)) return;
-                var start=HostCommand.Resolve(ticket.Server.Command!,ticket.Server.Args);
-                start.WorkingDirectory=window.Project;
-                start.RedirectStandardInput=start.RedirectStandardOutput=start.RedirectStandardError=true;
-                start.StandardInputEncoding=start.StandardOutputEncoding=new UTF8Encoding(false);
-                var injected=new List<string>();
-                var leaseTargets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach(var entry in ticket.Server.Env)
-                {
-                    string value=entry.Value!;
-                    if(SecretReference.IsReference(value))
-                    {
-                        var reference=SecretReference.Parse(value);
-                        value=vault.Resolve(db,ticket.Project,reference,(name,bytes)=>{
-                            lease??=new SecretFileLease(startup.Root);
-                            string path=lease.Write(name,bytes);
-                            string uri=new Uri(path).AbsoluteUri;
-                            leaseTargets.Add(path);
-                            leaseTargets.Add(path.Replace('\\','/'));
-                            leaseTargets.Add(uri);
-                            leaseTargets.Add(Uri.UnescapeDataString(uri));
-                            leaseTargets.Add(Path.GetFileName(lease.DirectoryPath));
-                            leaseTargets.Add(Path.GetFileName(Path.GetDirectoryName(path))!);
-                            return path;
-                        });
-                        if(reference.Kind!="file") injected.Add(value);
-                    }
-                    start.Environment[entry.Key]=value;
-                }
-                start.Environment.Remove("FF_P0_WINDOW_GRANT");
-                start.Environment.Remove("FF_AGENT_PORT");
-                process=Process.Start(start) ?? throw new WorkbenchError("无法启动托管 MCP");
-                ticket.Process=process;
-                ticket.Lease=lease;
-                foreach(var entry in ticket.Server.Env) start.Environment.Remove(entry.Key);
-                responseMask=new(injected.ToArray(),leaseTargets.ToArray());
+                if(ticket.Server.Plugin!=null) return;
+                responseMask=StartProcess(db,window,ticket);
+                process=ticket.Process!;
+                lease=ticket.Lease;
             }
             // The approved tool gets the secret in its environment. Do not forward its diagnostics.
             var input=pipe.CopyToAsync(process.StandardInput.BaseStream,lifetime.Token);
@@ -207,6 +221,63 @@ internal sealed class SecretMcpLaunches : BackgroundService
         }
     }
 
+    private SecretResponseMask StartProcess(WorkbenchStore db,AgentWindow window,Ticket ticket)
+    {
+        var start=HostCommand.Resolve(ticket.Server.Command!,ticket.Server.Args);
+        start.WorkingDirectory=window.Project;
+        start.RedirectStandardInput=start.RedirectStandardOutput=start.RedirectStandardError=true;
+        start.StandardInputEncoding=start.StandardOutputEncoding=new UTF8Encoding(false);
+        if(ticket.Gateway!=null)
+        {
+            string[] inherited=["PATH","PATHEXT","SYSTEMROOT","WINDIR","COMSPEC","HOME","USERPROFILE",
+                "TMP","TEMP","TMPDIR","LANG","LC_ALL","SSL_CERT_FILE","SSL_CERT_DIR","NODE_EXTRA_CA_CERTS"];
+            // Node uses the desktop account's runtime settings, just as when launched directly.
+            bool node=string.Equals(Path.GetFileNameWithoutExtension(ticket.Server.Command),"node",StringComparison.OrdinalIgnoreCase);
+            foreach(string key in start.Environment.Keys.Where(key=>!inherited.Contains(key,StringComparer.OrdinalIgnoreCase) &&
+                !(node && key.Equals("NODE_OPTIONS",StringComparison.OrdinalIgnoreCase))).ToArray())
+                start.Environment.Remove(key);
+        }
+        SecretFileLease? lease=null;
+        var injected=new List<string>();
+        var leaseTargets=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach(var entry in ticket.Server.Env)
+            {
+                string value=entry.Value!;
+                if(SecretReference.IsReference(value))
+                {
+                    var reference=SecretReference.Parse(value);
+                    value=vault.Resolve(db,ticket.Project,reference,(name,bytes)=>{
+                        lease??=new SecretFileLease(startup.Root);
+                        string path=lease.Write(name,bytes);
+                        string uri=new Uri(path).AbsoluteUri;
+                        leaseTargets.UnionWith([path,path.Replace('\\','/'),uri,Uri.UnescapeDataString(uri),
+                            Path.GetFileName(lease.DirectoryPath),Path.GetFileName(Path.GetDirectoryName(path))!]);
+                        return path;
+                    });
+                    if(reference.Kind!="file") injected.Add(value);
+                }
+                start.Environment[entry.Key]=value;
+            }
+            start.Environment.Remove("FF_P0_WINDOW_GRANT");
+            start.Environment.Remove("FF_AGENT_PORT");
+            var mask=new SecretResponseMask(injected.ToArray(),leaseTargets.ToArray());
+            ticket.Process=Process.Start(start) ?? throw new WorkbenchError("无法启动托管 MCP");
+            ticket.Lease=lease;
+            return mask;
+        }
+        catch
+        {
+            Clean(lease);
+            throw;
+        }
+        finally
+        {
+            foreach(var entry in ticket.Server.Env) start.Environment.Remove(entry.Key);
+        }
+    }
+
     private void StopAndClean(Process process,SecretFileLease? lease)
     {
         Stop(process);
@@ -232,7 +303,7 @@ internal sealed class SecretMcpLaunches : BackgroundService
         }
     }
 
-    private static void Redact(JsonElement value,Utf8JsonWriter writer,SecretResponseMask mask)
+    internal static void Redact(JsonElement value,Utf8JsonWriter writer,SecretResponseMask mask,bool preserveEnvelope=true)
     {
         switch(value.ValueKind)
         {
@@ -240,19 +311,23 @@ internal sealed class SecretMcpLaunches : BackgroundService
                 writer.WriteStartObject();
                 foreach(var property in value.EnumerateObject())
                 {
-                    bool envelope=writer.CurrentDepth==1 && property.Name is "jsonrpc" or "id" or "method" or "result" or "params" or "error";
+                    bool envelope=preserveEnvelope && writer.CurrentDepth==1 &&
+                        property.Name is "jsonrpc" or "id" or "method" or "result" or "params" or "error";
                     writer.WritePropertyName(envelope ? property.Name : mask.Text(property.Name));
                     if(envelope && property.Name is "jsonrpc" or "id") property.Value.WriteTo(writer);
-                    else Redact(property.Value,writer,mask);
+                    else Redact(property.Value,writer,mask,preserveEnvelope);
                 }
                 writer.WriteEndObject();
                 break;
             case JsonValueKind.Array:
                 writer.WriteStartArray();
-                foreach(var item in value.EnumerateArray()) Redact(item,writer,mask);
+                foreach(var item in value.EnumerateArray()) Redact(item,writer,mask,preserveEnvelope);
                 writer.WriteEndArray();
                 break;
-            case JsonValueKind.String: writer.WriteStringValue(mask.Text(value.GetString()!)); break;
+            case JsonValueKind.String:
+                string text=mask.Text(value.GetString()!);
+                writer.WriteStringValue(preserveEnvelope?text:DiagnosticText.EngineMessage(text));
+                break;
             case JsonValueKind.Number when mask.MatchesNumber(value.GetRawText()): writer.WriteStringValue(SecretResponseMask.Hidden); break;
             default: value.WriteTo(writer); break;
         }

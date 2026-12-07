@@ -16,15 +16,16 @@ internal sealed partial class WorkbenchStore
         ON CONFLICT(task) DO UPDATE SET last_reply=excluded.last_reply
         """,task,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
-    internal List<string> InterruptTasks(string window,long? workStarted) => Read("""
+    internal List<string> InterruptTasks(string window,long? workStarted,string? run=null) => Read("""
         SELECT i.id FROM inbox i LEFT JOIN agent_interrupt a ON a.task=i.id
         WHERE i.target=$p0 AND i.work_state='working' AND i.acknowledged=0 AND i.state='delivered'
           AND coalesce(a.alerted,0)=0 AND ($p1 IS NULL OR a.last_reply IS NULL OR a.last_reply<$p1)
+          AND ($p2 IS NULL OR i.working_run=$p2)
         ORDER BY i.rowid
-        """,row=>row.GetString(0),window,workStarted);
+        """,row=>row.GetString(0),window,workStarted,run);
 
     internal (string Topic,string Post,string? UserNotice)? RecordInterrupt(string windowId,string reason,string summary,
-        Func<string,bool> online,long? workStarted,IReadOnlySet<string>? observedTasks)
+        Func<string,bool> online,long? workStarted,IReadOnlySet<string>? observedTasks,string? run)
     {
         var created=new List<string>();
         (string Topic,string Post,string? UserNotice)? result=null;
@@ -37,7 +38,7 @@ internal sealed partial class WorkbenchStore
                 if (topic.Status!="active" || workStarted.HasValue && !window.Online || Read("""
                     SELECT 1 FROM user_confirmations WHERE requester=$p0 AND status IN ('pending','running') LIMIT 1
                     """,_=>true,windowId).Count>0) return;
-                var tasks=InterruptTasks(windowId,workStarted);
+                var tasks=InterruptTasks(windowId,workStarted,run);
                 if (observedTasks!=null) tasks.RemoveAll(id=>!observedTasks.Contains(id));
                 if (tasks.Count==0) return;
                 foreach (string task in tasks)

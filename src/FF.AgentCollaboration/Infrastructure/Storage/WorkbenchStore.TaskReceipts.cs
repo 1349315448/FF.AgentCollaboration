@@ -6,11 +6,15 @@ internal sealed partial class WorkbenchStore
 {
     private sealed record ReceivedTask(string Id, string Source, string? State, bool ExpectsReply);
 
-    internal HashSet<string> WindowsWithWorkingTasks() => Read("""
-        SELECT DISTINCT i.target FROM inbox i JOIN windows w ON w.id=i.target AND w.topic_id=i.topic_id
+    internal Dictionary<string, (string GrantHash, long ReportedAt)> WorkingTaskActivity() => Read("""
+        SELECT i.target,w.grant_hash,coalesce(max(i.working_reported_at),0) FROM inbox i
+        JOIN windows w ON w.id=i.target AND w.topic_id=i.topic_id
         JOIN topics t ON t.id=w.topic_id AND t.status='active'
-        WHERE w.closed=0 AND i.state='delivered' AND i.work_state='working' AND i.acknowledged=0
-        """,r=>r.GetString(0)).ToHashSet(StringComparer.Ordinal);
+        WHERE w.online=1 AND w.closed=0 AND i.state='delivered' AND i.work_state='working' AND i.acknowledged=0
+          AND i.working_run=w.grant_hash||':'||coalesce(w.session,'')
+        GROUP BY i.target,w.grant_hash
+        """,r=>(Window:r.GetString(0),GrantHash:r.GetString(1),ReportedAt:r.GetInt64(2)))
+        .ToDictionary(row=>row.Window,row=>(row.GrantHash,row.ReportedAt),StringComparer.Ordinal);
 
     private ReceivedTask ReceivedTaskFor(string window, string reference)
     {
@@ -69,8 +73,16 @@ internal sealed partial class WorkbenchStore
     {
         ConfirmTaskDelivered(id);
         var previous=Read("SELECT work_state FROM inbox WHERE id=$p0", r=>Optional(r,0),id).SingleOrDefault();
-        if (previous == null || previous == status) return;
-        if (previous is "completed" or "replied") throw new WorkbenchError("该任务已结案",WorkbenchFailure.Conflict);
+        if (previous == null) return;
+        if (previous!=status && previous is "completed" or "replied") throw new WorkbenchError("该任务已结案",WorkbenchFailure.Conflict);
+        // A fresh report can confirm a historically working task in this terminal generation and session.
+        if (status=="working")
+            Exec("""
+                UPDATE inbox SET working_run=(SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=inbox.target),
+                    working_reported_at=$p1
+                WHERE id=$p0
+                """,id,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        if (previous == status) return;
         Exec("UPDATE inbox SET work_state=$p1 WHERE id=$p0",id,status);
         Exec("""
             INSERT INTO fed_event(grant_id,id,kind,request_id,body)

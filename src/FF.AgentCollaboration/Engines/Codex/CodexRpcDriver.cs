@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Engines;
 
@@ -15,6 +16,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
     public bool CanSteer => supportsSteer && steerAvailable && !steerUnsupported;
     private List<(string Method,JsonNode? Data)>? beforeTurnAck;
     private string? approvalPolicy;
+    private bool settingsUnconfirmed;
     private JsonArray models=[];
     public Action<string,JsonNode?> Notice {private get;set;}=(_,_)=>{};
     public Func<JsonNode?,CancellationToken,Task<object>>? Permission {private get;set;}
@@ -100,10 +102,19 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
                 break;
             case "thread/tokenUsage/updated":
                 Update("usage_update",new {used=(long?)data?["tokenUsage"]?["last"]?["totalTokens"],size=(long?)data?["tokenUsage"]?["modelContextWindow"]}); break;
-            case "thread/settings/updated":
+            case "thread/settings/updated" when !settingsUnconfirmed:
                 var config=data?["threadSettings"];
-                model=(string?)config?["model"] ?? model; effort=(string?)config?["effort"] ?? effort;
-                Update("config_option_update",new {configOptions=Options()}); break;
+                if (config is JsonObject && ValidSettings(config,"model","effort"))
+                {
+                    string? nextModel=EngineProtocolError.Field(config["model"]) ?? model;
+                    string? nextEffort=EngineProtocolError.Field(config["effort"]) ?? effort;
+                    var next=Options(nextModel,nextEffort);
+                    if (!ValidId(next[0]?["currentValue"],true)) break;
+                    model=nextModel;
+                    effort=nextEffort;
+                    Update("config_option_update",new {configOptions=next});
+                }
+                break;
         }
     }
     private async Task<object?> OnApproval(string method,JsonNode? data,CancellationToken ct)
@@ -116,16 +127,54 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
         return new {decision=(string?)answer?["outcome"]?["optionId"]=="once" ? "accept" : "decline"};
     }
 
-    private JsonArray Options()
+    private JsonArray Options(string? model,string? effort)
     {
         var entries=models.Select(m=>new {value=(string?)m?["id"],name=(string?)(m?["displayName"]??m?["id"])}).ToList();
-        var strengths=models.FirstOrDefault(m=>(string?)m?["id"]==model)?["supportedReasoningEfforts"] as JsonArray ?? [];
+        var selected=models.FirstOrDefault(m=>(string?)m?["id"]==model);
+        if(selected==null && model!=null)
+        {
+            var matches=models.Where(m=>(string?)m?["model"]==model).Take(2).ToArray();
+            if(matches.Length==1) selected=matches[0];
+        }
+        var strengths=selected?["supportedReasoningEfforts"] as JsonArray ?? [];
         return JsonSerializer.SerializeToNode(new object[]{
-            new {id="model",currentValue=model,options=entries},
+            new {id="model",currentValue=(string?)selected?["id"]??model,options=entries},
             new {id="reasoning_effort",currentValue=effort,options=strengths.Select(s=>new {value=(string?)s?["reasoningEffort"],name=(string?)s?["reasoningEffort"]})}
         })!.AsArray();
     }
-    private async Task<JsonNode> Bind(string? target,string? selectedModel,string? selectedEffort,CancellationToken ct,bool replay=false)
+
+    private async Task<JsonNode> SetThreadOption(string key,string? value,CancellationToken ct)
+    {
+        if(value==null || key is not ("model" or "reasoning_effort"))
+            throw new EngineRpcError("session/set_config_option",-32602,"不支持该配置");
+        string? selected=key=="model"
+            ? (string?)models.FirstOrDefault(item=>(string?)item?["id"]==value)?["model"] ?? value : model;
+        if (!PlatformOptionText.ValidId(selected,model:true))
+            throw new WorkbenchError("供应方模型标识无效");
+        var change=new JsonObject {["threadId"]=session,[key=="model"?"model":"effort"]=key=="model"?selected:value};
+        // The notification can precede the readback or arrive after the supplier refused the change.
+        settingsUnconfirmed=true;
+        try
+        {
+            await pipe.Request("thread/settings/update",change,ct);
+        }
+        catch(EngineRpcError error) when(error.Code==-32601)
+        {
+            // Older Codex-compatible servers can still honor settings on resume.
+            return await Bind(session,selected,key=="reasoning_effort"?value:null,ct,selection:(key,value));
+        }
+        // A settings update acknowledges the request with an empty result. Read back the loaded thread.
+        return await Bind(session,null,null,ct,selection:(key,value));
+    }
+
+    private static bool ValidSettings(JsonNode? result,string modelKey,string effortKey) =>
+        ValidId(result?[modelKey],true) && ValidId(result?[effortKey],false);
+
+    private static bool ValidId(JsonNode? node,bool model) =>
+        node==null || EngineProtocolError.Field(node) is { } id && PlatformOptionText.ValidId(id,model);
+
+    private async Task<JsonNode> Bind(string? target,string? selectedModel,string? selectedEffort,CancellationToken ct,bool replay=false,
+        (string Key,string Value)? selection=null)
     {
         var args=new JsonObject {["cwd"]=cwd};
         if (target!=null) args["threadId"]=target;
@@ -135,9 +184,22 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
         var result=await pipe.Request(target==null?"thread/start":"thread/resume",args,ct);
         string? actual=(string?)result["thread"]?["id"];
         if (actual==null || (target!=null && target!=actual)) throw new WorkbenchError("原厂 RPC 返回了其他会话");
-        session=actual; model=(string?)result["model"]; effort=(string?)result["reasoningEffort"];
+        session=actual;
+        string? readModel=EngineProtocolError.Field(result["model"]), readEffort=EngineProtocolError.Field(result["reasoningEffort"]);
+        var config=Options(readModel,readEffort);
+        bool valid=ValidSettings(result,"model","reasoningEffort") && ValidId(config[0]?["currentValue"],true);
+        bool confirmed=selection is { } candidate && valid && config.Any(option=>
+            (string?)option?["id"]==candidate.Key && (string?)option?["currentValue"]==candidate.Value);
+        if (confirmed || selection==null && !settingsUnconfirmed && valid)
+        {
+            model=readModel;
+            effort=readEffort;
+            settingsUnconfirmed=false;
+        }
         if (replay && result["thread"]?["turns"] is JsonArray history) Replay(history);
-        return new JsonObject {["sessionId"]=session,["configOptions"]=Options()};
+        var binding=new JsonObject {["sessionId"]=session,["configOptions"]=valid || selection!=null ? config : null};
+        if (selection!=null) binding["configurationConfirmed"]=confirmed;
+        return binding;
     }
 
     private void Replay(JsonArray history)
@@ -186,11 +248,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
                 }
                 return binding;
             case "session/set_config_option":
-                return (string?)p["configId"] switch {
-                    "model"=>await Bind(session,(string?)p["value"],null,ct),
-                    "reasoning_effort"=>await Bind(session,model,(string?)p["value"],ct),
-                    _=>throw new EngineRpcError(method,-32601,"不支持该配置")
-                };
+                return await SetThreadOption((string?)p["configId"]??"",(string?)p["value"],ct);
             case "session/set_approval":
                 string? previous=approvalPolicy;
                 approvalPolicy=(string?)p["policy"];

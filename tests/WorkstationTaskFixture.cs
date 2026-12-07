@@ -29,8 +29,11 @@ var terminal=RuntimeHelpers.GetUninitializedObject(Type("Infrastructure.Terminal
 Set(terminal,"outputLock",new object());
 Set(terminal,"<Generation>k__BackingField","controlled-generation");
 Set(terminal,"<ControlName>k__BackingField","controlled-platform");
+Set(terminal,"<GrantHash>k__BackingField",args[5]);
 Set(terminal,"<NativeInbox>k__BackingField",true);
 Set(terminal,"ProtocolActivity","idle");
+if(args[4]=="thinking") Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus","thinking",null,0,0L,0L,null,false,false,false));
+if(args[4]=="pipe-ended") Set(terminal,"ended",true);
 var process=(IdlePlatformProcess)DispatchProxy.Create(Type("Infrastructure.Terminal.ITerminalProcess"),typeof(IdlePlatformProcess));
 process.ExitCode=args[4]=="offline" ? 0u : null;
 Set(terminal,"process",process);

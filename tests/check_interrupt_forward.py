@@ -90,6 +90,10 @@ def verify(exe, out):
                 count=lambda: db.execute("SELECT count(*) FROM chat_post WHERE source='workbench-system'").fetchone()[0]
                 before=count()
                 task=new_task(worker,status) if create else ""
+                if scenario in ("platform-exit","platform-exit-old"):
+                    run="current-grant:" if scenario=="platform-exit" else "old-grant:"
+                    db.execute("UPDATE inbox SET working_run=? WHERE id=?",(run,task))
+                    db.commit()
                 raw=subprocess.check_output(["dotnet",probe,exe,state,worker,leader,scenario,task],encoding="utf-8",timeout=20)
                 result=json.loads(raw)
                 assert (count()-before)==int(expected is not None),(scenario,result)
@@ -131,6 +135,7 @@ def verify(exe, out):
                         check_masks(result["payload"],"email queue")
                     if scenario in ("platform","idle","exit"): assert "quota reached" in detail
                     if scenario=="exit": assert "退出码 9" in detail
+                    if scenario=="platform-exit": assert "平台终端意外退出（退出码 9）" in detail
                     assert forwarded(post[0],dict(request,requestId=uuid4().hex))[0]==403
                 if create and settle:
                     db.execute("UPDATE inbox SET work_state='completed' WHERE id=?",(task,))
@@ -148,6 +153,8 @@ def verify(exe, out):
             db.execute("UPDATE inbox SET work_state='completed' WHERE id=?",(alerted,))
             db.commit()
             check("exit","user")
+            check("platform-exit-old",None)
+            check("platform-exit","user")
             check("idle","user")
             for suppressed in ["resumed","unknown","progress"]:
                 check(suppressed,None)
@@ -162,7 +169,7 @@ def verify(exe, out):
             db.commit()
             assert forwarded(messages[0]["id"],dict(request,requestId=uuid4().hex))[0]==409
             check("platform",None,create=False)
-            print("PASS platform failure, retry and approval guards, native exit and 18 s idle grace, reply suppression, leader routing and blocked mail queue")
+            print("PASS platform failure, current-generation exit, retry and approval guards, native exit and 18 s idle grace, reply suppression, leader routing and blocked mail queue")
             print("PASS plain and escaped credential fields redacted, nested JSON parseable in diagnostics, leader inbox, group alerts and queued mail")
 
 

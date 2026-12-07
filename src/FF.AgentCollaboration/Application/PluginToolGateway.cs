@@ -1,0 +1,237 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Infrastructure.Storage;
+using FF.AgentCollaboration.Protocols;
+
+namespace FF.AgentCollaboration.Application;
+
+internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents events,SecretVault vault,SecretMcpLaunches launches)
+{
+    internal const string ConfirmationKind="plugin_call";
+    private sealed record Context(AgentWindow Window,string Project,ManagedPlugin Plugin,PluginBinding Binding,IReadOnlyList<SecretMetadata> Secrets);
+    private sealed record Call(string Plugin,string Server,string Tool,JsonObject Arguments);
+    private sealed record Pending(string Grant,string Window,string Topic,Call Call,string Revision,string? TargetDigest,DateTimeOffset Expiry);
+    private readonly Dictionary<string,Pending> pending=new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim capacity=new(4,4);
+    private const int ResultLimit=48*1024;
+
+    internal async Task<JsonObject> Run(string grant,string command,JsonObject input,CancellationToken ct)
+    {
+        string pluginId=PluginManifest.ValidateId((string?)input["pluginId"]);
+        if(command==CollaborationTools.ListPluginTools)
+        {
+            string[] names;
+            lock(vault.LaunchGate)
+            {
+                using var db=new WorkbenchStore(startup.Root);
+                names=Resolve(db,grant,pluginId).Plugin.Manifest.Mcps!.Select(server=>server.Name).ToArray();
+            }
+            JsonArray tools=[];
+            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            foreach(string name in names)
+            {
+                var discovered=await Invoke(grant,pluginId,name,null,null,deadline.Token);
+                foreach(var tool in (JsonArray)discovered["tools"]!) tools.Add(tool!.DeepClone());
+                if(Encoding.UTF8.GetByteCount(tools.ToJsonString())>ResultLimit)
+                    throw new WorkbenchError("插件工具列表超过返回上限");
+            }
+            return new(){["pluginId"]=pluginId,["tools"]=tools};
+        }
+
+        var arguments=(JsonObject?)input["arguments"] ?? new JsonObject();
+        byte[] encoded=JsonSerializer.SerializeToUtf8Bytes(arguments);
+        if(encoded.Length>16*1024) throw new WorkbenchError("插件参数超过 16 KiB");
+        JsonObject frozen;
+        try { frozen=JsonNode.Parse(encoded,documentOptions:new JsonDocumentOptions{MaxDepth=StdioMcpClient.JsonDepth})!.AsObject(); }
+        catch(JsonException) { throw new WorkbenchError("插件参数 JSON 层级超过上限"); }
+        var call=new Call(pluginId,(string)input["server"]!,(string)input["tool"]!,frozen);
+        string revision;
+        lock(vault.LaunchGate)
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            var context=Resolve(db,grant,pluginId);
+            var server=Server(db,context,call.Server);
+            revision=Revision(context,server);
+            if(PluginToolPolicy.RequiresConfirmation(context.Plugin,context.Window,call.Server,call.Tool,call.Arguments))
+                return Request(db,grant,context,server,call,revision);
+        }
+        return await Invoke(grant,pluginId,call.Server,call,new Pending(grant,"","",call,revision,null,default),ct);
+    }
+
+    private JsonObject Request(WorkbenchStore db,string grant,Context context,ManagedMcp server,Call call,string revision)
+    {
+        var now=DateTimeOffset.UtcNow;
+        foreach(string expired in pending.Where(pair=>pair.Value.Expiry<=now).Select(pair=>pair.Key).ToArray())
+            pending.Remove(expired);
+        string? targetDigest=PluginToolPolicy.TargetDigest(context.Plugin,context.Window,call.Tool,call.Arguments);
+        var approval=new Pending(grant,context.Window.Id,context.Window.TopicId,call,revision,targetDigest,now.AddMinutes(10));
+        string? id=pending.FirstOrDefault(pair=>pair.Value.Grant==grant && pair.Value.Revision==revision &&
+            pair.Value.Call.Plugin==call.Plugin && pair.Value.Call.Server==call.Server && pair.Value.Call.Tool==call.Tool &&
+            pair.Value.TargetDigest==targetDigest && JsonNode.DeepEquals(pair.Value.Call.Arguments,call.Arguments)).Key;
+        if(id==null)
+        {
+            if(pending.Count>=32 || pending.Values.Count(item=>item.Window==context.Window.Id)>=4)
+                throw new WorkbenchError("待确认的插件调用达到上限，请先处理已有卡片",WorkbenchFailure.Conflict);
+            var fields=PluginToolPolicy.Fields(context.Plugin,context.Window,server,call.Tool,call.Arguments,targetDigest,approval.Expiry);
+            id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作","批准后工作台执行一次。",
+                ConfirmLabel:"确认并执行",RejectLabel:"拒绝",Fields:fields));
+            pending.Add(id,approval);
+            events.Changed();
+        }
+        return new(){["status"]="awaiting_user",["confirmationId"]=id};
+    }
+
+    internal void Reject(string id)
+    {
+        lock(vault.LaunchGate) pending.Remove(id);
+    }
+
+    internal async Task<UserConfirmationResult> ExecuteApproved(UserConfirmation card)
+    {
+        Pending approval;
+        lock(vault.LaunchGate)
+        {
+            if(!pending.Remove(card.Id,out var saved) || saved.Expiry<=DateTimeOffset.UtcNow ||
+                saved.Window!=card.Requester || saved.Topic!=card.Topic)
+                throw new WorkbenchError("插件调用确认已过期，请重新发起",WorkbenchFailure.Conflict);
+            approval=saved;
+        }
+        var call=approval.Call;
+        var result=await Invoke(approval.Grant,call.Plugin,call.Server,call,approval,CancellationToken.None);
+        bool failed=(bool?)result["isError"]==true;
+        string output=result.ToJsonString(new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
+        if(output.Length>4000)
+            output=JsonSerializer.Serialize(new {isError=failed,notice="结果已返回，内容超过群聊回执上限"});
+        return new(failed?"插件报告调用失败，请按返回信息核对":"插件调用已返回",failed?1:0,output);
+    }
+
+    private async Task<JsonObject> Invoke(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct)
+    {
+        if(!await capacity.WaitAsync(0,ct))
+            throw new WorkbenchError("插件正在执行其他调用，请稍后再试",WorkbenchFailure.Conflict);
+        bool submitted=false;
+        try
+        {
+            var opened=Open(grant,pluginId,name,call,expected,ct);
+            using var process=opened.Process;
+            using var activity=opened.Activity;
+            using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct,process.Stopped);
+            var child=process.Process;
+            var stderr=child.StandardError.BaseStream.CopyToAsync(Stream.Null,lifetime.Token);
+            var rpc=new StdioMcpClient(child.StandardInput.BaseStream,child.StandardOutput.BaseStream);
+            try
+            {
+                using(var handshake=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token))
+                {
+                    handshake.CancelAfter(TimeSpan.FromSeconds(5));
+                    await rpc.Initialize(handshake.Token);
+                }
+                lifetime.CancelAfter(PluginToolPolicy.Budget(call?.Tool,expected is {} request && request.Expiry!=default));
+                if(call==null)
+                {
+                    var catalog=await rpc.List(lifetime.Token);
+                    lifetime.Token.ThrowIfCancellationRequested();
+                    JsonArray entries=[];
+                    foreach(var tool in catalog)
+                        entries.Add(new JsonObject{["server"]=name,["name"]=tool!["name"]!.DeepClone(),
+                            ["description"]=tool["description"]?.DeepClone(),["inputSchema"]=tool["inputSchema"]!.DeepClone()});
+                    return Mask(new(){["tools"]=entries},process.Mask);
+                }
+
+                lifetime.Token.ThrowIfCancellationRequested();
+                submitted=true;
+                var reply=await rpc.Call(call.Tool,call.Arguments,lifetime.Token);
+                lifetime.Token.ThrowIfCancellationRequested();
+                JsonArray content=[];
+                if(reply["content"] is JsonArray items)
+                    foreach(var item in items.OfType<JsonObject>())
+                        if((string?)item["type"]=="text" && item["text"] is JsonValue value && value.TryGetValue<string>(out _))
+                            content.Add(new JsonObject{["type"]="text",["text"]=value.DeepClone()});
+                return Mask(new(){["isError"]=(bool?)reply["isError"]==true,["content"]=content,
+                    ["rpcError"]=reply["rpcError"]?.DeepClone(),["structuredContent"]=reply["structuredContent"]?.DeepClone()},process.Mask);
+            }
+            finally
+            {
+                await lifetime.CancelAsync();
+                process.End();
+                try { await stderr; }
+                catch(Exception error) when(error is OperationCanceledException or IOException) { }
+            }
+        }
+        catch(InvalidDataException error)
+        {
+            throw new WorkbenchError(submitted?$"{error.Message}，请核对实际结果":error.Message,WorkbenchFailure.Conflict);
+        }
+        catch(Exception error) when(error is OperationCanceledException or IOException or JsonException or
+            InvalidOperationException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            throw new WorkbenchError(submitted ? "插件回执未确认，请核对实际结果" :
+                "插件启动、协议或调用已中断，请检查配置与工具状态",WorkbenchFailure.Conflict);
+        }
+        finally { capacity.Release(); }
+    }
+
+    private (SecretMcpLaunches.PluginProcess Process,IDisposable? Activity) Open(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct)
+    {
+        lock(vault.LaunchGate)
+        {
+            ct.ThrowIfCancellationRequested();
+            using var db=new WorkbenchStore(startup.Root);
+            var context=Resolve(db,grant,pluginId);
+            var server=Server(db,context,name);
+            if(expected!=null && (Revision(context,server)!=expected.Revision ||
+                expected.Expiry!=default && (expected.Expiry<=DateTimeOffset.UtcNow ||
+                    expected.Window!=context.Window.Id || expected.Topic!=context.Window.TopicId ||
+                    expected.TargetDigest!=PluginToolPolicy.TargetDigest(context.Plugin,context.Window,call!.Tool,call.Arguments))))
+                throw new WorkbenchError("插件、权限、密钥或目标已变更，请重新发起",WorkbenchFailure.Conflict);
+            var process=launches.OpenPlugin(db,context.Window,grant,context.Project,server);
+            var activity=call==null ? null : events.WindowActivity.BeginPlugin(context.Window.Id,WorkbenchStore.Hash(grant));
+            return (process,activity);
+        }
+    }
+
+    private static Context Resolve(WorkbenchStore db,string grant,string id)
+    {
+        var window=db.Caller(grant);
+        SecretVault.CheckWindow(db,window);
+        string project=db.RegisteredProject(db.LogicalProject(window.Project));
+        var plugin=db.FindPlugin(id) ?? throw new WorkbenchError("找不到插件",WorkbenchFailure.NotFound);
+        var binding=PluginProjection.Binding(plugin,project);
+        if(!PluginProjection.Allows(binding,window))
+            throw new WorkbenchError("当前窗口未获该插件授权",WorkbenchFailure.Forbidden);
+        if(plugin.Manifest.Mcps!.Any(server=>server.UsesVault)) SecretVault.RequireAgent(db,window,access:true);
+        var secrets=db.Secrets();
+        if(!PluginProjection.Status(plugin.Manifest,binding!,secrets,project).Ready)
+            throw new WorkbenchError("插件待补全密钥或环境配置",WorkbenchFailure.Conflict);
+        return new(window,project,plugin,binding!,secrets);
+    }
+
+    private static ManagedMcp Server(WorkbenchStore db,Context context,string name)
+    {
+        var mcp=context.Plugin.Manifest.Mcps!.SingleOrDefault(item=>item.Name==name)
+            ?? throw new WorkbenchError("找不到该插件服务",WorkbenchFailure.NotFound);
+        return PluginProjection.Server(db,context.Plugin,context.Binding,mcp);
+    }
+
+    private static string Revision(Context context,ManagedMcp server)
+    {
+        var secrets=server.Env.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Where(pair=>SecretReference.IsReference(pair.Value))
+            .Select(pair=>SecretVault.Effective(context.Secrets,context.Project,SecretReference.Parse(pair.Value!).Alias))
+            .Select(secret=>new {secret!.Id,secret.Revision,secret.Kind});
+        return JsonSerializer.Serialize(new {context.Window.Project,logicalProject=context.Project,
+            context.Window.TopicId,context.Window.Session,context.Window.Approval,
+            context.Plugin.Package,context.Plugin.Sha256,context.Binding,secrets});
+    }
+
+    private static JsonObject Mask(JsonObject value,SecretResponseMask mask)
+    {
+        var input=JsonSerializer.SerializeToElement(value);
+        using var output=new MemoryStream();
+        using(var writer=new Utf8JsonWriter(output)) SecretMcpLaunches.Redact(input,writer,mask,preserveEnvelope:false);
+        if(output.Length>ResultLimit) throw new InvalidDataException("插件结果超过 48 KiB");
+        return JsonNode.Parse(output.GetBuffer().AsSpan(0,(int)output.Length))!.AsObject();
+    }
+}

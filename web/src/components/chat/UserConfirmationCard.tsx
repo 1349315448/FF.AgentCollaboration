@@ -82,7 +82,7 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     {action.riskNote && <p className="chat-confirmation-risk">{action.riskNote}</p>}
     {result && <div className="chat-confirmation-result">
       <p>{result.summary}{result.exitCode!=null && ` · 退出码 ${result.exitCode}`}</p>
-      {action.kind==="plugin_grant" && card.status==="completed" && <p className="chat-confirmation-hint">提示：已授权生效；若目标 Agent 当前在线，重启其窗格后即可加载新插件工具。</p>}
+      {action.kind==="plugin_grant" && card.status==="completed" && result.plugin?.ready && <p className="chat-confirmation-hint">目标 Agent 现在可以通过工作台调用插件工具。</p>}
       {result.manifestPath && <dl>
         <dt>更新清单</dt><dd>{result.manifestPath}</dd>
         <dt>清单 SHA-256</dt><dd><code>{result.manifestSha256}</code></dd>

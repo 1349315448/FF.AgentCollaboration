@@ -36,7 +36,7 @@ internal sealed partial class WorkbenchStore
         .SingleOrDefault() ?? throw new WorkbenchError("这个 Agent 窗格不存在或已释放", WorkbenchFailure.NotFound);
 
     internal static string NewGrant() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    internal static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     internal void AddWindow(AgentWindow agent)
     {
         if (Exec("""

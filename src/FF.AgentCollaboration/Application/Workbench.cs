@@ -56,12 +56,13 @@ internal sealed partial class Workbench : BackgroundService
         using var state = new WorkbenchStore(Root);
         var pendingMcps = state.McpRevisions();
         var continuations=state.SessionContinuations().ToDictionary(job=>job.Window,job=>job.Stage);
-        var workingTasks=state.WindowsWithWorkingTasks();
+        var workingTasks=state.WorkingTaskActivity();
         var windows = state.Windows().Select(agent =>
         {
             terminals.TryGetValue(agent.Id, out var terminal);
             var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
-            activity=WakeActivity(agent.Id,activity);
+            var appearance=events.WindowActivity.View(agent.Id,ObserveActivity(terminal,online,activity),workingTasks.GetValueOrDefault(agent.Id));
+            activity=WakeActivity(agent.Id,appearance.Activity);
             var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
             var inbox=state.Inbox(agent.Id);
             string? deliveryWait=online && !inputReady && terminal is {NativeInbox:false,Enqueue:null}
@@ -72,7 +73,7 @@ internal sealed partial class Workbench : BackgroundService
                 backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
                 workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
                 terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
-                inbox.Count>1 && state.CanMergeBatch(agent),online && activity=="idle" && workingTasks.Contains(agent.Id));
+                inbox.Count>1 && state.CanMergeBatch(agent),activity=="idle" && appearance.BackgroundWorking);
         }).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var schedules = state.ScheduleCounts();
@@ -93,6 +94,16 @@ internal sealed partial class Workbench : BackgroundService
             state.MentionShortcut(), state.RecentHandoffs(), state.FederationSummary() with { Presence=rtc.Presence() },
             projects.Distinct(ProjectFolders.Comparer).ToDictionary(path => path, state.KnowledgeMode, ProjectFolders.Comparer),
             state.PendingTeamProposals(), state.GroupPairs(), BuildVersion);
+    }
+
+    private static WindowActivityReconciler.Observation ObserveActivity(TerminalSession? terminal,bool online,string activity) =>
+        new(online,activity,terminal?.PlatformStatus?.Phase,terminal?.GrantHash,terminal?.LastViewActivity??0);
+
+    private WindowActivityReconciler.Observation ObserveActivity(string id)
+    {
+        var terminal=terminals.GetValueOrDefault(id);
+        var (online,_,activity)=terminal?.ViewState() ?? (false,false,"offline");
+        return ObserveActivity(terminal,online,activity);
     }
 
     private static readonly string BuildVersion =
@@ -522,7 +533,7 @@ internal sealed partial class Workbench : BackgroundService
                 }
             }
             var candidates = state.ManagedMcps().Where(m=>m.Applies(window.Engine,window.Project))
-                .Concat(PluginProjection.Mcps(state,window,logger)).Where(m=>McpConfig.Supports(window.Engine,m.Transport))
+                .Where(m=>McpConfig.Supports(window.Engine,m.Transport))
                 .DistinctBy(m=>m.Name,StringComparer.OrdinalIgnoreCase).ToList();
             if (candidates.Count > 0)
             {
@@ -573,6 +584,7 @@ internal sealed partial class Workbench : BackgroundService
                 state.Offline(window.Id);
                 await Task.Run(previous.Dispose);
             }
+            events.WindowActivity.ForgetPluginRun(window.Id,previous.GrantHash);
             RememberUnusedQwen(state, state.Window(window.Id), previous);
         }
         var previousBinding = state.Window(window.Id);
@@ -589,9 +601,12 @@ internal sealed partial class Workbench : BackgroundService
             string cwd=ProjectFolders.Same(state.LogicalProject(window.Project),window.Project) ?
                 ProjectFolders.Resolve(window.Project) : state.WorkspacePath(window.Project);
             terminals[window.Id] = new TerminalSession(window.Engine, executable, launch.Arguments,
-                cwd, grant, 100, 30, events.Changed, launch.Environment, engine.SubmissionReceipts(window))
-                { ControlName = controlName, FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue,
+                cwd, grant, 100, 30, () => { events.WindowActivity.Signal(window.Id); events.Changed(); },
+                launch.Environment, engine.SubmissionReceipts(window))
+                { ControlName = controlName, GrantHash = WorkbenchStore.Hash(grant),
+                    FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue,
                     AppliedLaunchModel = applyModel, TracksUnusedQwen = trackUnusedQwen };
+            events.WindowActivity.Signal(window.Id);
             state.AppliedMcps(window.Id, revision);
             secretLaunch.Activate();
             return window with { Online = true };
@@ -768,7 +783,11 @@ internal sealed partial class Workbench : BackgroundService
         secretMcps.StopWindow(id);
         wakeErrors.TryRemove(id, out _);
         waking.TryRemove(id, out _);
-        if (terminals.TryRemove(id, out var terminal)) await Task.Run(terminal.Dispose);
+        if (terminals.TryRemove(id, out var terminal))
+        {
+            events.WindowActivity.ForgetPluginRun(id,terminal.GrantHash);
+            await Task.Run(terminal.Dispose);
+        }
     }
 
     internal async Task Toggle(string id, ChangeAutoReceive request, CancellationToken ct)
@@ -981,7 +1000,7 @@ internal sealed partial class Workbench : BackgroundService
         // 同一连接的 data_version 可识别老版本 MCP 提交或通知丢失的情况。
         await RestoreStartupAgents(stoppingToken);
         using var state = new WorkbenchStore(Root);
-        long version = state.DataVersion;
+        long version = -1;
         using var fallback = new Timer(_ => events.Wake(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
         using var reviewStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var deliveries = new Dictionary<string, Task>();
@@ -993,7 +1012,11 @@ internal sealed partial class Workbench : BackgroundService
             while (await events.WaitAsync(stoppingToken))
             {
                 long current = state.DataVersion;
-                if (current != version) events.RefreshPages();
+                if (current != version)
+                {
+                    events.WindowActivity.UpdateTasks(state.WorkingTaskActivity());
+                    events.RefreshPages();
+                }
                 version = current;
                 var windows = state.Windows().ToDictionary(w => w.Id);
                 if (state.ReconcileNativeClaims() > 0) events.RefreshPages();
@@ -1003,6 +1026,7 @@ internal sealed partial class Workbench : BackgroundService
                 foreach (var window in windows.Values)
                     if (window.Online && terminals.TryGetValue(window.Id, out var terminal) && !terminal.Online)
                         await ReleaseExited(state, window.Id, terminal, stoppingToken);
+                events.WindowActivity.Tick(ObserveActivity);
                 interrupts.ObserveNative(terminals,HasLiveTerminal);
                 foreach (var id in state.WakeTargets())
                 {
@@ -1150,6 +1174,8 @@ internal sealed partial class Workbench : BackgroundService
                     state.StopWindow(id);
                 }
                 else state.Offline(id);
+                events.WindowActivity.ForgetPluginRun(id,terminal.GrantHash);
+                events.RefreshPages();
                 await Task.Run(() => ReleaseInBackground(id, terminal));
                 RememberUnusedQwen(state, window, terminal);
                 if (retryNative && window.Engine!="dsh")
@@ -1199,7 +1225,7 @@ internal sealed partial class Workbench : BackgroundService
                 }
                 else if (terminal.PlatformStartupError(window.Engine) is { } reason)
                     wakeErrors[id] = reason;
-                interrupts.NativeExited(id,terminal,HasLiveTerminal);
+                interrupts.TerminalExited(id,terminal,window.Session,HasLiveTerminal);
                 events.RefreshPages();
             }
         }

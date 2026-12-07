@@ -1,0 +1,85 @@
+using System.Security.Cryptography;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Infrastructure.Files;
+using FF.AgentCollaboration.Shared;
+
+namespace FF.AgentCollaboration.Application;
+
+internal static class PluginToolPolicy
+{
+    // Recognize the shipped 1.0.1 archives before and after the gateway Skill change. A user ZIP can
+    // reuse an ID or a tool name, but that does not give it the built-in tool's permission policy.
+    private static bool Release(ManagedPlugin plugin) => plugin.Manifest.Id=="ff-workbench-release" &&
+        plugin.Sha256.ToUpperInvariant() is "B28073232D4B4D90AAD5A780A089A3A4AC765B89E696C7FDF37DE8910F3A3642"
+        or "FFA6FF4650E20BD0EB158CC1A5B1CF74F81B135CE875E82AE44706AB68896452";
+    private static bool Signaling(ManagedPlugin plugin) => plugin.Manifest.Id=="ff-signaling-updater" &&
+        plugin.Sha256.ToUpperInvariant() is "AA7A2279EF6581650B3473106045792310A36AE0C46C120AAB16D832E637AA1B"
+        or "E06AF7BAC52E07CC5FC8AA1AD27DCA9052964978120AB6BB144F769DAC83200F";
+
+    private static bool DryRun(JsonObject arguments) => !arguments.ContainsKey("dryRun") ||
+        arguments["dryRun"] is JsonValue value && value.TryGetValue<bool>(out bool preview) && preview;
+
+    internal static bool RequiresConfirmation(ManagedPlugin plugin,AgentWindow window,string server,string tool,JsonObject arguments)
+    {
+        if(server=="workbench-release" && Release(plugin)) return tool switch
+        {
+            "verify_signed_manifest" or "verify_release_urls" => false,
+            "publish_github_release" or "clean_release_cache" => !DryRun(arguments),
+            "prepare_release_manifest" => window.Approval!="auto" || arguments.ContainsKey("cleanOldArchives") &&
+                !(arguments["cleanOldArchives"] is JsonValue clean && clean.TryGetValue<bool>(out bool remove) && !remove),
+            _ => true
+        };
+        if(server=="signaling-updater" && Signaling(plugin)) return tool switch
+        {
+            "check_signaling_update" or "get_update_progress" or "check_signaling_health" => false,
+            "apply_signaling_update" => !DryRun(arguments),
+            _ => true
+        };
+        return true;
+    }
+
+    internal static TimeSpan Budget(string? tool,bool approved) => approved
+        ? TimeSpan.FromMinutes(tool=="publish_github_release"?20:2)
+        : TimeSpan.FromSeconds(60);
+
+    internal static string? TargetDigest(ManagedPlugin plugin,AgentWindow window,string tool,JsonObject arguments)
+    {
+        if(!Release(plugin) || tool!="publish_github_release" || DryRun(arguments)) return null;
+        string project=Path.GetFullPath(window.Project);
+        string root=Path.Combine(project,"output");
+        string dir=Path.GetFullPath((string?)arguments["directory"]??"output",project);
+        string relative=Path.GetRelativePath(root,dir);
+        if(relative==".." || relative.StartsWith(".."+Path.DirectorySeparatorChar,StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            throw new WorkbenchError("发布目录须位于当前项目");
+        string file=Path.Combine(dir,"ff-acp-update.json");
+        TopicArchive.CheckPath(file);
+        try
+        {
+            using var manifest=ProjectFileBrowser.OpenVerified(file);
+            if(manifest.Length>256*1024) throw new WorkbenchError("签署清单超过上限");
+            return Convert.ToHexString(SHA256.HashData(manifest));
+        }
+        catch(IOException) { throw new WorkbenchError("请先生成并验证已签署的发布清单"); }
+    }
+
+    internal static ConfirmationField[] Fields(ManagedPlugin plugin,AgentWindow window,ManagedMcp server,string tool,
+        JsonObject arguments,string? digest,DateTimeOffset expiry)
+    {
+        var fields=new List<ConfirmationField>{
+            new("窗口","@"+window.Name),new("插件",$"{plugin.Manifest.Name} · {plugin.Manifest.Version}"),
+            new("工具",server.Name+" / "+tool),new("工作目录",window.Project,true),new("插件 SHA-256",plugin.Sha256,true)
+        };
+        foreach(string key in new[]{"RELEASE_REPO","SIGNALING_BASE_URL"})
+            if(server.Env.TryGetValue(key,out var value) && !string.IsNullOrWhiteSpace(value) && !SecretReference.IsReference(value))
+                fields.Add(new(key=="RELEASE_REPO"?"发布仓库":"信令服务器",DiagnosticText.EngineMessage(value),true));
+        string display=arguments.ToJsonString(new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
+        if(display.Length>4000) throw new WorkbenchError("待确认参数过长，请缩短后重新申请");
+        fields.Add(new("参数",DiagnosticText.EngineMessage(display),true));
+        if(digest!=null) fields.Add(new("已签清单 SHA-256",digest,true));
+        fields.Add(new("有效期",expiry.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")));
+        return [..fields];
+    }
+}

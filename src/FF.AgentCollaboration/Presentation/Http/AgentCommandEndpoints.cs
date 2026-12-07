@@ -14,7 +14,8 @@ internal static class AgentCommandEndpoints
     {
         var group=app.MapGroup("/api/agent");
         group.RequireLoopback();
-        group.MapPost("/commands/{name}",async (string name, JsonObject input,HttpContext context, Workbench workbench, NotificationService notifications) =>
+        group.MapPost("/commands/{name}",async (string name, JsonObject input,HttpContext context, Workbench workbench,
+            NotificationService notifications,PluginToolGateway pluginTools) =>
         {
             string grant=context.Request.Headers["X-FF-Window-Grant"].ToString();
             using var state=new WorkbenchStore(startup.Root);
@@ -25,6 +26,13 @@ internal static class AgentCommandEndpoints
             {
                 if (reply.Hint is { } hint) context.Response.Headers[DeliveryInbox.HintHeader]=DeliveryInbox.EncodeHint(hint);
                 return text ? Results.Json(new {text=reply.Body}) : Results.Text(reply.Body,"application/json");
+            }
+            if (name is CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool)
+            {
+                var result=await pluginTools.Run(grant,name,input,context.RequestAborted);
+                if (result["confirmationId"]?.GetValue<string>() is { } pending)
+                    notifications.QueueConfirmation(caller.TopicId,pending,"确认插件操作");
+                return Respond(DeliveryInbox.Describe(state,caller.Id,result.ToJsonString()));
             }
             if (name == CollaborationTools.NotifyUserEmail)
             {

@@ -24,12 +24,10 @@ internal sealed partial class PluginService : IDisposable
         this.launches=launches;
         this.log=log;
         sweep=new(_=>Expire(),null,TimeSpan.FromMinutes(1),TimeSpan.FromMinutes(1));
-        vault.Changed+=SecretChanged;
     }
 
     public void Dispose()
     {
-        vault.Changed-=SecretChanged;
         sweep.Dispose();
     }
 
@@ -196,7 +194,7 @@ internal sealed partial class PluginService : IDisposable
             plugin.Manifest.Id),s.Files)).ToArray();
         if(views.Any(s=>PlatformSkill.All.Any(reserved=>reserved.Name==s.Item1.Name)))
             throw new WorkbenchError("插件 Skill 与平台内置技能同名",WorkbenchFailure.Conflict);
-        db.SavePluginCore(plugin,prior?.Revision,views,Affected(db,prior,plugin));
+        db.SavePluginCore(plugin,prior?.Revision,views);
     }
 
     private static PluginSkillPackage[] InstalledSkills(WorkbenchStore db,string id) =>
@@ -221,7 +219,7 @@ internal sealed partial class PluginService : IDisposable
         string id=plugin.Manifest.Id;
         TopicArchive.CheckPath(PluginArchive.InstallPath(startup.Root,id));
         if(deleteData) TopicArchive.CheckPath(PluginArchive.DataPath(startup.Root,id));
-        db.DeletePluginCore(id,plugin.Revision,Affected(db,plugin,null));
+        db.DeletePluginCore(id,plugin.Revision);
     }
 
     private List<string> RetireUninstalled(string id,bool deleteData)
@@ -231,32 +229,6 @@ internal sealed partial class PluginService : IDisposable
         if(!Cleanup(()=>PluginArchive.Remove(PluginArchive.InstallPath(startup.Root,id)),id)) issues.Add("安装目录暂未清理");
         if(deleteData && !Cleanup(()=>PluginArchive.Remove(PluginArchive.DataPath(startup.Root,id)),id)) issues.Add("数据目录暂未清理");
         return issues;
-    }
-
-    private static string[] Affected(WorkbenchStore db,ManagedPlugin? prior,ManagedPlugin? next) =>
-        db.Windows().Where(window=>{
-            if(db.DedicatedReader(window.Id)) return false;
-            string project=db.LogicalProject(window.Project);
-            return PluginProjection.BindingChanged(prior,next,project) && (Affects(prior,window,project) || Affects(next,window,project));
-        }).Select(window=>window.Id).ToArray();
-
-    private static bool Affects(ManagedPlugin? plugin,AgentWindow window,string project) =>
-        plugin?.Manifest.Mcps?.Length>0 &&
-        PluginProjection.Allows(PluginProjection.Binding(plugin,project),window);
-
-    private void SecretChanged(SecretChange change)
-    {
-        if(change.Alias==null) return;
-        using var db=new WorkbenchStore(startup.Root);
-        var plugins=db.InstalledPlugins().Where(plugin=>plugin.Manifest.Mcps!.Length>0).ToArray();
-        foreach(var window in db.Windows())
-        {
-            string project=db.LogicalProject(window.Project);
-            if(db.DedicatedReader(window.Id) || change.Project!=null && !ProjectFolders.Same(change.Project,project)) continue;
-            if(plugins.Any(plugin=>PluginProjection.Binding(plugin,project) is { } binding && PluginProjection.Allows(binding,window) &&
-                plugin.Manifest.RequiredSecrets!.Any(item=>PluginProjection.Alias(binding,item.Name).Equals(change.Alias,StringComparison.OrdinalIgnoreCase))))
-                db.MarkSecretMcpChange(window.Id);
-        }
     }
 
     private object Publish(ManagedPlugin plugin)

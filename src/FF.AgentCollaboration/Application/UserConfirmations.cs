@@ -4,7 +4,8 @@ using Microsoft.Extensions.Logging;
 
 namespace FF.AgentCollaboration.Application;
 
-internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvents events, PluginService plugins, ILogger<UserConfirmations> logger)
+internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvents events, PluginService plugins,
+    PluginToolGateway pluginTools, ILogger<UserConfirmations> logger)
 {
     internal static void RequireActivePage(WorkbenchEvents events,SecretPage? page)
     {
@@ -21,6 +22,7 @@ internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvent
         id=WorkbenchInput.Id(id);
         var kind=db.ConfirmationKind(topic,id);
         if (PluginConfirmation.Handles(kind)) return plugins.DecideCard(db,page,topic,id,decision);
+        if (kind==PluginToolGateway.ConfirmationKind) RequireActivePage(events,page);
         if (kind=="schedule_create")
         {
             var scheduled=db.CompleteScheduleCard(topic,id,decision,card=>TaskSchedulerService.Create(db,card),
@@ -39,10 +41,15 @@ internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvent
         }
 
         if (choice!=null) return Finish("completed",new("用户已选择："+choice.Label,ChoiceId:choice.Id));
-        if (decision.Decision=="reject") return Finish("rejected",new("用户已拒绝"));
+        if (decision.Decision=="reject")
+        {
+            if (kind==PluginToolGateway.ConfirmationKind) pluginTools.Reject(id);
+            return Finish("rejected",new("用户已拒绝"));
+        }
 
         UserConfirmationResult result;
-        try { result=await ConfirmationExecution.Execute(card); }
+        try { result=kind==PluginToolGateway.ConfirmationKind
+            ? await pluginTools.ExecuteApproved(card) : await ConfirmationExecution.Execute(card); }
         catch (WorkbenchError error) { return Finish("failed",new(error.Message)); }
         catch (Exception error)
         {

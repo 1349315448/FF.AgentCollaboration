@@ -1,5 +1,6 @@
 """Verify protocol error payloads, rendered terminal output and durable delivery receipts."""
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -171,6 +172,12 @@ def verify(executable, case, base, state, engine, startup=False):
                     return
                 send("failure-after-ack","delivered")
                 failure=wait(lambda: turn("failure-after-ack"),"missing completed turn")
+                def utc(key):
+                    value=failure[key]
+                    assert value.endswith("+00:00"),value
+                    return datetime.fromisoformat(value[:-6][:26]+value[-6:])
+                started,completed=(utc(key) for key in ("startedAtUtc","completedAtUtc"))
+                assert started.tzinfo==timezone.utc and completed.tzinfo==timezone.utc and started<=completed
                 detail=failure["error"]
                 assert "[429]" in detail and "23:47 UTC+8. Choose another model." in detail, failure
                 assert "fake-wire-secret" not in detail and failure["answer"]=="PARTIAL_OUTPUT", failure
@@ -186,12 +193,15 @@ def verify(executable, case, base, state, engine, startup=False):
                     assert unexplained["error"]=="引擎未提供错误详情。", unexplained
                     send("retry-fixture","delivered")
                     notices=wait(lambda: (turn("retry-fixture",False) or {}).get("notices"),"missing retry notice")
+                    running=turn("retry-fixture",False)
+                    assert running["startedAtUtc"] and running.get("completedAtUtc") is None
                     retry=notices[-1]
                     assert retry["willRetry"] and retry["text"]=="[503] Temporary upstream error", retry
                     release.with_suffix(".release").touch()
                     recovered=wait(lambda: turn("retry-fixture"),"missing recovered turn")
                     assert not recovered.get("error") and recovered["answer"]=="Recovered response quoting HTTP 429", recovered
                     assert recovered["notices"][-1]==retry, recovered
+                    assert recovered["startedAtUtc"]==running["startedAtUtc"] and recovered["completedAtUtc"]>=running["startedAtUtc"]
                 child.stdin.write(b"/exit\n")
                 child.stdin.flush()
                 result=child.wait(timeout=10)

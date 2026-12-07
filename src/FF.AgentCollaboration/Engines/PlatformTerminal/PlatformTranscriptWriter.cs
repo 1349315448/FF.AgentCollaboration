@@ -25,7 +25,7 @@ internal sealed class PlatformTranscriptWriter
         tools.Clear();
         toolStarts.Clear();
         thoughtStarted=thoughtMs=0;
-        current=new(++nextId,"turn",InProgress:!replay);
+        current=new(++nextId,"turn",InProgress:!replay,StartedAtUtc:replay?null:DateTimeOffset.UtcNow);
         Save(urgent:!replay);
     }
 
@@ -74,7 +74,8 @@ internal sealed class PlatformTranscriptWriter
     internal void Finish(string? error=null)
     {
         EndThought();
-        Change(turn=>turn with {InProgress=false,ThoughtMs=thoughtMs,Error=error,ThoughtAfterAnswer=false},true);
+        Change(turn=>turn with {InProgress=false,ThoughtMs=thoughtMs,Error=error,ThoughtAfterAnswer=false,
+            CompletedAtUtc=turn.CompletedAtUtc ?? (turn.StartedAtUtc!=null ? DateTimeOffset.UtcNow : null)},true);
     }
 
     internal void Tool(string? id,string name,string? status,string? kind,string? server,JsonNode? rawInput,string? input,string? output,Func<string,string> safe)

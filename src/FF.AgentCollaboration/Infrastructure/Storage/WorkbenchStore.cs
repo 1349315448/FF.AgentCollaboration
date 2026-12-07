@@ -101,6 +101,10 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
                 Exec("ALTER TABLE inbox ADD COLUMN wake_requested INTEGER NOT NULL DEFAULT 0");
             InitializeFederation();
             InitializeGroupCollaboration();
+            if (!Read("PRAGMA table_info(inbox)",row=>row.GetString(1)).Contains("working_run"))
+                Exec("ALTER TABLE inbox ADD COLUMN working_run TEXT");
+            if (!Read("PRAGMA table_info(inbox)",row=>row.GetString(1)).Contains("working_reported_at"))
+                Exec("ALTER TABLE inbox ADD COLUMN working_reported_at INTEGER");
             Exec("CREATE INDEX IF NOT EXISTS inbox_wake_target ON inbox(target) WHERE wake_requested=1 AND state='pending' AND acknowledged=0");
             Exec("CREATE INDEX IF NOT EXISTS inbox_topic_recent ON inbox(topic_id); CREATE INDEX IF NOT EXISTS inbox_source_recent ON inbox(source)");
             Exec("""

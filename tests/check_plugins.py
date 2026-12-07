@@ -1,22 +1,23 @@
 """Exercise the plugin library with an isolated database and real supervised stdio."""
-from contextlib import closing, contextmanager
+from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
 import json
 import os
 from pathlib import Path
-from queue import Queue
 import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
-from threading import Thread
+import time
 from unittest.mock import patch
 from urllib.request import Request, urlopen
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-from check_file_secrets import agent, build_hook, host, http, multipart, page, projected
+from check_file_secrets import agent, await_clean, host, http, multipart, page
+from ops_plugin_fixture import wait_for
 
 PLUGIN="ff-plugin-fixture"
 SKILL="ff-fixture-skill"
@@ -27,11 +28,31 @@ const {createHash}=require("node:crypto");
 const digest=bytes=>createHash("sha256").update(bytes).digest("hex");
 require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
  const request=JSON.parse(line);
+ const {id,method,params}=request;
+ const reply=result=>console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
+ if(id===undefined) return;
+ if(method==="initialize") return reply({protocolVersion:params.protocolVersion,capabilities:{tools:{}}});
+ if(method==="tools/list") return reply({tools:[{name:"inspect",inputSchema:{type:"object"}}]});
+ if(method!=="tools/call" || params.name!=="inspect") throw new Error("unexpected fixture method");
  const file=process.env.CERT, data=process.env.DATA_DIR;
  fs.writeFileSync(path.join(data,"session.txt"),"preserve this data");
- const result={tokenHash:digest(process.env.TOKEN),certificateHash:digest(fs.readFileSync(file)),file,
+ if(params.arguments.mode==="hold"){
+   fs.writeFileSync(path.join(data,process.env.TARGET_REPO.replaceAll("/","-")+".running"),String(process.pid));
+   return;
+ }
+ if(params.arguments.mode==="huge"){
+   console.log(" ".repeat(270000));
+   return;
+ }
+ if(params.arguments.mode==="large-result") return reply({structuredContent:{text:"x".repeat(49*1024)}});
+ if(params.arguments.mode==="error"){
+   console.log(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32001,message:process.env.TOKEN,data:{file}}}));
+   return;
+ }
+ const result={tokenHash:process.env.TOKEN?digest(process.env.TOKEN):null,
+   certificateHash:file?digest(fs.readFileSync(file)):null,file,id:process.env.TOKEN,
    data,project:process.env.TARGET_REPO,arg:process.argv[2],script:__filename};
- console.log(JSON.stringify({jsonrpc:"2.0",id:request.id,result}));
+ reply({content:[],structuredContent:result});
 });
 '''
 
@@ -62,40 +83,30 @@ def status(result, expected=200):
     return result[1]
 
 
-@contextmanager
-def tool(entry, expected=True):
-    assert not entry["env"]
-    with subprocess.Popen([entry["command"],*entry["args"]],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                          stderr=subprocess.PIPE,text=True,encoding="utf8") as process:
-        try:
-            process.stdin.write('{"jsonrpc":"2.0","id":"probe","method":"tools/test"}\n')
-            process.stdin.flush()
-            output=Queue(maxsize=1)
-            Thread(target=lambda:output.put(process.stdout.readline()),daemon=True).start()
-            line=output.get(timeout=12)
-            if expected:
-                response=json.loads(line)
-                assert response["id"]=="probe" and response["jsonrpc"]=="2.0"
-                yield process,response["result"]
-            else:
-                assert not line
-                process.wait(timeout=8)
-                yield process,None
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait(timeout=8)
+def plugin_tools(base, grant, expected=200):
+    return status(http(base,"/api/agent/commands/list_plugin_tools",{"pluginId":PLUGIN},
+                       **{"X-FF-Window-Grant":grant}),expected)
+
+
+def request_tool(base, grant, **arguments):
+    response=status(http(base,"/api/agent/commands/call_plugin_tool",
+                         dict(pluginId=PLUGIN,server="plugin-fixture-mcp",tool="inspect",arguments=arguments),
+                         **{"X-FF-Window-Grant":grant}))
+    assert response["status"]=="awaiting_user"
+    return response["confirmationId"]
+
+
+def decide_tool(base, topic, view, card, decision="confirm", expected=200):
+    return status(http(base,f"/api/topics/{topic}/confirmations/{card}/decide",{"decision":decision},
+                       timeout=18,**view),expected)
 
 
 def verify(exe,case,out):
     project,other,state=[case/name for name in ("project","other","state")]
     project.mkdir()
     other.mkdir()
-    with patch.dict(os.environ,NUGET_SCRATCH=str(case/"nuget")):
-        hook=build_hook(case)
     profile=case/"cli-user"
-    variables=dict(DOTNET_STARTUP_HOOKS=str(hook),FF_TEST_SECRET_PROJECTION=str(case),LOCALAPPDATA=str(case/"local"),
-        NUGET_SCRATCH=str(case/"nuget"),XDG_CONFIG_HOME=str(profile/".config"))
+    variables=dict(LOCALAPPDATA=str(case/"local"),NUGET_SCRATCH=str(case/"nuget"),XDG_CONFIG_HOME=str(profile/".config"))
     variables.update({key:str(profile/folder) for key,folder in (
         ("COPILOT_HOME",".copilot"),("CODEBUDDY_CONFIG_DIR",".codebuddy"),("TRAE_HOME",".trae"),
         ("QWEN_HOME",".qwen"),("QODER_HOME",".qoder"),("DSH_HOME",".dsh"),("DSH_AGENTS_HOME",".agents"))})
@@ -162,7 +173,7 @@ def verify(exe,case,out):
             assert preview["sha256"]==sha256(zip1).hexdigest().upper() and preview["skillNames"]==[SKILL]
             plugin=api("/api/plugins/install",dict(previewId=preview["previewId"]))["plugin"]
             assert plugin["manifest"]["version"]=="1.0.0" and plugin["bindings"]==[] and not skill.exists()
-            assert projected(case,grant,plugins=True)==[]
+            plugin_tools(base,grant,403)
             api("/api/plugins/install",dict(previewId=preview["previewId"]),expected=409)
             api("/api/plugins/install",dict(previewId=before["previewId"]),expected=409)
             print("PASS install-only default, exact preview bytes, replay and stale upgrade conflict")
@@ -177,7 +188,7 @@ def verify(exe,case,out):
             api("/api/secrets",dict(name="API_TOKEN",scope="project",projectPath=str(project),value=token))
             permission(first)
             permission(denied)
-            assert projected(case,grant,plugins=True)==[]
+            plugin_tools(base,grant,409)
             ask=dict(topic=topic,projectPath=str(project),name="SIGN_CERT",revision=plugin["revision"])
             card=api(f"/api/plugins/{PLUGIN}/request-missing",ask)["confirmationId"]
             assert api(f"/api/plugins/{PLUGIN}/request-missing",ask)["confirmationId"]==card
@@ -188,116 +199,119 @@ def verify(exe,case,out):
             assert catalog()["bindings"][0]["binding"]["secrets"]=={}
             print("PASS missing values, project card completion, effective same-name file and text secrets")
 
-            assert projected(case,denied_grant,plugins=True)==[] and projected(case,peer_grant,plugins=True)==[]
-            assert projected(case,reader_grant,plugins=True)==[]
+            for key in (denied_grant,peer_grant,reader_grant):
+                plugin_tools(base,key,403)
             set_binding(plugin,dict(binding,allowedWindows=[reader]),403)
-            entry,=projected(case,grant,plugins=True)
-            with tool(entry) as (process,result):
-                assert result["tokenHash"]==sha256(token.encode()).hexdigest()
-                assert result["certificateHash"]==sha256(cert).hexdigest() and result["file"]=="[已隐藏]"
-                assert result["arg"]==result["project"]=="fixture/repo" and Path(result["data"])==data
-                assert Path(result["script"]).is_relative_to(state/"plugins"/"installed"/PLUGIN)
-                assert process.poll() is None
+            listed=plugin_tools(base,grant)
+            assert [(tool["server"],tool["name"]) for tool in listed["tools"]]==[("plugin-fixture-mcp","inspect")]
+
+            def inspect(mode=None):
+                args={} if mode is None else {"mode":mode}
+                card=request_tool(base,grant,**args)
+                assert request_tool(base,grant,**args)==card
+                result=decide_tool(base,topic,view,card)
+                decide_tool(base,topic,view,card,expected=409)
+                return result
+
+            answer=json.loads(inspect()["result"]["output"])["structuredContent"]
+            assert answer["tokenHash"]==sha256(token.encode()).hexdigest()
+            assert answer["certificateHash"]==sha256(cert).hexdigest() and answer["file"]=="[已隐藏]"
+            assert answer["id"]=="[已隐藏]" and answer["arg"]==answer["project"]=="fixture/repo"
+            assert Path(answer["data"])==data and Path(answer["script"]).is_relative_to(state/"plugins"/"installed"/PLUGIN)
+            assert "超过 256 KiB" in inspect("huge")["result"]["summary"]
+            assert "超过 48 KiB" in inspect("large-result")["result"]["summary"]
+            error=json.loads(inspect("error")["result"]["output"])["rpcError"]
+            assert error=={"code":-32001,"message":"[已隐藏]","data":{"file":"[已隐藏]"}}
+            await_clean(state/"secret-file-leases")
+            print("PASS protocol, one-shot confirmation, output cap, error and nested field masking")
+
+            def hold(pool, key=grant, group=topic, marker="fixture-repo"):
+                started=data/(marker+".running")
+                started.unlink(missing_ok=True)
+                card=request_tool(base,key,mode="hold")
+                future=pool.submit(decide_tool,base,group,view,card)
+                wait_for(started.is_file,bool,8)
+                return future
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                active=hold(pool)
                 plugin=set_binding(plugin,dict(binding,allowedWindows=[denied]))["plugin"]
-                process.wait(timeout=8)
-            with tool(entry,False):
-                pass
+                assert "请核对实际结果" in active.result(timeout=10)["result"]["summary"]
+            plugin_tools(base,grant,403)
+            await_clean(state/"secret-file-leases")
 
             api("/api/secrets",dict(name="OTHER_TOKEN",scope="project",projectPath=str(project),value=token+"-rebound"))
             binding["secrets"]={"API_TOKEN":"OTHER_TOKEN"}
             plugin=set_binding(plugin,binding)["plugin"]
-            entry,=projected(case,grant,plugins=True)
-            with tool(entry) as (process,result):
-                assert result["tokenHash"]==sha256((token+"-rebound").encode()).hexdigest()
-                plugin=set_binding(plugin,dict(binding,enabled=False))["plugin"]
-                process.wait(timeout=8)
-            assert not skill.exists() and projected(case,grant,plugins=True)==[]
-            print("PASS window isolation, dedicated reader, revocation, stale ticket, rebind and disabled processes")
+            old_card=request_tool(base,grant)
+            secret=next(row for row in api("/api/secrets")["secrets"] if row["name"]=="OTHER_TOKEN")
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                active=hold(pool)
+                api("/api/secrets/"+secret["id"],dict(name="OTHER_TOKEN",scope="project",projectPath=str(project),
+                    value=token+"-rotated",revision=secret["revision"]),"PUT")
+                assert active.result(timeout=10)["status"]=="failed"
+            assert decide_tool(base,topic,view,old_card)["status"]=="failed"
+            assert json.loads(inspect()["result"]["output"])["structuredContent"]["tokenHash"]==sha256((token+"-rotated").encode()).hexdigest()
+            await_clean(state/"secret-file-leases")
+            print("PASS revoke and secret rotation cancel in-flight execution, reject old cards and release file leases")
 
+            plugin=set_binding(plugin,dict(binding,enabled=False))["plugin"]
+            assert not skill.exists()
+            plugin_tools(base,grant,403)
             global_binding=dict(scope="global",projectPath=None,enabled=True,secrets={},environment={"TARGET_REPO":"global"},allowedWindows=None)
             plugin=set_binding(plugin,global_binding)["plugin"]
             assert not skill.exists() and peer_skill.exists()
-            assert projected(case,grant,plugins=True)==[] and projected(case,reader_grant,plugins=True)==[]
+            plugin_tools(base,reader_grant,403)
             plugin=set_binding(plugin,binding)["plugin"]
             assert skill.exists() and peer_skill.exists()
-            entry,=projected(case,grant,plugins=True)
             zip2=make_zip("2.0.0")
             upgrade=stage(zip2)
             assert upgrade["upgrade"]
-            with tool(entry) as (process,_):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                active=hold(pool)
                 plugin=api("/api/plugins/install",dict(previewId=upgrade["previewId"]))["plugin"]
-                process.wait(timeout=8)
+                assert active.result(timeout=10)["status"]=="failed"
             assert plugin["manifest"]["version"]=="2.0.0" and "2.0.0" in skill.read_text(encoding="utf8")
             assert (data/"session.txt").read_text()=="preserve this data"
             with urlopen(Request(base+f"/api/plugins/{PLUGIN}/export",headers=view),timeout=10) as response:
                 assert response.read()==zip2
-            entry,=projected(case,grant,plugins=True)
-            with tool(entry) as (process,_):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                active=hold(pool)
                 api(f"/api/plugins/{PLUGIN}?revision={plugin['revision']}",method="DELETE")
-                process.wait(timeout=8)
+                assert active.result(timeout=10)["status"]=="failed"
             assert not skill.exists() and not peer_skill.exists() and not (state/"plugins"/"installed"/PLUGIN).exists()
             assert (data/"session.txt").exists()
             plugin=api("/api/plugins/install",dict(previewId=stage(zip1)["previewId"]))["plugin"]
             api(f"/api/plugins/{PLUGIN}?revision={plugin['revision']}&deleteData=true",method="DELETE")
             assert not data.exists()
-            print("PASS global default with explicit project disable, data-preserving upgrade, exact export and both uninstall modes")
+            print("PASS project disable, data-preserving upgrade, exact export and both uninstall modes")
 
             def no_secrets(manifest):
                 manifest["requiredSecrets"]=[]
                 manifest["mcps"][0]["env"].pop("TOKEN")
                 manifest["mcps"][0]["env"].pop("CERT")
 
-            public_zip=make_zip(manifest_edit=no_secrets,worker=r'''
-require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
- const {id}=JSON.parse(line);
- console.log(JSON.stringify({jsonrpc:"2.0",id,result:"public tool"}));
-});
-''')
             permission(first,False)
-            public_binding=dict(binding,secrets={})
-            preview=stage(public_zip)
-            plugin=api("/api/plugins/install",dict(previewId=preview["previewId"],binding=public_binding))["plugin"]
-            entry,=projected(case,grant,plugins=True)
-            with tool(entry) as (process,result):
-                assert result=="public tool"
-                permission(first)
-                api("/api/secrets",dict(name="UNRELATED_FIXTURE",scope="global",value="unrelated"))
-                permission(first,False)
-                process.stdin.write('{"jsonrpc":"2.0","id":"after-change","method":"tools/test"}\n')
-                process.stdin.flush()
-                assert json.loads(process.stdout.readline())["id"]=="after-change"
-
+            preview=stage(make_zip(manifest_edit=no_secrets))
+            plugin=api("/api/plugins/install",dict(previewId=preview["previewId"],binding=dict(binding,secrets={})))["plugin"]
+            assert inspect()["status"]=="completed"
             plugin=set_binding(plugin,global_binding)["plugin"]
-            # A library created by the previous candidate has no binding-level generation.
             stored=db.execute("SELECT bindings FROM managed_plugins WHERE id=?",(PLUGIN,)).fetchone()[0]
             legacy_bindings=json.loads(stored)
             for item in legacy_bindings: item.pop("McpRevision")
             db.execute("UPDATE managed_plugins SET bindings=? WHERE id=?",(json.dumps(legacy_bindings),PLUGIN))
             db.commit()
-
-            def reload_revision(window):
-                return db.execute("SELECT revision FROM mcp_restart WHERE window_id=?",(window,)).fetchone()[0]
-
-            project_entry,=projected(case,grant,plugins=True)
-            project_spare,=projected(case,grant,plugins=True)
-            inherited_entry,=projected(case,peer_grant,plugins=True)
-            inherited_spare,=projected(case,peer_grant,plugins=True)
-            project_revision,peer_revision=reload_revision(first),reload_revision(peer_window)
-            with tool(project_entry) as (project_process,_),tool(inherited_entry) as (inherited_process,_):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                scoped=hold(pool)
+                inherited=hold(pool,peer_grant,peer,"global")
                 plugin=set_binding(plugin,dict(global_binding,environment={"TARGET_REPO":"changed-global"}))["plugin"]
-                inherited_process.wait(timeout=8)
-                assert reload_revision(first)==project_revision
-                assert reload_revision(peer_window)==peer_revision+1
-                project_process.stdin.write('{"jsonrpc":"2.0","id":"still-active","method":"tools/test"}\n')
-                project_process.stdin.flush()
-                assert json.loads(project_process.stdout.readline())["id"]=="still-active"
-                with tool(project_spare) as (_,result):
-                    assert result=="public tool"
-                with tool(inherited_spare,False):
-                    pass
+                assert inherited.result(timeout=10)["status"]=="failed"
+                assert not scoped.done()
+                assert inspect()["status"]=="completed"
                 api(f"/api/plugins/{PLUGIN}?revision={plugin['revision']}&deleteData=true",method="DELETE")
-                project_process.wait(timeout=8)
-            print("PASS global edit preserves explicit legacy project process, tickets and reload counter; inherited tools are revoked")
+                assert scoped.result(timeout=10)["status"]=="failed"
+            assert not db.execute("SELECT 1 FROM mcp_restart WHERE window_id IN (?,?)",(first,peer_window)).fetchone()
+            print("PASS global edit preserves an explicit legacy project's active tool, no window restart requirement")
 
         subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,archive_path,out],check=True,timeout=100)
 

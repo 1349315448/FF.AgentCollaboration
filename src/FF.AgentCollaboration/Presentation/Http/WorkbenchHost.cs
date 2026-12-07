@@ -105,7 +105,10 @@ internal static class WorkbenchHost
         builder.Services.AddHostedService(services=>services.GetRequiredService<SecretMcpLaunches>());
         builder.Services.AddSingleton(services=>new PluginService(startup,events,services.GetRequiredService<SecretVault>(),
             services.GetRequiredService<SecretMcpLaunches>(),services.GetRequiredService<ILogger<PluginService>>()));
+        builder.Services.AddSingleton(services=>new PluginToolGateway(startup,events,services.GetRequiredService<SecretVault>(),
+            services.GetRequiredService<SecretMcpLaunches>()));
         builder.Services.AddSingleton(services=>new UserConfirmations(startup,events,services.GetRequiredService<PluginService>(),
+            services.GetRequiredService<PluginToolGateway>(),
             services.GetRequiredService<ILogger<UserConfirmations>>()));
         builder.Services.AddSingleton(new PrivacyLock(startup,events));
         builder.Services.AddSingleton(services=>new SmtpEmailChannel(startup,services.GetRequiredService<IDataProtectionProvider>(),

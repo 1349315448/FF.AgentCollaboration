@@ -7,6 +7,12 @@ description: 按已有发布授权校验工作台产物、申请签署并上传�
 
 在「设置 → 插件管理」导入，再为当前项目启用，仅向负责发布的运维 Agent 授权。为该窗口开启「允许使用密钥」。需要 Node.js 18 或更新版本。
 
+工具统一走工作台网关。用 `collab_call(command="list_plugin_tools", args={"pluginId":"ff-workbench-release"})` 查看工具，再调用 `call_plugin_tool`。CLI 等价入口如下。
+
+```powershell
+FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --server workbench-release --tool verify_signed_manifest
+```
+
 ## 一次准备
 
 - 配置 `RELEASE_REPO`（`owner/repo`）和 `PUBLIC_KEY_PATH`（默认 `docs/update-public.pem`）。
@@ -18,9 +24,9 @@ description: 按已有发布授权校验工作台产物、申请签署并上传�
 1. 获得本次构建和发布授权后，将五平台包放进同一个固定发布目录，默认 `output/`。重复发布覆盖 `FF.AgentCollaboration-win-x64.zip` 和 `FF.AgentCollaboration-<rid>.tar.gz`。tar.gz 的运行时为 `linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。固定目录随版本复用，历史版本在 GitHub Releases 留档。
 2. 调用 `prepare_release_manifest`，传 `version`、中文 `notes` 和可选的固定 `directory`。它计算五包 SHA-256 并覆盖同一份 `release-input.json`。可传 `cleanOldArchives: true` 清理该目录内名称明确、版本更旧的工作台压缩包。遇到载荷更新，旧签名清单会清理以便重新签署。相同输入的签名可复用。
 3. 把工具返回的 `payloadPath`、`expectedSha256` 和版本填入 `request_user_confirmation(kind: "release_sign")`。等用户实际通过签署卡片，再调用 `verify_signed_manifest`。签署使用现有本机 CNG 卡片流程，私钥由用户环境保管。
-4. 核对已经获准并推送的版本标签与提交。调用 `publish_github_release`，先传 `dryRun: true` 查看仓库、提交和资产。收到用户公开发布授权后再传 `dryRun: false`。工具写入草稿、上传并验证全部资产，然后公开。遇到草稿冲突先核对。提交和推送按用户单独授权执行。发布标题及说明使用中文。
+4. 核对已经获准并推送的版本标签与提交。调用 `publish_github_release`，先传 `dryRun: true` 查看仓库、提交和资产，再传 `dryRun: false` 生成执行确认卡。用户批准后，工作台上传、验证并公开版本。收到 `awaiting_user` 就等原卡结果。结果待核对时先查看 GitHub 发布状态。提交和推送另行授权。发布说明使用中文。
 5. 调用 `verify_release_urls`，报告五包 206 响应和公开清单验签结果，并附发布页链接。当前 5186 工作台的更新和重启另由用户决定。
 
 ## 清理历史缓存
 
-使用 `clean_release_cache` 预览当前项目 `output/` 的历史发布目录和 `.build-cache`，默认返回目录名与逻辑字节数。清单按本项目的日期与版本发布命名匹配，例如 `2026-12-06-v1.0.32-发布` 或 `2026-12-06-信令-v1.0.10-发布`。遇到链接、测试工具或素材时保留相应目录。用户确认清单后才传 `dryRun: false`。固定发布产物与插件 ZIP 继续从原位置使用。
+使用 `clean_release_cache` 预览当前项目 `output/` 的历史发布目录和 `.build-cache`。把清单发到群聊，再用 `dryRun: false` 生成执行确认卡。固定发布产物与插件 ZIP 继续从原位置使用。

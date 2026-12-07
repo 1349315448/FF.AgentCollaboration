@@ -88,10 +88,16 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
             CheckWindow(db,window);
             db.SaveSecretPermissions(id,permissions);
             if(window.AllowSecretAccess && !permissions.AllowSecretAccess) Changed?.Invoke(new(Window:id));
-            if(window.AllowSecretAccess!=permissions.AllowSecretAccess) db.MarkSecretMcpChange(id);
+            if(window.AllowSecretAccess!=permissions.AllowSecretAccess) MarkNativeMcpChange(db,window);
             events.Changed();
             return permissions;
         }
+    }
+
+    internal static void MarkNativeMcpChange(WorkbenchStore db,AgentWindow window)
+    {
+        if(db.ManagedMcps().Any(mcp=>mcp.UsesVault && mcp.Applies(window.Engine,window.Project)))
+            db.MarkSecretMcpChange(window.Id);
     }
 
     internal List<ManagedMcp> SaveMcps(SecretPage? page,ManagedMcp[] inputs,string? id=null)

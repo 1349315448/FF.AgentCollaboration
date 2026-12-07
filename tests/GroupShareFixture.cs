@@ -48,7 +48,13 @@ switch (args[2])
     case "stage-upload":
         var route=Deserialize("GroupFileRoute")!;
         void Authorize()=>Call(provider,"CheckGroupUpload",id,args[4],args[5],route);
-        Authorize();
+        try { Authorize(); }
+        catch(TargetInvocationException error) when(error.InnerException?.Message=="upload_disabled")
+        {
+            Console.Error.WriteLine("upload_disabled");
+            Environment.ExitCode=2;
+            return;
+        }
         var saveFile=provider.GetType().GetMethod("SavePeerFile",BindingFlags.NonPublic | BindingFlags.Instance,
             [typeof(string),typeof(string),typeof(string),typeof(string),typeof(byte[]),typeof(Action)])!;
         var upload=saveFile.Invoke(provider,[id,args[5],Get(route,"Message"),"fixture.txt","upload"u8.ToArray(),(Action)Authorize])!;

@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Engines;
 
@@ -72,9 +73,9 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         var effortOpt=OptionIn(snapshot,"reasoning_effort");
         return new(
             (string?)modelOpt?["currentValue"],
-            Choices(modelOpt).Select(c=>new PlatformOptionChoice(c.Value,c.Name,c.Group)).ToArray(),
+            VisibleChoices(modelOpt,model:true),
             (string?)effortOpt?["currentValue"],
-            Choices(effortOpt).Select(c=>new PlatformOptionChoice(c.Value,c.Name,c.Group)).ToArray(),
+            VisibleChoices(effortOpt,model:false),
             AutoApprove ? "auto" : "ask");
     }
     private volatile JsonArray config=[];
@@ -90,7 +91,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     internal void Config(JsonNode? options, JsonObject? modes=null)
     {
         if (modes!=null) legacyModes=modes;
-        if (options is not JsonArray list) return;
+        if (options is not JsonArray list || !ValidSelections(list)) return;
         config=list;
         OptionsChanged?.Invoke(Current("model"),Current("reasoning_effort"),Selected("model",""),null);
         StatusChanged?.Invoke();
@@ -113,10 +114,26 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         }
     }
 
+    private static bool ValidSelections(JsonArray list) => ValidSelection(list,"model") && ValidSelection(list,"reasoning_effort");
+
+    private static bool ValidSelection(JsonArray list,string key)
+    {
+        var current=OptionIn(list,key)?["currentValue"];
+        return current==null || EngineProtocolError.Field(current) is { } id && PlatformOptionText.ValidId(id,key=="model");
+    }
+
+    private static string OptionLabel(string text,int limit) => PlatformErrorText.Limit(Clean(PlatformOptionText.Redact(text)),limit);
+
+    private static PlatformOptionChoice[] VisibleChoices(JsonNode? option,bool model) => Choices(option)
+        .Where(choice=>PlatformOptionText.ValidId(choice.Value,model))
+        .Select(choice=>new PlatformOptionChoice(choice.Value,OptionLabel(choice.Name,240),
+            choice.Group==null ? null : OptionLabel(choice.Group,120))).ToArray();
+
     private string Selected(string key,string fallback)
     {
         var option=Option(key);
-        return Choices(option).FirstOrDefault(x=>x.Value==(string?)option?["currentValue"])?.Name ?? fallback;
+        var choice=Choices(option).FirstOrDefault(x=>x.Value==(string?)option?["currentValue"]);
+        return choice==null ? fallback : OptionLabel(choice.Name,240);
     }
 
     private static bool MatchesIn(JsonArray? list,string key,string value)
@@ -161,13 +178,21 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         if (match==null)
             return new(false,null,ambiguous ? "有多个同名选项，请从菜单选择。" :
                 key=="model" ? "当前会话未包含该模型，请刷新列表或重启窗格。" : "当前模型不支持所选推理档位，请重新选择。");
+        if (!PlatformOptionText.ValidId(match.Value,key=="model")) return new(false,null,"引擎返回的选项标识无效。");
         if (match.Value==(string?)option?["currentValue"]) return new(true,null);
         try
         {
             var result=await rpc.Request("session/set_config_option",new {sessionId=session,configId=(string?)option?["id"] ?? key,value=match.Value},ct);
             var nextConfig=result["configOptions"] as JsonArray;
-            bool confirmed=MatchesIn(nextConfig,key,match.Value);
-            return new(confirmed,nextConfig,confirmed ? "✓ "+match.Name : "引擎未确认该选项。");
+            bool valid=nextConfig!=null && ValidSelections(nextConfig);
+            bool driverConfirmed=result["configurationConfirmed"] is null ||
+                result["configurationConfirmed"] is JsonValue flag && flag.TryGetValue<bool>(out bool committed) && committed;
+            bool confirmed=driverConfirmed && valid && MatchesIn(nextConfig,key,match.Value);
+            string? actual=nextConfig==null ? null : EngineProtocolError.Field(OptionIn(nextConfig,key)?["currentValue"]);
+            string safe=actual==null || actual.StartsWith('[') && !PlatformOptionText.ValidId(actual,key=="model")
+                ? "" : OptionLabel(actual,160);
+            return new(confirmed,confirmed ? nextConfig : null,confirmed ? "✓ "+OptionLabel(match.Name,240) :
+                safe.Length==0 ? "引擎未确认该选项。当前值未返回。" : "引擎未确认该选项。当前值："+safe);
         }
         catch (EngineRpcError error) { return new(false,null,Error:error.ProtocolError); }
     }
@@ -192,7 +217,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
         Selection selection;
         try { selection=await SelectOption(rpc,session,config,key,value,ct); }
         catch (WorkbenchError failure) { selection=new(false,null,Error:new(failure.Message,null)); }
-        Config(selection.Config);
+        if (selection.Confirmed) Config(selection.Config);
         if (selection.Notice!=null) Console.WriteLine(selection.Notice);
         if (selection.Error is { } error) EngineError?.Invoke(error);
         return (selection.Confirmed,selection.Notice,selection.Error);
@@ -289,8 +314,8 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                 for (int i=0;i<choices.Length;i++)
                 {
                     var c=choices[i];
-                    if (c.Group!=group) { group=c.Group; Console.WriteLine(Muted+Clean(group)+Reset); }
-                    Console.WriteLine($" {i+1,2}  {c.Name} {(c.Value==(string?)opt?["currentValue"] ? "✓" : "")}");
+                    if (c.Group!=group) { group=c.Group; Console.WriteLine(Muted+OptionLabel(group??"",120)+Reset); }
+                    Console.WriteLine($" {i+1,2}  {OptionLabel(c.Name,240)} {(c.Value==(string?)opt?["currentValue"] ? "✓" : "")}");
                 }
                 Menu=key;
                 Console.WriteLine("输入编号或 ID，回车取消。");

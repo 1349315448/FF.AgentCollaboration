@@ -59,6 +59,7 @@ internal sealed partial class TerminalSession : IDisposable
     private bool draftMayContainText;
     private bool manualTextPending;
     private long lastActivity = Stopwatch.GetTimestamp();
+    private long lastProtocolActivity;
     private int replayBytes;
     private int nextViewer;
     private int disposed;
@@ -106,6 +107,9 @@ internal sealed partial class TerminalSession : IDisposable
     }
 
     internal string Generation { get; } = Guid.NewGuid().ToString("N");
+    internal string? GrantHash { get; init; }
+    internal long LastViewActivity => Math.Max(Volatile.Read(ref lastActivity), Volatile.Read(ref lastProtocolActivity));
+    internal void NoteProtocolActivity() => Volatile.Write(ref lastProtocolActivity, Stopwatch.GetTimestamp());
     internal bool RoutingRetried { get; set; }
     internal bool AppliedLaunchModel { get; init; }
     internal bool ExitedOnAccountRouting()
@@ -342,7 +346,7 @@ internal sealed partial class TerminalSession : IDisposable
     // 持有 outputLock。每个窗格只有一个静默到期计时器；重复的同态画面不会广播快照。
     private void Touch()
     {
-        lastActivity = Stopwatch.GetTimestamp();
+        Volatile.Write(ref lastActivity, Stopwatch.GetTimestamp());
         if (disposed == 0) quietTimer?.Change(Quiet, Timeout.InfiniteTimeSpan);
     }
 

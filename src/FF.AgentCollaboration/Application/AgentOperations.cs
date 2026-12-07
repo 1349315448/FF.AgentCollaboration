@@ -124,6 +124,14 @@ internal static class AgentOperations
             inputSchema=new { type="object", additionalProperties=false } },
         new { name=CollaborationTools.ListPlugins, description="List installed plugin metadata and readiness for this project and window. Values are never returned.",
             inputSchema=new { type="object", additionalProperties=false } },
+        new { name=CollaborationTools.ListPluginTools, description="Discover tools of an authorized workbench plugin. Use list_plugins to find the plugin ID.",
+            inputSchema=new { type="object", properties=new { pluginId=new {type="string",maxLength=64} },
+                required=new[]{"pluginId"}, additionalProperties=false } },
+        new { name=CollaborationTools.CallPluginTool, description="Call a workbench plugin tool. An awaiting_user result means one confirmation card was created. Wait for its receipt.",
+            inputSchema=new { type="object", properties=new { pluginId=new { type="string",maxLength=64 },
+                server=new {type="string",maxLength=100}, tool=new {type="string",maxLength=128},
+                arguments=new {type="object",additionalProperties=true} },
+                required=new[]{"pluginId","server","tool"}, additionalProperties=false } },
         new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. If a reply was requested send the final result with send-to-agent and replyTo instead of completed.",
             inputSchema=new { type="object", properties=new { messageId=new {type="string"}, status=new {type="string", @enum=new[]{"working","replying","need_info","completed"}} },
                 required=new[]{"messageId","status"}, additionalProperties=false } },
@@ -252,7 +260,12 @@ internal static class AgentOperations
                     if (!obj.ContainsKey((string)key!)) throw new WorkbenchError($"缺少字段 {key}");
             foreach (var entry in obj)
             {
-                var rule = schema["properties"]?[entry.Key] ?? throw new WorkbenchError($"未知字段 {entry.Key}");
+                var rule = schema["properties"]?[entry.Key];
+                if(rule==null)
+                {
+                    if((bool?)schema["additionalProperties"]==true) continue;
+                    throw new WorkbenchError($"未知字段 {entry.Key}");
+                }
                 Validate(rule,entry.Value,entry.Key);
             }
         }

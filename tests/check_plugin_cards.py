@@ -12,11 +12,12 @@ import subprocess
 import tempfile
 import time
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 from uuid import uuid4
 from unittest.mock import patch
 
-from check_file_secrets import agent, build_hook, host, http, multipart, page, projected
-from check_plugins import PLUGIN, SKILL, make_zip, status, tool
+from check_file_secrets import agent, host, http, multipart, page
+from check_plugins import PLUGIN, SKILL, make_zip, status, plugin_tools, request_tool, decide_tool
 from check_workbench import mcp
 
 
@@ -35,10 +36,7 @@ def verify(exe,case,screenshots):
     project,other,root=[case/name for name in ("project","other","state")]
     project.mkdir()
     other.mkdir()
-    with patch.dict(os.environ,NUGET_SCRATCH=str(case/"nuget")):
-        hook=build_hook(case)
-    with patch.dict(os.environ,DOTNET_STARTUP_HOOKS=str(hook),FF_TEST_SECRET_PROJECTION=str(case),
-                    LOCALAPPDATA=str(case/"local")),host(exe,root,project) as base, \
+    with patch.dict(os.environ,LOCALAPPDATA=str(case/"local")),host(exe,root,project) as base, \
             closing(sqlite3.connect(root/"workbench.sqlite",timeout=10)) as db:
         topic=status(http(base,"/api/topics",{"name":"插件卡片验收","project":str(project)}))["id"]
         peer=status(http(base,"/api/topics",{"name":"隔离项目","project":str(other)}))["id"]
@@ -148,20 +146,26 @@ def verify(exe,case,screenshots):
             status(multipart(base,f"{route}/confirmations/{file_card}/secret",view,{"decision":"save"},b"fixture cert","fixture.pem"))
             ready,=command("list_plugins",key=target_key)
             assert ready["ready"] and token not in json.dumps(ready)
-            assert projected(case,grant,plugins=True)==[]
-            tool_entry,=projected(case,target_key,plugins=True)
+            plugin_tools(base,grant,403)
+            plugin_tools(base,target_key)
+            cli=mcp(exe,root,target_key,"list_plugin_tools",pluginId=PLUGIN)
+            assert json.loads(cli["content"][0]["text"])["tools"][0]["name"]=="inspect"
+            rpc["params"]={"name":"collab_call","arguments":{"command":"list_plugin_tools","args":{"pluginId":PLUGIN}}}
+            bridged=subprocess.check_output(["dotnet",exe,"workbench-mcp",root,"--notify-port",str(urlsplit(base).port)],
+                input=json.dumps(rpc)+"\n",encoding="utf8",env=dict(os.environ,FF_P0_WINDOW_GRANT=target_key),timeout=15)
+            assert json.loads(json.loads(bridged)["result"]["content"][0]["text"])["tools"][0]["name"]=="inspect"
+            invocation=request_tool(base,target_key)
+            decide_tool(base,topic,no_stream,invocation,expected=409)
+            assert decide_tool(base,topic,view,invocation)["status"]=="completed"
             print("PASS scoped authorization, no extra management permission, missing-key card chain and zero secret values")
 
             shared_id=upload(base,topic,view,zip2)
             shared_path,=json.loads(db.execute("SELECT files FROM chat_post WHERE id=?",(shared_id,)).fetchone()[0])
             card("plugin_install",403,key=foreign_key,pluginPath=shared_path)
             upgrade=card("plugin_install",pluginPath=shared_path)
-            with tool(tool_entry) as (process,_):
-                assert decide(upgrade)["result"]["plugin"]["version"]=="2.0.0"
-                process.wait(timeout=8)
+            assert decide(upgrade)["result"]["plugin"]["version"]=="2.0.0"
             data=root/"plugins"/"data"/PLUGIN
             assert (data/"session.txt").exists()
-            tool_entry,=projected(case,target_key,plugins=True)
             uninstall=card("plugin_uninstall",pluginId=PLUGIN)
         # A view that still owns its ID after the SSE stream closes cannot approve a card.
         deadline=time.monotonic()+8
@@ -170,9 +174,8 @@ def verify(exe,case,screenshots):
         decide(uninstall,403)
         view,events=page(base)
         with events:
-            with tool(tool_entry) as (process,_):
-                assert not decide(uninstall)["result"]["plugin"]["deleteData"]
-                process.wait(timeout=8)
+            assert not decide(uninstall)["result"]["plugin"]["deleteData"]
+            plugin_tools(base,target_key,404)
             assert (data/"session.txt").exists() and not (root/"plugins"/"installed"/PLUGIN).exists()
             project_preview=card("plugin_install",pluginPath=str(source))
             decide(project_preview)
@@ -185,7 +188,7 @@ def verify(exe,case,screenshots):
                 subprocess.run(["node",Path(__file__).with_name("check_plugin_cards.cjs"),base,topic,project,screenshots,*keys],
                                check=True,timeout=55)
             no_hidden_receipts()
-            print("PASS attachment provenance, retained upgrade data, disconnected SSE, stopped tools and both data modes")
+            print("PASS attachment provenance, retained upgrade data, disconnected SSE, hot ungrant and both data modes")
 
 
 def verify_remote(exe,signaling,case,transport=None):

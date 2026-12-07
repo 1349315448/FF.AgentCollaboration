@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useMobileViewport } from "./services/mobileViewport";
 import { TopBar } from "./components/layout/TopBar";
 import { MobileNavigation,MobileTopics,type MobileSurface } from "./components/layout/MobileNavigation";
@@ -28,6 +28,14 @@ export function App() {
   const [sentApplication,setSentApplication]=useState<{topic:string;id:string}>();
   const mobile=useMobileViewport();
   const openMobileSettings = useCallback(()=>setMobileSurface("settings"),[]);
+  useEffect(()=>{
+    const onSurface=(event:Event)=>{
+      const next=(event as CustomEvent<MobileSurface>).detail;
+      if (next==="chat" || next==="terminal" || next==="topics" || next==="settings") setMobileSurface(next);
+    };
+    window.addEventListener("ff:mobile-surface",onSurface);
+    return ()=>window.removeEventListener("ff:mobile-surface",onSurface);
+  },[]);
   function toggleInspector() {
     if (mobile && (mobileSurface==="topics" || mobileSurface==="settings")) {
       navigation.showWorkspaceSurface("chat");
