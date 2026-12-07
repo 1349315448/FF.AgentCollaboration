@@ -9,6 +9,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     internal const string RestartSource = "workbench-restart";
     internal const string ScheduleSource = "workbench-schedule";
     internal const string ConfirmationSource = "workbench-confirmation";
+    internal const string InterruptRetrySource = "workbench-interrupt-retry";
 
     internal bool ProjectDocument { get; init; }
     public string? FromTopic { get; init; }

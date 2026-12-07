@@ -9,7 +9,7 @@ internal sealed class DeliveryPolicy(WorkbenchEvents events, ILogger logger)
 {
     internal static string? BusyAction(AgentWindow recipient, InboxItem item, PlatformTerminalStatus? status)
     {
-        if ((!recipient.AutoReceive && !item.IsPaneInput) ||
+        if (item.Source==InboxItem.InterruptRetrySource || (!recipient.AutoReceive && !item.IsPaneInput) ||
             item.NativeOffer is "deferred" or "deferred-automatic" or "priority" ||
             status is not { PendingApproval:null }) return null;
         if (status.CanSteer) return "steer";

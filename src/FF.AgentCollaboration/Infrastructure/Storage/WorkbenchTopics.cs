@@ -155,7 +155,7 @@ internal sealed partial class WorkbenchStore
         Exec("""
             INSERT OR IGNORE INTO released_sessions(window_id,session)
             SELECT id,session FROM windows WHERE topic_id=$p0 AND session IS NOT NULL;
-            UPDATE windows SET closed=1,online=0,grant_hash=NULL,auto_start=0,session=NULL WHERE topic_id=$p0;
+            UPDATE windows SET closed=1,online=0,idle_sleeping=0,grant_hash=NULL,auto_start=0,session=NULL WHERE topic_id=$p0;
             UPDATE topics SET leader_window_id=NULL WHERE id=$p0
             """,topicId);
     });
@@ -185,7 +185,7 @@ internal sealed partial class WorkbenchStore
                 """, row => row.GetString(0), id))
                 StopGroupLink(link,"revoked");
             Exec("""
-                UPDATE windows SET closed=1,online=0,grant_hash=NULL WHERE topic_id=$p0 AND closed=0;
+                UPDATE windows SET closed=1,online=0,idle_sleeping=0,grant_hash=NULL WHERE topic_id=$p0 AND closed=0;
                 DELETE FROM chat_group_link WHERE first=$p0 OR second=$p0;
                 DELETE FROM fed_contact_binding WHERE topic=$p0;
                 DELETE FROM fed_remote_topic WHERE topic=$p0;

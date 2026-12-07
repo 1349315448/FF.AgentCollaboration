@@ -43,7 +43,7 @@ def verify(exe, out):
             code,topic=http(base,"/api/topics",dict(name="转发验收",project=str(project)))
             assert code==200
             topic=topic["id"]
-            first,_=agent(db,topic,project,"转发对象一")
+            first,leader_grant=agent(db,topic,project,"转发对象一")
             second,_=agent(db,topic,project,"转发对象二")
             author,grant=agent(db,topic,project,"消息作者")
             db.execute("INSERT INTO secret_permissions(window_id,manage,access) VALUES(?,1,0)",(author,))
@@ -77,12 +77,23 @@ def verify(exe, out):
             assert db.execute("SELECT count(*) FROM chat_post WHERE forwarded_from=?",(messages[2]["id"],)).fetchone()==(3,)
             print("PASS forwarding grants, confirmation exclusion, original history and retry idempotence")
             probe=build_probe(case)
+            db.execute("UPDATE windows SET active_terminal_mode='platform' WHERE topic_id=?",(topic,))
+            db.commit()
+
+            def probe_call(scenario, worker, leader="-", task="", fixed_clock=False):
+                worker_hash=db.execute("SELECT grant_hash FROM windows WHERE id=?",(worker,)).fetchone()[0]
+                command_line=["dotnet",probe,exe,state,worker,leader,scenario,task,worker_hash]
+                if fixed_clock:
+                    command_line.append("4102444800000")
+                return json.loads(subprocess.check_output(command_line,encoding="utf-8",timeout=20))
 
             def new_task(window=author, status="working"):
                 code,post=http(base,route,dict(text="任务 "+uuid4().hex,targets=[window]))
                 assert code==200,post
                 task=db.execute("SELECT id FROM chat_delivery WHERE post=?",(post["id"],)).fetchone()[0]
-                db.execute("UPDATE inbox SET state='delivered',work_state=? WHERE id=?",(status,task))
+                db.execute("""UPDATE inbox SET state='delivered',work_state=?,working_run=CASE WHEN ?='working'
+                            THEN (SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=inbox.target) END WHERE id=?""",
+                           (status,status,task))
                 db.commit()
                 return task
 
@@ -94,8 +105,7 @@ def verify(exe, out):
                     run="current-grant:" if scenario=="platform-exit" else "old-grant:"
                     db.execute("UPDATE inbox SET working_run=? WHERE id=?",(run,task))
                     db.commit()
-                raw=subprocess.check_output(["dotnet",probe,exe,state,worker,leader,scenario,task],encoding="utf-8",timeout=20)
-                result=json.loads(raw)
+                result=probe_call(scenario,worker,leader,task)
                 assert (count()-before)==int(expected is not None),(scenario,result)
                 assert result["mail"]==(expected=="user"),(scenario,result)
                 markers=("fixture-window-grant","fixture-other-grant","fixture token with spaces",
@@ -161,6 +171,99 @@ def verify(exe, out):
             for status in ["need_info","completed"]:
                 check("platform",None,status=status)
             check("platform","user",worker=first,leader=first)
+
+            def interrupt(task):
+                return db.execute("SELECT auto_retried,retry_due,retry_message,alerted FROM agent_interrupt WHERE task=?",(task,)).fetchone()
+
+            def recovery(scenario, worker, task=""):
+                return probe_call(scenario,worker,first,task,fixed_clock=True)
+
+            count_alarm=lambda: db.execute("SELECT count(*) FROM chat_post WHERE source='workbench-system'").fetchone()[0]
+            before=count_alarm()
+            db.execute("UPDATE windows SET auto_receive=1 WHERE id IN (?,?)",(first,author))
+            db.commit()
+            original=new_task(first,"queued")
+            assert not recovery("platform-input",first,original)["messages"]
+            assert interrupt(original)==(1,4102444805000,None,0) and count_alarm()==before
+            assert db.execute("SELECT state,work_state,working_run FROM inbox WHERE id=?",(original,)).fetchone()==("delivered","queued",None)
+            recovery("dispatch-early",first)
+            recovery("dispatch-busy",first)
+            assert interrupt(original)==(1,4102444805000,None,0)
+            recovery("dispatch-idle",first)
+            retried,due,child,alert_sent=interrupt(original)
+            assert (retried,due,alert_sent)==(1,None,0) and child
+
+            def take(window_grant, message, platform=True):
+                headers={"X-FF-Window-Grant":window_grant}
+                if platform:
+                    headers["X-FF-Platform-Terminal"]="fixture-control"
+                code,result=http(base,"/api/agent/commands/receive_message",{"messageId":message,"batch":True},**headers)
+                assert code==200,result
+                return result
+
+            assert take(grant,child) is None and take(leader_grant,child,platform=False) is None
+            resumed=take(leader_grant,child)
+            assert resumed["id"]==child and original in resumed["message"] and "自动续办，仅此一次" in resumed["message"]
+            assert resumed.get("items") is None and take(leader_grant,child) is None
+            assert db.execute("SELECT state,work_state FROM inbox WHERE id=?",(original,)).fetchone()==("delivered","queued")
+            second_failure=recovery("platform-input",first,child)
+            assert len(second_failure["messages"])==1 and original[:8] in second_failure["payload"]
+            assert count_alarm()==before+1 and interrupt(original)==(1,None,child,1)
+            assert not recovery("platform-input",first,child)["messages"] and count_alarm()==before+1
+            recovery("dispatch-idle",first)
+            assert interrupt(original)==(1,None,child,1)
+            db.execute("UPDATE inbox SET work_state='replied' WHERE id=?",(original,))
+            db.commit()
+
+            member_task=new_task(author,"queued")
+            recovery("platform-input",author,member_task)
+            recovery("dispatch-idle",author)
+            member_retry=interrupt(member_task)[2]
+            assert take(grant,member_retry)["id"]==member_retry
+            assert not recovery("platform-input",author,member_retry)["messages"]
+            assert count_alarm()==before+2 and interrupt(member_task)[3]==1
+            assert db.execute("SELECT target FROM chat_delivery WHERE post=(SELECT id FROM chat_post WHERE source='workbench-system' ORDER BY rowid DESC LIMIT 1)").fetchone()==(first,)
+
+            for guard in ("completed","new-terminal","card","claimed-after-close","unsafe-source"):
+                task=new_task(author,"queued")
+                if guard=="unsafe-source":
+                    db.execute("UPDATE inbox SET source='workbench-confirmation' WHERE id=?",(task,))
+                    db.commit()
+                recovery("platform-input",author,task)
+                if guard=="unsafe-source":
+                    assert interrupt(task) is None
+                    continue
+                assert interrupt(task)[:2]==(1,4102444805000)
+                if guard=="completed":
+                    db.execute("UPDATE inbox SET work_state='completed' WHERE id=?",(task,))
+                elif guard=="card":
+                    db.execute("UPDATE user_confirmations SET status='running' WHERE id=?",(card,))
+                db.commit()
+                recovery("dispatch-old" if guard=="new-terminal" else "dispatch-idle",author)
+                retry_message=interrupt(task)[2]
+                if guard=="claimed-after-close":
+                    assert retry_message
+                    db.execute("UPDATE inbox SET work_state='replied' WHERE id=?",(task,))
+                    db.commit()
+                    assert take(grant,retry_message) is None
+                    assert db.execute("SELECT state FROM inbox WHERE id=?",(retry_message,)).fetchone()==("cancelled",)
+                else:
+                    assert retry_message is None
+                if guard=="card":
+                    db.execute("UPDATE user_confirmations SET status='rejected' WHERE id=?",(card,))
+                db.execute("UPDATE inbox SET work_state='replied' WHERE id=?",(task,))
+                db.commit()
+            assert count_alarm()==before+2
+            print("PASS delivered-before-working, five-second backoff, one native activation, leader escalation and approval, session, closure guards")
+
+            for scenario in ("approval-platform","approval-native"):
+                result=probe_call(scenario,author)
+                assert len(result["messages"])==2
+                assert all("工作台 Agent 待介入" in item for item in result["messages"])
+            assert count_alarm()==before+2
+            print("PASS 25-second native/platform approval grace, active-page suppression, one mail per approval and no chat spam")
+
+            db.execute("UPDATE windows SET auto_receive=0 WHERE id IN (?,?)",(first,author))
             db.execute("UPDATE topics SET leader_window_id=NULL WHERE id=?",(topic,))
             db.commit()
             check("platform","user")
@@ -171,6 +274,22 @@ def verify(exe, out):
             check("platform",None,create=False)
             print("PASS platform failure, current-generation exit, retry and approval guards, native exit and 18 s idle grace, reply suppression, leader routing and blocked mail queue")
             print("PASS plain and escaped credential fields redacted, nested JSON parseable in diagnostics, leader inbox, group alerts and queued mail")
+
+            migration=case/"legacy"
+            migration.mkdir()
+            with closing(sqlite3.connect(migration/"workbench.sqlite")) as old:
+                db.backup(old)
+                old.executescript("""
+                    DROP TABLE agent_interrupt;
+                    CREATE TABLE agent_interrupt(task TEXT PRIMARY KEY REFERENCES inbox(id) ON DELETE CASCADE,
+                                                 last_reply INTEGER, alerted INTEGER NOT NULL DEFAULT 0);
+                    """)
+                old.execute("INSERT INTO agent_interrupt VALUES(?,12345,1)",(alerted,))
+                old.commit()
+            with host(exe,migration,project), closing(sqlite3.connect(migration/"workbench.sqlite")) as upgraded:
+                assert upgraded.execute("SELECT last_reply,alerted,auto_retried,retry_due,retry_message FROM agent_interrupt WHERE task=?",
+                                      (alerted,)).fetchone()==(12345,1,0,None,None)
+            print("PASS old SQLite interrupt schema migrates in place and preserves alerts and replies")
 
 
 if __name__=="__main__":

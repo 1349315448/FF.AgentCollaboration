@@ -685,19 +685,22 @@ button:disabled { cursor: default; opacity: .42; }
 .offline-name { max-width: 100%; overflow-wrap: anywhere; text-align: center; color: var(--text); font-size: 16px; font-weight: 600; }
 .terminal-toolbar { display:flex; flex:none; flex-wrap:nowrap; align-items:center; height:36px; padding:0 8px 4px; overflow:hidden; }
 .platform-status-bar { position: relative;
-  display: grid;
-  grid-template-columns: minmax(0,1fr) fit-content(66%);
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 6px;
   min-height: 24px;
   padding-inline: 10px;
   color: var(--muted);
   font-size: var(--font-caption);
   font-variant-numeric: tabular-nums;
 }
-.platform-status-action { display: flex; align-items:center; gap:6px; color:var(--text); min-width:0; }
-.platform-status-action > span:last-child, .platform-status-meta { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.platform-status-meta { display:flex; min-width:0; justify-content:flex-end; gap:6px; align-items:center; }
+.platform-status-action { display: flex; align-items:center; gap:5px; color:var(--text); flex:1 1 0; min-width:0; overflow:hidden; }
+.platform-status-action:has(.platform-interrupt-btn) { flex:1 1 122px; min-width:min(122px, 54%); }
+.platform-status-text, .platform-status-meta { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.platform-status-text { flex:0 1 auto; }
+.platform-interrupt-btn { flex:none; white-space:nowrap; padding:1px 5px; font-size:var(--font-caption); }
+.platform-status-meta { display:flex; flex:0 1 auto; min-width:0; max-width:66%; justify-content:flex-end; gap:6px; align-items:center; }
 .platform-status-config { display:flex; align-items:center; gap:2px; min-width:0; overflow:hidden; }
 .platform-config-trigger {
   display:inline-flex; align-items:center; gap:2px; flex:none; max-width:100%;

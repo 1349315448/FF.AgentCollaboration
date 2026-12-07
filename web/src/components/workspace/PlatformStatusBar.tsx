@@ -109,8 +109,8 @@ export function PlatformStatusBar() {
   return <div className="platform-status-bar" ref={barRef} aria-label="平台终端状态" data-phase={phase ?? activity}>
     <span className="platform-status-action" title={description}>
       {(running && !recovery || reconnecting) && <span className="platform-status-spin" aria-hidden="true" />}
-      <span>{description}</span>
-      {running && !recovery && <button type="button" className="text-button danger save-progress platform-interrupt-btn"
+      <span className="platform-status-text">{description}</span>
+      {running && !recovery && <button type="button" className="text-button danger platform-interrupt-btn"
         aria-busy={pending === "interrupt" || undefined} disabled={!!pending} title="停止当前正在执行的轮次"
         onClick={() => void control("interrupt")}>{pending === "interrupt" ? "停止中…" : "停止"}</button>}
     </span>

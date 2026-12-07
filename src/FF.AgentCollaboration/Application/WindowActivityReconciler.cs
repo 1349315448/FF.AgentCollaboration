@@ -32,6 +32,11 @@ internal sealed class WindowActivityReconciler(TimeProvider clock, Action change
     internal Appearance View(string window, Observation observed, (string? GrantHash, long ReportedAt) task) =>
         Evaluate(window, observed, task).View;
 
+    internal long LastPluginActivity(string window, string? grantHash)
+    {
+        lock (pluginLock) return plugins.GetValueOrDefault((window, grantHash)).Timestamp;
+    }
+
     private (Appearance View, bool Active) Evaluate(string window, Observation observed, (string? GrantHash, long ReportedAt) task)
     {
         if (!observed.Online) return (new("offline", false), false);

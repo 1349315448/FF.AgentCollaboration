@@ -89,11 +89,11 @@ internal sealed partial class WorkbenchStore
         Exec("""
             UPDATE inbox SET native_offer=CASE WHEN native_offer='manual' THEN 'manual' END,native_offered_at=unixepoch()
             WHERE target=$p0 AND state='pending' AND native_offer IS NOT NULL;
-            UPDATE windows SET grant_hash=$p1,online=1,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4 WHERE id=$p0 AND closed=0
+            UPDATE windows SET grant_hash=$p1,online=1,idle_sleeping=0,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4 WHERE id=$p0 AND closed=0
             """,
             window.Id, Hash(grant), window.Session, window.SessionTitle, window.Approval, window.ActiveTerminalMode);
     internal void RestoreSession(AgentWindow previous) =>
-        Exec("UPDATE windows SET grant_hash=NULL,online=0,session=$p1,session_title=$p2,approval=$p3,new_session_pending=$p4,launch_model_pending=$p5 WHERE id=$p0 AND closed=0",
+        Exec("UPDATE windows SET grant_hash=NULL,online=0,idle_sleeping=0,session=$p1,session_title=$p2,approval=$p3,new_session_pending=$p4,launch_model_pending=$p5 WHERE id=$p0 AND closed=0",
             previous.Id, previous.Session, previous.SessionTitle, previous.Approval, previous.NewSessionPending, previous.LaunchModelPending);
     internal bool TrackCopilotSession(AgentWindow window, string session, string title) =>
         Exec("""
@@ -135,7 +135,7 @@ internal sealed partial class WorkbenchStore
             WHERE grant_hash=$p0 AND online=1 AND closed=0 AND session=$p1 AND (active_terminal_mode='platform' OR engine='dsh')
             """,Hash(grant),session,model,effort,display,approval,updateEffort ? 1 : 0);
 
-    internal void Offline(string id) => Exec("UPDATE windows SET grant_hash=NULL,online=0 WHERE id=$p0", id);
+    internal void Offline(string id) => Exec("UPDATE windows SET grant_hash=NULL,online=0,idle_sleeping=0 WHERE id=$p0", id);
     internal bool BindAntigravitySession(string grant, string session) => Exec("""
         UPDATE windows SET session_model=CASE WHEN session=$p1 THEN session_model END,session=$p1,new_session_pending=0 WHERE grant_hash=$p0 AND engine='antigravity' AND online=1 AND closed=0
           AND NOT EXISTS(SELECT 1 FROM windows other WHERE other.id<>windows.id AND other.engine='antigravity'
@@ -155,7 +155,7 @@ internal sealed partial class WorkbenchStore
     internal void StopWindow(string id) => Atomic(() => { ClearWake(id); Offline(id); });
     internal void Close(string id) => Atomic(() =>
     {
-        Exec("UPDATE windows SET grant_hash=NULL,online=0,closed=1 WHERE id=$p0", id);
+        Exec("UPDATE windows SET grant_hash=NULL,online=0,idle_sleeping=0,closed=1 WHERE id=$p0", id);
         ClearLeader(id);
     });
     private void ClearLeader(string id) => Exec("UPDATE topics SET leader_window_id=NULL WHERE leader_window_id=$p0", id);

@@ -367,9 +367,10 @@ internal sealed partial class WorkbenchStore
     private string? NativeOffer(string window, string? messageId, bool includePtyPointer = false, bool activePull = false)
     {
         string? active=DedicatedReader(window) ? CurrentPeerRequest(window) : null;
-        return Read("""
+        return Read($"""
         SELECT i.id FROM inbox i JOIN windows w ON w.id=i.target JOIN topics t ON w.topic_id=t.id
         WHERE i.target=$p0 AND ($p1 IS NULL OR i.id=$p1) AND i.acknowledged=0 AND w.online=1 AND w.closed=0
+        AND ($p4=0 OR i.source<>'{InboxItem.InterruptRetrySource}')
         AND (i.stalled_reason IS NULL OR $p4=1 AND i.native_offer='pty-pointer')
         AND (($p2=1 AND i.native_offer='pty-pointer' AND i.state IN ('writing','delivery_uncertain') AND ($p3 IS NULL OR i.id=$p3))
             OR ($p3 IS NULL AND i.state='pending' AND (i.native_offer IN ('manual','deferred','priority','batch-manual') OR
@@ -465,6 +466,11 @@ internal sealed partial class WorkbenchStore
     private bool ClaimPending(InboxItem item)
     {
         if (ContinuationBlocks(item)) return false;
+        if (item.Source==InboxItem.InterruptRetrySource && !CanClaimInterruptRetry(item.Id))
+        {
+            Exec("UPDATE inbox SET state='cancelled',acknowledged=1 WHERE id=$p0 AND state='pending'",item.Id);
+            return false;
+        }
         if (item.Source=="peer-mailbox" && !GroupTerminalAllowed(item))
         {
             Exec("UPDATE inbox SET acknowledged=1,wake_requested=0 WHERE id=$p0 AND state='pending'",item.Id);

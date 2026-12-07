@@ -130,7 +130,7 @@ internal sealed partial class WorkbenchStore
                     return;
                 }
                 var target=ScheduleTarget(topic.Id,task.Target);
-                outcome=target==null ? "stopped_target" : SkipScheduleRun(task,now,zone,online);
+                outcome=target==null ? "stopped_target" : SkipScheduleRun(task,target,now,zone,online);
                 string? message=null;
                 if (outcome==null)
                 {
@@ -152,10 +152,10 @@ internal sealed partial class WorkbenchStore
         return outcome;
     }
 
-    private string? SkipScheduleRun(ScheduledTask task,long now,TimeZoneInfo zone,Func<string,bool> online)
+    private string? SkipScheduleRun(ScheduledTask task,AgentWindow target,long now,TimeZoneInfo zone,Func<string,bool> online)
     {
         if (!task.Rule.InWindow(now,zone)) return "skipped_window";
-        if (!online(task.Target)) return "skipped_offline";
+        if (!online(target.Id) && !(target.AutoReceive && IsAutoSleeping(target.Id))) return "skipped_offline";
         if (task.LastRunUtc is { } last && now-last<ScheduleRule.MinimumInterval) return "skipped_interval";
         if (task.LastMessage!=null && Read("""
             SELECT 1 FROM inbox WHERE id=$p0 AND acknowledged=0

@@ -1007,7 +1007,7 @@ internal sealed partial class Workbench : BackgroundService
         await RestoreStartupAgents(stoppingToken);
         using var state = new WorkbenchStore(Root);
         long version = -1;
-        using var fallback = new Timer(_ => events.Wake(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
+        using var fallback = new Timer(_ => events.Wake(), null, IdleSleepMonitor.CheckInterval, IdleSleepMonitor.CheckInterval);
         using var reviewStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var deliveries = new Dictionary<string, Task>();
         var reviewing = deliveryWatchdog.ReviewReceipts(Root,()=>terminals.Values,reviewStop.Token);
@@ -1033,7 +1033,8 @@ internal sealed partial class Workbench : BackgroundService
                     if (window.Online && terminals.TryGetValue(window.Id, out var terminal) && !terminal.Online)
                         await ReleaseExited(state, window.Id, terminal, stoppingToken);
                 events.WindowActivity.Tick(ObserveActivity);
-                interrupts.ObserveNative(terminals,HasLiveTerminal);
+                interrupts.ObserveTerminals(terminals,HasLiveTerminal);
+                await SleepIdleWindows(state, stoppingToken);
                 foreach (var id in state.WakeTargets())
                 {
                     await Start(id, stoppingToken, fromInbox: true);

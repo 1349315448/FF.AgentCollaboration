@@ -13,7 +13,7 @@ internal sealed partial class WorkbenchStore
         """;
 
     private bool Batchable(InboxItem item) =>
-        item.Source!=InboxItem.RestartSource && item.StalledReason==null &&
+        item.Source is not (InboxItem.RestartSource or InboxItem.InterruptRetrySource) && item.StalledReason==null &&
         (item.RetryCount==0 || item.DeliveryBatch!=null) &&
         item.NativeOffer!="priority" && (item.DeliveryBatch!=null || item.NativeOffer is not ("deferred" or "deferred-automatic")) &&
         (item.NativeOffer!="manual" || item.IsPaneInput) &&

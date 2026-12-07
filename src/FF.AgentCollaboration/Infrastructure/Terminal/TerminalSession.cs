@@ -198,7 +198,7 @@ internal sealed partial class TerminalSession : IDisposable
     {
         get
         {
-            lock (outputLock) return !ended && Volatile.Read(ref disposed) == 0 && process.ExitCode is null;
+            lock (outputLock) return !sleepReserved && !ended && Volatile.Read(ref disposed) == 0 && process.ExitCode is null;
         }
     }
 
@@ -465,6 +465,7 @@ internal sealed partial class TerminalSession : IDisposable
         {
             if (disposed != 0 || ended) return;
             readingSince = Stopwatch.GetTimestamp();
+            Volatile.Write(ref lastDeliveryActivity, readingSince.Value);
             readingTimer ??= new Timer(_ => ReadingElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             readingTimer.Change(ReadingGrace + TimeSpan.FromMilliseconds(50), Timeout.InfiniteTimeSpan);
             NotifyView();

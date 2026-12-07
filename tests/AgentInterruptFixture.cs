@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Collections;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
@@ -27,7 +28,7 @@ var location=New("Infrastructure.Storage.WorkbenchLocation",root,true,null,null)
 using var startup=(IDisposable)New("Application.WorkbenchStartup",location,root,null,null,null);
 var events=New("Application.WorkbenchEvents");
 using var mail=(IDisposable)New("Application.NotificationService",startup,events,null,Logger("Application.NotificationService"));
-var clock=new ManualClock();
+var clock=new ManualClock(args.Length>7 ? DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(args[7])) : DateTimeOffset.UtcNow.AddMilliseconds(-50));
 var monitor=New("Application.AgentInterruptMonitor",startup,events,mail,Logger("Application.AgentInterruptMonitor"),clock);
 Func<string,bool> online=id=>id==leader && leader!="-";
 var json=new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
@@ -48,8 +49,66 @@ Set(terminal,"outputLock",new object());
 Set(terminal,"<Transcript>k__BackingField",New("Domain.PlatformTranscriptLog"));
 var process=(TerminalFixtureProcess)DispatchProxy.Create(Type("Infrastructure.Terminal.ITerminalProcess"),typeof(TerminalFixtureProcess));
 Set(terminal,"process",process);
+var messages=new List<string>();
 
-if(scenario is "exit" or "platform-exit" or "platform-exit-old")
+if (scenario.StartsWith("approval-",StringComparison.Ordinal))
+{
+    bool native=scenario=="approval-native";
+    string? card=native ? null : new string('a',32);
+    void Observe(bool waiting)=>Call(monitor,"ObserveApprovalState",worker,"current-generation",waiting ? card : null,native && waiting);
+    void ExpectMail(bool expected)
+    {
+        if (HasMail()!=expected) throw new InvalidOperationException("unexpected approval mail count");
+    }
+    if (!native)
+    {
+        Call(events,"OpenPage","local");
+        var windows=(IDictionary)events.GetType().GetField("owners",flags)!.GetValue(events)!;
+        var page=windows["local"]!;
+        page.GetType().GetProperty("Streams",flags)!.SetValue(page,1);
+    }
+    Observe(true);
+    clock.Advance(24);
+    Observe(true);
+    ExpectMail(false);
+    clock.Advance(1);
+    Observe(true);
+    if (!native)
+    {
+        ExpectMail(false);
+        Call(events,"SetLocalLock",true);
+        Observe(true);
+    }
+    ExpectMail(true);
+    clock.Advance(65);
+    Observe(true);
+    ExpectMail(false);
+    Observe(false);
+    if (!native)
+    {
+        Observe(true);
+        clock.Advance(25);
+        Observe(true);
+        card=new string('b',32);
+        Observe(true);
+    }
+    else Observe(true);
+    clock.Advance(25);
+    Observe(true);
+}
+else if (scenario.StartsWith("dispatch-",StringComparison.Ordinal))
+{
+    Set(terminal,"<ControlName>k__BackingField","control");
+    Set(terminal,"<GrantHash>k__BackingField",scenario=="dispatch-old" ? "retired-grant" : args[6]);
+    Set(terminal,"ProtocolActivity",scenario=="dispatch-busy" ? "working" : "idle");
+    Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus",null,null,0,0L,0L,null,false,false,false));
+    var terminals=(IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string),terminal.GetType()))!;
+    terminals.Add(worker,terminal);
+    clock.Advance(scenario=="dispatch-early" ? 4 : 5);
+    Call(monitor,"DispatchRetries",terminals);
+    Call(monitor,"DispatchRetries",terminals);
+}
+else if(scenario is "exit" or "platform-exit" or "platform-exit-old")
 {
     process.Code=9;
     if(scenario!="exit")
@@ -67,6 +126,7 @@ if(scenario is "exit" or "platform-exit" or "platform-exit-old")
 else if(scenario.StartsWith("platform",StringComparison.Ordinal))
 {
     Set(terminal,"<ControlName>k__BackingField","control");
+    Set(terminal,"<GrantHash>k__BackingField",args[6]);
     Func<string,bool> known=id=>id==worker||online(id);
     var id=Expression.Parameter(typeof(string));
     var result=Expression.Condition(Expression.Invoke(Expression.Constant(known),id),
@@ -77,7 +137,8 @@ else if(scenario.StartsWith("platform",StringComparison.Ordinal))
     var approval=scenario=="platform-approval" ? New("Domain.PlatformApproval",new string('a',32),"read","fixture",false,false) : null;
     if(approval!=null) Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus","tool",null,0,0L,0L,approval,false,false,false));
     bool retry=scenario=="platform-retry";
-    entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,null,null,null,0L,null,null,null,retry,
+    object? input=scenario=="platform-input" ? New("Domain.PlatformTurnInput","fixture",null,args[5][..8],0,false) : null;
+    entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,input,null,null,0L,null,null,null,retry,
         retry?null:sample,null,null,false,null,null),0);
     var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
     Call(coordinator,"UpdateTranscript",worker,"control",batch);
@@ -118,15 +179,22 @@ else
     Observe();
 }
 
-var queue=mail.GetType().GetField("cards",flags)!.GetValue(mail)!;
-var reader=queue.GetType().GetProperty("Reader",flags)!.GetValue(queue)!;
-object?[] pending=[null];
-bool queued=(bool)Call(reader,"TryRead",pending)!;
+while (HasMail()) { }
 var engineMessage=Type("Shared.DiagnosticText").GetMethod("EngineMessage",BindingFlags.Static|BindingFlags.NonPublic)!;
 var diagnostics=(string)engineMessage.Invoke(null,[sample.ReplaceLineEndings("\n")])!;
 var recursiveDiagnostics=(string)engineMessage.Invoke(null,[recursive])!;
 var unicodeDiagnostics=(string)engineMessage.Invoke(null,[unicode])!;
-Console.WriteLine(JsonSerializer.Serialize(new {mail=queued,payload=queued?pending[0]!.ToString():null,diagnostics,recursiveDiagnostics,unicodeDiagnostics}));
+Console.WriteLine(JsonSerializer.Serialize(new {mail=messages.Count>0,payload=messages.FirstOrDefault(),messages,diagnostics,recursiveDiagnostics,unicodeDiagnostics}));
+
+bool HasMail()
+{
+    var queue=mail.GetType().GetField("cards",flags)!.GetValue(mail)!;
+    var reader=queue.GetType().GetProperty("Reader",flags)!.GetValue(queue)!;
+    object?[] pending=[null];
+    if (!(bool)Call(reader,"TryRead",pending)!) return false;
+    messages.Add(pending[0]!.ToString()!);
+    return true;
+}
 
 public class TerminalFixtureProcess : DispatchProxy
 {
@@ -135,9 +203,8 @@ public class TerminalFixtureProcess : DispatchProxy
         targetMethod?.Name=="get_ExitCode" ? Code : throw new NotSupportedException(targetMethod?.Name);
 }
 
-internal sealed class ManualClock : TimeProvider
+internal sealed class ManualClock(DateTimeOffset start) : TimeProvider
 {
-    private readonly DateTimeOffset start=DateTimeOffset.UtcNow.AddMilliseconds(-50);
     private long ticks;
     public override DateTimeOffset GetUtcNow()=>start.AddTicks(ticks);
     public override long GetTimestamp()=>ticks;

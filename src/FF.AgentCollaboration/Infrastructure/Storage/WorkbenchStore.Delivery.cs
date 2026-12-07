@@ -47,6 +47,7 @@ internal sealed partial class WorkbenchStore
     private const string DueDeliveryCandidates = $"""
         FROM inbox JOIN windows w ON inbox.target=w.id JOIN topics t ON t.id=w.topic_id
         WHERE inbox.acknowledged=0 AND inbox.stalled_reason IS NULL AND w.closed=0 AND w.online=1 AND t.status='active'
+          AND inbox.source<>'{InboxItem.InterruptRetrySource}'
           AND (w.auto_receive=1 OR inbox.source=$p3 OR inbox.native_offer IN ('manual','deferred','priority'))
           AND (inbox.state IN ('writing','delivery_uncertain') OR
               inbox.state='pending' AND inbox.native_offer IN ('queued','immediate','manual','deferred','deferred-automatic','priority'))

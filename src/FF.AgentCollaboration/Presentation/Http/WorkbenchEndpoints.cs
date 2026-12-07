@@ -139,6 +139,17 @@ internal static class WorkbenchEndpoints
             using var store = new WorkbenchStore(startup.Root);
             return new { chord = store.SaveMentionShortcut(input.Chord) };
         });
+        var idleSleep = app.MapGroup("/api/settings/idle-sleep").RequireFullControlPage();
+        idleSleep.MapGet("", () =>
+        {
+            using var state = new WorkbenchStore(startup.Root);
+            return new { idleSleepMinutes = state.IdleSleepMinutes() };
+        });
+        idleSleep.MapPut("", (IdleSleepPreference input) =>
+        {
+            using var state = new WorkbenchStore(startup.Root);
+            return new { idleSleepMinutes = state.SaveIdleSleep(input) };
+        });
         app.MapGet("/api/settings", () => { using var state = new WorkbenchStore(startup.Root); return location.Settings(state); });
         app.MapPut("/api/settings", (WorkbenchPaths input) =>
         {

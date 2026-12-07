@@ -57,6 +57,12 @@ internal sealed class SecretMcpLaunches : BackgroundService
 
     internal Launch Begin(AgentWindow window,string grant) => new(this,window,grant);
     internal void StopWindow(string id) => Remove(ticket=>ticket.Window==id);
+
+    // Authorization and plugin process registration use this same gate.
+    internal bool TrySuspendWindow(Func<bool> suspend)
+    {
+        lock (vault.LaunchGate) return suspend();
+    }
     internal void StopPlugin(string id,Predicate<string>? affectedProject=null) =>
         Remove(ticket=>ticket.Server.Plugin?.Id==id && (affectedProject?.Invoke(ticket.Project)??true));
     internal void StopPluginProject(string project) => Remove(ticket=>ticket.Server.Plugin!=null && ProjectFolders.Same(ticket.Project,project));
