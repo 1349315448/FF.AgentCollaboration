@@ -55,8 +55,8 @@ internal sealed partial class WorkbenchStore
     private void ConfirmTaskDelivered(string id)
     {
         string? batch=Read("SELECT delivery_batch FROM inbox WHERE id=$p0 AND native_offer='claimed'",r=>Optional(r,0),id).SingleOrDefault();
-        var confirmed=Read("""
-            UPDATE inbox SET state='delivered',
+        var confirmed=Read($"""
+            UPDATE inbox SET state='delivered',delivered_run={InboxTargetRun},
                 delivered_by=CASE WHEN $p1 IS NOT NULL THEN 'batch' ELSE delivered_by END,
                 stalled_reason=CASE WHEN $p1 IS NOT NULL THEN NULL ELSE stalled_reason END
             WHERE (id=$p0 OR delivery_batch=$p1 AND native_offer='claimed' AND target=(SELECT target FROM inbox WHERE id=$p0))
@@ -79,8 +79,8 @@ internal sealed partial class WorkbenchStore
         if (previous!=status && previous is "completed" or "replied") throw new WorkbenchError("该任务已结案",WorkbenchFailure.Conflict);
         // A fresh report can confirm a historically working task in this terminal generation and session.
         if (status=="working")
-            Exec("""
-                UPDATE inbox SET working_run=(SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=inbox.target),
+            Exec($"""
+                UPDATE inbox SET working_run={InboxTargetRun},
                     working_reported_at=$p1
                 WHERE id=$p0
                 """,id,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());

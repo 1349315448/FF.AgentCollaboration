@@ -10,6 +10,8 @@ internal sealed partial class WorkbenchStore
 {
     private void InitializeInterrupts()
     {
+        if (!Read("PRAGMA table_info(inbox)",row=>row.GetString(1)).Contains("delivered_run"))
+            Exec("ALTER TABLE inbox ADD COLUMN delivered_run TEXT");
         Exec("""
             CREATE TABLE IF NOT EXISTS agent_interrupt(
                 task TEXT PRIMARY KEY REFERENCES inbox(id) ON DELETE CASCADE,
@@ -63,6 +65,7 @@ internal sealed partial class WorkbenchStore
         FROM windows w JOIN topics t ON t.id=w.topic_id AND t.status='active' AND t.deleted_at IS NULL
         JOIN inbox i ON i.target=w.id AND i.topic_id=w.topic_id LEFT JOIN agent_interrupt a ON a.task=i.id
         WHERE w.id=$p0 AND w.grant_hash=$p1 AND w.online=1 AND w.closed=0
+          AND (i.working_run=w.grant_hash||':'||coalesce(w.session,'') OR i.delivered_run=w.grant_hash||':'||coalesce(w.session,''))
           AND {OpenInterruptTask} AND a.retry_due IS NULL AND {InterruptWaits}
         ORDER BY i.rowid
         """,row=>new SilentInterruptTask(row.GetString(0),row.GetString(1),row.GetInt64(2)),window,grantHash,null);

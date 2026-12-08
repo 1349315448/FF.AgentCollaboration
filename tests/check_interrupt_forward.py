@@ -88,13 +88,18 @@ def verify(exe, out):
                     command_line.append(str(4102444800000+elapsed*1000))
                 return json.loads(subprocess.check_output(command_line,encoding="utf-8",timeout=20))
 
-            def new_task(window=author, status="working"):
+            def queue_task(window):
                 code,post=http(base,route,dict(text="任务 "+uuid4().hex,targets=[window]))
                 assert code==200,post
-                task=db.execute("SELECT id FROM chat_delivery WHERE post=?",(post["id"],)).fetchone()[0]
+                return db.execute("SELECT id FROM chat_delivery WHERE post=?",(post["id"],)).fetchone()[0]
+
+            def new_task(window=author, status="working"):
+                task=queue_task(window)
                 db.execute("""UPDATE inbox SET state='delivered',work_state=?,working_run=CASE WHEN ?='working'
+                            THEN (SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=inbox.target) END,
+                            delivered_run=CASE WHEN ?<>'working'
                             THEN (SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=inbox.target) END WHERE id=?""",
-                           (status,status,task))
+                           (status,status,status,task))
                 db.commit()
                 return task
 
@@ -275,7 +280,27 @@ def verify(exe, out):
 
             update("UPDATE inbox SET acknowledged=1 WHERE state IN ('pending','writing','delivery_uncertain')")
             settle(member_task)
-            silent=new_task(author,"queued")
+            current_run=db.execute("SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=?",(author,)).fetchone()[0]
+            history={}
+            for previous_run in (None,"retired-grant:",current_run.split(":")[0]+":retired-session"):
+                old=new_task(author,"queued")
+                update("UPDATE inbox SET delivered_run=?,native_offer='claimed' WHERE id=?",(previous_run,old))
+                history[old]=previous_run
+
+            def confirm_delivery(task):
+                assert http(base,f"/api/agent/receipts/{task}",{},**{"X-FF-Window-Grant":grant})[0]==204
+
+            for old,previous_run in history.items():
+                confirm_delivery(old)
+                assert db.execute("SELECT delivered_run FROM inbox WHERE id=?",(old,)).fetchone()==(previous_run,)
+            recovery("silent-platform",author)
+            assert all(interrupt(old) is None for old in history) and count_alarm()==before+2
+
+            silent=queue_task(author)
+            assert take(grant,silent,platform=False)["id"]==silent
+            confirm_delivery(silent)
+            assert db.execute("SELECT state,work_state,working_run,delivered_run FROM inbox WHERE id=?",(silent,)).fetchone()==(
+                "delivered","queued",None,current_run)
             recovery("silent-early",author,silent)
             assert interrupt(silent) is None and count_alarm()==before+2
             recovery("silent-platform",author,silent)
@@ -295,6 +320,8 @@ def verify(exe, out):
             assert db.execute("SELECT target FROM chat_delivery WHERE post=(SELECT id FROM chat_post WHERE source='workbench-system' ORDER BY rowid DESC LIMIT 1)").fetchone()==(first,)
             recovery("silent-platform",author,silent,elapsed=60)
             assert count_alarm()==before+3
+            assert all(interrupt(old) is None for old in history)
+            print("PASS silent recovery skips unmarked, old generation and old session deliveries; current receipt retries once")
             settle(silent)
 
             update("UPDATE inbox SET acknowledged=1 WHERE state='pending'")
@@ -393,6 +420,7 @@ def verify(exe, out):
                 db.backup(old)
                 old.executescript("""
                     DROP TABLE agent_interrupt;
+                    ALTER TABLE inbox DROP COLUMN delivered_run;
                     CREATE TABLE agent_interrupt(task TEXT PRIMARY KEY REFERENCES inbox(id) ON DELETE CASCADE,
                                                  last_reply INTEGER, alerted INTEGER NOT NULL DEFAULT 0);
                     """)
@@ -401,6 +429,7 @@ def verify(exe, out):
             with host(exe,migration,project), closing(sqlite3.connect(migration/"workbench.sqlite")) as upgraded:
                 assert upgraded.execute("SELECT last_reply,alerted,auto_retried,retry_due,retry_message FROM agent_interrupt WHERE task=?",
                                       (alerted,)).fetchone()==(12345,1,0,None,None)
+                assert upgraded.execute("SELECT state,delivered_run FROM inbox WHERE id=?",(silent,)).fetchone()==("delivered",None)
             print("PASS old SQLite interrupt schema migrates in place and preserves alerts and replies")
 
 

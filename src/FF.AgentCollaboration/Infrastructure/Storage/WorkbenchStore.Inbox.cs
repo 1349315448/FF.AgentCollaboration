@@ -540,8 +540,11 @@ internal sealed partial class WorkbenchStore
                 """,id,caller.Id);
     });
 
+    private const string InboxTargetRun = "(SELECT grant_hash||':'||coalesce(session,'') FROM windows WHERE id=inbox.target)";
+
     internal void FinishNativeMessage(string id, bool written) => Exec($"""
         UPDATE inbox SET state=$p1,stalled_reason=CASE WHEN $p1='delivered' THEN NULL ELSE stalled_reason END,
+            delivered_run=CASE WHEN $p1='delivered' THEN {InboxTargetRun} ELSE delivered_run END,
             delivered_by=CASE WHEN $p1='delivered' AND delivery_batch IS NOT NULL THEN 'batch' ELSE delivered_by END
         WHERE {DeliveryCohort} AND native_offer='claimed' AND state IN ('writing','delivery_uncertain')
         """,id,written ? "delivered" : "delivery_uncertain");
@@ -549,7 +552,9 @@ internal sealed partial class WorkbenchStore
     {
         var caller=Caller(grant);
         if (Exec($"""
-            UPDATE inbox SET state='delivered',delivered_by=CASE
+            UPDATE inbox SET state='delivered',
+                delivered_run=CASE WHEN state='delivered' THEN delivered_run ELSE {InboxTargetRun} END,
+                delivered_by=CASE
                 WHEN delivery_batch IS NOT NULL THEN CASE WHEN $p2=1 THEN 'batch-steer' ELSE 'batch' END
                 WHEN $p2=1 THEN 'steer' ELSE delivered_by END,stalled_reason=NULL
             WHERE {DeliveryCohort} AND target=$p1 AND native_offer='claimed'
@@ -557,7 +562,10 @@ internal sealed partial class WorkbenchStore
             """,id,caller.Id,steered)==0) throw new WorkbenchError("没有本窗口已领取的消息",WorkbenchFailure.Conflict);
     });
     internal void FinishMessage(string id, string state) =>
-        Exec("UPDATE inbox SET state=$p1 WHERE id=$p0 AND state='writing'", id, state);
+        Exec($"""
+            UPDATE inbox SET state=$p1,delivered_run=CASE WHEN $p1='delivered' THEN {InboxTargetRun} ELSE delivered_run END
+            WHERE id=$p0 AND state='writing'
+            """, id, state);
 
     internal void MarkPointerSent(string id) =>
         Exec($"UPDATE inbox SET state='delivery_uncertain' WHERE {DeliveryCohort} AND state='writing' AND native_offer='pty-pointer'",id);
@@ -566,7 +574,10 @@ internal sealed partial class WorkbenchStore
         Exec("UPDATE inbox SET state='delivery_uncertain',native_offer='cli-queued' WHERE id=$p0 AND state='writing'", id);
 
     internal bool ConfirmLateReceipt(string id) =>
-        Exec("UPDATE inbox SET state='delivered',stalled_reason=NULL WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0 AND native_offer IS NOT 'pty-pointer' AND native_offer IS NOT 'claimed'", id) == 1;
+        Exec($"""
+            UPDATE inbox SET state='delivered',delivered_run={InboxTargetRun},stalled_reason=NULL
+            WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0 AND native_offer IS NOT 'pty-pointer' AND native_offer IS NOT 'claimed'
+            """, id) == 1;
 
     internal bool NeedsDeliveryReview(string id) =>
         Read("SELECT 1 FROM inbox WHERE id=$p0 AND state='delivery_uncertain' AND acknowledged=0", _=>true,id).Any();
