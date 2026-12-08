@@ -4,7 +4,7 @@ function ratio(value, fallback, min, max) {
 
 export function workspacePreferences(saved) {
   const previousCode = saved?.workspaceMode === "code";
-  const workspaceMode = saved?.workspaceMode === "tiles" ? "tiles" : "workstation";
+  const workspaceMode = saved?.workspaceMode === "tiles" ? "tiles" : saved?.workspaceMode === "chat" ? "chat" : "workstation";
   const previousRatio = previousCode && Number.isFinite(saved?.codeAgentRatio) ? 1 - saved.codeAgentRatio : saved?.agentInspectorRatio;
   const legacyTerminal = previousCode ? !saved.codeAgentHidden : !!saved?.openedIds?.length;
   return {

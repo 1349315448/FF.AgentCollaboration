@@ -13,6 +13,7 @@ internal static class PlatformAcpMode
         "codebuddy" => mode is "plan" or "acceptEdits",
         "qwen" => mode is "plan" or "auto-edit" or "auto",
         "qoder" => mode is "plan" or "accept_edits" or "auto",
+        MiniMaxEngine.Id => mode is "default" or "plan",
         _ => false
     };
 
@@ -57,10 +58,17 @@ internal static class PlatformAcpMode
         return (config, legacyModes);
     }
 
-    internal static async Task<JsonNode?> Apply(IPlatformTerminalDriver driver, string session, JsonNode binding, string mode, CancellationToken ct)
+    internal static Task<JsonNode?> SyncMiniMaxApproval(IPlatformTerminalDriver driver, string session, JsonNode? config,
+        bool auto, CancellationToken ct) =>
+        Apply(driver, session, new JsonObject { ["configOptions"] = config?.DeepClone() },
+            auto ? "auto" : "default", ct, configId: "permissionMode");
+
+    internal static async Task<JsonNode?> Apply(IPlatformTerminalDriver driver, string session, JsonNode binding, string mode,
+        CancellationToken ct, string configId = "mode")
     {
         var config = binding["configOptions"] as JsonArray;
-        var option = config?.FirstOrDefault(o => (string?)o?["category"] == "mode" || (string?)o?["id"] == "mode");
+        var option = config?.FirstOrDefault(o => (string?)o?["id"] == configId ||
+            configId == "mode" && (string?)o?["category"] == "mode");
         if (option?["id"] is JsonValue key && option["options"] is JsonArray choices &&
             choices.Any(c => (string?)c?["value"] == mode))
         {
@@ -70,7 +78,7 @@ internal static class PlatformAcpMode
             if (updated?.Any(o => (string?)o?["id"] == (string)key! && (string?)o?["currentValue"] == mode) == true)
                 return updated;
         }
-        else if (binding["modes"] is JsonObject modes && modes["availableModes"] is JsonArray legacy &&
+        else if (configId == "mode" && binding["modes"] is JsonObject modes && modes["availableModes"] is JsonArray legacy &&
             legacy.Any(m => (string?)m?["id"] == mode))
         {
             if ((string?)modes["currentModeId"] != mode)

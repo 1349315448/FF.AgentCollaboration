@@ -166,6 +166,7 @@ internal sealed partial class WorkbenchStore
         string? duplicate=null;
         var created = new List<string>();
         bool retained=false;
+        using var uploadReservation = uploads.Length == 0 ? null : new ChatUploadReservation(ChatUploadDirectory(post));
         try
         {
             if (Topic(topicId).Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
@@ -217,7 +218,8 @@ internal sealed partial class WorkbenchStore
         }
     }
 
-    private string ChatUploadDirectory(string post) => Path.Combine(root,"chat-uploads",WorkbenchInput.Id(post));
+    private string ChatUploadsRoot => Path.Combine(root,"chat-uploads");
+    private string ChatUploadDirectory(string post) => Path.Combine(ChatUploadsRoot,WorkbenchInput.Id(post));
     private bool ChatUploadPath(string post,string path) => Guid.TryParseExact(post,"N",out _) &&
         ProjectFolders.Same(Path.GetDirectoryName(path),ChatUploadDirectory(post));
 

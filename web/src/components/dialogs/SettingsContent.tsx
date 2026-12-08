@@ -9,6 +9,7 @@ import { fullControlWorkbench } from "../../services/workbenchPage";
 import { ResourceManager } from "./ResourceManager";
 import { SecretSettings } from "./SecretSettings";
 import { PluginSettings } from "./PluginSettings";
+import { StorageCleanupSettings } from "./StorageCleanupSettings";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
 import { setOfficeStylePreference, useOfficeStyle, type OfficeStyle } from "../../services/officeStyle";
 
@@ -40,16 +41,7 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
       <section><h3>数据存储与交接目录</h3><div id="settings-paths"></div><p id="settings-database"></p>
         <button type="button" className="button primary" id="save-paths">保存目录配置</button>
       </section>
-      <section><h3>协作日志清理</h3>
-        <small id="log-count"></small>
-        <div id="log-cleanup">
-          <button className="button" type="button" data-days="30">清理 30 天前</button>
-          <button className="button" type="button" data-days="15">清理 15 天前</button>
-          <button className="button" type="button" data-days="7">清理 7 天前</button>
-          <button className="ui-button ui-button--danger" type="button" data-days="0">全部清理</button>
-        </div>
-        <small id="cleanup-result" role="status"></small>
-      </section>
+      {active && category==="general" && <StorageCleanupSettings/>}
     </div>
     <div id="settings-section-connection" hidden={category!=="connection"}>
       <NodePreferences active={active} />

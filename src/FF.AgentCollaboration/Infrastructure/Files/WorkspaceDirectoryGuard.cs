@@ -73,6 +73,13 @@ internal sealed class WorkspaceDirectoryGuard : IDisposable
         else File.Delete(path);
     }
 
+    internal void DeleteEmptyDirectory(string path)
+    {
+        string name = ChildName(path);
+        if (unix != null) unix.DeleteEmptyDirectory(name);
+        else Directory.Delete(path);
+    }
+
     internal void PublishTo(string temporary, WorkspaceDirectoryGuard target, string path)
     {
         if (unix != null) unix.Rename(ChildName(temporary), target.unix!, target.ChildName(path), replace:false);

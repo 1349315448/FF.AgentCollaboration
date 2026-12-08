@@ -11,7 +11,7 @@ namespace FF.AgentCollaboration.Application;
 internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEvents events,NotificationService notices,
     ILogger<AgentInterruptMonitor> logger,TimeProvider clock)
 {
-    private sealed record NativeWatch(string Generation,long WorkStarted,long? IdleSince=null,IReadOnlySet<string>? Tasks=null);
+    private sealed record IdleWatch(string Generation,long Since,long LastActivity,long TranscriptRevision,IReadOnlyList<SilentInterruptTask> Tasks);
     private sealed class ApprovalWatch(string generation)
     {
         internal string Generation { get; }=generation;
@@ -19,9 +19,9 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         internal long Since;
         internal readonly HashSet<string> Notified=[];
     }
-    private readonly Dictionary<string,NativeWatch> native=[];
+    private readonly Dictionary<string,IdleWatch> idle=[];
     private readonly Dictionary<string,ApprovalWatch> approvals=[];
-    private static readonly TimeSpan IdleGrace=TimeSpan.FromSeconds(18);
+    private static readonly TimeSpan IdleGrace=TimeSpan.FromSeconds(25);
     private static readonly TimeSpan ApprovalGrace=TimeSpan.FromSeconds(25);
     private static readonly TimeSpan RetryBackoff=TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RetryIdleWindow=TimeSpan.FromSeconds(30);
@@ -43,8 +43,8 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
             terminal.LastMonitoredFailure=failure.Id;
         }
         if (!terminal.Online || terminal.GrantHash is not { } grantHash || terminal.PlatformStatus?.PendingApproval!=null) return;
-        var retry=new PlatformInterrupt(grantHash,failure.Input?.ShortId,(clock.GetUtcNow()+RetryBackoff).ToUnixTimeMilliseconds());
-        Publish(window,"平台终端本轮失败",Sanitize(failure.Error!),online,failure:retry);
+        var retry=new InterruptRecovery(grantHash,failure.Input?.ShortId,(clock.GetUtcNow()+RetryBackoff).ToUnixTimeMilliseconds());
+        Publish(window,"平台终端本轮失败",Sanitize(failure.Error!),online,recovery:retry);
     }
 
     internal void TerminalExited(string window,TerminalSession terminal,string? session,Func<string,bool> online)
@@ -62,13 +62,13 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         var live=new HashSet<string>();
         foreach (var (window,terminal) in terminals)
         {
-            ObserveNativeState(window,terminal.Generation,terminal.NativeObservedActivity,terminal.DiagnosticTail,online);
             if (!terminal.Online) continue;
             live.Add(window);
             string? approval=terminal.PlatformStatus?.PendingApproval?.Id;
             ObserveApprovalState(window,terminal.Generation,approval,terminal.ControlName==null && terminal.NativeApprovalVisible);
+            ObserveSilentState(window,terminal,online);
         }
-        foreach (string window in native.Keys.Where(key=>!live.Contains(key)).ToArray()) native.Remove(window);
+        foreach (string window in idle.Keys.Where(key=>!live.Contains(key)).ToArray()) idle.Remove(window);
         foreach (string window in approvals.Keys.Where(key=>!live.Contains(key)).ToArray()) approvals.Remove(window);
         DispatchRetries(terminals);
     }
@@ -121,12 +121,10 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
             {
                 if (queued.Contains(retry.Window)) continue;
                 var terminal=terminals.GetValueOrDefault(retry.Window);
-                bool sameRun=terminal is {Online:true,ControlName:not null,GrantHash:not null} && terminal.GrantHash==retry.GrantHash;
-                bool idle=sameRun && terminal!.ProtocolActivity=="idle" && terminal.PlatformStatus is {Phase:null,PendingApproval:null} &&
-                    !terminal.Transcript.HasInProgress && events.WindowActivity.View(retry.Window,
-                        new(true,"idle",null,terminal.GrantHash,terminal.LastViewActivity),default).Activity=="idle";
-                if (sameRun && !idle && now-retry.Due<RetryIdleWindow.TotalMilliseconds) continue;
-                if (db.DispatchInterruptRetry(retry,idle)) queued.Add(retry.Window);
+                bool sameRun=terminal is {Online:true,GrantHash:not null} && terminal.GrantHash==retry.GrantHash;
+                bool quiet=sameRun && IsQuiet(retry.Window,terminal!);
+                if (sameRun && !quiet && now-retry.Due<RetryIdleWindow.TotalMilliseconds) continue;
+                if (db.DispatchInterruptRetry(retry,quiet)) queued.Add(retry.Window);
             }
             if (queued.Count>0) events.Changed();
         }
@@ -136,60 +134,61 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         }
     }
 
-    internal void ObserveNativeState(string window,string generation,Func<string?> activity,Func<string> tail,Func<string,bool> online)
+    internal bool IsQuiet(string window,TerminalSession terminal)
     {
-        var watch=native.GetValueOrDefault(window);
-        if (watch?.Generation!=generation) watch=null;
-        switch (activity())
+        if (!terminal.Online || terminal.Transcript.HasInProgress) return false;
+        bool ready=terminal.ControlName==null
+            ? terminal.NativeObservedActivity()=="idle" && terminal.CanSleep
+            : terminal.ProtocolActivity=="idle" && terminal.PlatformStatus is {Phase:null,PendingApproval:null};
+        return ready && events.WindowActivity.View(window,
+            new(true,"idle",null,terminal.GrantHash,terminal.LastViewActivity),default).Activity=="idle";
+    }
+
+    private void ObserveSilentState(string window,TerminalSession terminal,Func<string,bool> online)
+    {
+        if (terminal.GrantHash is not { } grantHash || !IsQuiet(window,terminal))
         {
-            case "working":
-                native[window]=watch is {IdleSince:null} ? watch : new(generation,clock.GetUtcNow().ToUnixTimeMilliseconds());
-                break;
-            case "idle" when watch!=null:
-                long now=clock.GetTimestamp();
-                if (watch.IdleSince is not long since)
-                {
-                    var tasks=PendingAtIdle(window,watch.WorkStarted);
-                    if (tasks.Count>0) native[window]=watch with {IdleSince=now,Tasks=tasks};
-                    else native.Remove(window);
-                }
-                else if (clock.GetElapsedTime(since,now)>=IdleGrace)
-                {
-                    native.Remove(window);
-                    if (activity()=="idle")
-                        Publish(window,"原生终端已待命，仍有任务未结案",Tail(tail()),online,watch.WorkStarted,watch.Tasks);
-                }
-                break;
-            case null when watch!=null:
-                native[window]=watch with {IdleSince=null};
-                break;
-            default:
-                native.Remove(window);
-                break;
+            idle.Remove(window);
+            return;
+        }
+        try
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            var tasks=db.SilentInterruptTasks(window,grantHash);
+            if (tasks.Count==0)
+            {
+                idle.Remove(window);
+                return;
+            }
+            long activity=Math.Max(terminal.LastProtocolActivity,events.WindowActivity.LastPluginActivity(window,grantHash));
+            long transcriptRevision=terminal.Transcript.Revision;
+            if (!idle.TryGetValue(window,out var watch) || watch.Generation!=terminal.Generation ||
+                watch.LastActivity!=activity || watch.TranscriptRevision!=transcriptRevision || !watch.Tasks.SequenceEqual(tasks))
+            {
+                idle[window]=new(terminal.Generation,clock.GetTimestamp(),activity,transcriptRevision,tasks);
+                return;
+            }
+            if (clock.GetElapsedTime(watch.Since)<IdleGrace || !IsQuiet(window,terminal)) return;
+
+            idle.Remove(window);
+            var retry=new InterruptRecovery(grantHash,null,(clock.GetUtcNow()+RetryBackoff).ToUnixTimeMilliseconds(),tasks[0].Run);
+            string kind=terminal.ControlName==null ? "原生终端" : "平台终端";
+            Publish(window,$"{kind}已待命，仍有任务未结案",Tail(terminal.DiagnosticTail()),online,recovery:retry,observedTasks:tasks);
+        }
+        catch (Exception error) when (error is SqliteException or WorkbenchError or IOException)
+        {
+            idle.Remove(window);
+            logger.LogWarning("Unable to observe idle Agent {Window}: {ErrorType}",window,error.GetType().Name);
         }
     }
 
-    private HashSet<string> PendingAtIdle(string window,long workStarted)
+    private void Publish(string window,string reason,string summary,Func<string,bool> online,string? run=null,
+        InterruptRecovery? recovery=null,IReadOnlyList<SilentInterruptTask>? observedTasks=null)
     {
         try
         {
             using var db=new WorkbenchStore(startup.Root);
-            return db.InterruptTasks(window,workStarted).ToHashSet(StringComparer.Ordinal);
-        }
-        catch (SqliteException error)
-        {
-            logger.LogWarning("Unable to read working tasks for {Window}: {ErrorType}",window,error.GetType().Name);
-            return [];
-        }
-    }
-
-    private void Publish(string window,string reason,string summary,Func<string,bool> online,long? workStarted=null,
-        IReadOnlySet<string>? observedTasks=null,string? run=null,PlatformInterrupt? failure=null)
-    {
-        try
-        {
-            using var db=new WorkbenchStore(startup.Root);
-            if (db.RecordInterrupt(window,reason,summary,online,workStarted,observedTasks,run,failure) is not { } alert) return;
+            if (db.RecordInterrupt(window,reason,summary,online,run,recovery,observedTasks) is not { } alert) return;
             events.Changed();
             if (alert.UserNotice!=null) notices.QueueBlocked(alert.Topic,alert.Post,alert.UserNotice);
         }

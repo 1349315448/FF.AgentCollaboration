@@ -32,7 +32,7 @@ export interface Layout {
   chatRatio?: number;
   activeWindowId: string | null; openedIds: string[];
   focusedWindowId: string | null;
-  workspaceMode: "workstation" | "tiles";
+  workspaceMode: "chat" | "workstation" | "tiles";
   workspaceSurface: "chat" | "terminal";
   workstationFocusedId: string | null;
   tilesChatHidden: boolean;

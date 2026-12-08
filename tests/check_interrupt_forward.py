@@ -78,13 +78,14 @@ def verify(exe, out):
             print("PASS forwarding grants, confirmation exclusion, original history and retry idempotence")
             probe=build_probe(case)
             db.execute("UPDATE windows SET active_terminal_mode='platform' WHERE topic_id=?",(topic,))
+            db.execute("UPDATE inbox SET acknowledged=1 WHERE state='pending'")
             db.commit()
 
-            def probe_call(scenario, worker, leader="-", task="", fixed_clock=False):
+            def probe_call(scenario, worker, leader="-", task="", fixed_clock=False, elapsed=0):
                 worker_hash=db.execute("SELECT grant_hash FROM windows WHERE id=?",(worker,)).fetchone()[0]
                 command_line=["dotnet",probe,exe,state,worker,leader,scenario,task,worker_hash]
                 if fixed_clock:
-                    command_line.append("4102444800000")
+                    command_line.append(str(4102444800000+elapsed*1000))
                 return json.loads(subprocess.check_output(command_line,encoding="utf-8",timeout=20))
 
             def new_task(window=author, status="working"):
@@ -165,9 +166,13 @@ def verify(exe, out):
             check("exit","user")
             check("platform-exit-old",None)
             check("platform-exit","user")
+            db.execute("UPDATE windows SET active_terminal_mode='native' WHERE id=?",(author,))
+            db.commit()
             check("idle","user")
             for suppressed in ["resumed","unknown","progress"]:
                 check(suppressed,None)
+            db.execute("UPDATE windows SET active_terminal_mode='platform' WHERE id=?",(author,))
+            db.commit()
             for status in ["need_info","completed"]:
                 check("platform",None,status=status)
             check("platform","user",worker=first,leader=first)
@@ -175,12 +180,13 @@ def verify(exe, out):
             def interrupt(task):
                 return db.execute("SELECT auto_retried,retry_due,retry_message,alerted FROM agent_interrupt WHERE task=?",(task,)).fetchone()
 
-            def recovery(scenario, worker, task=""):
-                return probe_call(scenario,worker,first,task,fixed_clock=True)
+            def recovery(scenario, worker, task="", elapsed=0):
+                return probe_call(scenario,worker,first,task,fixed_clock=True,elapsed=elapsed)
 
             count_alarm=lambda: db.execute("SELECT count(*) FROM chat_post WHERE source='workbench-system'").fetchone()[0]
             before=count_alarm()
             db.execute("UPDATE windows SET auto_receive=1 WHERE id IN (?,?)",(first,author))
+            db.execute("UPDATE inbox SET acknowledged=1 WHERE state='pending'")
             db.commit()
             original=new_task(first,"queued")
             assert not recovery("platform-input",first,original)["messages"]
@@ -205,6 +211,8 @@ def verify(exe, out):
             resumed=take(leader_grant,child)
             assert resumed["id"]==child and original in resumed["message"] and "自动续办，仅此一次" in resumed["message"]
             assert resumed.get("items") is None and take(leader_grant,child) is None
+            db.execute("UPDATE inbox SET state='delivered' WHERE id=?",(child,))
+            db.commit()
             assert db.execute("SELECT state,work_state FROM inbox WHERE id=?",(original,)).fetchone()==("delivered","queued")
             second_failure=recovery("platform-input",first,child)
             assert len(second_failure["messages"])==1 and original[:8] in second_failure["payload"]
@@ -220,6 +228,8 @@ def verify(exe, out):
             recovery("dispatch-idle",author)
             member_retry=interrupt(member_task)[2]
             assert take(grant,member_retry)["id"]==member_retry
+            db.execute("UPDATE inbox SET state='delivered' WHERE id=?",(member_retry,))
+            db.commit()
             assert not recovery("platform-input",author,member_retry)["messages"]
             assert count_alarm()==before+2 and interrupt(member_task)[3]==1
             assert db.execute("SELECT target FROM chat_delivery WHERE post=(SELECT id FROM chat_post WHERE source='workbench-system' ORDER BY rowid DESC LIMIT 1)").fetchone()==(first,)
@@ -256,11 +266,113 @@ def verify(exe, out):
             assert count_alarm()==before+2
             print("PASS delivered-before-working, five-second backoff, one native activation, leader escalation and approval, session, closure guards")
 
+            def update(query, args=()):
+                db.execute(query,args)
+                db.commit()
+
+            def settle(task):
+                update("UPDATE inbox SET work_state='replied' WHERE id=?",(task,))
+
+            update("UPDATE inbox SET acknowledged=1 WHERE state IN ('pending','writing','delivery_uncertain')")
+            settle(member_task)
+            silent=new_task(author,"queued")
+            recovery("silent-early",author,silent)
+            assert interrupt(silent) is None and count_alarm()==before+2
+            recovery("silent-platform",author,silent)
+            assert interrupt(silent)==(1,4102444830000,None,0)
+            recovery("platform-input",author,silent)
+            assert interrupt(silent)==(1,4102444830000,None,0)
+            recovery("dispatch-early",author,elapsed=25)
+            assert interrupt(silent)==(1,4102444830000,None,0)
+            recovery("dispatch-idle",author,elapsed=25)
+            silent_child=interrupt(silent)[2]
+            assert silent_child and silent in take(grant,silent_child)["message"]
+            recovery("silent-platform",author,silent,elapsed=30)
+            assert interrupt(silent)==(1,None,silent_child,0) and count_alarm()==before+2
+            update("UPDATE inbox SET state='delivered' WHERE id=?",(silent_child,))
+            recovery("silent-platform",author,silent,elapsed=35)
+            assert interrupt(silent)==(1,None,silent_child,1) and count_alarm()==before+3
+            assert db.execute("SELECT target FROM chat_delivery WHERE post=(SELECT id FROM chat_post WHERE source='workbench-system' ORDER BY rowid DESC LIMIT 1)").fetchone()==(first,)
+            recovery("silent-platform",author,silent,elapsed=60)
+            assert count_alarm()==before+3
+            settle(silent)
+
+            update("UPDATE inbox SET acknowledged=1 WHERE state='pending'")
+            failed=new_task(first,"queued")
+            recovery("platform-input",first,failed)
+            recovery("dispatch-idle",first)
+            failed_child=interrupt(failed)[2]
+            assert failed in take(leader_grant,failed_child)["message"]
+            update("UPDATE inbox SET state='delivered' WHERE id=?",(failed_child,))
+            result=recovery("silent-platform",first,failed)
+            assert result["mail"] and failed[:8] in result["payload"] and count_alarm()==before+4
+            assert interrupt(failed)==(1,None,failed_child,1)
+            settle(failed)
+
+            for guard in ("none","replied","acknowledged","need_info","downstream","pending-card","running-card",
+                          "continuation","pending-inbox","writing-inbox","delivery_uncertain-inbox"):
+                guarded=new_task(author,"queued")
+                blocker=None
+                if guard in ("none","replied","acknowledged","need_info"):
+                    field,value={"none":("reply_policy","none"),"replied":("work_state","replied"),
+                                 "acknowledged":("acknowledged",1),"need_info":("work_state","need_info")}[guard]
+                    update(f"UPDATE inbox SET {field}=? WHERE id=?",(value,guarded))
+                elif guard=="downstream" or guard.endswith("-inbox"):
+                    blocker=new_task(second if guard=="downstream" else author,"queued")
+                    if guard=="downstream":
+                        update("UPDATE inbox SET source=?,reply_policy='required' WHERE id=?",(author,blocker))
+                    else:
+                        update("UPDATE inbox SET state=? WHERE id=?",(guard.removesuffix("-inbox"),blocker))
+                elif guard.endswith("-card"):
+                    update("UPDATE user_confirmations SET status=? WHERE id=?",(guard.removesuffix("-card"),card))
+                elif guard=="continuation":
+                    update("""INSERT INTO session_continuation(id,window_id,engine,old_session,title,summary,stage)
+                               VALUES(?,?,'codex','previous','continuing','fixture','handoff')""",(guarded,author))
+                recovery("silent-platform",author,guarded)
+                assert interrupt(guarded) is None and count_alarm()==before+4,guard
+                if guard=="downstream":
+                    settle(blocker)
+                    recovery("silent-platform",author,guarded)
+                    assert interrupt(guarded)==(1,4102444830000,None,0)
+                    # A new downstream task arriving during the backoff cancels the reservation.
+                    update("UPDATE inbox SET work_state='queued' WHERE id=?",(blocker,))
+                    recovery("dispatch-idle",author,elapsed=25)
+                    assert interrupt(guarded)==(0,None,None,0)
+                if blocker:
+                    update("UPDATE inbox SET acknowledged=1 WHERE id=?",(blocker,))
+                if guard.endswith("-card"):
+                    update("UPDATE user_confirmations SET status='rejected' WHERE id=?",(card,))
+                if guard=="continuation":
+                    update("DELETE FROM session_continuation WHERE id=?",(guarded,))
+                settle(guarded)
+
+            unsettled=new_task(author,"queued")
+            for busy_signal in ("phase","short-phase","approval","transcript","plugin","short-plugin"):
+                recovery("silent-"+busy_signal,author,unsettled)
+                assert interrupt(unsettled) is None and count_alarm()==before+4,busy_signal
+            settle(unsettled)
+
+            # Native PTY uses the existing short-pointer delivery and cannot pull the reminder early.
+            native_window,native_grant=agent(db,topic,project,"原生终端验证")
+            update("UPDATE windows SET active_terminal_mode='native',auto_receive=1 WHERE id=?",(native_window,))
+            native_task=new_task(native_window,"queued")
+            recovery("silent-native",native_window,native_task)
+            assert interrupt(native_task)==(1,4102444830000,None,0)
+            recovery("dispatch-native",native_window,elapsed=25)
+            native_retry=interrupt(native_task)[2]
+            assert native_retry and take(native_grant,native_retry,platform=False) is None
+            recovery("claim-pty",native_window,native_retry)
+            assert native_task in take(native_grant,native_retry,platform=False)["message"]
+            assert take(native_grant,native_retry,platform=False) is None
+            update("UPDATE inbox SET state='delivered' WHERE id=?",(native_retry,))
+            settle(native_task)
+            print("PASS 25-second quiet guard, shared retry and escalation, downstream and approval waits, plugin and native pointer delivery")
+
             for scenario in ("approval-platform","approval-native"):
                 result=probe_call(scenario,author)
                 assert len(result["messages"])==2
                 assert all("工作台 Agent 待介入" in item for item in result["messages"])
-            assert count_alarm()==before+2
+            assert count_alarm()==before+4
             print("PASS 25-second native/platform approval grace, active-page suppression, one mail per approval and no chat spam")
 
             db.execute("UPDATE windows SET auto_receive=0 WHERE id IN (?,?)",(first,author))
@@ -272,7 +384,7 @@ def verify(exe, out):
             db.commit()
             assert forwarded(messages[0]["id"],dict(request,requestId=uuid4().hex))[0]==409
             check("platform",None,create=False)
-            print("PASS platform failure, current-generation exit, retry and approval guards, native exit and 18 s idle grace, reply suppression, leader routing and blocked mail queue")
+            print("PASS platform failure, current-generation exit, retry and approval guards, native exit and 25 s idle grace, reply suppression, leader routing and blocked mail queue")
             print("PASS plain and escaped credential fields redacted, nested JSON parseable in diagnostics, leader inbox, group alerts and queued mail")
 
             migration=case/"legacy"

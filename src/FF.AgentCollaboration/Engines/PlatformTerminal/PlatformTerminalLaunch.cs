@@ -9,10 +9,12 @@ namespace FF.AgentCollaboration.Engines;
 internal static partial class PlatformTerminalHost
 {
     internal static string DefaultMode(string engine) => engine == "cursor" ? "native" : "platform";
+    internal static bool SupportsNativeTerminal(string engine) => engine is not ("dsh" or MiniMaxEngine.Id);
     internal static EngineCapabilities Capabilities(string engine,EngineCapabilities profile) => profile with {
-        SupportsPlatformTerminal = engine != "cursor", SupportsNativeTerminal = engine != "dsh",
+        SupportsPlatformTerminal = engine != "cursor", SupportsNativeTerminal = SupportsNativeTerminal(engine),
         DefaultTerminalMode = DefaultMode(engine), PlatformTerminalNote = engine switch {
             "dsh" => "DeepSeek Harness 通过平台终端运行。",
+            MiniMaxEngine.Id => "MiniMax Code 通过 ACP 平台终端运行。",
             "cursor" => "此引擎仅提供原生终端。",
             "claude" => "通过 Claude stream-json 运行，可切回原生终端。",
             _ => "使用已安装引擎的结构化协议。版本不兼容时可使用原生终端。"
@@ -21,7 +23,7 @@ internal static partial class PlatformTerminalHost
     internal static string? Preference(string engine,string? mode) => mode switch {
         null => null,
         "platform" when engine!="cursor" => mode,
-        "native" when engine!="dsh" => mode,
+        "native" when SupportsNativeTerminal(engine) => mode,
         _ => throw new WorkbenchError("当前引擎不支持所选终端类型")
     };
 
@@ -56,7 +58,8 @@ internal static partial class PlatformTerminalHost
             error is EngineRpcError or IOException or JsonException or OperationCanceledException or WorkbenchError)
         {
             InvalidateProbe(window.Engine);
-            return "当前 CLI 未能完成平台终端协议握手，已使用原生终端。";
+            return SupportsNativeTerminal(window.Engine) ? "当前 CLI 未能完成平台终端协议握手，已使用原生终端。" :
+                "当前 CLI 未能完成平台终端协议握手，请在设置中检查已安装版本。";
         }
     }
 
@@ -72,7 +75,8 @@ internal static partial class PlatformTerminalHost
     {
         var env=new Dictionary<string,string>(engine.TerminalEnvironment(window,mcp) ?? new Dictionary<string,string>());
         if (window.Engine=="copilot") env[CopilotAcpMode.LaunchVariable]=window.Mode ?? "";
-        env[PlatformAcpMode.LaunchVariable] = window.Approval == null && PlatformAcpMode.CanNegotiate(window.Engine, window.Mode)
+        env[PlatformAcpMode.LaunchVariable] = (window.Approval == null || window.Engine == MiniMaxEngine.Id) &&
+            PlatformAcpMode.CanNegotiate(window.Engine, window.Mode)
             ? window.Mode! : "";
         if (window.Engine is not ("codex" or "traecli" or "zcode" or "claude"))
         {

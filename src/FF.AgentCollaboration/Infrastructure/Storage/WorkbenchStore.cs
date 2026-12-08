@@ -24,7 +24,6 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             if (upgrade) Exec("ALTER TABLE windows RENAME TO chat_windows");
             Exec("""
                 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS handoff_cleanup(path TEXT PRIMARY KEY COLLATE NOCASE);
                 CREATE TABLE IF NOT EXISTS windows(
                     id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, engine TEXT NOT NULL, project TEXT NOT NULL,
                     model TEXT, session TEXT, effort TEXT, mode TEXT, grant_hash TEXT,

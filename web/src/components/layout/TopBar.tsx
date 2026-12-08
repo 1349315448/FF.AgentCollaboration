@@ -10,7 +10,7 @@ import { knowledgeUiLocal } from "../../services/knowledge";
 import { RemoteAccessStatus } from "./RemoteAccessStatus";
 import { topicCounts } from "./topicCounts";
 
-const modes = [["workstation","工位模式","terminal"],["tiles","多窗口","tiles"]] as const;
+const modes = [["chat","聊天模式","chat"],["workstation","工位模式","terminal"],["tiles","多窗口","tiles"]] as const;
 
 function shortProjectName(path?: string) {
   if (!path) return "选择项目";
@@ -176,7 +176,7 @@ export function TopBar({mobile,toggleInspector}:{mobile:boolean;toggleInspector:
             <button id="workspace-chat" type="button" className="ui-button ui-button--ghost ui-button--compact"
               aria-pressed={workspaceSurface!=="terminal"} onClick={()=>navigation.showWorkspaceSurface("chat")}>群聊</button>
             <button type="button" className="ui-button ui-button--ghost ui-button--compact"
-              aria-pressed={workspaceSurface==="terminal"} onClick={()=>navigation.showWorkspaceSurface("terminal")}>{workspaceMode==="tiles"?"终端":"工位"}</button>
+              aria-pressed={workspaceSurface==="terminal" && workspaceMode!=="chat"} onClick={()=>workspaceMode==="chat"?navigation.setWorkspaceMode("workstation"):navigation.showWorkspaceSurface("terminal")}>{workspaceMode==="tiles"?"终端":"工位"}</button>
           </div>
           <div id="workspace-mode-switch" className="workspace-mode-switch" role="group" aria-label="工作区布局">
             {modes.map(([id,label,icon])=><button key={id} type="button" data-mode={id} aria-pressed={workspaceMode===id} aria-label={label} title={label}

@@ -46,7 +46,7 @@ FF.AgentCollaboration agent report-task-status --messageId 1258ab45 --status com
 - 已验证同一版本和条件时复用证据。内容变了或证据缺项时，只补相关验证。另派测试或复核由用户指定。发布由指定负责人执行打包、签署、上线和回报。
 - 源码和知识库能解决的问题直接处理。确需澄清时，`required` 用关联回信，`result_only` 按最终结果回报阻塞。收到「待补充」后给出缺失位置和前提，随后继续上报状态。
 - 群里只发待决定事项、影响交付的异常和最终结果。回报写明结果、验证和交付位置。已经登记的状态与同一授权请求只发一次。
-- 平台终端本轮失败时，工作台可在待命后自动续办一次。看到「工作台自动续办」先核对已完成的步骤和外部操作结果。需要审批的操作发新确认卡，回信和结案沿用原 MSG_ID。
+- 平台终端本轮失败，或任一种终端连续待命 25 秒而必回任务未结案时，工作台可自动续办一次。等待下游回信、用户确认、收件或会话续接期间暂停。看到「工作台自动续办」先核对已完成的步骤和外部操作结果，遇到阻塞明确说明。需要审批的操作发新确认卡，回信和结案沿用原 MSG_ID。
 - 续办仍失败或终端异常停工时，由在线组长介入。组长本人受阻或无在线组长时，工作台通知用户。终端长时间待审批时，工作台会通过配置的离线提醒通道提示用户。
 - 发现可复用的新入口、规则和排查结论时，按 `read-knowledge-skill` 归档。已有准确记录直接引用。
 
@@ -61,6 +61,25 @@ FF.AgentCollaboration agent report-task-status --messageId 1258ab45 --status com
 ```sh
 FF.AgentCollaboration agent send-to-agent --json '{"target":"@工作台用户","message":"操作视频、说明与安装包","files":["output/demo.mp4","docs/usage.md","output/workbench.zip"]}'
 ```
+
+## 数据报表与图表展示
+
+向用户汇报数据汇总、趋势对比或占比时，可在群聊消息正文或 Markdown 文档中直接使用标准 GFM 表格与 `chart` 代码块，工作台会自动渲染为可视化报表并支持一键复制：
+
+- **数据表**：使用标准 Markdown 表格（`| 指标 | 数值 |`），数值列自动右对齐，窄屏自动横向滚动。
+- **图表代码块**：使用 ```` ```chart ```` 包裹合法 JSON，支持 4 种 `type`：
+  - `kpi`：指标汇总卡片（`items: [{ label, value, delta?, tone?: "up"|"down"|"neutral" }]`）
+  - `line`：折线图（`x: string[]`, `series: [{ name, data: number[] }]`, `unit?`）
+  - `bar`：柱状图（`x: string[]`, `series: [{ name, data: number[] }]`, `unit?`）
+  - `pie`：占比环形图（`items: [{ name, value: number }]`, `unit?`）
+
+````markdown
+```chart
+{"type":"line","title":"近5日任务完成趋势","unit":"单","x":["周一","周二","周三","周四","周五"],"series":[{"name":"已完成","data":[12,18,15,26,31]}]}
+```
+````
+
+JSON 须严格合法（双引号、无注释、无尾逗号）；解析失败时工作台自动回退显示原代码块。
 
 ## 查本组群聊
 

@@ -11,7 +11,6 @@ using FF.AgentCollaboration.Infrastructure.Terminal;
 
 namespace FF.AgentCollaboration.Presentation.Http;
 
-internal sealed record LogCleanupRequest(int? Days);
 internal sealed record TopicLeaderRequest([property: JsonRequired] string? WindowId, string? ExpectedLeaderWindowId);
 internal sealed record SaveDshCredentialsRequest(string? ApiKey);
 
@@ -27,6 +26,7 @@ internal static class WorkbenchEndpoints
         KnowledgeEndpoints.Map(app, startup);
         TeamEndpoints.Map(app, startup);
         AgentCommandEndpoints.Map(app, startup);
+        StorageCleanupEndpoints.Map(app, startup);
         app.MapGet("/api/initialize", startup.Status);
         app.MapPost("/api/initialize", (InitializeWorkbench paths) =>
         {
@@ -123,16 +123,6 @@ internal static class WorkbenchEndpoints
             state.RemoveProject(project);
             plugins.ReconcileProjects(project);
             return Results.NoContent();
-        });
-        app.MapGet("/api/settings/logs", () =>
-        {
-            using var store = new WorkbenchStore(startup.Root);
-            return new { total = store.LogCount() };
-        });
-        app.MapPost("/api/settings/logs/cleanup", (LogCleanupRequest input) =>
-        {
-            using var store = new WorkbenchStore(startup.Root);
-            return store.CleanLogs(input.Days);
         });
         app.MapPut("/api/settings/mention-shortcut", (MentionKey input) =>
         {

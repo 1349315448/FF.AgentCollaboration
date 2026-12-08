@@ -108,7 +108,8 @@ internal sealed partial class TerminalSession : IDisposable
 
     internal string Generation { get; } = Guid.NewGuid().ToString("N");
     internal string? GrantHash { get; init; }
-    internal long LastViewActivity => Math.Max(Volatile.Read(ref lastActivity), Volatile.Read(ref lastProtocolActivity));
+    internal long LastProtocolActivity => Volatile.Read(ref lastProtocolActivity);
+    internal long LastViewActivity => Math.Max(Volatile.Read(ref lastActivity), LastProtocolActivity);
     internal void NoteProtocolActivity() => Volatile.Write(ref lastProtocolActivity, Stopwatch.GetTimestamp());
     internal bool RoutingRetried { get; set; }
     internal bool AppliedLaunchModel { get; init; }

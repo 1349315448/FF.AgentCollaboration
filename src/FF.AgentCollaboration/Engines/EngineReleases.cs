@@ -17,7 +17,7 @@ internal static class EngineReleases
     {
         "codex" => "@openai/codex", "copilot" => "@github/copilot", "claude" => "@anthropic-ai/claude-code",
         "codebuddy" => "@tencent-ai/codebuddy-code", "qwen" => "@qwen-code/qwen-code", "qoder" => "@qoder-ai/qodercli",
-        "opencode" => "@opencode/cli", "dsh" => "@deepseek-ai/dsh", _ => null
+        "opencode" => "@opencode/cli", "dsh" => "@deepseek-ai/dsh", MiniMaxEngine.Id => "@minimax-ai/code", _ => null
     };
 
     internal static async Task<string?> Latest(string engine, bool refresh, CancellationToken ct)

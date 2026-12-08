@@ -15,6 +15,7 @@ internal sealed record StartupApproval(string Ask, string Auto, string Descripti
         "zcode" => new("build", "yolo", "YOLO 模式自动批准工具操作，包括写文件和执行命令。"),
         "cursor" => new("default", "--force", "Cursor 自动放行命令，显式禁止的命令仍会被拒绝。"),
         "dsh" => new("ask", "auto", "自动批准 DeepSeek Harness（dsh）请求的工具与命令执行权限。"),
+        MiniMaxEngine.Id => new("default", "auto", "使用 MiniMax Code 的 Auto 模式。该引擎要求显式确认的操作仍会提示。"),
         "antigravity" => new("strict", "auto", OperatingSystem.IsWindows() && !OperatingSystem.IsWindowsVersionAtLeast(10,0,26100)
             ? "这台 Windows 低于 11 24H2。原生 Antigravity 缺少 Auto 所需的终端沙箱，将回退到默认审批。"
             : "原生 Auto 自动处理编辑和安全命令。终端沙箱不可用或账号不支持 Auto 时，CLI 会退回默认审批。"),

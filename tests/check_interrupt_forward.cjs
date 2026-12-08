@@ -18,31 +18,41 @@ async function verify() {
       if(width<600) await page.locator(".mobile-navigation").getByRole("button",{name:"群聊",exact:true}).click();
       const item=id=>chat.locator('[data-message="'+id+'"]');
       const draft=chat.locator("textarea");
-      await draft.fill("保留转发前的草稿");
+      const composer=chat.locator(".chat-composer");
       for(const original of originals) await item(original.id).getByRole("button",{name:"转发",exact:true}).waitFor();
       await item(card).getByRole("button",{name:"保存密钥"}).waitFor({state:"attached"});
       assert.equal(await item(card).getByRole("button",{name:"转发",exact:true}).count(),0);
-      const opened=page.getByRole("dialog",{name:"转发消息"});
+      const picker=width<600 ? page.getByRole("dialog",{name:"选择收件人"}) : composer.locator(".chat-member-picker");
       for(const [index,original] of originals.entries()) {
+        const note=index===0 ? "保留转发前的草稿" : "";
+        await draft.fill(note);
         await item(original.id).getByRole("button",{name:"转发",exact:true}).click();
-        await opened.waitFor();
-        await opened.getByRole("checkbox",{name:"@转发对象一",exact:true}).check();
-        if(index===2) await opened.getByRole("checkbox",{name:"@转发对象二",exact:true}).check();
-        assert.ok(await opened.evaluate(dialog=>{
-          const rect=dialog.getBoundingClientRect();
+        await picker.waitFor();
+        assert.equal(await draft.inputValue(),note);
+        assert.ok(await picker.evaluate(panel=>{
+          const rect=panel.getBoundingClientRect();
           return rect.left>=0&&rect.right<=innerWidth+1&&rect.top>=0&&rect.bottom<=innerHeight+1&&
-            dialog.scrollWidth<=dialog.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth;
+            panel.scrollWidth<=panel.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth;
         }),`overflow at ${width}x${height}`);
         if(index===2) await page.screenshot({path:path.join(output,`${width}x${height}-转发附件.png`)});
+        await picker.getByRole("option",{name:/^@转发对象一/}).click();
+        if(index===2) {
+          await composer.getByRole("button",{name:"选择收件人",exact:true}).click();
+          await picker.getByRole("option",{name:/^@转发对象二/}).click();
+        }
         const [sent]=await Promise.all([
           page.waitForResponse(r=>r.request().method()==="POST"&&r.url().endsWith("/forward")),
-          opened.getByRole("button",{name:"直接转发",exact:true}).click(),
+          composer.getByRole("button",{name:"转发",exact:true}).click(),
         ]);
         assert.equal(sent.status(),200,await sent.text());
         const {id}=await sent.json();
         await item(id).getByText("已转发",{exact:true}).waitFor();
-        assert.equal(await item(id).locator(".chat-text").innerText(),original.text);
-        assert.equal(await draft.inputValue(),"保留转发前的草稿");
+        const text=await item(id).locator(".chat-text").innerText();
+        if(note) {
+          assert.ok(text.includes(note));
+          assert.ok(text.includes(original.text));
+        } else assert.equal(text,original.text);
+        assert.equal(await draft.inputValue(),"");
         if(index===2) {
           const download=await page.request.get(base+`/api/topics/${topic}/chat/${id}/attachments/0`);
           assert.equal(download.status(),200);

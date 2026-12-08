@@ -32,7 +32,7 @@ internal static class EngineInstallation
                 if (EngineExecutable.TryFindExecutable(name) != null) return;
                 throw new WorkbenchError($"官方安装脚本已结束但未检测到 {name}（退出码 {scriptCode}），请检查网络或代理后重试。", WorkbenchFailure.Unavailable);
             }
-            if (!OperatingSystem.IsWindows() || name is "codebuddy" or "qwen" or "qoder" or "opencode" or "dsh")
+            if (!OperatingSystem.IsWindows() || name is "codebuddy" or "qwen" or "qoder" or "opencode" or "dsh" or MiniMaxEngine.Id)
             {
                 string installer = HostCommand.Npm ?? throw new WorkbenchError("请先安装 Node.js 和 npm");
                 await RequireNpmRuntime(name, cancellation);
@@ -95,27 +95,33 @@ internal static class EngineInstallation
 
     private static async Task RequireNpmRuntime(string engine, CancellationToken ct)
     {
-        if (engine is not ("qwen" or "qoder" or "dsh")) return;
+        if (engine is not ("qwen" or "qoder" or "dsh" or MiniMaxEngine.Id)) return;
         Version minimum = engine switch
         {
             "qoder" => new Version(20, 0, 0),
             "qwen" => new Version(22, 0, 0),
             "dsh" => new Version(24, 9, 0),
+            MiniMaxEngine.Id => new Version(22, 19, 0),
             _ => new Version(0, 0, 0)
         };
         string? node = await HostCommand.Version(HostCommand.Node, ct);
         string current = node?.Trim().TrimStart('v') ?? "";
-        if (!Version.TryParse(current, out var version) || version < minimum)
+        bool supported = Version.TryParse(current, out var version) && version >= minimum &&
+            (engine != MiniMaxEngine.Id || version.Major is 22 or 24 or 25 or 26);
+        if (!supported)
         {
             string label = engine switch
             {
                 "qoder" => "Qoder CLI",
                 "qwen" => "Qwen Code",
                 "dsh" => "DeepSeek Harness (dsh)",
+                MiniMaxEngine.Id => "MiniMax Code (mcode)",
                 _ => engine
             };
             string minText = minimum.Minor > 0 ? $"{minimum.Major}.{minimum.Minor}.{minimum.Build}" : minimum.Major.ToString();
             string curText = string.IsNullOrEmpty(current) ? "未检测到" : "v" + current;
+            if (engine == MiniMaxEngine.Id)
+                throw new WorkbenchError($"npm 版 MiniMax Code 需要 Node.js 22.19+（22.x）或 24–26（当前为 {curText}）。");
             throw new WorkbenchError($"npm 版 {label} 需要 Node.js {minText} 或更高版本（当前为 {curText}）。");
         }
     }
@@ -147,7 +153,7 @@ internal static class EngineInstallation
         return name switch
         {
             "traecli" => (path, ["update", "--version", latest]),
-            "claude" or "codebuddy" or "copilot" => (path, ["update"]),
+            "claude" or "codebuddy" or "copilot" or MiniMaxEngine.Id => (path, ["update"]),
             "qwen" when EngineReleases.Compare(local, "0.23.0") is "current" or "ahead" => (path, ["update", "--target-version", latest]),
             _ => null
         };

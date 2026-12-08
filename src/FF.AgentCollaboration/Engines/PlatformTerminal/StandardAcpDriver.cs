@@ -28,6 +28,7 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
         new(EngineExecutable.FindExecutable(engine), engine switch {
             "copilot" => ["--acp","--no-auto-update","--log-level","none"],
             "antigravity" or "opencode" => ["acp"],
+            MiniMaxEngine.Id => ["acp", "--no-ptc"],
             "qwen" or "codebuddy" or "qoder" => ["--acp"],
             _ => throw new WorkbenchError("当前引擎不提供 ACP v1")
         },cwd,null);

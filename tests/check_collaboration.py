@@ -151,6 +151,12 @@ def verify(exe, case):
             assert status == 200, (status, data)
             return data
 
+        view = http(url, "/api/page", {}, **{"X-FF-Page": "open"})[1]
+        def clean_cache():
+            status, data = http(url, "/api/settings/cache/cleanup", {}, **{"X-FF-View": view})
+            assert status == 200, (status, data)
+            return data
+
         for invalid in ({}, {"days": 8}, {"days": None}):
             assert http(url, "/api/settings/logs/cleanup", invalid)[0] == 400
         assert http(url, "/api/settings/logs")[1]["total"] == db.execute("SELECT count(*) FROM inbox").fetchone()[0]
@@ -166,7 +172,8 @@ def verify(exe, case):
         db.execute("UPDATE inbox SET state='writing',created_at=NULL WHERE id=?", (locked,))
         db.commit()
         assert cleanup(30)["deleted"] == 2 and plan.is_file() and path.is_file()
-        assert cleanup(15)["files"] == 1 and not path.exists()
+        assert cleanup(15)["files"] == 0 and path.is_file()
+        assert clean_cache()["files"] == 1 and not path.exists()
         assert cleanup(7)["deleted"] == 0
         assert cleanup(0)["total"] == 1 and plan.is_file()
 
@@ -177,8 +184,9 @@ def verify(exe, case):
         db.execute("UPDATE inbox SET files=? WHERE id=?", (json.dumps([str(path)]), holder))
         db.execute("UPDATE inbox SET created_at=datetime('now','-8 days') WHERE id=?", (managed["id"],))
         db.commit()
-        assert cleanup(7)["files"] == 0 and path.is_file()
-        assert cleanup(0)["files"] == 1 and not path.exists()
+        assert cleanup(7)["files"] == 0 and clean_cache()["files"] == 0 and path.is_file()
+        assert cleanup(0)["files"] == 0 and path.is_file()
+        assert clean_cache()["files"] == 1 and not path.exists()
 
         # User documents with a GUID name, and absolute legacy references outside Handoffs, stay in place.
         formal_guid = project / (new_id() + ".md")

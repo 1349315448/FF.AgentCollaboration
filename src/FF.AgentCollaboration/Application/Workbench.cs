@@ -263,7 +263,7 @@ internal sealed partial class Workbench : BackgroundService
         string? session = EmptyToNull(request.Session);
         if (request.NewSession && session != null) throw new WorkbenchError("请选择新建或一个历史会话");
         if (request.ForkSession && session == null) throw new WorkbenchError("请选择用于创建分支的历史会话");
-        return new AgentWindow(Guid.NewGuid().ToString("N"), name, engine, project, Option(request.Model, "模型"),
+        return new AgentWindow(Guid.NewGuid().ToString("N"), name, engine, project, Option(request.Model, "模型", engine == MiniMaxEngine.Id),
             request.ForkSession ? null : session, Option(request.Effort, "推理档位"), EmptyToNull(request.Mode),
             AutoReceive: true, Online: false, TopicId: topic.Id)
         {
@@ -359,11 +359,11 @@ internal sealed partial class Workbench : BackgroundService
                     throw new WorkbenchError("所选引擎暂不支持专用审阅终端，请先关闭专用审阅");
                 var mode = EmptyToNull(input.Mode);
                 if (mode != null && !adapter.Capabilities.Modes.Any(m => m.Id == mode)) throw new WorkbenchError("该引擎不支持所选模式");
-                updated = updated with { Engine = engine, Model = Option(input.Model,"模型"), Effort = Option(input.Effort,"推理档位"),
+                updated = updated with { Engine = engine, Model = Option(input.Model,"模型", engine == MiniMaxEngine.Id), Effort = Option(input.Effort,"推理档位"),
                     Mode = mode, Approval = ValidateApproval(input.Approval), Session = null, SessionTitle = null, NewSessionPending = true, LaunchModelPending = true };
             }
             else if (input.UpdateModel)
-                updated = updated with { Model = input.Model==current.Model ? current.Model : Option(input.Model, "模型"),
+                updated = updated with { Model = input.Model==current.Model ? current.Model : Option(input.Model, "模型", engine == MiniMaxEngine.Id),
                     Effort = input.Effort==current.Effort ? current.Effort : Option(input.Effort, "推理档位"), LaunchModelPending = true };
             if (input.SessionMode is not (null or "new" or "resume") || (input.SessionMode == "resume") != !string.IsNullOrWhiteSpace(input.SessionId))
                 throw new WorkbenchError("请选择新建或一个历史会话");
@@ -459,7 +459,12 @@ internal sealed partial class Workbench : BackgroundService
             fallback="本次从历史会话分叉使用原生终端，创建后可在设置切回平台终端。";
         if (fallback == null && mode == "platform" && !reader && window.Engine != "dsh")
             fallback = await PlatformTerminalHost.Probe(window,ct);
-        if (fallback != null) mode = "native";
+        if (fallback != null)
+        {
+            if (!PlatformTerminalHost.SupportsNativeTerminal(window.Engine))
+                throw new WorkbenchError(fallback, WorkbenchFailure.Unavailable);
+            mode = "native";
+        }
         window = window with { ActiveTerminalMode = mode };
         string? newTitle = null;
         if (window.Session == null)
@@ -505,7 +510,7 @@ internal sealed partial class Workbench : BackgroundService
         var mcp = new EngineMcp(Root, "workbench-mcp", grant, window.Engine is "claude" or "codebuddy" ? [CollaborationTools.Receive] : [], events.NotifyPort);
         using var launchTimeout = SessionCatalog.Deadline(ct);
         var forLaunch = applyModel || mode=="platform" ? window : window with { Model = null, Effort = null };
-        if (window.Approval != null && window.Engine is not ("copilot" or "cursor") && StartupApproval.For(window.Engine) is { } policy)
+        if (window.Approval != null && window.Engine is not ("copilot" or "cursor" or MiniMaxEngine.Id) && StartupApproval.For(window.Engine) is { } policy)
         {
             forLaunch = forLaunch with { Mode = window.Approval == "ask" ? policy.Ask : policy.Auto };
         }
@@ -717,11 +722,11 @@ internal sealed partial class Workbench : BackgroundService
         finally { lifecycle.Release(); }
     }
 
-    private static string? Option(string? option, string label)
+    private static string? Option(string? option, string label, bool allowVariant = false)
     {
         string? value = EmptyToNull(option);
         if (value != null && (value.Length > 140 || value.StartsWith('-') ||
-            value.Any(character => !(char.IsAsciiLetterOrDigit(character) || "._:/-()".Contains(character)))))
+            value.Any(character => !(char.IsAsciiLetterOrDigit(character) || "._:/-()".Contains(character) || allowVariant && character == '#'))))
             throw new WorkbenchError($"{label}格式不正确");
         return value;
     }
@@ -1069,8 +1074,11 @@ internal sealed partial class Workbench : BackgroundService
         using var state = new WorkbenchStore(Root);
         try
         {
+            bool interruptRetry = entry.Source == InboxItem.InterruptRetrySource;
+            bool immediateReceive = !interruptRetry && recipient.ReceiveMode == "immediate";
+            if (interruptRetry && !interrupts.IsQuiet(recipient.Id, terminal)) return;
             if ((!terminal.NativeInbox || state.AwaitingCompatibility(entry.Id)) &&
-                await deliveryBatcher.NotifyPty(state,recipient,terminal,entry,recipient.ReceiveMode=="immediate",ct)) return;
+                await deliveryBatcher.NotifyPty(state,recipient,terminal,entry,immediateReceive,ct)) return;
             if (state.IsContinuationHandoff(entry.Id))
             {
                 if (!recipient.PlatformInbox && !terminal.CanDeliver(true)) return;
@@ -1082,7 +1090,7 @@ internal sealed partial class Workbench : BackgroundService
             else if (terminal.Enqueue != null)
             {
                 bool paneInput = entry.IsPaneInput || entry.NativeOffer=="manual";
-                bool immediate = entry.IsPaneInput || recipient.ReceiveMode == "immediate";
+                bool immediate = entry.IsPaneInput || immediateReceive;
                 // Codex queue schedules a follow-up. Enter in a confirmed busy editor can steer this turn.
                 if (immediate && !terminal.CanDeliver(true) &&
                     await DeliverCompatible(state, terminal, entry, !paneInput, true, ct)) return;
@@ -1103,7 +1111,7 @@ internal sealed partial class Workbench : BackgroundService
             else if (terminal.NativeInbox)
             {
                 if (entry.NativeOffer != null && state.AwaitingCompatibility(entry.Id))
-                    await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", ct);
+                    await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", immediateReceive, ct);
                 // 原生收件是持久队列，开机中也可以先登记，由 CLI 就绪后自行领取。
                 else if (recipient.PlatformInbox || recipient.ReceiveMode == "immediate" ||
                     terminal.ViewState().Activity is "idle" or "starting")
@@ -1112,7 +1120,7 @@ internal sealed partial class Workbench : BackgroundService
                     await deliveryPolicy.AppendWhileBusy(recipient,terminal,entry,ct);
                 }
             }
-            else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", recipient.ReceiveMode == "immediate", ct);
+            else await DeliverCompatible(state, terminal, entry, entry.NativeOffer != "manual", immediateReceive, ct);
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or OperationCanceledException)
         {
@@ -1185,7 +1193,7 @@ internal sealed partial class Workbench : BackgroundService
                 events.RefreshPages();
                 await Task.Run(() => ReleaseInBackground(id, terminal));
                 RememberUnusedQwen(state, window, terminal);
-                if (retryNative && window.Engine!="dsh")
+                if (retryNative && PlatformTerminalHost.SupportsNativeTerminal(window.Engine))
                 {
                     if (terminal.ExitCode==78) PlatformTerminalHost.InvalidateProbe(window.Engine);
                     try

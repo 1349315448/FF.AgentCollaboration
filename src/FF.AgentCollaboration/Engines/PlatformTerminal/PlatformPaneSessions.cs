@@ -55,7 +55,7 @@ internal static partial class PlatformTerminalHost
 
         internal void SaveOptions(string? model,string? effort,string? display,string? approval)
         {
-            if (approval!=null) requestedMode=null;
+            if (approval!=null && engine!=MiniMaxEngine.Id) requestedMode=null;
             if (!Path.IsPathFullyQualified(settings.Root ?? "")) return;
             try
             {
@@ -69,6 +69,13 @@ internal static partial class PlatformTerminalHost
         {
             var modes=loaded["modes"] as JsonObject;
             if (settings.CopilotAutopilot) return (await CopilotAcpMode.ApplyAutopilot(driver, id, loaded, ct), modes);
+            if (engine == MiniMaxEngine.Id)
+            {
+                var config = await PlatformAcpMode.SyncMiniMaxApproval(driver, id, loaded["configOptions"], tui.AutoApprove, ct);
+                if (requestedMode is not null)
+                    await PlatformAcpMode.Apply(driver, id, loaded, requestedMode, ct);
+                return (config, modes);
+            }
             if (PlatformAcpMode.CanNegotiate(engine, requestedMode))
                 return (await PlatformAcpMode.Apply(driver, id, loaded, requestedMode!, ct), modes);
             if (engine=="qwen")

@@ -32,7 +32,7 @@ export interface NavigationActions {
   toggleInspector():void;
   openInspector():void;
   setInspectorWide(value:boolean):void;
-  setWorkspaceMode(mode:"workstation"|"tiles"):void;
+  setWorkspaceMode(mode:"chat"|"workstation"|"tiles"):void;
   expandAllTiles():void;
   showWorkspaceSurface(surface:"chat"|"terminal"):void;
   toggleTilesChat():void;

@@ -43,7 +43,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         var previous=terminal.PlatformStatus;
         if (previous==status) return;
         terminal.PlatformStatus=status;
-        if (previous?.Phase!=status.Phase)
+        if (previous?.Phase!=status.Phase || previous?.PendingApproval?.Id!=status.PendingApproval?.Id)
         {
             terminal.NoteProtocolActivity();
             events.WindowActivity.Signal(id);

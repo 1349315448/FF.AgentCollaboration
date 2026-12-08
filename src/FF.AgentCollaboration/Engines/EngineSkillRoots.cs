@@ -13,7 +13,8 @@ internal static class EngineSkillRoots
         ["codex"]=("CODEX_HOME",".codex"), ["copilot"]=("COPILOT_HOME",".copilot"), ["claude"]=("CLAUDE_CONFIG_DIR",".claude"),
         ["codebuddy"]=("CODEBUDDY_CONFIG_DIR",".codebuddy"), ["traecli"]=("TRAE_HOME",".trae"),
         ["qwen"]=("QWEN_HOME",".qwen"), ["qoder"]=("QODER_CONFIG_DIR",".qoder"), ["zcode"]=("",".zcode"), ["cursor"]=("",".cursor"),
-        ["opencode"]=("XDG_CONFIG_HOME",".opencode"), ["antigravity"]=("",".gemini/config"), ["dsh"]=("DSH_HOME",".dsh")
+        ["opencode"]=("XDG_CONFIG_HOME",".opencode"), ["antigravity"]=("",".gemini/config"), ["dsh"]=("DSH_HOME",".dsh"),
+        [MiniMaxEngine.Id]=("MINIMAX_DATA_DIR",".minimax")
     };
     private static string Home=>Environment.GetEnvironmentVariable("USERPROFILE")??Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private static string Key(string path)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
@@ -22,6 +23,7 @@ internal static class EngineSkillRoots
     {
         var (variable,folder)=Homes[engine];
         string? value=variable.Length==0?null:Environment.GetEnvironmentVariable(variable);
+        if (engine==MiniMaxEngine.Id && string.IsNullOrWhiteSpace(value)) value=Environment.GetEnvironmentVariable("MAVIS_DATA_DIR");
         if(string.IsNullOrWhiteSpace(value)) value=Path.Combine(Home,engine=="opencode"?".config":folder);
         if(value=="~") value=Home;
         else if(value.StartsWith("~/")||value.StartsWith(@"~\")) value=Path.Combine(Home,value[2..]);

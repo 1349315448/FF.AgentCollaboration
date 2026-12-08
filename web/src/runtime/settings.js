@@ -1,11 +1,10 @@
 import { request } from "../services/api";
-import { confirmAction } from "../services/feedback";
 import { byId, node } from "./dom.js";
 import { openFolders } from "./folders.js";
 import { applyMentionShortcut, mentionChord } from "./mentions.js";
 import { engineNames, installEngine, installGuides, updateGuides } from "../services/engines";
 import { mentionShortcut, snapshot } from "../store/workbenchStore";
-import { settingsActive, subscribeSettingsActivity } from "../store/settingsActivity";
+import { subscribeSettingsActivity } from "../store/settingsActivity";
 import { refresh, refreshing } from "./workbench.js";
 
 function settingsNote(text) { byId("settings-feedback").textContent = text; }
@@ -127,55 +126,8 @@ async function settingsEnvironment(signal) {
   }));
 }
 
-const cleanupButtons = [...byId("log-cleanup").querySelectorAll("button")];
-let countTimer, countVersion = 0, cleaningLogs = false;
-
-function logCount(total) {
-  byId("log-count").textContent = "当前共 " + total + " 条协作日志记录";
-}
-
-async function readLogCount() {
-  if (cleaningLogs || !settingsActive()) return;
-  const version = ++countVersion;
-  try {
-    const {total} = await request("/settings/logs");
-    if (version !== countVersion) return;
-    logCount(total);
-    cleanupButtons.forEach(button => { button.disabled = false; });
-  } catch (error) {
-    if (version !== countVersion) return;
-    byId("log-count").textContent = "未能读取日志数量 · " + error.message;
-    cleanupButtons.forEach(button => { button.disabled = true; });
-  }
-}
-
-for (const button of cleanupButtons) button.onclick = async () => {
-  const days = Number(button.dataset.days);
-  if (cleaningLogs || days === 0 && !await confirmAction("清除所有协作日志和无引用的托管交接文件？正在投递的消息会保留。", {confirmLabel:"清除", danger:true})) return;
-  cleaningLogs = true;
-  ++countVersion;
-  cleanupButtons.forEach(b => { b.disabled = true; });
-  const status = byId("cleanup-result");
-  try {
-    const data = await request("/settings/logs/cleanup", { method:"POST", body:{days} });
-    logCount(data.total);
-    status.textContent = "已清理 " + data.deleted + " 条协作日志，释放托管交接文档 " + data.files + " 个" +
-      (data.retained ? "。另有 " + data.retained + " 个文件暂时无法删除，下次清理时重试" : "");
-    await refreshing;
-    await refresh();
-  } catch (error) { status.textContent = error.message; }
-  finally {
-    cleaningLogs = false;
-    cleanupButtons.forEach(b => { b.disabled = false; });
-  }
-};
 async function loadSettings(signal) {
   resetMentionRecorder();
-  byId("log-count").textContent = "正在统计…";
-  byId("cleanup-result").textContent = "";
-  cleanupButtons.forEach(button => { button.disabled = true; });
-  clearInterval(countTimer);
-  countTimer = setInterval(readLogCount, 5000);
   byId("save-paths").disabled = true;
   for (const id of ["settings-paths","settings-engines","settings-environment"]) byId(id).textContent = "正在检测…";
   settingsNote("");
@@ -186,7 +138,7 @@ async function loadSettings(signal) {
       renderPaths(paths);
       byId("save-paths").disabled = false;
     }),
-    settingsEngines(signal), settingsEnvironment(signal), readLogCount()
+    settingsEngines(signal), settingsEnvironment(signal)
   ]);
   if (!signal.aborted && results.some(result => result.status === "rejected")) settingsNote("部分配置未能读取。若刚更新工作台，请在下次启动后重新打开配置。");
 }
@@ -259,8 +211,5 @@ subscribeSettingsActivity(active => {
   if (active) {
     settingsLoad = new AbortController();
     void loadSettings(settingsLoad.signal);
-  } else {
-    clearInterval(countTimer);
-    ++countVersion;
   }
 });

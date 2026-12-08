@@ -945,8 +945,7 @@ textarea { resize: vertical; min-height: 64px; }
 @media (pointer:coarse) {
   .secret-file-field input { font-size:max(1rem,1em); min-height:48px; }
 }
-#log-cleanup { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
-#log-cleanup .danger { color:var(--danger); }
+.storage-cleanup-actions { display:flex; flex-wrap:wrap; gap:var(--space-2); margin-block:var(--space-2); }
 .path-setting { display:grid; grid-template-columns: auto minmax(30px,1fr) auto auto; gap:5px; align-items:center; margin-bottom:6px; }
 .path-setting input { min-width:0; width:100%; }
 .health-row { padding:5px 0; border-bottom:1px solid var(--line-soft); }

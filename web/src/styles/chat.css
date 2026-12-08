@@ -67,9 +67,13 @@
 .schedule-toggle input:checked::before {inset-inline-start:auto;inset-inline-end:2px;background:var(--on-accent)}
 .schedule-toggle input:focus-visible {outline:2px solid var(--accent-text);outline-offset:2px}
 .schedule-toggle input:disabled {opacity:.65;cursor:default}
-#group-workspace[data-compact=false][data-chat-hidden=false] #group-chat {
+#group-workspace[data-compact=false][data-chat-hidden=false]:not([data-mode=chat]) #group-chat {
   flex:0 0 calc((100% - var(--space-2)) * var(--chat-ratio));
 }
+#group-workspace[data-mode=chat] #group-chat {
+  flex:1 1 auto; border-inline-end:0;
+}
+#group-workspace[data-mode=chat] .workspace-layout { display:none; }
 #chat-divider {width:var(--space-2);flex:none}
 #group-workspace .workspace-layout {min-width:0}
 #group-workspace[data-compact=true][data-surface=chat] .workspace-layout,

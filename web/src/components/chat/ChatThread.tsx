@@ -9,9 +9,9 @@ import { remoteWorkbench } from "../../services/workbenchPage";
 import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollaboration,groupConnectionLabel,
   openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
 import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
-import { ChatMarkedText,findChatTextMarks } from "./ChatMarkedText";
+import { findChatTextMarks } from "./ChatMarkedText";
+import { ChatRichText } from "../common/DataReport";
 import { UserConfirmationCard } from "./UserConfirmationCard";
-import { ChatForwardDialog } from "./ChatForwardDialog";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const attachmentRoute = (topic:string,post:string,key:string) =>
@@ -149,7 +149,6 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
   targets:ChatTarget[];
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
-  const [forward,setForward]=useState<ChatPost|null>(null);
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map<string,string>();
   for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
@@ -203,7 +202,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
           {reply&&<button className="chat-quote" type="button" onClick={()=>listRef.current?.querySelector(
             '[data-message="'+CSS.escape(reply.id)+'"]')?.scrollIntoView({block:"center"})}>回复 {reply.sender} · {reply.text}</button>}
           {group?.requester&&<strong>向「{group.remote.name||group.user||"对端小组"}」发起协作申请</strong>}
-          {!post.confirmation && <div className="chat-text"><ChatMarkedText text={post.text} marks={findChatTextMarks(post.text,
+          {!post.confirmation && <div className="chat-text"><ChatRichText text={post.text} marks={findChatTextMarks(post.text,
             post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>}
           {post.application && (post.kind==="agent-application-outgoing"?
             <AgentApplication topic={topic} id={post.application} status={agentApplications.get(post.application)}/>:
@@ -233,12 +232,17 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
               onClick={()=>void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"))}>回复</button>}
             {followupKeys.length>0&&<button type="button" className="text-button chat-quick-reply" aria-label="追加补充到原收件人"
               onClick={()=>window.dispatchEvent(new CustomEvent("ff:chat-followup",{cancelable:true,detail:{topic,keys:followupKeys,postId:post.id,summary:followupSummary||"原消息"}}))}>追加</button>}
-            {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>setForward(post)}>转发</button>}
+            {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>{
+              const raw=post.text.replace(/\s+/g," ").trim();
+              const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
+              window.dispatchEvent(new CustomEvent("ff:chat-forward-compose",{cancelable:true,detail:{
+                topic,postId:post.id,summary,attachmentCount:post.attachments.length,
+                textOnly:post.attachments.length===0&&post.text.length<=8000
+              }}));
+            }}>转发</button>}
           </div>}
         </div>
       </article>;
     })}
-    {canReply&&forward&&<ChatForwardDialog topic={topic} post={forward} targets={targets}
-      onClose={()=>setForward(null)} onSent={()=>notice("消息已转发")}/>}
   </div>;
 }

@@ -10,9 +10,9 @@ export function WorkspaceLayout({mobile}:{mobile:boolean}) {
   const external=topic && snapshot ? externalDesks(topic,snapshot,members) : [];
   const allMembers=[...members,...external];
   const canAdd=topic?.status==="active";
-  const overviewHidden=workspaceMode==="tiles" || !!workstationFocusedId;
+  const overviewHidden=workspaceMode!=="workstation" || !!workstationFocusedId;
   return (
-    <div id="workspace-layout" className="workspace-layout" hidden={!topic}>
+    <div id="workspace-layout" className="workspace-layout" hidden={!topic || workspaceMode==="chat"}>
       {mobile ? <MobileAgentList key={topic?.id} topic={topic} members={members} external={external} hidden={overviewHidden}/>
         : <WorkstationGrid key={topic?.id} topic={topic} members={members} external={external} hidden={overviewHidden}/>}
       <div id="workstation-focus" className="workstation-focus" hidden>

@@ -14,6 +14,7 @@ const paths = {
   check: "m5 10 3.5 3.5L15 7",
   code: "M7 6l-4 4 4 4m6-8 4 4-4 4m-2-11-2 14",
   panel: "M2.5 4h15v12h-15z M11.5 4v12",
+  chat: "M3 4.5h14v9.5H8.5L5 17v-3H3z",
   tiles: "M3 3h5v5H3z M12 3h5v5h-5z M3 12h5v5H3z M12 12h5v5h-5z",
   rail: "M2.5 4h15v12h-15z M8.5 4v12",
   changes: "M6 4v9m1-4h3a4 4 0 0 0 4-4 M6 2a2 2 0 1 0 .01 0 M6 13a2 2 0 1 0 .01 0 M14 2a2 2 0 1 0 .01 0",

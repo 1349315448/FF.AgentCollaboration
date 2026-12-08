@@ -74,6 +74,12 @@ internal sealed class UnixWorkspaceDirectory(SafeFileHandle directory) : IDispos
         if (UnlinkAt(Fd,name,0) != 0 && Marshal.GetLastPInvokeError() != 2) throw Error(name);
     }
 
+    internal void DeleteEmptyDirectory(string name)
+    {
+        int removeDirectory = OperatingSystem.IsMacOS() ? 0x80 : 0x200;
+        if (UnlinkAt(Fd,name,removeDirectory) != 0) throw Error(name);
+    }
+
     private static SafeFileHandle Checked(int fd, string path) => fd >= 0 ? new(fd,true) : throw Error(path);
     private static Exception Error(string path)
     {

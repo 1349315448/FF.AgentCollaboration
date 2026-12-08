@@ -24,7 +24,7 @@ internal static class EngineExecutable
         for (var dir = new FileInfo(path).Directory; dir != null; dir = dir.Parent)
         {
             string module = Path.GetFullPath(Path.Combine(dir.FullName, "node_modules", package));
-            string shim = Path.Combine(dir.FullName, (name == "qoder" ? "qodercli" : name) + ".cmd");
+            string shim = Path.Combine(dir.FullName, (name switch { "qoder" => "qodercli", MiniMaxEngine.Id => MiniMaxEngine.Command, _ => name }) + ".cmd");
             if (File.Exists(shim) && File.Exists(Path.Combine(module, "package.json")) &&
                 (path.Equals(shim, StringComparison.OrdinalIgnoreCase) || path.StartsWith(module + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
                 return dir.FullName;
@@ -62,6 +62,15 @@ internal static class EngineExecutable
         if (configured != null && (OperatingSystem.IsWindows() ? File.Exists(configured) : HostCommand.IsUnixExecutable(configured)))
             return Path.GetFullPath(configured);
         if (!OperatingSystem.IsWindows()) return FindUnixExecutable(name);
+        if (name == MiniMaxEngine.Id)
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string? command = WindowsCommand.Dependency("mcode.exe", "mcode.cmd");
+            return command ?? new[] {
+                Path.Combine(home, ".minimax-code", "mcode.cmd"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "mcode.cmd")
+            }.FirstOrDefault(File.Exists);
+        }
         if (name == "dsh")
         {
             string? path = WindowsCommand.Dependency("dsh.exe", "dsh.cmd");
@@ -192,10 +201,12 @@ internal static class EngineExecutable
             // "agent" on PATH is ambiguous; the official Cursor location and cursor-agent are specific.
             return HostCommand.IsUnixExecutable(agent) ? agent : HostCommand.OnUnixPath("cursor-agent");
         }
-        string cli = engine switch { "qoder" => "qodercli", "antigravity" => "agy", _ => engine };
+        string cli = engine switch { "qoder" => "qodercli", "antigravity" => "agy", MiniMaxEngine.Id => MiniMaxEngine.Command, _ => engine };
         string? path = HostCommand.OnUnixPath(cli);
         if (path != null) return path;
         string local = Path.Combine(home, ".local", "bin", cli);
-        return HostCommand.IsUnixExecutable(local) ? local : null;
+        if (HostCommand.IsUnixExecutable(local)) return local;
+        string bundled = Path.Combine(home, ".minimax-code", "bin", cli);
+        return engine == MiniMaxEngine.Id && HostCommand.IsUnixExecutable(bundled) ? bundled : null;
     }
 }

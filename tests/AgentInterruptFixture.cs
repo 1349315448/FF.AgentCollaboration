@@ -45,17 +45,40 @@ string sample="\x1b[31merror: quota reached\x1b[0m FF_P0_WINDOW_GRANT=fixture-wi
     "error: sk-fixture-marker-1234; FF_TEST_GRANT: fixture-other-grant; FF_RPC_KEY='fixture key with spaces'\r\n"+
     "error: \"X-Lx-Service-Key\": \"fixture issuer \\\"quoted\\\" tail\"; x-lx-service-key=fixture-issuer; keep=ok; nested="+nested;
 var terminal=RuntimeHelpers.GetUninitializedObject(Type("Infrastructure.Terminal.TerminalSession"));
-Set(terminal,"outputLock",new object());
+foreach (string field in new[]{"outputLock","screens","replay","viewers","mentionPickers","composingViewers","visibleDrafts","ready"})
+    Set(terminal,field,Activator.CreateInstance(terminal.GetType().GetField(field,flags)!.FieldType));
+Set(terminal,"<Generation>k__BackingField","fixture-generation");
 Set(terminal,"<Transcript>k__BackingField",New("Domain.PlatformTranscriptLog"));
 var process=(TerminalFixtureProcess)DispatchProxy.Create(Type("Infrastructure.Terminal.ITerminalProcess"),typeof(TerminalFixtureProcess));
 Set(terminal,"process",process);
 var messages=new List<string>();
+var terminals=(IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string),terminal.GetType()))!;
+terminals.Add(worker,terminal);
+
+void Platform(string? phase=null,object? approval=null)
+{
+    Set(terminal,"<ControlName>k__BackingField","control");
+    Set(terminal,"<GrantHash>k__BackingField",args[6]);
+    Set(terminal,"ProtocolActivity","idle");
+    Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus",phase,null,0,0L,0L,approval,false,false,false));
+}
+
+void Native(string screen)
+{
+    Set(terminal,"<GrantHash>k__BackingField",args[6]);
+    var viewers=(IDictionary)terminal.GetType().GetField("viewers",flags)!.GetValue(terminal)!;
+    var screens=(IDictionary)terminal.GetType().GetField("screens",flags)!.GetValue(terminal)!;
+    viewers[1]=null;
+    screens[1]=(0L,screen,(string?)null,screen=="clear",(string?)null,false,(string?)null);
+}
+
+void Observe()=>Call(monitor,"ObserveTerminals",terminals,online);
 
 if (scenario.StartsWith("approval-",StringComparison.Ordinal))
 {
     bool native=scenario=="approval-native";
     string? card=native ? null : new string('a',32);
-    void Observe(bool waiting)=>Call(monitor,"ObserveApprovalState",worker,"current-generation",waiting ? card : null,native && waiting);
+    void ObserveApproval(bool waiting)=>Call(monitor,"ObserveApprovalState",worker,"current-generation",waiting ? card : null,native && waiting);
     void ExpectMail(bool expected)
     {
         if (HasMail()!=expected) throw new InvalidOperationException("unexpected approval mail count");
@@ -67,46 +90,49 @@ if (scenario.StartsWith("approval-",StringComparison.Ordinal))
         var page=windows["local"]!;
         page.GetType().GetProperty("Streams",flags)!.SetValue(page,1);
     }
-    Observe(true);
+    ObserveApproval(true);
     clock.Advance(24);
-    Observe(true);
+    ObserveApproval(true);
     ExpectMail(false);
     clock.Advance(1);
-    Observe(true);
+    ObserveApproval(true);
     if (!native)
     {
         ExpectMail(false);
         Call(events,"SetLocalLock",true);
-        Observe(true);
+        ObserveApproval(true);
     }
     ExpectMail(true);
     clock.Advance(65);
-    Observe(true);
+    ObserveApproval(true);
     ExpectMail(false);
-    Observe(false);
+    ObserveApproval(false);
     if (!native)
     {
-        Observe(true);
+        ObserveApproval(true);
         clock.Advance(25);
-        Observe(true);
+        ObserveApproval(true);
         card=new string('b',32);
-        Observe(true);
+        ObserveApproval(true);
     }
-    else Observe(true);
+    else ObserveApproval(true);
     clock.Advance(25);
-    Observe(true);
+    ObserveApproval(true);
 }
 else if (scenario.StartsWith("dispatch-",StringComparison.Ordinal))
 {
-    Set(terminal,"<ControlName>k__BackingField","control");
-    Set(terminal,"<GrantHash>k__BackingField",scenario=="dispatch-old" ? "retired-grant" : args[6]);
-    Set(terminal,"ProtocolActivity",scenario=="dispatch-busy" ? "working" : "idle");
-    Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus",null,null,0,0L,0L,null,false,false,false));
-    var terminals=(IDictionary)Activator.CreateInstance(typeof(Dictionary<,>).MakeGenericType(typeof(string),terminal.GetType()))!;
-    terminals.Add(worker,terminal);
+    if (scenario=="dispatch-native") Native("clear");
+    else Platform();
+    if (scenario=="dispatch-old") Set(terminal,"<GrantHash>k__BackingField","retired-grant");
+    if (scenario=="dispatch-busy") Set(terminal,"ProtocolActivity","working");
     clock.Advance(scenario=="dispatch-early" ? 4 : 5);
     Call(monitor,"DispatchRetries",terminals);
     Call(monitor,"DispatchRetries",terminals);
+}
+else if (scenario=="claim-pty")
+{
+    using var db=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
+    if (!(bool)Call(db,"ClaimMessage",args[5],true,false,true)!) throw new InvalidOperationException("native PTY claim failed");
 }
 else if(scenario is "exit" or "platform-exit" or "platform-exit-old")
 {
@@ -117,8 +143,6 @@ else if(scenario is "exit" or "platform-exit" or "platform-exit-old")
         Set(terminal,"<GrantHash>k__BackingField","current-grant");
         Set(terminal,"PlatformReady",true);
     }
-    foreach(string field in new[]{"screens","replay"})
-        Set(terminal,field,Activator.CreateInstance(terminal.GetType().GetField(field,flags)!.FieldType));
     var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
     Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
     Call(monitor,"TerminalExited",worker,terminal,null,online);
@@ -146,37 +170,52 @@ else if(scenario.StartsWith("platform",StringComparison.Ordinal))
 }
 else
 {
-    string state="working";
-    string generation="test-generation";
-    Func<string?> activity=()=>state;
-    void Observe()=>Call(monitor,"ObserveNativeState",worker,generation,activity,(Func<string>)(()=>sample),online);
-    Observe();
-    state="idle";
-    Observe();
-    clock.Advance(17);
-    Observe();
-    if(scenario=="resumed")
+    bool native=scenario is "idle" or "resumed" or "unknown" or "progress" or "silent-native";
+    if (native) Native("clear");
+    else Platform(scenario=="silent-phase" ? "working" : null,
+        scenario=="silent-approval" ? New("Domain.PlatformApproval",new string('a',32),"read","fixture",false,false) : null);
+    if (scenario=="silent-transcript")
     {
-        state="working";
+        var entries=Array.CreateInstance(Type("Domain.PlatformTranscriptEntry"),1);
+        entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,null,null,null,0L,null,null,null,true,null,null,null,false,null,null),0);
+        var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
+        Call(terminal.GetType().GetProperty("Transcript",flags)!.GetValue(terminal)!,"Apply",batch);
+    }
+    var activity=events.GetType().GetProperty("WindowActivity",flags)!.GetValue(events)!;
+    using var plugin=scenario=="silent-plugin"
+        ? (IDisposable)Call(activity,"BeginPlugin",worker,args[6])! : null;
+    var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
+    Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
+    Observe();
+    clock.Advance(24);
+    Observe();
+    if (scenario=="resumed")
+    {
+        Native("running");
         Observe();
-        state="idle";
+        Native("clear");
         Observe();
     }
-    if(scenario=="unknown")
+    if (scenario=="unknown")
     {
-        state=null!;
+        Native("unknown");
         Observe();
         clock.Advance(25);
-        state="idle";
+        Native("clear");
         Observe();
     }
-    if(scenario=="progress")
+    if (scenario=="progress")
     {
         using var db=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
         Call(db,"NoteInterruptReply",args[5]);
     }
-    clock.Advance(2);
-    Observe();
+    if (scenario=="silent-short-plugin") ((IDisposable)Call(activity,"BeginPlugin",worker,args[6])!).Dispose();
+    if (scenario=="silent-short-phase") Call(terminal,"NoteProtocolActivity");
+    if (scenario!="silent-early")
+    {
+        clock.Advance(1);
+        Observe();
+    }
 }
 
 while (HasMail()) { }

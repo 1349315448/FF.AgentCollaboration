@@ -119,7 +119,9 @@ internal static partial class PlatformTerminalHost
                     string detail=pane.Safe(DescribeToolCall(data?["toolCall"]));
                     bool explicitConsent=(bool?)data?["requiresExplicitConsent"]==true;
                     bool workbenchCommand=IsTrustedCollaborationCommand(data?["toolCall"]);
-                    if ((pane.tui.AutoApprove || workbenchCommand) && !explicitConsent && (string?)(allowOnce?["optionId"] ?? allowAlways?["optionId"]) is { } autoOptionId)
+                    // MiniMax already ran its Auto policy before presenting a request to the client.
+                    bool approveInHost = pane.engine != MiniMaxEngine.Id && pane.tui.AutoApprove;
+                    if ((approveInHost || workbenchCommand) && !explicitConsent && (string?)(allowOnce?["optionId"] ?? allowAlways?["optionId"]) is { } autoOptionId)
                     {
                         pane.display.AutoApproved(detail);
                         return new {outcome=new {outcome="selected",optionId=autoOptionId}};

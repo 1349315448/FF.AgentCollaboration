@@ -19,6 +19,7 @@ internal abstract class Engine : IDisposable
         "opencode" => new OpenCodeEngine(cwd),
         "antigravity" => new AntigravityEngine(cwd),
         "dsh" => new DeepSeekEngine(cwd),
+        MiniMaxEngine.Id => new MiniMaxEngine(cwd),
         _ => throw new WorkbenchError("请选择受支持的引擎")
     };
 

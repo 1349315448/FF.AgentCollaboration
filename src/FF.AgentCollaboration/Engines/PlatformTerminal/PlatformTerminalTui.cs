@@ -279,13 +279,21 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                         try { await rpc.Request("session/set_approval",new {sessionId=session,policy=arg=="auto"?"never":"on-request"},ct); }
                         catch (EngineRpcError error) { EngineError?.Invoke(error.ProtocolError); return true; }
                     }
-                    else if (engine=="qwen")
+                    else if (engine is "qwen" or MiniMaxEngine.Id)
                     {
                         try
                         {
-                            var synced=await PlatformAcpMode.SyncQwenApproval(rpc,session,config,legacyModes,arg=="auto",ct);
-                            if (synced.Config is JsonArray nextConfig) config=nextConfig;
-                            if (synced.LegacyModes!=null) legacyModes=synced.LegacyModes;
+                            if (engine == MiniMaxEngine.Id)
+                            {
+                                if (await PlatformAcpMode.SyncMiniMaxApproval(rpc, session, config, arg == "auto", ct) is JsonArray next)
+                                    config = next;
+                            }
+                            else
+                            {
+                                var synced=await PlatformAcpMode.SyncQwenApproval(rpc,session,config,legacyModes,arg=="auto",ct);
+                                if (synced.Config is JsonArray nextConfig) config=nextConfig;
+                                if (synced.LegacyModes!=null) legacyModes=synced.LegacyModes;
+                            }
                         }
                         catch (WorkbenchError error)
                         {

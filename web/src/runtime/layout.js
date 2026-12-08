@@ -37,6 +37,7 @@ function saveLayout() {
 async function focusAgent(id) {
   const pane = panes.get(id);
   if (!pane || pane.agent.topicId !== selectedTopicId) return;
+  if (layout.workspaceMode === "chat") layout.workspaceMode = "workstation";
   const tiles = layout.workspaceMode === "tiles";
   const previousDesk = layout.workstationFocusedId;
   const previousAgent = layout.activeWindowId;
@@ -257,17 +258,18 @@ function layoutPanes(moving = null) {
     saveLayout();
   }
   applyWorkspaceMode();
+  const isChatOnly = layout.workspaceMode === "chat";
   const isTiles = layout.workspaceMode === "tiles";
-  const left = isTiles ? layout.focusedWindowId : layout.workstationFocusedId;
+  const left = isChatOnly ? null : isTiles ? layout.focusedWindowId : layout.workstationFocusedId;
   const leftPanes = byId("primary-panes"), rightPanes = byId("panes"), tray = byId("terminal-parking");
   const group = byId("group-workspace"), workspace = byId("workspace-layout");
   group.hidden = !selectedTopicId;
   group.style.setProperty("--chat-ratio",layout.chatRatio);
   applyWorkspaceSurface();
-  workspace.hidden = !selectedTopicId;
-  byId("workstation-overview").hidden = isTiles || !!left;
+  workspace.hidden = !selectedTopicId || isChatOnly;
+  byId("workstation-overview").hidden = isChatOnly || isTiles || !!left;
   byId("workstation-focus").hidden = !left;
-  byId("workstation-strip").hidden = isTiles || !left;
+  byId("workstation-strip").hidden = isChatOnly || isTiles || !left;
   workspaceWidth = workspace.clientWidth;
   workspaceHeight = workspace.clientHeight;
   const tiles = terminalTiles(isTiles && !left ? opened : [], workspaceWidth || group.clientWidth,
@@ -497,12 +499,13 @@ function applyWorkspaceMode() {
 function applyWorkspaceSurface() {
   const group=byId("group-workspace");
   const compact=narrow.matches;
+  const chatOnly=layout.workspaceMode==="chat";
   const chatHidden=!compact && layout.workspaceMode==="tiles" && layout.tilesChatHidden;
   group.dataset.mode=layout.workspaceMode;
-  group.dataset.surface=layout.workspaceSurface;
+  group.dataset.surface=chatOnly ? "chat" : layout.workspaceSurface;
   group.dataset.compact=String(compact);
   group.dataset.chatHidden=String(chatHidden);
-  byId("chat-divider").hidden=compact || chatHidden;
+  byId("chat-divider").hidden=compact || chatHidden || chatOnly;
   byId("chat-divider").setAttribute("aria-valuenow",String(Math.round(layout.chatRatio*100)));
 }
 
@@ -541,7 +544,7 @@ function attachLayoutControls() {
     publishFrame();
     window.dispatchEvent(new Event("ff:layout-changed"));
   };
-  const modes=["workstation","tiles"];
+  const modes=["chat","workstation","tiles"];
   const returnToWorkstations=()=>{
     const id=layout?.workstationFocusedId;
     if (!id || layout.workspaceMode!=="workstation" || layout.workspaceSurface==="chat" && narrow.matches) return;
@@ -566,7 +569,7 @@ function attachLayoutControls() {
       if (!layout || !modes.includes(mode) || mode===layout.workspaceMode) return;
       const ids=snapshot.windows.filter(({agent})=>agent.topicId===selectedTopicId).map(({agent})=>agent.id);
       if (mode==="tiles" && !layout.openedIds.length && ids.length) layout.openedIds=ids.slice(0,terminalTileLimit);
-      change({workspaceMode:mode,focusedWindowId:null,workstationFocusedId:null,workspaceSurface:"terminal"});
+      change({workspaceMode:mode,focusedWindowId:null,workstationFocusedId:null,workspaceSurface:mode==="chat"?"chat":"terminal"});
     },
     expandAllTiles:()=>{
       if (!layout || layout.workspaceMode!=="tiles" || !snapshot) return;

@@ -221,7 +221,7 @@ internal static partial class PlatformTerminalHost
                 }
                 if (change.Action=="native")
                 {
-                    if (pane.engine=="dsh") throw new WorkbenchError("dsh 仅支持平台终端");
+                    if (!SupportsNativeTerminal(pane.engine)) throw new WorkbenchError("当前引擎仅支持平台终端");
                     db.RequestNative(pane.grant,pane.session);
                     pane.nativeRequested=true;
                     await pane.stop.CancelAsync();
