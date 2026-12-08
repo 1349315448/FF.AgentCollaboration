@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Collections;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
@@ -23,14 +24,13 @@ void Set(object self,string name,object? value)=>self.GetType().GetField(name,fl
 object Logger(string name)=>typeof(NullLogger<>).MakeGenericType(Type(name))
     .GetField("Instance",BindingFlags.Public|BindingFlags.Static)!.GetValue(null)!;
 
-string root=args[1],worker=args[2],leader=args[3],scenario=args[4];
+string root=args[1],worker=args[2],scenario=args[4];
 var location=New("Infrastructure.Storage.WorkbenchLocation",root,true,null,null);
 using var startup=(IDisposable)New("Application.WorkbenchStartup",location,root,null,null,null);
 var events=New("Application.WorkbenchEvents");
 using var mail=(IDisposable)New("Application.NotificationService",startup,events,null,Logger("Application.NotificationService"));
 var clock=new ManualClock(args.Length>7 ? DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(args[7])) : DateTimeOffset.UtcNow.AddMilliseconds(-50));
 var monitor=New("Application.AgentInterruptMonitor",startup,events,mail,Logger("Application.AgentInterruptMonitor"),clock);
-Func<string,bool> online=id=>id==leader && leader!="-";
 var json=new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
 string fields=JsonSerializer.Serialize(new Dictionary<string,string>{
     ["FF_P0_WINDOW_GRANT"]="fixture-nested-grant\\",
@@ -72,7 +72,27 @@ void Native(string screen)
     screens[1]=(0L,screen,(string?)null,screen=="clear",(string?)null,false,(string?)null);
 }
 
-void Observe()=>Call(monitor,"ObserveTerminals",terminals,online);
+void Observe()=>Call(monitor,"ObserveTerminals",terminals);
+
+object Coordinator()
+{
+    var id=Expression.Parameter(typeof(string));
+    var result=Expression.Condition(Expression.Equal(id,Expression.Constant(worker)),
+        Expression.Constant(terminal,terminal.GetType()),Expression.Constant(null,terminal.GetType()));
+    var find=Expression.Lambda(result,id).Compile();
+    return New("Application.PlatformTerminalCoordinator",startup,events,find,find,null,monitor);
+}
+
+void Transcript(object coordinator,string control,bool active,string? error,string? shortId,DateTimeOffset started)
+{
+    var entries=Array.CreateInstance(Type("Domain.PlatformTranscriptEntry"),1);
+    object? input=shortId==null ? null : New("Domain.PlatformTurnInput","fixture",null,shortId,0,false);
+    entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,input,null,null,0L,null,null,null,active,
+        error,null,null,false,started,active?null:DateTimeOffset.UtcNow),0);
+    var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
+    Call(coordinator,"UpdateTranscript",worker,control,batch);
+    Call(coordinator,"UpdateTranscript",worker,control,batch);
+}
 
 if (scenario.StartsWith("approval-",StringComparison.Ordinal))
 {
@@ -121,101 +141,90 @@ if (scenario.StartsWith("approval-",StringComparison.Ordinal))
 }
 else if (scenario.StartsWith("dispatch-",StringComparison.Ordinal))
 {
-    if (scenario=="dispatch-native") Native("clear");
-    else Platform();
+    Platform();
     if (scenario=="dispatch-old") Set(terminal,"<GrantHash>k__BackingField","retired-grant");
     if (scenario=="dispatch-busy") Set(terminal,"ProtocolActivity","working");
     clock.Advance(scenario=="dispatch-early" ? 4 : 5);
     Call(monitor,"DispatchRetries",terminals);
     Call(monitor,"DispatchRetries",terminals);
 }
-else if (scenario=="claim-pty")
+else if (scenario=="verify-claimed-retry")
 {
     using var db=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
-    if (!(bool)Call(db,"ClaimMessage",args[5],true,false,true)!) throw new InvalidOperationException("native PTY claim failed");
+    if ((bool)Call(db,"KeepClaimedInterruptRetry",args[5])!) throw new InvalidOperationException("disabled retry can reach the protocol");
 }
-else if(scenario is "exit" or "platform-exit" or "platform-exit-old")
+else if(scenario is "exit" or "platform-exit" or "platform-exit-old" or "exit-normal" or
+    "platform-exit-received" or "platform-exit-received-normal")
 {
-    process.Code=9;
-    if(scenario!="exit")
+    Set(terminal,"<GrantHash>k__BackingField",args[6]);
+    if(scenario.StartsWith("platform",StringComparison.Ordinal))
     {
         Set(terminal,"<ControlName>k__BackingField","control");
-        Set(terminal,"<GrantHash>k__BackingField","current-grant");
         Set(terminal,"PlatformReady",true);
     }
+    if (scenario is "platform-exit-received" or "platform-exit-received-normal")
+        Transcript(Coordinator(),"control",true,null,args[5][..8],DateTimeOffset.UtcNow.AddSeconds(-1));
+    process.Code=scenario.EndsWith("-normal",StringComparison.Ordinal) ? 0u : 9u;
     var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
     Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
-    Call(monitor,"TerminalExited",worker,terminal,null,online);
+    Call(monitor,"TerminalExited",worker,terminal,null);
+}
+else if (scenario is "user-stop" or "user-interrupt-send")
+{
+    Platform();
+    string control="ff-interrupt-test-"+Guid.NewGuid().ToString("N");
+    Set(terminal,"<ControlName>k__BackingField",control);
+    Set(terminal,"PlatformReady",true);
+    var coordinator=Coordinator();
+    string action=scenario=="user-stop"?"interrupt":"interrupt-send";
+    var started=DateTimeOffset.UtcNow.AddSeconds(-5);
+    using var server=new NamedPipeServerStream(control,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
+    using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+    var responding=Respond();
+    await (Task)Call(coordinator,"PlatformAction",worker,"fixture-generation",action,args[5],null,timeout.Token,null,null)!;
+    await responding;
+    Transcript(coordinator,control,false,sample,args[5][..8],started);
+    process.Code=9;
+    Call(monitor,"TerminalExited",worker,terminal,null);
+
+    async Task Respond()
+    {
+        await server.WaitForConnectionAsync(timeout.Token);
+        using var reader=new StreamReader(server,leaveOpen:true);
+        using var writer=new StreamWriter(server,leaveOpen:true){AutoFlush=true};
+        string? line=await reader.ReadLineAsync(timeout.Token);
+        if (line==null || JsonDocument.Parse(line).RootElement.GetProperty("Action").GetString()!=action)
+            throw new InvalidOperationException("unexpected terminal control");
+        await writer.WriteLineAsync("{\"Ok\":true}");
+    }
 }
 else if(scenario.StartsWith("platform",StringComparison.Ordinal))
 {
     Set(terminal,"<ControlName>k__BackingField","control");
     Set(terminal,"<GrantHash>k__BackingField",args[6]);
-    Func<string,bool> known=id=>id==worker||online(id);
-    var id=Expression.Parameter(typeof(string));
-    var result=Expression.Condition(Expression.Invoke(Expression.Constant(known),id),
-        Expression.Constant(terminal,terminal.GetType()),Expression.Constant(null,terminal.GetType()));
-    var find=Expression.Lambda(result,id).Compile();
-    var coordinator=New("Application.PlatformTerminalCoordinator",startup,events,find,find,null,monitor);
-    var entries=Array.CreateInstance(Type("Domain.PlatformTranscriptEntry"),1);
     var approval=scenario=="platform-approval" ? New("Domain.PlatformApproval",new string('a',32),"read","fixture",false,false) : null;
     if(approval!=null) Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus","tool",null,0,0L,0L,approval,false,false,false));
     bool retry=scenario=="platform-retry";
-    object? input=scenario=="platform-input" ? New("Domain.PlatformTurnInput","fixture",null,args[5][..8],0,false) : null;
-    entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,input,null,null,0L,null,null,null,retry,
-        retry?null:sample,null,null,false,null,null),0);
-    var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
-    Call(coordinator,"UpdateTranscript",worker,"control",batch);
-    Call(coordinator,"UpdateTranscript",worker,"control",batch);
+    bool complete=scenario=="platform-completed";
+    string? shortId=scenario is "platform-input" or "platform-late" or "platform-completed" ? args[5][..8] : null;
+    var started=scenario=="platform-late" ? DateTimeOffset.UtcNow.AddSeconds(-10) : DateTimeOffset.UtcNow;
+    Transcript(Coordinator(),"control",retry,retry||complete?null:sample,shortId,started);
+    if (complete)
+    {
+        Platform();
+        Observe();
+        clock.Advance(60);
+        Observe();
+    }
 }
 else
 {
-    bool native=scenario is "idle" or "resumed" or "unknown" or "progress" or "silent-native";
-    if (native) Native("clear");
-    else Platform(scenario=="silent-phase" ? "working" : null,
-        scenario=="silent-approval" ? New("Domain.PlatformApproval",new string('a',32),"read","fixture",false,false) : null);
-    if (scenario=="silent-transcript")
-    {
-        var entries=Array.CreateInstance(Type("Domain.PlatformTranscriptEntry"),1);
-        entries.SetValue(New("Domain.PlatformTranscriptEntry",1L,"turn",null,null,null,null,0L,null,null,null,true,null,null,null,false,null,null),0);
-        var batch=New("Domain.PlatformTranscriptBatch",1L,1L,false,entries);
-        Call(terminal.GetType().GetProperty("Transcript",flags)!.GetValue(terminal)!,"Apply",batch);
-    }
-    var activity=events.GetType().GetProperty("WindowActivity",flags)!.GetValue(events)!;
-    using var plugin=scenario=="silent-plugin"
-        ? (IDisposable)Call(activity,"BeginPlugin",worker,args[6])! : null;
-    var replay=terminal.GetType().GetField("replay",flags)!.GetValue(terminal)!;
-    Call(replay,"Enqueue",New("Infrastructure.Terminal.TerminalFrame",1L,Encoding.UTF8.GetBytes(sample),0));
+    if (scenario=="idle-native") Native("clear");
+    else Platform();
     Observe();
-    clock.Advance(24);
+    clock.Advance(60);
     Observe();
-    if (scenario=="resumed")
-    {
-        Native("running");
-        Observe();
-        Native("clear");
-        Observe();
-    }
-    if (scenario=="unknown")
-    {
-        Native("unknown");
-        Observe();
-        clock.Advance(25);
-        Native("clear");
-        Observe();
-    }
-    if (scenario=="progress")
-    {
-        using var db=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
-        Call(db,"NoteInterruptReply",args[5]);
-    }
-    if (scenario=="silent-short-plugin") ((IDisposable)Call(activity,"BeginPlugin",worker,args[6])!).Dispose();
-    if (scenario=="silent-short-phase") Call(terminal,"NoteProtocolActivity");
-    if (scenario!="silent-early")
-    {
-        clock.Advance(1);
-        Observe();
-    }
 }
 
 while (HasMail()) { }

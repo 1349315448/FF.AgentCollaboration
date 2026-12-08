@@ -140,6 +140,20 @@ internal static class WorkbenchEndpoints
             using var state = new WorkbenchStore(startup.Root);
             return new { idleSleepMinutes = state.SaveIdleSleep(input) };
         });
+        var failedTurnRetry = app.MapGroup("/api/settings/failed-turn-retry").RequireFullControlPage();
+        failedTurnRetry.MapGet("", () =>
+        {
+            using var state = new WorkbenchStore(startup.Root);
+            return new { enabled = state.AutoRetryFailedTurn() };
+        });
+        failedTurnRetry.MapPut("", (FailedTurnRetryPreference input, WorkbenchEvents events) =>
+        {
+            if (input.Enabled is not bool enabled) throw new WorkbenchError("请选择是否启用失败续办");
+            using var state = new WorkbenchStore(startup.Root);
+            state.SetAutoRetryFailedTurn(enabled);
+            events.Changed();
+            return new { enabled };
+        });
         app.MapGet("/api/settings", () => { using var state = new WorkbenchStore(startup.Root); return location.Settings(state); });
         app.MapPut("/api/settings", (WorkbenchPaths input) =>
         {

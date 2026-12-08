@@ -1040,7 +1040,7 @@ internal sealed partial class Workbench : BackgroundService
                     if (window.Online && terminals.TryGetValue(window.Id, out var terminal) && !terminal.Online)
                         await ReleaseExited(state, window.Id, terminal, stoppingToken);
                 events.WindowActivity.Tick(ObserveActivity);
-                interrupts.ObserveTerminals(terminals,HasLiveTerminal);
+                interrupts.ObserveTerminals(terminals);
                 await SleepIdleWindows(state, stoppingToken);
                 foreach (var id in state.WakeTargets())
                 {
@@ -1242,7 +1242,7 @@ internal sealed partial class Workbench : BackgroundService
                 }
                 else if (terminal.PlatformStartupError(window.Engine) is { } reason)
                     wakeErrors[id] = reason;
-                interrupts.TerminalExited(id,terminal,window.Session,HasLiveTerminal);
+                interrupts.TerminalExited(id,terminal,window.Session);
                 events.RefreshPages();
             }
         }

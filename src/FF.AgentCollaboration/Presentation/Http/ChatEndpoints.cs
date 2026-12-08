@@ -17,7 +17,7 @@ internal static class ChatEndpoints
     internal static void Map(WebApplication app,WorkbenchStartup startup)
     {
         var chat = app.MapGroup("/api/topics/{id}/chat");
-        app.MapPost("/api/windows/{id}/messages", async (string id,HttpRequest request,CancellationToken ct) =>
+        app.MapPost("/api/windows/{id}/messages", async (string id,HttpRequest request,WorkbenchEvents events,CancellationToken ct) =>
         {
             if (!request.HasFormContentType) return Results.BadRequest(new { error = "请使用表单发送消息" });
             var bodySize = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
@@ -35,6 +35,7 @@ internal static class ChatEndpoints
                 foreach (var file in form.Files) uploads.Add(new(file.FileName,file.OpenReadStream()));
                 using var db = new WorkbenchStore(startup.Root);
                 db.PostPaneMessage(WorkbenchInput.Id(id),key.ToString("N"),form["text"].ToString(),uploads);
+                events.Changed();
                 return Results.Ok(new { id = key.ToString("N") });
             }
             catch (InvalidDataException) { return Results.BadRequest(new { error = "附件表单无效，每个文件最多 20 MiB" }); }

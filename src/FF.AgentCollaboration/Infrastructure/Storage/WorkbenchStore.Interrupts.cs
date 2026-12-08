@@ -2,9 +2,8 @@ using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Infrastructure.Storage;
 
-internal sealed record InterruptRecovery(string GrantHash,string? Reference,long RetryAt,string? SilentRun=null);
+internal sealed record InterruptRecovery(string GrantHash,long RetryAt);
 internal sealed record InterruptRetry(string Task,string Window,string? GrantHash,long Due);
-internal sealed record SilentInterruptTask(string Id,string Run,long LastProgress);
 
 internal sealed partial class WorkbenchStore
 {
@@ -12,6 +11,8 @@ internal sealed partial class WorkbenchStore
     {
         if (!Read("PRAGMA table_info(inbox)",row=>row.GetString(1)).Contains("delivered_run"))
             Exec("ALTER TABLE inbox ADD COLUMN delivered_run TEXT");
+        if (!Read("PRAGMA table_info(windows)",row=>row.GetString(1)).Contains("interrupt_takeover_at"))
+            Exec("ALTER TABLE windows ADD COLUMN interrupt_takeover_at INTEGER NOT NULL DEFAULT 0");
         Exec("""
             CREATE TABLE IF NOT EXISTS agent_interrupt(
                 task TEXT PRIMARY KEY REFERENCES inbox(id) ON DELETE CASCADE,
@@ -28,12 +29,49 @@ internal sealed partial class WorkbenchStore
             CREATE INDEX IF NOT EXISTS agent_interrupt_due ON agent_interrupt(retry_due) WHERE retry_due IS NOT NULL;
             CREATE UNIQUE INDEX IF NOT EXISTS agent_interrupt_message ON agent_interrupt(retry_message) WHERE retry_message IS NOT NULL;
             """);
+        // An interrupted host cannot resume a previous terminal generation.
+        CancelInterruptRetries();
     }
 
-    private void NoteInterruptReply(string task) => Exec("""
-        INSERT INTO agent_interrupt(task,last_reply) VALUES($p0,$p1)
-        ON CONFLICT(task) DO UPDATE SET last_reply=excluded.last_reply
-        """,task,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+    private const string AutoRetrySetting = "auto_retry_failed_turn";
+
+    internal bool AutoRetryFailedTurn() => Setting(AutoRetrySetting)=="1";
+
+    internal void SetAutoRetryFailedTurn(bool enabled) => Atomic(() =>
+    {
+        Exec("INSERT OR REPLACE INTO settings VALUES($p0,$p1)",AutoRetrySetting,enabled?"1":"0");
+        if (!enabled) CancelInterruptRetries();
+    });
+
+    internal void TakeOverInterrupt(string window,string? grantHash)
+    {
+        if (grantHash==null) return;
+        Atomic(() =>
+        {
+            if (InterruptRun(window,grantHash)==null)
+                throw new WorkbenchError("当前平台终端已切换，请刷新后重试",WorkbenchFailure.Conflict);
+            MarkInterruptTakeover(window);
+        });
+    }
+
+    private void MarkInterruptTakeover(string window)
+    {
+        Exec("UPDATE windows SET interrupt_takeover_at=max(interrupt_takeover_at,$p1) WHERE id=$p0",
+            window,DateTimeOffset.UtcNow.UtcTicks);
+        CancelInterruptRetries(window);
+    }
+
+    private void CancelInterruptRetries(string? window=null)
+    {
+        Exec("""
+            UPDATE agent_interrupt SET retry_due=NULL WHERE retry_due IS NOT NULL
+                AND ($p0 IS NULL OR task IN (SELECT id FROM inbox WHERE target=$p0))
+            """,window);
+        Exec("""
+            UPDATE inbox SET state='cancelled',acknowledged=1,wake_requested=0
+            WHERE source=$p1 AND ($p0 IS NULL OR target=$p0) AND state IN ('pending','writing','delivery_uncertain') AND acknowledged=0
+            """,window,InboxItem.InterruptRetrySource);
+    }
 
     private const string ExpectsInterruptReply = """
         coalesce(i.reply_policy,CASE WHEN i.source IN ('workbench-user','workbench-pane-user')
@@ -60,22 +98,13 @@ internal sealed partial class WorkbenchStore
         AND NOT EXISTS(SELECT 1 FROM session_continuation j WHERE j.window_id=w.id AND j.stage IN ('queued','starting','handoff'))
         """;
 
-    internal List<SilentInterruptTask> SilentInterruptTasks(string window,string grantHash) => Read($"""
-        SELECT i.id,w.grant_hash||':'||coalesce(w.session,''),max(coalesce(a.last_reply,0),coalesce(i.working_reported_at,0))
-        FROM windows w JOIN topics t ON t.id=w.topic_id AND t.status='active' AND t.deleted_at IS NULL
-        JOIN inbox i ON i.target=w.id AND i.topic_id=w.topic_id LEFT JOIN agent_interrupt a ON a.task=i.id
-        WHERE w.id=$p0 AND w.grant_hash=$p1 AND w.online=1 AND w.closed=0
-          AND (i.working_run=w.grant_hash||':'||coalesce(w.session,'') OR i.delivered_run=w.grant_hash||':'||coalesce(w.session,''))
-          AND {OpenInterruptTask} AND a.retry_due IS NULL AND {InterruptWaits}
-        ORDER BY i.rowid
-        """,row=>new SilentInterruptTask(row.GetString(0),row.GetString(1),row.GetInt64(2)),window,grantHash,null);
-
     private List<string> InterruptTasks(string window,string? run,string? original,bool exited) => Read($"""
         SELECT i.id FROM inbox i LEFT JOIN agent_interrupt a ON a.task=i.id
         WHERE i.target=$p0 AND {OpenInterruptTask}
           AND (a.retry_due IS NULL OR $p3)
-          AND (i.id=$p2 OR i.work_state='working' AND ($p1 IS NULL OR i.working_run=$p1)
-               OR $p3 AND $p1 IS NOT NULL AND a.retry_run=$p1)
+          AND (i.id=$p2 AND (i.delivered_run=$p1 OR i.working_run=$p1)
+               OR i.work_state='working' AND i.working_run=$p1
+               OR $p3 AND a.retry_run=$p1)
         ORDER BY i.rowid
         """,row=>row.GetString(0),window,run,original,exited);
 
@@ -98,63 +127,47 @@ internal sealed partial class WorkbenchStore
         WHERE id=$p0 AND grant_hash=$p1 AND online=1 AND closed=0
         """,row=>row.GetString(0),window,grantHash).SingleOrDefault();
 
-    internal (string Topic,string Post,string? UserNotice)? RecordInterrupt(string windowId,string reason,string summary,
-        Func<string,bool> online,string? run,InterruptRecovery? recovery=null,IReadOnlyList<SilentInterruptTask>? observedTasks=null)
+    internal (string Topic,string Post,string Notice)? RecordInterrupt(string windowId,string reason,string summary,
+        string? run,long? startedAt,string? reference,InterruptRecovery? recovery)
     {
-        var created=new List<string>();
-        (string Topic,string Post,string? UserNotice)? result=null;
-        try
+        (string Topic,string Post,string Notice)? result=null;
+        Atomic(() =>
         {
-            Atomic(() =>
+            var window=Window(windowId);
+            var topic=Topic(window.TopicId);
+            if (topic.Status!="active" || HasInterruptConfirmation(windowId)) return;
+            if (startedAt is long start && Read("""
+                SELECT 1 FROM windows WHERE id=$p0 AND interrupt_takeover_at<>0 AND interrupt_takeover_at>=$p1
+                """,_=>true,windowId,start).Count>0) return;
+            if (recovery!=null)
             {
-                var window=Window(windowId);
-                var topic=Topic(window.TopicId);
-                if (topic.Status!="active" || HasInterruptConfirmation(windowId)) return;
-                if (recovery!=null)
-                {
-                    run=InterruptRun(windowId,recovery.GrantHash);
-                    if (run==null || (recovery.SilentRun is { } observedRun ? run!=observedRun : !window.PlatformInbox)) return;
-                }
-                var tasks=observedTasks==null
-                    ? InterruptTasks(windowId,run,InterruptOriginal(windowId,recovery?.Reference),exited:recovery==null)
-                    : SilentInterruptTasks(windowId,recovery!.GrantHash).Intersect(observedTasks).Select(task=>task.Id).ToList();
-                if (recovery!=null && window.AutoReceive && !window.DedicatedReadOnly)
-                    tasks.RemoveAll(task=>Exec("""
-                        INSERT INTO agent_interrupt(task,auto_retried,retry_due,retry_run) VALUES($p0,1,$p1,$p2)
-                        ON CONFLICT(task) DO UPDATE SET auto_retried=1,retry_due=excluded.retry_due,retry_run=excluded.retry_run
-                        WHERE agent_interrupt.auto_retried=0 AND agent_interrupt.alerted=0
-                        """,task,recovery.RetryAt,run)==1);
-                if (tasks.Count==0) return;
-                foreach (string task in tasks)
-                    Exec("""
-                        INSERT INTO agent_interrupt(task,alerted) VALUES($p0,1)
-                        ON CONFLICT(task) DO UPDATE SET alerted=1,retry_due=NULL
-                        """,task);
-                string post=Guid.NewGuid().ToString("N");
-                string taskList=string.Join("、",tasks.Take(12).Select(task=>task[..8]))+
-                    (tasks.Count>12 ? $" 等 {tasks.Count} 项" : "");
-                var sender=new ChatOrigin("workbench-system","工作台",topic.Id,topic.Project);
-                string title=$"@{window.Name} 异常停工";
-                string detail=$"{title} · {reason}\n未结案 MSG_ID：{taskList}"+(summary.Length==0?"":"\n"+summary);
-                if (topic.LeaderWindowId is not { } leaderId || leaderId==windowId || !online(leaderId))
-                {
-                    SaveChat(post,sender,detail,[]);
-                    result=(topic.Id,post,detail);
-                    return;
-                }
-                var leader=Window(leaderId);
-                SaveChat(post,sender,$"{title} · 已通知组长 @{leader.Name}",[]);
-                var delivery=EnqueueLocal(sender,leader,detail,[],null,null,false,null,true,created,replyPolicy:"none");
-                LinkChat(delivery.Id,post,topic.Id,leader.Id,leader.Name);
-                result=(topic.Id,post,null);
-            });
-            return result;
-        }
-        catch
-        {
-            foreach (string path in created) File.Delete(path);
-            throw;
-        }
+                run=InterruptRun(windowId,recovery.GrantHash);
+                if (run==null || !window.PlatformInbox) return;
+            }
+            string? original=InterruptOriginal(windowId,reference);
+            var tasks=InterruptTasks(windowId,run,original,exited:recovery==null);
+            if (recovery!=null && original!=null && tasks.Contains(original) && window.AutoReceive &&
+                !window.DedicatedReadOnly && AutoRetryFailedTurn() && Exec("""
+                    INSERT INTO agent_interrupt(task,auto_retried,retry_due,retry_run) VALUES($p0,1,$p1,$p2)
+                    ON CONFLICT(task) DO UPDATE SET auto_retried=1,retry_due=excluded.retry_due,retry_run=excluded.retry_run
+                    WHERE agent_interrupt.auto_retried=0 AND agent_interrupt.alerted=0
+                    """,original,recovery.RetryAt,run)==1)
+                tasks.Remove(original);
+            if (tasks.Count==0) return;
+            foreach (string task in tasks)
+                Exec("""
+                    INSERT INTO agent_interrupt(task,alerted) VALUES($p0,1)
+                    ON CONFLICT(task) DO UPDATE SET alerted=1,retry_due=NULL
+                    """,task);
+            string post=Guid.NewGuid().ToString("N");
+            string taskList=string.Join("、",tasks.Take(12).Select(task=>task[..8]))+
+                (tasks.Count>12 ? $" 等 {tasks.Count} 项" : "");
+            var sender=new ChatOrigin("workbench-system","工作台",topic.Id,topic.Project);
+            string detail=$"@{window.Name} 异常停工 · {reason}\n未结案 MSG_ID：{taskList}"+(summary.Length==0?"":"\n"+summary);
+            SaveChat(post,sender,detail,[]);
+            result=(topic.Id,post,detail);
+        });
+        return result;
     }
 
     internal List<InterruptRetry> DueInterruptRetries(long now) => Read("""
@@ -170,8 +183,8 @@ internal sealed partial class WorkbenchStore
         {
             bool eligible=idle && CanResumeInterrupt(retry.Task);
             if (Exec("""
-                UPDATE agent_interrupt SET retry_due=NULL,auto_retried=$p2 WHERE task=$p0 AND retry_due=$p1
-                """,retry.Task,retry.Due,eligible)!=1 || !eligible) return;
+                UPDATE agent_interrupt SET retry_due=NULL WHERE task=$p0 AND retry_due=$p1
+                """,retry.Task,retry.Due)!=1 || !eligible) return;
 
             string id=Guid.NewGuid().ToString("N");
             string replyGuide=RetryReplyGuidance(Preview(retry.Task));
@@ -201,6 +214,7 @@ internal sealed partial class WorkbenchStore
 
     private bool CanResumeInterrupt(string task,string? retryMessage=null)
     {
+        if (!AutoRetryFailedTurn()) return false;
         string? window=Read($"""
             SELECT i.target FROM agent_interrupt a JOIN inbox i ON i.id=a.task
             JOIN windows w ON w.id=i.target AND w.topic_id=i.topic_id
@@ -226,4 +240,10 @@ internal sealed partial class WorkbenchStore
         Exec("UPDATE inbox SET state='cancelled',acknowledged=1 WHERE id=$p0",item.Id);
         return true;
     }
+
+    internal bool KeepClaimedInterruptRetry(string id) => AtomicResult(() =>
+    {
+        var item=Preview(id);
+        return item.Source==InboxItem.InterruptRetrySource && item.State=="writing" && !CancelUnavailableInterruptRetry(item);
+    });
 }

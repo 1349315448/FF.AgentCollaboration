@@ -4,6 +4,7 @@ import { SignalingPreferences } from "../federation/SignalingPreferences";
 import { LanAccessSettings } from "./LanAccessSettings";
 import { EmailReminderSettings } from "./EmailReminderSettings";
 import { IdleSleepSettings } from "./IdleSleepSettings";
+import { FailedTurnRetrySettings } from "./FailedTurnRetrySettings";
 import { RemoteDeviceSettings } from "./RemoteDeviceSettings";
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { ResourceManager } from "./ResourceManager";
@@ -37,7 +38,7 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
           </select>
         </label>
       </section>
-      {fullControlWorkbench && active && category==="general" && <IdleSleepSettings/>}
+      {fullControlWorkbench && active && category==="general" && <><IdleSleepSettings/><FailedTurnRetrySettings/></>}
       <section><h3>数据存储与交接目录</h3><div id="settings-paths"></div><p id="settings-database"></p>
         <button type="button" className="button primary" id="save-paths">保存目录配置</button>
       </section>

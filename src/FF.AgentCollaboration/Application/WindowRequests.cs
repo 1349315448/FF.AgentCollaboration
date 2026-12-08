@@ -8,6 +8,7 @@ internal sealed record AgentConfiguration(string? Name, string? Role, string? En
 internal sealed record ChangeSession(bool NewSession, string? Session);
 internal sealed record HistoryAction(string? Session, bool Archived, string? Engine = null);
 internal sealed record ChangeAutoReceive(bool? Enabled, string? Mode, bool? Batch = null);
+internal sealed record FailedTurnRetryPreference(bool? Enabled);
 internal sealed record OpenApproval(string Terminal);
 internal sealed record ChangeApproval(string? Terminal, string Approval, bool Restart = false);
 internal sealed record RenameAgent(string? Name);

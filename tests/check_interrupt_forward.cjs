@@ -60,9 +60,38 @@ async function verify() {
           assert.equal(await item(id).locator(".chat-destination").innerText(),"→ @转发对象一、@转发对象二");
         }
       }
+      if (width >= 600) {
+        await page.locator("#open-settings").click();
+        await page.locator("#settings-category-general").click();
+      } else {
+        await page.getByRole("navigation",{name:"手机工作区"}).getByRole("button",{name:"设置",exact:true}).click();
+        await page.locator(".settings-index").getByRole("button",{name:/常规与外观/}).click();
+      }
+      const retry=page.getByRole("switch",{name:"失败后自动续办一次"});
+      await retry.and(page.locator(":enabled")).waitFor();
+      assert.equal(await retry.isChecked(),false);
+      const [enabled]=await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith("/api/settings/failed-turn-retry")&&r.request().method()==="PUT"),
+        retry.click()
+      ]);
+      assert.deepEqual(await enabled.json(),{enabled:true});
+      await page.getByText("失败续办已开启",{exact:true}).waitFor();
+      assert.equal(await retry.isChecked(),true);
+      await retry.scrollIntoViewIfNeeded();
+      const settings=page.locator(".settings-scroll:visible");
+      assert.ok(await settings.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.ok(await retry.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+      await page.screenshot({path:path.join(output,`${width}x${height}-失败续办设置.png`)});
+      const [disabled]=await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith("/api/settings/failed-turn-retry")&&r.request().method()==="PUT"),
+        retry.click()
+      ]);
+      assert.deepEqual(await disabled.json(),{enabled:false});
+      await page.getByText("失败续办已关闭",{exact:true}).waitFor();
+      assert.equal(await retry.isChecked(),false);
       assert.deepEqual(errors,[]);
       await page.close();
-      console.log(`PASS ${width}x${height}: three ordinary sources, confirmed recipients, draft kept, attachment bytes and no overflow`);
+      console.log(`PASS ${width}x${height}: forwarding and retry switch load, enable, disable and layout`);
     }
   } finally {await browser.close();}
 }

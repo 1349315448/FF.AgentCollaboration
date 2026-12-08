@@ -63,7 +63,8 @@ internal static class DeliveryInbox
     {
         id=item.Id, message=item.AsText(guidance), text=item.Text, from=item.From,
         replyPolicy=item.ReplyPolicy, document=item.Document!=null, attachments=item.Files.Length,
-        manual=item.NativeOffer is "manual" or "deferred" or "priority" or "batch-manual"
+        manual=item.NativeOffer is "manual" or "deferred" or "priority" or "batch-manual",
+        interruptRetry=item.Source==InboxItem.InterruptRetrySource
     };
 
     private static string Message(InboxDelivery delivery,string? guidance)

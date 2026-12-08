@@ -106,11 +106,9 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
                 events.WindowActivity.Signal(id);
                 events.Changed();
             }
-            interrupts.PlatformBatch(id,terminal,batch,IsOnline);
+            interrupts.PlatformBatch(id,terminal,batch);
         }
     }
-
-    private bool IsOnline(string id) => findTerminal(id)?.Online==true;
 
     private static bool EntryInputTooLong(PlatformTurnInput? input) =>
         input?.Text?.Length>12000 || input?.Sender?.Length>120 || input?.ShortId?.Length>8;
@@ -160,6 +158,11 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
             if (model?.Length>240 || effort?.Length>240) throw new WorkbenchError("模型或推理档位参数过长");
         }
         else if (action is not ("reconnect" or "interrupt")) throw new WorkbenchError("不支持的终端操作");
+        if (action is "interrupt" or "interrupt-send")
+        {
+            using var state=new WorkbenchStore(startup.Root);
+            state.TakeOverInterrupt(id,terminal.GrantHash);
+        }
         try { await PlatformTerminalControl.Send(control,new(action,value,model,effort,requestId),ct); }
         finally { events.Changed(); }
     }

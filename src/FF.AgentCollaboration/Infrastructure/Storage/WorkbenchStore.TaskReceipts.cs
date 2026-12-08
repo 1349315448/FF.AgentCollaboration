@@ -103,7 +103,6 @@ internal sealed partial class WorkbenchStore
     {
         ConfirmTaskDelivered(task.Id);
         if (task.State is "completed" or "replied") throw new WorkbenchError("该任务已结案",WorkbenchFailure.Conflict);
-        NoteInterruptReply(task.Id);
         if (final) SetTaskState(task.Id,task.ExpectsReply ? "replied" : "completed");
         else if (task.State != "need_info") SetTaskState(task.Id,"working");
     }

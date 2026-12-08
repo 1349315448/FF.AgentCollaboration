@@ -352,7 +352,6 @@ internal sealed partial class WorkbenchStore
             {
                 ConfirmTaskDelivered(task.Id);
                 if (task.ExpectsReply || task.Source==InboxItem.ScheduleSource) RecordTaskReply(task,final);
-                else NoteInterruptReply(task.Id);
             }
         });
         return new(post,InboxItem.ChatUser,"",body,[],path,null,"delivered");

@@ -89,7 +89,7 @@ internal sealed partial class WorkbenchStore
         Exec("""
             UPDATE inbox SET native_offer=CASE WHEN native_offer='manual' THEN 'manual' END,native_offered_at=unixepoch()
             WHERE target=$p0 AND state='pending' AND native_offer IS NOT NULL;
-            UPDATE windows SET grant_hash=$p1,online=1,idle_sleeping=0,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4 WHERE id=$p0 AND closed=0
+            UPDATE windows SET grant_hash=$p1,online=1,idle_sleeping=0,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4,interrupt_takeover_at=0 WHERE id=$p0 AND closed=0
             """,
             window.Id, Hash(grant), window.Session, window.SessionTitle, window.Approval, window.ActiveTerminalMode);
     internal void RestoreSession(AgentWindow previous) =>

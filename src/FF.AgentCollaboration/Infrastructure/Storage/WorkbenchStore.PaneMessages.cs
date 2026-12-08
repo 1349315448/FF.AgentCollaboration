@@ -50,6 +50,7 @@ internal sealed partial class WorkbenchStore
                 if (AlreadySent()) return;
                 var window = Recipient();
                 var source = new ChatOrigin(InboxItem.PaneUser,"工作台用户",window.TopicId,RegisteredProject(LogicalProject(window.Project)));
+                MarkInterruptTakeover(target);
                 EnqueueLocal(source,window,body,[],null,null,false,null,true,created,created.ToArray(),id);
                 retained = true;
             });

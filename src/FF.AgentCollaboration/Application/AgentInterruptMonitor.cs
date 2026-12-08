@@ -11,7 +11,6 @@ namespace FF.AgentCollaboration.Application;
 internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEvents events,NotificationService notices,
     ILogger<AgentInterruptMonitor> logger,TimeProvider clock)
 {
-    private sealed record IdleWatch(string Generation,long Since,long LastActivity,long TranscriptRevision,IReadOnlyList<SilentInterruptTask> Tasks);
     private sealed class ApprovalWatch(string generation)
     {
         internal string Generation { get; }=generation;
@@ -19,9 +18,7 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         internal long Since;
         internal readonly HashSet<string> Notified=[];
     }
-    private readonly Dictionary<string,IdleWatch> idle=[];
     private readonly Dictionary<string,ApprovalWatch> approvals=[];
-    private static readonly TimeSpan IdleGrace=TimeSpan.FromSeconds(25);
     private static readonly TimeSpan ApprovalGrace=TimeSpan.FromSeconds(25);
     private static readonly TimeSpan RetryBackoff=TimeSpan.FromSeconds(5);
     private static readonly TimeSpan RetryIdleWindow=TimeSpan.FromSeconds(30);
@@ -32,9 +29,9 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         @"\b(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w-]{12,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+|(?<=://)[^\s/@:]+:[^\s/@]+(?=@)",
         RegexOptions.CultureInvariant|RegexOptions.IgnoreCase);
 
-    internal void PlatformBatch(string window,TerminalSession terminal,PlatformTranscriptBatch batch,Func<string,bool> online)
+    internal void PlatformBatch(string window,TerminalSession terminal,PlatformTranscriptBatch batch)
     {
-        var failure=batch.Entries.Where(turn=>turn.Kind=="turn" && !turn.InProgress && !string.IsNullOrWhiteSpace(turn.Error))
+        var failure=batch.Entries.Where(turn=>turn.Kind=="turn" && turn.StartedAtUtc!=null && !turn.InProgress && !string.IsNullOrWhiteSpace(turn.Error))
             .MaxBy(turn=>turn.Id);
         if (failure==null) return;
         lock (terminal.Transcript)
@@ -43,21 +40,25 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
             terminal.LastMonitoredFailure=failure.Id;
         }
         if (!terminal.Online || terminal.GrantHash is not { } grantHash || terminal.PlatformStatus?.PendingApproval!=null) return;
-        var retry=new InterruptRecovery(grantHash,failure.Input?.ShortId,(clock.GetUtcNow()+RetryBackoff).ToUnixTimeMilliseconds());
-        Publish(window,"平台终端本轮失败",Sanitize(failure.Error!),online,recovery:retry);
+        var retry=new InterruptRecovery(grantHash,(clock.GetUtcNow()+RetryBackoff).ToUnixTimeMilliseconds());
+        Publish(window,"平台终端本轮失败",Sanitize(failure.Error!),startedAt:failure.StartedAtUtc!.Value.UtcTicks,
+            reference:failure.Input?.ShortId,recovery:retry);
     }
 
-    internal void TerminalExited(string window,TerminalSession terminal,string? session,Func<string,bool> online)
+    internal void TerminalExited(string window,TerminalSession terminal,string? session)
     {
+        if (terminal.ExitCode==0 || terminal.GrantHash is not { } grantHash) return;
         bool platform=terminal.ControlName!=null;
         if (platform ? !terminal.PlatformReady || terminal.PlatformStatus?.PendingApproval!=null : terminal.NativeApprovalVisible)
             return;
         string kind=platform ? "平台终端" : "原生终端";
-        string? run=platform ? $"{terminal.GrantHash}:{session}" : null;
-        Publish(window,$"{kind}意外退出（退出码 {terminal.ExitCode?.ToString()??"未知"}）",Tail(terminal.DiagnosticTail()),online,run:run);
+        var turn=platform ? terminal.Transcript.Read().Entries.LastOrDefault(t=>t.Kind=="turn" && t.StartedAtUtc!=null) : null;
+        long? startedAt=platform ? turn?.StartedAtUtc?.UtcTicks ?? 0L : null;
+        Publish(window,$"{kind}意外退出（退出码 {terminal.ExitCode?.ToString()??"未知"}）",
+            Tail(terminal.DiagnosticTail()),$"{grantHash}:{session}",startedAt,reference:turn?.Input?.ShortId);
     }
 
-    internal void ObserveTerminals(IReadOnlyDictionary<string,TerminalSession> terminals,Func<string,bool> online)
+    internal void ObserveTerminals(IReadOnlyDictionary<string,TerminalSession> terminals)
     {
         var live=new HashSet<string>();
         foreach (var (window,terminal) in terminals)
@@ -66,9 +67,7 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
             live.Add(window);
             string? approval=terminal.PlatformStatus?.PendingApproval?.Id;
             ObserveApprovalState(window,terminal.Generation,approval,terminal.ControlName==null && terminal.NativeApprovalVisible);
-            ObserveSilentState(window,terminal,online);
         }
-        foreach (string window in idle.Keys.Where(key=>!live.Contains(key)).ToArray()) idle.Remove(window);
         foreach (string window in approvals.Keys.Where(key=>!live.Contains(key)).ToArray()) approvals.Remove(window);
         DispatchRetries(terminals);
     }
@@ -115,6 +114,7 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         try
         {
             using var db=new WorkbenchStore(startup.Root);
+            if (!db.AutoRetryFailedTurn()) return;
             long now=clock.GetUtcNow().ToUnixTimeMilliseconds();
             var queued=new HashSet<string>();
             foreach (var retry in db.DueInterruptRetries(now))
@@ -144,53 +144,15 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
             new(true,"idle",null,terminal.GrantHash,terminal.LastViewActivity),default).Activity=="idle";
     }
 
-    private void ObserveSilentState(string window,TerminalSession terminal,Func<string,bool> online)
-    {
-        if (terminal.GrantHash is not { } grantHash || !IsQuiet(window,terminal))
-        {
-            idle.Remove(window);
-            return;
-        }
-        try
-        {
-            using var db=new WorkbenchStore(startup.Root);
-            var tasks=db.SilentInterruptTasks(window,grantHash);
-            if (tasks.Count==0)
-            {
-                idle.Remove(window);
-                return;
-            }
-            long activity=Math.Max(terminal.LastProtocolActivity,events.WindowActivity.LastPluginActivity(window,grantHash));
-            long transcriptRevision=terminal.Transcript.Revision;
-            if (!idle.TryGetValue(window,out var watch) || watch.Generation!=terminal.Generation ||
-                watch.LastActivity!=activity || watch.TranscriptRevision!=transcriptRevision || !watch.Tasks.SequenceEqual(tasks))
-            {
-                idle[window]=new(terminal.Generation,clock.GetTimestamp(),activity,transcriptRevision,tasks);
-                return;
-            }
-            if (clock.GetElapsedTime(watch.Since)<IdleGrace || !IsQuiet(window,terminal)) return;
-
-            idle.Remove(window);
-            var retry=new InterruptRecovery(grantHash,null,(clock.GetUtcNow()+RetryBackoff).ToUnixTimeMilliseconds(),tasks[0].Run);
-            string kind=terminal.ControlName==null ? "原生终端" : "平台终端";
-            Publish(window,$"{kind}已待命，仍有任务未结案",Tail(terminal.DiagnosticTail()),online,recovery:retry,observedTasks:tasks);
-        }
-        catch (Exception error) when (error is SqliteException or WorkbenchError or IOException)
-        {
-            idle.Remove(window);
-            logger.LogWarning("Unable to observe idle Agent {Window}: {ErrorType}",window,error.GetType().Name);
-        }
-    }
-
-    private void Publish(string window,string reason,string summary,Func<string,bool> online,string? run=null,
-        InterruptRecovery? recovery=null,IReadOnlyList<SilentInterruptTask>? observedTasks=null)
+    private void Publish(string window,string reason,string summary,string? run=null,long? startedAt=null,
+        string? reference=null,InterruptRecovery? recovery=null)
     {
         try
         {
             using var db=new WorkbenchStore(startup.Root);
-            if (db.RecordInterrupt(window,reason,summary,online,run,recovery,observedTasks) is not { } alert) return;
+            if (db.RecordInterrupt(window,reason,summary,run,startedAt,reference,recovery) is not { } alert) return;
             events.Changed();
-            if (alert.UserNotice!=null) notices.QueueBlocked(alert.Topic,alert.Post,alert.UserNotice);
+            notices.QueueBlocked(alert.Topic,alert.Post,alert.Notice);
         }
         catch (Exception error) when (error is SqliteException or WorkbenchError or IOException)
         {

@@ -47,7 +47,7 @@ internal static partial class PlatformTerminalHost
                 available ??= inbox.Reader.ReadAsync(stop.Token).AsTask();
                 string? text, id=null;
                 PlatformTurnInput? turnInput=null;
-                bool manuallyOffered=false;
+                bool manuallyOffered=false, interruptRetry=false;
                 var gate=Volatile.Read(ref connectionReady);
                 if (!rpc.Connected && await Task.WhenAny(ReadKeyboard(),gate.Task)==gate.Task) continue;
                 if (!rpc.Connected || tui.Menu!=null || await Task.WhenAny(ReadKeyboard(),available)==keyboard)
@@ -72,6 +72,7 @@ internal static partial class PlatformTerminalHost
                     var message=await channel.Receive();
                     id=(string?)message?["id"];
                     manuallyOffered=(bool?)message?["manual"]==true;
+                    interruptRetry=(bool?)message?["interruptRetry"]==true;
                     if (id!=null && reconnecting.CurrentCount==0)
                     {
                         using var db=Database();
@@ -87,13 +88,24 @@ internal static partial class PlatformTerminalHost
                 }
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 showPrompt=true;
-                await SendPrompt(text,id,turnInput,manuallyOffered);
+                await SendPrompt(text,id,turnInput,manuallyOffered,interruptRetry);
             }
         }
 
-        private async Task SendPrompt(string text,string? id,PlatformTurnInput? turnInput,bool manuallyOffered)
+        private async Task SendPrompt(string text,string? id,PlatformTurnInput? turnInput,bool manuallyOffered,bool interruptRetry)
         {
             await interaction.WaitAsync(stop.Token);
+            if (interruptRetry && id!=null)
+            {
+                bool keep=false;
+                try
+                {
+                    using var db=Database();
+                    keep=db.KeepClaimedInterruptRetry(id);
+                }
+                finally { if (!keep) interaction.Release(); }
+                if (!keep) return;
+            }
             using var request=CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             Volatile.Write(ref wireTurn,request);
             if (!rpc.Connected || reconnecting.CurrentCount==0 || request.IsCancellationRequested)
@@ -161,7 +173,7 @@ internal static partial class PlatformTerminalHost
                 Volatile.Write(ref wireTurn,null);
                 watch.Stop();
                 await interrupt.Finish();
-                tui.Finished(failure);
+                tui.Finished(turn.IsCancellationRequested ? null : failure);
                 receipt?.TrySetResult(false);
                 await reporting;
                 receipt=null;
