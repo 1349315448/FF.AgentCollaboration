@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
@@ -8,6 +9,10 @@ internal static partial class PlatformTerminalHost
     private sealed partial class PaneRuntime
     {
         private Task<string?> ReadKeyboard() => keyboard ??= Task.Run(()=>editor.Read(stop.Token));
+
+        private PlatformTurnInput ReadInboxInput(JsonNode message) => new(
+            Safe(Printable((string?)message["text"])),(string?)message["from"]??"工作台",
+            (string?)message["id"],(int?)message["attachments"]??0,(bool?)message["document"]==true);
 
         private async Task<string?> TakeKeyboard(CancellationToken ct)
         {
@@ -75,8 +80,7 @@ internal static partial class PlatformTerminalHost
                     }
                     if (id!=null)
                     {
-                        turnInput=new(Safe(Printable((string?)message?["text"])),(string?)message?["from"]??"工作台",
-                            id,(int?)message?["attachments"]??0,(bool?)message?["document"]==true);
+                        turnInput=ReadInboxInput(message!);
                         ShowInput(id,turnInput.Sender,turnInput.Text,turnInput.Attachments,turnInput.HasDocument);
                     }
                     text=(string?)message?["message"];

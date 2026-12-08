@@ -229,12 +229,36 @@ def verify(exe, case, output, baseline):
         assert advertised["members"][0]["activity"]=="working"
         paused=peer_activity(left_root,lead,home,lead_grant,"thinking","GroupRoster",dict(local_roster,active=False))
         assert paused["members"][0].get("activity") is None
+
+        downstream=api(left,"agent/commands/send_to_agent",
+                       {"target":member,"message":"请完成下游任务","replyPolicy":"required","supersedePrevious":False},
+                       **{"X-FF-Window-Grant":lead_grant})["id"]
+        for delivery in ("pending","writing","delivery_uncertain","delivered"):
+            db.execute("UPDATE inbox SET state=? WHERE id=?",(delivery,downstream))
+            db.commit()
+            delegated,_=snapshot()
+            assert delegated["activity"]=="idle" and delegated["inputReady"] and not delegated["backgroundWorking"],delivery
+        assert snapshot("thinking")[0]["activity"]=="working"
+        advertised=peer_activity(left_root,lead,home,lead_grant,"online","GroupRoster",local_roster)
+        assert advertised["members"][0].get("activity") is None
+        for field,value,restore in (("reply_policy","none","required"),("acknowledged",1,0),
+                                    ("work_state","completed","queued"),("work_state","replied","queued")):
+            db.execute(f"UPDATE inbox SET {field}=? WHERE id=?",(value,downstream))
+            db.commit()
+            assert snapshot()[0]["backgroundWorking"],(field,value)
+            db.execute(f"UPDATE inbox SET {field}=? WHERE id=?",(restore,downstream))
+            db.commit()
+        api(left,"agent/commands/send_to_agent",
+            {"target":lead,"message":"下游已结案","replyTo":downstream,"finalReply":True,"supersedePrevious":False},
+            **{"X-FF-Window-Grant":member_grant})
+        assert snapshot()[0]["backgroundWorking"]
+
         offline,_=snapshot("offline")
         assert offline["activity"]=="offline" and not offline["backgroundWorking"] and not offline["inputReady"]
         assert snapshot("pipe-ended")[0]["activity"]=="offline"
         corrected,_=snapshot("thinking")
         assert corrected["activity"]=="working" and corrected["inputReady"] and not corrected["backgroundWorking"]
-        db.execute("UPDATE inbox SET working_reported_at=working_reported_at-600001 WHERE id=?",(task,))
+        db.execute("UPDATE inbox SET working_reported_at=working_reported_at-120001 WHERE id=?",(task,))
         db.commit()
         assert not snapshot()[0]["backgroundWorking"]
         assert db.execute("SELECT work_state,state,acknowledged FROM inbox WHERE id=?",(task,)).fetchone()==("working","delivered",0)
@@ -257,7 +281,7 @@ def verify(exe, case, output, baseline):
         db.execute("UPDATE inbox SET work_state='working',topic_id=? WHERE id=?",(uuid4().hex,task))
         db.commit()
         assert not snapshot()[0]["backgroundWorking"]
-        print("PASS task receipts and snapshot: current terminal generation and session, completion, offline and topic isolation")
+        print("PASS task receipts and snapshot: downstream reply wait, two-minute decay, current generation and session, completion, offline and topic isolation")
 
         fixtures=case/"views.json"
         fixtures.write_text(json.dumps(dict(working=working,idle=idle,offline=offline,remote=remote_views)),encoding="utf8")

@@ -121,6 +121,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             if (!Read("PRAGMA table_info(inbox)", row => row.GetString(1)).Contains("native_offered_at"))
                 Exec("ALTER TABLE inbox ADD COLUMN native_offered_at INTEGER");
             InitializeDelivery();
+            InitializeTaskGuidance();
             InitializeInterrupts();
             InitializeIdleSleep(columns);
             if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("channel_confirmed"))

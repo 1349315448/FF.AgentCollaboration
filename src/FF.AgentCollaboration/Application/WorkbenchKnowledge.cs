@@ -95,6 +95,16 @@ internal static class WorkbenchKnowledge
         });
     }
 
+    internal static KnowledgeHit[] SearchIndexed(WorkbenchStore db,AgentWindow caller,string query)
+    {
+        string project=Project(db,db.LogicalProject(caller.Project),caller);
+        if (db.KnowledgeMode(project)==Disabled) return [];
+        var files=RequireFiles(db,project);
+        var scope=new ProjectScope(db,project,files);
+        return KnowledgeIndex.SearchIndexed(files,new(Query:query,TopicId:caller.TopicId,Limit:3),caller)
+            .Where(hit=>scope.Identify(hit.Path)==(hit.Scope,hit.TopicId,hit.AgentId) && files.Exists(hit.Path)).ToArray();
+    }
+
     internal static (KnowledgeDocument Document, string FullPath) ReadWithPath(WorkbenchStore db, string project, string path, AgentWindow? caller = null)
     {
         project = Project(db, project, caller);

@@ -44,11 +44,15 @@ internal sealed partial class WorkbenchStore
         AND coalesce(a.alerted,0)=0 AND {ExpectsInterruptReply}
         """;
 
+    private const string NoPendingDownstreamReply = $"""
+        NOT EXISTS(SELECT 1 FROM inbox i WHERE i.source=w.id AND i.acknowledged=0 AND {ExpectsInterruptReply}
+            AND i.state IN ('pending','writing','delivery_uncertain','delivered') AND i.work_state NOT IN ('completed','replied'))
+        """;
+
     private const string InterruptWaits = $"""
         NOT EXISTS(SELECT 1 FROM inbox i WHERE i.target=w.id AND i.acknowledged=0
             AND i.state IN ('pending','writing','delivery_uncertain') AND i.id IS NOT $p2)
-        AND NOT EXISTS(SELECT 1 FROM inbox i WHERE i.source=w.id AND i.acknowledged=0 AND {ExpectsInterruptReply}
-            AND i.state IN ('pending','writing','delivery_uncertain','delivered') AND i.work_state NOT IN ('completed','replied'))
+        AND {NoPendingDownstreamReply}
         AND NOT EXISTS(SELECT 1 FROM inbox i WHERE i.target=w.id AND i.acknowledged=0 AND i.state='delivered' AND i.work_state='need_info')
         AND NOT EXISTS(SELECT 1 FROM user_confirmations c WHERE c.requester=w.id AND c.status IN ('pending','running'))
         AND NOT EXISTS(SELECT 1 FROM session_continuation j WHERE j.window_id=w.id AND j.stage IN ('queued','starting','handoff'))
@@ -167,7 +171,8 @@ internal sealed partial class WorkbenchStore
                 """,retry.Task,retry.Due,eligible)!=1 || !eligible) return;
 
             string id=Guid.NewGuid().ToString("N");
-            string text=$"【工作台自动续办，仅此一次】原 MSG_ID：{retry.Task}。请接着完成并关联原编号回复，遇到阻塞请说明。先核对已有外部操作结果，需要再次执行时请重新发起所需确认。";
+            string replyGuide=RetryReplyGuidance(Preview(retry.Task));
+            string text=$"【工作台自动续办，仅此一次】原 MSG_ID：{retry.Task}。{replyGuide}，遇到阻塞请说明。先核对已有外部操作结果，需要再次执行时请重新发起所需确认。";
             Exec("""
                 INSERT INTO inbox(id,source,target,sender,text,files,document,state,topic_id,created_at,native_offer,native_offered_at,reply_policy)
                 SELECT $p1,$p2,i.target,'工作台', $p3,'[]',0,'pending',i.topic_id,CURRENT_TIMESTAMP,
@@ -178,6 +183,17 @@ internal sealed partial class WorkbenchStore
             queued=true;
         });
         return queued;
+    }
+
+    private static string RetryReplyGuidance(InboxItem original)
+    {
+        if (original.Source is InboxItem.ChatUser or InboxItem.PaneUser or InboxItem.ScheduleSource)
+            return $"请接着完成并向 {InboxItem.ChatUserAddress} 关联原编号回复";
+        if (!string.IsNullOrWhiteSpace(original.ReturnHint))
+            return $"请接着完成并按原回信指引关联原编号回复（原发件人：{original.From}；{original.ReturnHint}）";
+        string target=string.IsNullOrWhiteSpace(original.From) ? "原发件人" :
+            original.From.StartsWith("@",StringComparison.Ordinal) ? original.From : "@"+original.From;
+        return $"请接着完成并向 {target} 关联原编号回复（勿误回 {InboxItem.ChatUserAddress}）";
     }
 
     private bool CanResumeInterrupt(string task,string? retryMessage=null)

@@ -932,16 +932,18 @@ internal sealed partial class Workbench : BackgroundService
             if ((automatic || message.NativeOffer=="batch-manual") &&
                 await deliveryBatcher.NotifyPty(state,state.Window(message.Target),terminal,message,immediate,ct,nativeQueue:true)) return;
             if (message.Source == "peer-mailbox") await state.BeginPeerAudit(message.Id, ct);
-            if (!state.ClaimMessage(message.Id, automatic, immediate)) return;
+            bool pointer=TaskGuidance.UseNativePointer(message);
+            if (!state.ClaimMessage(message.Id, automatic, immediate, pointer)) return;
             waking.TryRemove(new KeyValuePair<string,string>(message.Target, terminal.Generation));
             events.RefreshPages();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             try
             {
-                bool received = await terminal.EnqueueWithReceipt(message, timeout.Token);
+                bool received = await terminal.EnqueueWithReceipt(message, timeout.Token,pointer ? message.PtyPointer : null);
                 if (received) terminal.NoteReading();
-                if (received) state.FinishMessage(message.Id, "delivered");
+                if (pointer) state.MarkPointerSent(message.Id);
+                else if (received) state.FinishMessage(message.Id, "delivered");
                 else state.MarkNativeQueued(message.Id);
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or System.ComponentModel.Win32Exception)
@@ -969,7 +971,7 @@ internal sealed partial class Workbench : BackgroundService
     {
         if (draft == null && !terminal.CanDeliver(!manualClick, immediate)) return false;
         if (message.Source == "peer-mailbox") await state.BeginPeerAudit(message.Id, ct);
-        bool pointer = message.NeedsPtyPointer || immediate && !terminal.CanDeliver(!manualClick);
+        bool pointer = message.NeedsPtyPointer || TaskGuidance.UseNativePointer(message) || immediate && !terminal.CanDeliver(!manualClick);
         bool claimed = false;
         try
         {

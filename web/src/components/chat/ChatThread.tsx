@@ -176,7 +176,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
       const reply=post.replyTo && quoted.get(post.replyTo);
       const sender=post.kind==="human-in" ? undefined : presence.get(post.source);
       const status=sender&&(sender.label??activityLabels[sender.activity]);
-      const senderName=system || post.source==="workbench-restart" ? post.sender : addressLabel(post.sender);
+      const senderName=system || post.source==="workbench-restart" || post.source==="workbench-interrupt-retry" ? post.sender : addressLabel(post.sender);
       const recipients=post.recipients??post.receipts.map(r=>post.kind==="incoming" ? names.get(r.target)??r.name : r.name);
       let destination=recipients.map(addressLabel).join("、");
       if (!destination && !system) {

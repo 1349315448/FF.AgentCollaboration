@@ -223,7 +223,7 @@ def verify_platform(exe,case,root,base,db,runner,target,grant,seed,row):
              FF_DSH_MODEL="",FF_DSH_EFFORT="",FF_CODEX_EXE=str(launcher),FF_PLATFORM_CONTROL=control)
     db.execute("UPDATE windows SET session=?,active_terminal_mode='platform',receive_mode='queued' WHERE id=?",(session,target))
     db.commit()
-    started=seed("平台空闲第一批",2,offer="queued")
+    started=seed("【开发】 平台空闲第一批",2,offer="queued")
     with (case/"platform.log").open("wb") as output, subprocess.Popen(
         ["dotnet",exe,"platform-terminal","codex",session],cwd=case,env=env,
         stdin=subprocess.PIPE,stdout=output,stderr=output,
@@ -233,13 +233,16 @@ def verify_platform(exe,case,root,base,db,runner,target,grant,seed,row):
             assert all(row(id)[0]=="writing" for id in started)
             proof.with_suffix(".release").touch()
             until(lambda:all(row(id)[:2]==("delivered","batch") for id in started))
-            steer=seed("steer-follow-up",2,offer="queued")
+            steer=seed("【审核】 steer-follow-up",2,offer="queued")
             subprocess.run(["dotnet",runner,exe,root,"steer-batch",control,steer[0]],check=True,timeout=15)
             until(lambda:all(row(id)[:2]==("delivered","batch-steer") for id in steer))
             calls=[json.loads(line) for line in log.read_text(encoding="utf8").splitlines()]
             assert [method for method,_ in calls]==["turn/start","turn/steer"],calls
             for (_,prompt),ids in zip(calls,[started,steer]):
                 assert all(f"MSG_ID: {id[:8]}" in prompt for id in ids) and "合并收件" in prompt,prompt
+                assert prompt.count("WORKBENCH_GUIDE:")==1,prompt
+            assert calls[0][1].count("这是工作台绑定的会话")==1 and "kind=develop" in calls[0][1]
+            assert "这是工作台绑定的会话" not in calls[1][1] and "topic=review-checklist" in calls[1][1]
         finally:
             if child.poll() is None:
                 child.kill()

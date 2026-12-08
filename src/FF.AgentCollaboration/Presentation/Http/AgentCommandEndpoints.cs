@@ -52,7 +52,7 @@ internal static class AgentCommandEndpoints
             if (name==CollaborationTools.Receive)
             {
                 bool activePull=!context.Request.Headers.ContainsKey("X-FF-Platform-Terminal");
-                string body=DeliveryInbox.Message(DeliveryInbox.Receive(state,grant,input,activePull));
+                var (_,body)=DeliveryInbox.Receive(state,grant,caller,input,activePull);
                 return Respond(activePull ? DeliveryInbox.Describe(state,caller.Id,body) : new(body));
             }
             var reply=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);

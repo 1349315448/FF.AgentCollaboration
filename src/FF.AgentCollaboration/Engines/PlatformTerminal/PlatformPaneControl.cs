@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Engines;
@@ -140,33 +141,35 @@ internal static partial class PlatformTerminalHost
                     if (!pane.rpc.CanSteer || !pane.tui.IsWorking || pane.permissions.Pending || pane.reconnecting.CurrentCount==0)
                         throw new WorkbenchError("当前轮次不可追加",WorkbenchFailure.Conflict);
                     using var db=pane.Database();
-                    var delivery=db.TakeNativeMessage(pane.grant,id,fromChannel:false,batch:automatic)
+                    var delivery=await pane.channel.Receive(id,automatic)
                         ?? throw new WorkbenchError("消息已处理或已撤回",WorkbenchFailure.Conflict);
-                    var item=delivery.First;
+                    string claimed=(string)delivery["id"]!;
+                    bool manuallyOffered=(bool?)delivery["manual"]==true;
+                    var inputs=delivery["items"] is JsonArray items ? items.Select(entry=>pane.ReadInboxInput(entry!)).ToArray()
+                        : [pane.ReadInboxInput(delivery)];
                     using var deadline=CancellationTokenSource.CreateLinkedTokenSource(pane.stop.Token);
                     deadline.CancelAfter(TimeSpan.FromSeconds(4));
                     long activeTurn=pane.display.TranscriptTurn;
                     try
                     {
-                        await pane.rpc.Request("session/steer",new {sessionId=pane.session,prompt=new[]{new {type="text",text=delivery.Text}}},deadline.Token);
-                        db.ConfirmNativeRead(pane.grant,delivery.Id,steered:true);
+                        await pane.rpc.Request("session/steer",new {sessionId=pane.session,prompt=new[]{new {type="text",text=(string)delivery["message"]!}}},deadline.Token);
+                        db.ConfirmNativeRead(pane.grant,claimed,steered:true);
                         pane.display.Pause(()=>{
-                            foreach(var entry in delivery.Items) ShowInput(entry.Id,entry.From,entry.Text,entry.Files.Length,entry.Document!=null);
+                            foreach(var entry in inputs) ShowInput(entry.ShortId,entry.Sender,entry.Text,entry.Attachments,entry.HasDocument);
                         });
-                        foreach(var entry in delivery.Items)
-                            pane.display.InputDuringTurn(activeTurn,new(pane.Safe(Printable(entry.Text)),entry.From,entry.Id,entry.Files.Length,entry.Document!=null));
+                        foreach(var entry in inputs) pane.display.InputDuringTurn(activeTurn,entry);
                         pane.watch.Touch();
                     }
                     catch (EngineRpcError error)
                     {
-                        db.ReturnSteerClaim(pane.grant,delivery.Id,item.NativeOffer is "manual" or "priority" or "batch-manual");
+                        db.ReturnSteerClaim(pane.grant,claimed,manuallyOffered);
                         pane.inbox.Writer.TryWrite(true);
                         pane.display.ErrorNotice(pane.FormatError(error.ProtocolError));
                         throw new WorkbenchError("引擎未接受追加，消息仍在排队",WorkbenchFailure.Conflict);
                     }
                     catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
                     {
-                        db.UpdateDshClaim(pane.grant,delivery.Id,failed:true);
+                        db.UpdateDshClaim(pane.grant,claimed,failed:true);
                         throw new WorkbenchError("追加回执未确认，请核对消息状态",WorkbenchFailure.Conflict);
                     }
                     finally { pane.tui.StatusChanged?.Invoke(); }

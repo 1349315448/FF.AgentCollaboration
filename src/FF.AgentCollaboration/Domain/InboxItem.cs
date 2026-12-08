@@ -42,11 +42,14 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         source is ChatUser or PaneUser ? "required" :
             policy ?? (replyTo != null ? "none" : hint != null ? "result_only" : "none");
 
-    internal string AsText()
+    internal const string GuidanceTag = " | WORKBENCH_GUIDE: ";
+
+    internal string AsText(string? guidance=null)
     {
         string sender = FromTopic == null ? From : FromTopic + "/" + From;
         var sections = new List<string> { $"MSG_ID: {Id[..8]}", $"FROM_AGENT: {sender}", $"REPLY_POLICY: {ReplyPolicy}" };
         if (Kind != null) sections.Add($"TYPE: {Kind}");
+        if (guidance!=null) sections.Add("WORKBENCH_GUIDE: "+guidance);
         if (Document == null) sections.Add("MSG: " + Text);
         else
         {

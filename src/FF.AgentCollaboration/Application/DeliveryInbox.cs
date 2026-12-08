@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Storage;
 
@@ -48,30 +49,34 @@ internal static class DeliveryInbox
     internal static string Receipt(string grant,string id) => Convert.ToHexString(
         System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(grant),System.Text.Encoding.UTF8.GetBytes(id)))[..24];
 
-    internal static InboxDelivery? Receive(WorkbenchStore state,string grant,JsonNode input,bool activePull)
+    internal static (string? Id,string Body) Receive(WorkbenchStore state,string grant,AgentWindow caller,JsonNode input,bool activePull)
     {
         string? id=(string?)input["messageId"];
-        return state.TakeNativeMessage(grant,id,id is {Length:32} && (string?)input["channelReceipt"]==Receipt(grant,id),
+        var delivery=state.TakeNativeMessage(grant,id,id is {Length:32} && (string?)input["channelReceipt"]==Receipt(grant,id),
             activePull,(bool?)input["batch"]==true);
+        if (delivery==null) return (null,"null");
+        string? guidance=TaskGuidance.ForReceipt(state,grant,caller,delivery);
+        return (delivery.Id,Message(delivery,guidance));
     }
 
-    private static object Item(InboxItem item) => new
+    private static object Item(InboxItem item,string? guidance=null) => new
     {
-        id=item.Id, message=item.AsText(), text=item.Text, from=item.From,
+        id=item.Id, message=item.AsText(guidance), text=item.Text, from=item.From,
         replyPolicy=item.ReplyPolicy, document=item.Document!=null, attachments=item.Files.Length,
         manual=item.NativeOffer is "manual" or "deferred" or "priority" or "batch-manual"
     };
 
-    internal static string Message(InboxDelivery? delivery)
+    private static string Message(InboxDelivery delivery,string? guidance)
     {
-        if (delivery==null) return "null";
-        if (!delivery.IsBatch) return JsonSerializer.Serialize(Item(delivery.First));
+        if (!delivery.IsBatch) return JsonSerializer.Serialize(Item(delivery.First,guidance));
+        string message=delivery.WithGuidance(guidance);
+        if (Encoding.UTF8.GetByteCount(message)>InboxDelivery.ByteLimit) message=delivery.Text;
         return JsonSerializer.Serialize(new
         {
-            id=delivery.Id, message=delivery.Text,
+            id=delivery.Id, message,
             text=string.Join('\n',delivery.Items.Select(item=>item.Text)), from="合并收件",
             document=delivery.Items.Any(item=>item.Document!=null), attachments=delivery.Items.Sum(item=>item.Files.Length),
-            manual=delivery.First.NativeOffer is "manual" or "batch-manual", items=delivery.Items.Select(Item)
+            manual=delivery.First.NativeOffer is "manual" or "batch-manual", items=delivery.Items.Select(item=>Item(item))
         });
     }
 }

@@ -55,9 +55,9 @@ internal static class WorkbenchMcp
             {
                 using var store = new WorkbenchStore(root);
                 var caller=AgentOperations.Caller(store,grant);
-                var item=DeliveryInbox.Receive(store,grant,input,activePull:true);
-                receipt = item?.Id;
-                reply=DeliveryInbox.Describe(store,caller.Id,DeliveryInbox.Message(item));
+                var delivered=DeliveryInbox.Receive(store,grant,caller,input,activePull:true);
+                receipt=delivered.Id;
+                reply=DeliveryInbox.Describe(store,caller.Id,delivered.Body);
             }
             else if (name is CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail or
                 CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool ||
@@ -77,7 +77,7 @@ internal static class WorkbenchMcp
             else if (caller.IsLeader) identity += "你是本话题组长。";
             return $"当前窗口 @{caller.Name}，所属话题「{state.Topic(caller.TopicId).Name}」。{identity} "
                 + "协作优先使用 ff_collab 工具，其他操作用 collab_call，查参数用 collab_help。MCP 不可用时使用 FF.AgentCollaboration agent --help。"
-                + "收到推送时按通知领取，无需轮询。组长和组员职责见 read-team-skill。";
+                + "收到通知先领取；用 collab_call 按需读技能或查 kb_search。组长和组员职责见 read-team-skill。";
         },
         contextUpdate: () => inboxHint, channelEnabled: () => channel, channel: ct => NotifyInbox(root,grant,ct), responseWritten: written =>
         {

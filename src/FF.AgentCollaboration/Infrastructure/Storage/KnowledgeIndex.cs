@@ -21,21 +21,42 @@ internal sealed class KnowledgeIndex : IDisposable
 
     private readonly SqliteConnection database;
 
-    private KnowledgeIndex(string path)
+    private KnowledgeIndex(string path,bool readOnly=false)
     {
         database = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = path, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false, DefaultTimeout = 5
+            DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
+            Pooling = false, DefaultTimeout = readOnly ? 1 : 5
         }.ToString());
         try
         {
             database.Open();
+            if (readOnly)
+            {
+                using var trust=Command("PRAGMA trusted_schema=OFF");
+                trust.ExecuteNonQuery();
+                return;
+            }
             using var command = Command(Schema);
             command.ExecuteNonQuery();
             using var verify = Command("SELECT rowid FROM knowledge_fts LIMIT 1");
             verify.ExecuteScalar();
         }
         catch { database.Dispose(); throw; }
+    }
+
+    // Task delivery can use the current index without waiting for a Markdown scan or repair.
+    internal static KnowledgeHit[] SearchIndexed(KnowledgeFiles files,KnowledgeQuery query,AgentWindow caller)
+    {
+        string path=Path.Combine(files.IndexDirectory,"knowledge.db");
+        if (!File.Exists(path)) return [];
+        using var guard=WorkspaceDirectoryGuard.Open(files.IndexDirectory);
+        foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" }) TopicArchive.CheckPath(path+suffix);
+        using var handle=File.OpenHandle(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+        WorkspaceDirectoryGuard.VerifyFile(handle,path);
+        if (OperatingSystem.IsMacOS()) handle.Dispose();
+        using var index=new KnowledgeIndex(path,readOnly:true);
+        return index.Search(query,caller,null);
     }
 
     private SqliteCommand Command(string sql, params (string Key, object? Value)[] parameters)

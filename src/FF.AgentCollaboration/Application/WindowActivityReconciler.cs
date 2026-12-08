@@ -10,7 +10,7 @@ internal sealed class WindowActivityReconciler(TimeProvider clock, Action change
         internal bool Active => Activity is "working" or "waiting" || BackgroundWorking;
     }
 
-    private static readonly TimeSpan IdleLimit = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan IdleLimit = TimeSpan.FromMinutes(2);
     private readonly ConcurrentDictionary<string, byte> signaled = new();
     private readonly Dictionary<string, Appearance> active = new();
     private Dictionary<string, (string GrantHash, long ReportedAt)> tasks = new();

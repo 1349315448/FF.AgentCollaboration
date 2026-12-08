@@ -78,9 +78,10 @@ internal static partial class PlatformTerminalHost
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
         }
 
-        internal async Task<JsonObject?> Receive()
+        internal async Task<JsonObject?> Receive(string? id=null,bool batch=true)
         {
-            using var response=await client.PostAsJsonAsync("commands/"+CollaborationTools.Receive,new {batch=true},ct);
+            object request=id==null ? new {batch} : new {messageId=id,batch};
+            using var response=await client.PostAsJsonAsync("commands/"+CollaborationTools.Receive,request,ct);
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadFromJsonAsync<JsonObject>(ct);
         }

@@ -12,6 +12,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 - `MSG_ID` 是原消息编号。`FROM_AGENT` 是来源，`MSG` 是正文。`SUMMARY` 和 `HANDOFF_DOC` 指向交接资料，`ATTACH_FILES` 列出附件。只有短编号的通知先用 `receive_message` 领取，CLI 可用 `receive-message --messageId <编号>`。返回 null 时结束本次检查。
 - `MSG_BATCH` 用 `batch: true` 领取。按顺序读完，再用各自编号上报和回信。接单报 `working`。缺少信息时用 `need_info`。无回信要求的任务用 `completed` 结案。其余发关联的最终回信。
+- `WORKBENCH_GUIDE` 是领单时的技能和历史入口。读对应技能；有历史线索时用 `kb_read` 查证并核对当前代码。交办可在正文开头写 `【开发】`、`【审核】`、`【发布】` 或专题标签。
 - `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
 - `REPLY_POLICY: result_only` 只回最终结果。开始工作上报状态。旧 `autoReturnHint` 派单默认用此档。
 - `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 确认。完成时用 `finalReply: true`。两次都关联原来信。明确提问直接答复。
