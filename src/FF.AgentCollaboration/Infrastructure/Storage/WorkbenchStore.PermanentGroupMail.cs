@@ -136,7 +136,7 @@ internal sealed partial class WorkbenchStore
             ?? throw new FederationException(403,"group_member_removed");
         return new(ScopedContactId(link.Id,id??InboxItem.ChatUser),link.Id,id??InboxItem.ChatUser,
             member?.Name??link.User+" · 用户",link.Remote.Name,link.User,member?.Engine,id!=null && id==link.Remote.Leader,
-            link.Connected && (member?.Online??true));
+            link.Connected && (member?.Online??true),link.Connected?member?.Activity:null);
     }
 
     private void RecheckGroupInbox(GroupLink link,PeerGrant grant)

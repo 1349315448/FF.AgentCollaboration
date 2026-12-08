@@ -4,7 +4,7 @@ import {request} from "../../services/api";
 import {confirmAction, toast} from "../../services/feedback";
 import {copyText} from "../../services/clipboard";
 import {engineNames} from "../../services/engines";
-import {useWorkbench} from "../../store/workbenchStore";
+import {useWorkbench,type Activity} from "../../store/workbenchStore";
 import {WorkspaceIcon} from "../layout/WorkspaceIcon";
 import "./federation.css";
 import {ReturnAgentSelect} from "./ReturnAgentSelect";
@@ -18,7 +18,7 @@ export interface Grant {
   permissionMode:string; quotaMode:Mode; quotaLimit:number|null; used:number; blocked:number; paused:boolean;
   allowUpload:boolean; connected:boolean; lastReceived:number|null;
 }
-interface Capsule {groupName?:string;engine?:string;quota?:{mode:Mode;limit:number|null;remaining:number|null;paused:boolean;resetsAt:number|null}; id:string; topicId:string; agentName:string; nodeName:string; nodeId:string; status:string; connected:boolean; online:boolean; error?:string; contactAgentId?:string|null; deniedAgentIds?:string[]; teamMember?:boolean}
+interface Capsule {groupName?:string;engine?:string;quota?:{mode:Mode;limit:number|null;remaining:number|null;paused:boolean;resetsAt:number|null}; id:string; topicId:string; agentName:string; nodeName:string; nodeId:string; status:string; connected:boolean; online:boolean; error?:string; contactAgentId?:string|null; deniedAgentIds?:string[]; teamMember?:boolean;activity?:Activity|null}
 export interface PeerMail {seq:number;topicId:string;kind:string;source:string;target:string;label:string;text:string;createdAt:string;hasDocument:boolean;workState?:string|null;deliveryState?:string|null;attachmentCount?:number}
 export interface ReturnContact {id:string; windowId:string; name:string; nodeName:string; online:boolean; connected?:boolean; canMention:boolean; canRemove:boolean; grantId?:string;groupName?:string}
 interface AttachmentApproval {id:string;agentId:string;agentName:string;recipient:string;files:string[];original?:string}

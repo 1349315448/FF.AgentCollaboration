@@ -1,4 +1,4 @@
-import { peerPresence, projectKey, remoteOnline } from "../../services/navigation";
+import { peerAgentPresence, projectKey, remoteOnline } from "../../services/navigation";
 import { crossProjectTopics, eligibleLocalGroups, groupLinkSides, includedMember } from "../../services/groupLinks";
 import { engineNames } from "../../services/engines";
 import { approvedGroupRecipients } from "../../services/permanentGroups";
@@ -149,9 +149,9 @@ function agentTargets(snapshot:Snapshot,topic:Topic,links:ChatLink[]): ChatTarge
     }));
     for (const remote of snapshot.federation?.remotes??[]) {
       if (remote.topicId!==owner.id || remote.status!=="approved") continue;
-      const online=remoteOnline(remote);
+      const {activity,label:status}=peerAgentPresence(remoteOnline(remote),remote.connected,remote.activity);
       members.push({key:remote.id,name:prefix+remote.agentName,detail:remote.nodeName+" · 外部 Agent",kind:"agent",
-        linked:true,activity:online?"idle":"offline",status:peerPresence(online,remote.connected),referenceOnly:!own});
+        linked:true,activity,status,referenceOnly:!own});
     }
     section(owner.id+"/members",label+"成员",members);
 
@@ -166,9 +166,9 @@ function agentTargets(snapshot:Snapshot,topic:Topic,links:ChatLink[]): ChatTarge
     }
     for (const person of approvedGroupRecipients(snapshot.federation?.groups,owner.id)) {
       if (!person.engine) continue;
+      const {activity,label:status}=peerAgentPresence(person.online,person.connected,person.activity);
       partners.push({key:person.key,name:prefix+person.name,detail:[person.topic,person.user].filter(Boolean).join(" · "),
-        engine:engineNames[person.engine]??person.engine,kind:"agent",activity:person.online?"idle":"offline",
-        status:peerPresence(person.online,person.connected),linked:true,referenceOnly:!own});
+        engine:engineNames[person.engine]??person.engine,kind:"agent",activity,status,linked:true,referenceOnly:!own});
     }
     section(owner.id+"/partners",own?"协作小组":label+"协作小组",partners);
   }

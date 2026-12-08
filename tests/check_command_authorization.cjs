@@ -15,12 +15,19 @@ const views=JSON.parse(fs.readFileSync(fixture,"utf8"));
       const pageErrors=[];
       page.on("pageerror",error=>pageErrors.push(error.message));
       let shown="working";
+      let remoteState="working";
       await page.route(/\/api\/quota\//,route=>route.fulfill({json:{supported:false}}));
       await page.route(/\/api\/state(?:\?|$)/,async route=>{
         const response=await route.fetch();
         if (!response.ok()) return route.fulfill({response});
         const data=await response.json();
         data.windows=data.windows.map(row=>row.agent.id===leader?{...row,...views[shown]}:row);
+        const remote=views.remote[remoteState];
+        const group=data.federation.groups.find(row=>row.id===link);
+        if (group) {
+          group.connected=true;
+          group.recipients=group.recipients.map(row=>row.key===remote.key?remote:row);
+        }
         return route.fulfill({response,json:data});
       });
       await page.goto(base);
@@ -72,16 +79,21 @@ const views=JSON.parse(fs.readFileSync(fixture,"utf8"));
       if(mobile){
         await bar.getByRole("button",{name:"成员与终端",exact:true}).click();
         await mobileState.filter({hasText:"后台执行中"}).waitFor();
+        await page.locator('[data-mobile-agent="'+views.remote.working.key+'"][data-supervision="working"]').waitFor();
       } else {
         await page.getByRole("group",{name:"工作区布局"}).getByRole("button",{name:"工位模式",exact:true}).click();
         const card=page.locator('[data-workstation="'+leader+'"]');
         await card.locator(".desk-bubble-open[aria-label*='后台执行中']").waitFor();
         const effect=await card.locator(".monitor-led-halo").evaluate(el=>getComputedStyle(el).animationName);
         assert.equal(effect,"monitor-working-breathe");
+        const remote=page.locator('[data-workstation="'+views.remote.working.key+'"]');
+        await remote.and(page.locator('[data-supervision="working"]')).waitFor();
+        await remote.locator('.cubicle-scene[data-pose="typing"] .cubicle-code-sweep').waitFor();
       }
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
       await page.screenshot({path:path.join(output,width+"-工位后台执行.png")});
       shown="idle";
+      remoteState="idle";
       await page.reload();
       await page.locator("#connection[data-state=online]").waitFor();
       await selectGroup();
@@ -89,6 +101,13 @@ const views=JSON.parse(fs.readFileSync(fixture,"utf8"));
       const done=mobile?mobileState.filter({hasText:"空闲"}):
         page.locator('[data-workstation="'+leader+'"] .desk-bubble-open[aria-label*="空闲"]');
       await done.waitFor();
+      if (mobile) {
+        await page.locator('[data-mobile-agent="'+views.remote.idle.key+'"][data-supervision="idle"]').waitFor();
+      } else {
+        const remote=page.locator('[data-workstation="'+views.remote.idle.key+'"]');
+        await remote.and(page.locator('[data-supervision="idle"]')).waitFor();
+        await remote.locator('.cubicle-scene[data-pose="phone"] .cubicle-phone-glow').waitFor();
+      }
       assert.deepEqual(pageErrors,[]);
       console.log("PASS",width,height,"approval default, enable/disable, badge, background work, completion, no overflow");
       await page.close();

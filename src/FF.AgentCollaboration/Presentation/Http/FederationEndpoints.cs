@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace FF.AgentCollaboration.Presentation.Http;
 
 internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNetwork network, WorkbenchEvents events,
-    RtcTransport rtc, SignalingSettings signaling) : IDisposable
+    RtcTransport rtc, SignalingSettings signaling, Workbench workbench) : IDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly PartitionedRateLimiter<string> limiter = PartitionedRateLimiter.Create<string, string>(ip =>
@@ -316,7 +316,9 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
             var result=db.ExchangeGroup(id,Token(c),Node(c),Name(c),input,out bool changed);
             c.Response.Headers["X-FF-Rtc-Pairs"]="1";
             if (changed) events.Changed();
-            return result;
+            return result.Session.Status == "approved"
+                ? result with { Session = result.Session with { Roster = workbench.WithPeerActivity(db, result.Session.Roster) } }
+                : result;
         }).WithMetadata(new GroupExchangeBody());
         wire.MapGet("/groups/{id}/files/{file}",async (HttpContext c,string id,string file)=>
         {
@@ -426,7 +428,7 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
                 using (var db = Store())
                 {
                     // 吊销、关闭共享、移除窗口对已连接的 SSE 同样生效。
-                    try { state = db.PeerStatus(Token(c), Node(c)); }
+                    try { state = workbench.WithPeerActivity(db, db.PeerStatus(Token(c), Node(c))); }
                     catch (Exception e) when (e is FederationException or WorkbenchError) { return; }
                     items = db.PeerEvents(state.Id, cursor, acceptsContacts,acceptsRemoval,acceptsHumanChat);
                 }

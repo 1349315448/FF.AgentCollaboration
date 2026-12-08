@@ -41,7 +41,15 @@ internal sealed record PeerQuota(string Mode, int? Limit, long? Remaining, bool 
         new(grant.QuotaMode, grant.QuotaLimit, grant.QuotaLimit is int limit ? Math.Max(0L, limit - grant.Used) : null,
             grant.Paused, grant.ResetAt);
 }
-internal sealed record PeerSession(string Id, string Status, string NodeId, string NodeName, string AgentName, bool Online, string WindowId, string? Token = null, PeerQuota? Quota = null,string? GroupName=null,string? Engine=null);
+internal sealed record PeerSession(string Id, string Status, string NodeId, string NodeName, string AgentName, bool Online, string WindowId, string? Token = null, PeerQuota? Quota = null,string? GroupName=null,string? Engine=null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Activity = null);
+
+internal static class PeerActivity
+{
+    internal static string? Normalize(bool online, string? activity) =>
+        online && activity is "starting" or "waking" or "reading" or "working" or "waiting" ? activity : null;
+}
 internal sealed record PeerEvent(long Id, string Kind, string RequestId, string Text, string? DocumentId = null, string? FileName = null,
     bool? FinalReply = null, string? ChatTo = null, string? ReplyPolicy = null);
 internal sealed record PeerMail(long Seq, string TopicId, string Kind, string Source, string Target, string Label, string Text, string CreatedAt, bool HasDocument, string? WorkState, string? DeliveryState, int AttachmentCount);
@@ -56,7 +64,7 @@ internal sealed record PeerGrant(string Id, string WindowId, string NodeId, stri
     internal bool GroupAllowsUpload => CommandAuthorized || AllowUpload;
 }
 internal sealed record RemoteCapsule(string Id, string TopicId, string NodeId, string NodeName, string AgentName,
-    string Status, bool Online, bool Connected, string? LastReply, string? Error, PeerQuota? Quota, string? ContactAgentId, string[] DeniedAgentIds, bool TeamMember,string? GroupName,string? Engine);
+    string Status, bool Online, bool Connected, string? LastReply, string? Error, PeerQuota? Quota, string? ContactAgentId, string[] DeniedAgentIds, bool TeamMember,string? GroupName,string? Engine, string? Activity = null);
 internal sealed record RemoteConnection(string Id, string WindowId, string Endpoint, string Pin, string Provider, string? Share,
     string Claim, string? Token, string Status, string Purpose, long Cursor, bool Detached);
 internal sealed record FederationSummary(IReadOnlyList<PeerGrant> Grants, IReadOnlyList<RemoteCapsule> Remotes,

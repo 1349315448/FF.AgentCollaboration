@@ -231,7 +231,7 @@ internal sealed partial class WorkbenchStore
             Exec("""
                 INSERT INTO fed_group_link(id,topic,invited_window,peer_node,peer_user,roster,peer_status,members,suggested_member,member_mode,proposal)
                 VALUES($p0,$p1,$p2,$p3,$p4,$p5,'approved','[]',$p6,$p7,$p8)
-                """,id,leader.TopicId,window,node,user,GroupEncode(input.Roster),
+                """,id,leader.TopicId,window,node,user,GroupEncode(CleanPeerActivity(input.Roster,false)),
                 proposal==null&&input.SuggestedMember!=null?WorkbenchInput.Id(input.SuggestedMember):null,
                 proposal?.MemberMode??(input.FullGroup && input.SuggestedMember==null?"all":"legacy"),proposal==null?null:GroupEncode(proposal));
             Mail(leader.TopicId,"group-application",id,window,user,
@@ -358,7 +358,7 @@ internal sealed partial class WorkbenchStore
             throw new FederationException(409,"group_link_conflict");
         if (status=="approved" && link.RemoteStatus!="approved")
             CheckGroupDuplicate(link.Topic,link.Node,roster.Topic,link.InvitedWindow,link.Id);
-        var packed=GroupEncode(roster);
+        var packed=GroupEncode(CleanPeerActivity(roster,status=="approved"));
         bool change=Exec("""
             UPDATE fed_group_link SET peer_user=$p1,roster=$p2,peer_status=$p3,peer_quota=$p4,peer_upload=$p5,
               token=coalesce($p6,token),share=NULL,seen=unixepoch(),peer_command_authorized=$p7
@@ -370,6 +370,12 @@ internal sealed partial class WorkbenchStore
         else if (change) RecheckGroupInbox(Group(link.Id),Grant(link.Id));
         return change;
     }
+
+    private static GroupRoster CleanPeerActivity(GroupRoster roster, bool approved) =>
+        roster with { Members = roster.Members.Select(member => member with
+        {
+            Activity = PeerActivity.Normalize(approved && roster.Active && member.Online,member.Activity)
+        }).ToArray() };
 
     internal List<GroupView> GroupCollaborations() =>
         Read($"SELECT {GroupFields} FROM fed_group_link WHERE topic IN (SELECT id FROM topics WHERE deleted_at IS NULL) ORDER BY rowid DESC",ReadGroup).Select(link=>{

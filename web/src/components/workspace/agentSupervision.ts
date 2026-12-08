@@ -2,6 +2,11 @@ import type { Activity, Snapshot, WindowView } from "../../store/workbenchStore"
 
 export type Supervision = "offline" | "starting" | "reading" | "idle" | "working" | "attention";
 
+export const supervisionByActivity:Record<Activity,Supervision> = {
+  offline:"offline", idle:"idle", starting:"starting", waking:"starting",
+  reading:"reading", working:"working", waiting:"attention", finished:"idle"
+};
+
 export interface AgentBadge {
   tone:"attention"|"review"|"danger";
   label:string;
@@ -42,15 +47,17 @@ function messageBadge(view:WindowView,snapshot?:Snapshot):AgentBadge|undefined {
 
 export function supervisionStatus(view:WindowView, snapshot?:Snapshot):AgentSupervision {
   const badge=messageBadge(view,snapshot);
-  switch(agentActivity(view)) {
-    case "waking": return {supervision:"starting",status:"正在唤醒",statusDetail:"收到消息，正在启动终端与加载会话",badge};
-    case "offline": return {supervision:"offline",status:"离线",badge};
-    case "starting": return {supervision:"starting",status:"开机中",statusDetail:"正在启动终端与加载会话",badge};
-    case "reading": return {supervision:"reading",status:"正在查看信息",statusDetail:"消息已投递，等待 Agent 开始处理",badge};
+  const activity=agentActivity(view);
+  const supervision=supervisionByActivity[activity];
+  switch(activity) {
+    case "waking": return {supervision,status:"正在唤醒",statusDetail:"收到消息，正在启动终端与加载会话",badge};
+    case "offline": return {supervision,status:"离线",badge};
+    case "starting": return {supervision,status:"开机中",statusDetail:"正在启动终端与加载会话",badge};
+    case "reading": return {supervision,status:"正在查看信息",statusDetail:"消息已投递，等待 Agent 开始处理",badge};
     case "working": return view.activity==="idle" && view.backgroundWorking
-      ? {supervision:"working",status:"后台执行中",statusDetail:"终端已待命，仍有正在执行的任务",backgroundWorking:true,badge}
-      : {supervision:"working",status:"工作中",badge};
-    case "waiting": return {supervision:"attention",status:"待介入",statusDetail:"终端等待审批或选择",badge};
-    default: return {supervision:"idle",status:"空闲",statusDetail:view.deliveryWait??undefined,badge};
+      ? {supervision,status:"后台执行中",statusDetail:"终端已待命，仍有正在执行的任务",backgroundWorking:true,badge}
+      : {supervision,status:"工作中",badge};
+    case "waiting": return {supervision,status:"待介入",statusDetail:"终端等待审批或选择",badge};
+    default: return {supervision,status:"空闲",statusDetail:view.deliveryWait??undefined,badge};
   }
 }

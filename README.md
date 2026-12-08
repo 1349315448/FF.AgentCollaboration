@@ -1,8 +1,8 @@
 # FF.AgentCollaboration
 
-当前工作台版本 **Base v1.0.40**。
+当前工作台版本 **Base v1.0.41**。
 
-[下载 v1.0.40 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.40) · [信令服务历史下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
+[下载 v1.0.41 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.41) · [信令服务历史下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
 
 在一个浏览器窗口里，把多位原生 AI 终端（Codex、Claude Code、GitHub Copilot、DeepSeek 等）汇聚到同一间 **2D 办公室工位总览** 中协同工作：你可以让一个 Agent 写代码、另一个 Agent 审查，在同一页查看实时工位状态、群聊交接与文件差异。支持 **6 款可切换男女 Q 版角色形象**、人体工学椅背官方引擎 Logo、空闲看手机与工作中敲键盘帧动画、任务委派时的前台小秘书与成员走廊步行动画，以及不挤压主屏的 **右侧浮层覆盖文件预览抽屉**（支持 22%–90% 宽幅拖动）。工作台可部署到 Windows、Linux 或 macOS，各 CLI 沿用自己的账号、模型和审批方式。
 

@@ -1,8 +1,10 @@
 import {request} from "./api";
 import {confirmAction} from "./feedback";
+import type {Activity} from "../store/workbenchStore";
 
 export interface GroupRecipient {
   key:string; link:string; window:string; name:string; topic:string; user:string; engine?:string; leader:boolean; online:boolean;
+  activity?:Activity|null;
 }
 export interface GroupPolicy {
   permissionMode:string; quotaMode:string; quotaLimit?:number|null; paused:boolean; allowUpload:boolean; used?:number; status?:string; commandAuthorized?:boolean;

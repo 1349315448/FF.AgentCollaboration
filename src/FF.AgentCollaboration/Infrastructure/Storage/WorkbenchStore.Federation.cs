@@ -95,6 +95,7 @@ internal sealed partial class WorkbenchStore
         var remoteColumns=Read("PRAGMA table_info(fed_remote)",r=>r.GetString(1));
         if (!remoteColumns.Contains("group_name")) Exec("ALTER TABLE fed_remote ADD COLUMN group_name TEXT");
         if (!remoteColumns.Contains("engine")) Exec("ALTER TABLE fed_remote ADD COLUMN engine TEXT");
+        if (!remoteColumns.Contains("activity")) Exec("ALTER TABLE fed_remote ADD COLUMN activity TEXT");
         if (!remoteColumns.Contains("quota_snapshot"))
             Exec("ALTER TABLE fed_remote ADD COLUMN quota_snapshot TEXT");
         if (!Read("PRAGMA table_info(fed_outbox)", r => r.GetString(1)).Contains("reply_policy"))

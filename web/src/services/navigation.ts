@@ -13,6 +13,12 @@ export function peerPresence(online:boolean, connected?:boolean) {
   return connected===false ? "断联" : online ? "在线" : "离线";
 }
 
+export function peerAgentPresence(online:boolean, connected?:boolean, activity?:Activity|null) {
+  const connectedOnline=online && connected!==false;
+  const state:Activity=connectedOnline ? activity ?? "idle" : "offline";
+  return {activity:state,label:state==="idle" || state==="offline" ? peerPresence(state==="idle",connected) : activityLabels[state]};
+}
+
 export interface NavigationActions {
   selectProject(path:string):Promise<void>;
   addProject():void;

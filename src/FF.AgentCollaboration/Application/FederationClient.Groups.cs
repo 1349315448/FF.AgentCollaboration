@@ -81,7 +81,9 @@ internal sealed partial class FederationClient
                                 outbound=null;
                             }
                         }
-                        using var exchange=Request(HttpMethod.Post,route+"/exchange",remote.Token,push.Exchange with {Message=outbound});
+                        var roster = push.Exchange.Roster;
+                        if (roster != null && !push.Exchange.Revoke) roster = workbench.WithPeerActivity(db, roster);
+                        using var exchange=Request(HttpMethod.Post,route+"/exchange",remote.Token,push.Exchange with {Message=outbound,Roster=roster});
                         using var response=await client.SendAsync(exchange,HttpCompletionOption.ResponseHeadersRead,ct);
                         var answer=await Read<GroupExchangeResult>(response,ct,131072);
                         advertised=push.Exchange.Roster;

@@ -81,7 +81,7 @@ def verify(exe, case, output, baseline):
             return ident,roster
 
         home,((lead,lead_grant),(member,member_grant),(reader,_))=group(left,db,left_project,"开发组",["开发组长","授权成员","审阅窗"])
-        visitor,((guest,_),)=group(right,other,right_project,"移动端",["设备组长"])
+        visitor,((guest,guest_grant),)=group(right,other,right_project,"移动端",["设备组长"])
         isolated,_=group(right,other,right_project,"另一台设备",["另一组长"])
         pending,_=group(right,other,right_project,"待审设备",["待审组长"])
         db.execute("INSERT INTO settings VALUES(?, '1')",("peer_reader."+reader,))
@@ -123,6 +123,33 @@ def verify(exe, case, output, baseline):
         envelope=dict(roster=dict(topic=visitor,name="移动端",leader=guest,active=True,
                                    members=[dict(id=guest,name="设备组长",engine="codex",online=True)]),
                       allowUpload=False,revoke=False,track=[],receipts=[])
+
+        def peer_activity(root, window, topic, grant, mode, contract, payload):
+            return call(workstation,root,window,topic,mode,sha256(grant.encode()).hexdigest().upper(),contract,payload=payload)
+
+        remote_views={}
+        for mode, expected in (("thinking","working"),("waiting","waiting"),("online",None)):
+            roster=peer_activity(right_root,guest,visitor,guest_grant,mode,"GroupRoster",envelope["roster"])
+            assert roster["members"][0].get("activity")==expected
+            session=dict(id=link,status="approved",nodeId=node,nodeName="测试端",agentName="设备组长",online=True,windowId=guest)
+            peer=peer_activity(right_root,guest,visitor,guest_grant,mode,"PeerSession",session)
+            assert peer.get("activity")==expected
+            call(pair,left_root,"exchange",link,token,node,payload=dict(envelope,roster=roster))
+            remote=next(row for row in model(left,link)["recipients"] if row["window"]==guest)
+            assert remote["online"] and remote.get("activity")==expected
+            remote_views["idle" if expected is None else expected]=remote
+
+        # Unknown activity from a peer must not change connection or policy. Offline takes priority.
+        guest_row=envelope["roster"]["members"][0]
+        for online, activity in ((True,"unknown"),(False,"working")):
+            roster=dict(envelope["roster"], members=[dict(guest_row,online=online,activity=activity)])
+            call(pair,left_root,"exchange",link,token,node,payload=dict(envelope,roster=roster))
+            peer=next(row for row in model(left,link)["recipients"] if row["window"]==guest)
+            assert peer["online"]==online and peer.get("activity") is None
+            if not online:
+                remote_views["offline"]=peer
+        call(pair,left_root,"exchange",link,token,node,payload=envelope)
+        print("PASS remote peer activity: protocol work, approval, idle/legacy, offline, and unknown state")
 
         def message(target, text="fixture", **extra):
             return dict(id=uuid4().hex,sender=guest,recipient=target,text=text,expectsReply=False,files=[],**extra)
@@ -196,6 +223,12 @@ def verify(exe, case, output, baseline):
         report("working")
         working,activity=snapshot()
         assert activity=="working" and working["backgroundWorking"] and working["activity"]=="idle" and working["inputReady"]
+        local_roster=dict(topic=home,name="开发组",leader=lead,active=True,
+                          members=[dict(id=lead,name="开发组长",engine="codex",online=True)])
+        advertised=peer_activity(left_root,lead,home,lead_grant,"online","GroupRoster",local_roster)
+        assert advertised["members"][0]["activity"]=="working"
+        paused=peer_activity(left_root,lead,home,lead_grant,"thinking","GroupRoster",dict(local_roster,active=False))
+        assert paused["members"][0].get("activity") is None
         offline,_=snapshot("offline")
         assert offline["activity"]=="offline" and not offline["backgroundWorking"] and not offline["inputReady"]
         assert snapshot("pipe-ended")[0]["activity"]=="offline"
@@ -227,7 +260,7 @@ def verify(exe, case, output, baseline):
         print("PASS task receipts and snapshot: current terminal generation and session, completion, offline and topic isolation")
 
         fixtures=case/"views.json"
-        fixtures.write_text(json.dumps(dict(working=working,idle=idle,offline=offline)),encoding="utf8")
+        fixtures.write_text(json.dumps(dict(working=working,idle=idle,offline=offline,remote=remote_views)),encoding="utf8")
         subprocess.run(["node",Path(__file__).with_suffix(".cjs"),left,home,lead,link,extra,fixtures,output],
                        check=True,timeout=105)
         change(extra,"revoke")

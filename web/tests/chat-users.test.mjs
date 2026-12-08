@@ -31,6 +31,28 @@ test("new delivery transitions and workstation activity remain independent of in
   }
 });
 
+test("single and group peer activity reaches chat recipients and falls back on disconnect", async () => {
+  const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {chatTargets}=await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    const topic={id:"home",name:"本组",project:"/work",status:"active"};
+    const remote={id:"direct",topicId:topic.id,nodeId:"peer",nodeName:"跨端",agentName:"远程助手",
+      status:"approved",online:true,connected:true,activity:"working"};
+    const group={id:"link",topic:topic.id,status:"approved",connected:true,policy:{nodeId:"peer-2"},remote:{topic:"partner"},
+      recipients:[{key:"grouped",name:"协作助手",engine:"dsh",online:true,activity:"waiting"}]};
+    const snapshot={topics:[topic],windows:[],federation:{remotes:[remote],groups:[group]}};
+    const presence=()=>Object.fromEntries(chatTargets(snapshot,topic,[]).filter(row=>row.kind==="agent")
+      .map(row=>[row.key,[row.activity,row.status]]));
+    assert.deepEqual(presence(),{direct:["working","进行中"],grouped:["waiting","需要处理"]});
+    remote.connected=false;
+    delete group.recipients[0].activity;
+    assert.deepEqual(presence(),{direct:["offline","断联"],grouped:["idle","在线"]});
+  } finally {
+    await server.close();
+  }
+});
+
 test("member picker groups native, direct and partner agents by the owning topic and respects send scope", async () => {
   const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
     optimizeDeps:{noDiscovery:true},logLevel:"error"});

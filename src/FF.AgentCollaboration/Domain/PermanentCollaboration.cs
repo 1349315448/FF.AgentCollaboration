@@ -1,6 +1,8 @@
 namespace FF.AgentCollaboration.Domain;
 
-internal sealed record GroupMember(string Id, string Name, string Engine, bool Online);
+internal sealed record GroupMember(string Id, string Name, string Engine, bool Online,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Activity = null);
 internal sealed record GroupRoster(string Topic, string Name, string Leader, GroupMember[] Members, bool Active);
 internal sealed record GroupSelection(string[] Members, PeerDecision Policy, string? MemberMode = null, string? SuggestedMember = null, long? ExpiresAt = null,
     bool CommandAuthorized = false);
@@ -13,7 +15,7 @@ internal sealed record GroupView(string Id, string Topic, string Status, bool Re
     GroupRouteMember[] Recipients, string MemberMode, string? SuggestedMember, long? ExpiresAt, bool NeedsInvitation,
     GroupSelection? Proposal, string[] ConfiguredMembers, bool RemoteCommandAuthorized = false);
 internal sealed record GroupRouteMember(string Key, string Link, string Window, string Name, string Topic, string User,
-    string? Engine, bool Leader, bool Online);
+    string? Engine, bool Leader, bool Online, string? Activity = null);
 internal sealed record GroupFileRef(string Id, string Name, bool Temporary=false);
 internal sealed record GroupFileRoute(string Message,string? Sender,string? Recipient);
 internal sealed record GroupPacket(string Id, string? Sender, string? Recipient, string Text, string? ReplyTo,

@@ -29,17 +29,28 @@ var terminal=RuntimeHelpers.GetUninitializedObject(Type("Infrastructure.Terminal
 Set(terminal,"outputLock",new object());
 Set(terminal,"<Generation>k__BackingField","controlled-generation");
 Set(terminal,"<ControlName>k__BackingField","controlled-platform");
+Set(terminal,"<Transcript>k__BackingField",New("Domain.PlatformTranscriptLog"));
 Set(terminal,"<GrantHash>k__BackingField",args[5]);
 Set(terminal,"<NativeInbox>k__BackingField",true);
 Set(terminal,"ProtocolActivity","idle");
 if(args[4]=="thinking") Set(terminal,"PlatformStatus",New("Domain.PlatformTerminalStatus","thinking",null,0,0L,0L,null,false,false,false));
+if(args[4]=="waiting") Set(terminal,"ProtocolActivity","waiting");
 if(args[4]=="pipe-ended") Set(terminal,"ended",true);
 var process=(IdlePlatformProcess)DispatchProxy.Create(Type("Infrastructure.Terminal.ITerminalProcess"),typeof(IdlePlatformProcess));
 process.ExitCode=args[4]=="offline" ? 0u : null;
 Set(terminal,"process",process);
 var terminals=(IDictionary)bench.GetType().GetField("terminals",flags)!.GetValue(bench)!;
 terminals.Add(window,terminal);
-Console.WriteLine(JsonSerializer.Serialize(Call(bench,"Snapshot",topic,6),new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+var json=new JsonSerializerOptions(JsonSerializerDefaults.Web);
+if (args.Length > 6)
+{
+    var contract=Type("Domain."+args[6]);
+    using var state=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
+    var payload=JsonSerializer.Deserialize(Console.In.ReadToEnd(),contract,json);
+    var method=bench.GetType().GetMethod("WithPeerActivity",flags,[state.GetType(),contract])!;
+    Console.WriteLine(JsonSerializer.Serialize(method.Invoke(bench,[state,payload]),json));
+}
+else Console.WriteLine(JsonSerializer.Serialize(Call(bench,"Snapshot",topic,6),json));
 
 public class IdlePlatformProcess : DispatchProxy
 {

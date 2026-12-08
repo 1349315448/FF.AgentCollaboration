@@ -13,7 +13,7 @@ using Microsoft.Extensions.Hosting;
 namespace FF.AgentCollaboration.Application;
 
 // 每个外部胶囊只建立一条向外的 SSE。游标和事件在同一事务提交，中断后从已落盘的位置恢复。
-internal sealed partial class FederationClient(WorkbenchStartup startup, WorkbenchEvents events, RtcTransport rtc) : BackgroundService
+internal sealed partial class FederationClient(WorkbenchStartup startup, WorkbenchEvents events, RtcTransport rtc, Workbench workbench) : BackgroundService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private WorkbenchStore Store() => new(startup.Root);

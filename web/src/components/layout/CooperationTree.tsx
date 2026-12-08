@@ -1,7 +1,7 @@
 import {useWorkbench,type Topic,type WindowView} from "../../store/workbenchStore";
 import {groupLinkSides,includedMember} from "../../services/groupLinks";
 import {groupStates,groupConnectionLabel,openGroupCollaboration} from "../../services/permanentGroups";
-import {navigation,activityLabels,peerPresence,remoteOnline,openChatRecipient} from "../../services/navigation";
+import {navigation,activityLabels,peerAgentPresence,peerPresence,remoteOnline,openChatRecipient} from "../../services/navigation";
 import {openRemoteDetails,removeRemoteCapsule,removeReturnContact,viewReturnContact} from "../federation/Federation";
 import {RevokeCooperation} from "../federation/RevokeCooperation";
 import {AgentNavigationItem} from "./AgentNavigationItem";
@@ -66,10 +66,10 @@ export function CooperationTree({topic,members}:{topic:Topic;members:WindowView[
     if (group.topic!==topic.id||["revoked","rejected"].includes(group.status)) continue;
     const label=[group.remote.name,group.user].filter(Boolean).join(" · ")||"待确认的小组";
     const open=()=>openGroupCollaboration(group.id);
-    const people=group.recipients.filter(person=>person.engine).map(person=>({
-      id:person.key,name:person.name,activity:person.online?"idle":"offline",
-      status:peerPresence(person.online,group.connected),open:()=>openChatRecipient(topic.id,[person.key],open)
-    }));
+    const people=group.recipients.filter(person=>person.engine).map(person=>{
+      const {activity,label:status}=peerAgentPresence(person.online,group.connected,person.activity);
+      return {id:person.key,name:person.name,activity,status,open:()=>openChatRecipient(topic.id,[person.key],open)};
+    });
     cooperations.push({id:group.id,label,people,open,
       direct:group.memberMode==="selected"&&group.members.length===1&&!!group.suggestedMember&&people.length===1,
       owner:group.members[0],
@@ -86,9 +86,9 @@ export function CooperationTree({topic,members}:{topic:Topic;members:WindowView[
     {members.map(view=><li key={view.agent.id}><AgentNavigationItem view={view} tree selected={selectedAgentId===view.agent.id}/></li>)}
     {remotes.map(remote=>{
       const detail=()=>openRemoteDetails(remote.id,remote.topicId);
+      const {activity,label:status}=peerAgentPresence(remoteOnline(remote),remote.connected,remote.activity);
       return <li key={remote.id} className="tree-relation-row tree-capsule-row ui-list-row">
-        <Person person={{id:remote.id,name:remote.agentName,activity:remoteOnline(remote)?"idle":"offline",
-          status:peerPresence(remote.online,remote.connected),open:()=>openChatRecipient(topic.id,[remote.id],detail)}} detail={remote.nodeName}/>
+        <Person person={{id:remote.id,name:remote.agentName,activity,status,open:()=>openChatRecipient(topic.id,[remote.id],detail)}} detail={remote.nodeName}/>
         <RevokeCooperation tree name={"@"+remote.agentName+" · "+remote.nodeName}
           description="将从当前小组移除此 Agent。" revoke={()=>removeRemoteCapsule(remote)}/>
         <RowActions label={"@"+remote.agentName+"的协作操作"}><button type="button" onClick={detail}>协作详情</button></RowActions>

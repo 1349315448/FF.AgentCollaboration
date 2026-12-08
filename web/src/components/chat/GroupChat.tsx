@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { fullControlWorkbench } from "../../services/workbenchPage";
-import { initialChatReads, navigation, peerPresence, remoteOnline } from "../../services/navigation";
+import { initialChatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { approvedGroupRecipients, openGroupCollaboration } from "../../services/permanentGroups";
 import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
@@ -147,8 +147,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   const presence=new Map<string,ChatPresence>(snapshot?.windows.map(view=>[view.agent.id,{activity:agentActivity(view)}]));
   for (const remote of snapshot?.federation?.remotes ?? []) {
     if (remote.topicId===topic.id && remote.status==="approved") {
-      const online=remoteOnline(remote);
-      presence.set(remote.id,{activity:online?"idle":"offline",label:peerPresence(online,remote.connected)});
+      presence.set(remote.id,peerAgentPresence(remoteOnline(remote),remote.connected,remote.activity));
     }
   }
   const applications=new Map((snapshot?.federation?.grants??[]).map(grant=>[grant.id,grant.status]));
@@ -158,7 +157,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     .filter(group=>group.topic===topic.id).map(group=>[group.id,group]));
   const pending=[...groupApplications.values()].filter(group=>!group.requester&&group.status==="pending").length;
   for(const person of approvedGroupRecipients(snapshot?.federation?.groups,topic.id))
-    if(person.engine)presence.set(person.key,{activity:person.online?"idle":"offline",label:peerPresence(person.online,person.connected)});
+    if(person.engine)presence.set(person.key,peerAgentPresence(person.online,person.connected,person.activity));
   const onlineCount=roster.filter(w=>w.agent.online).length +
     (snapshot?.federation?.remotes.filter(r=>r.topicId===topic.id && r.status==="approved" && remoteOnline(r)).length ?? 0);
   const totalCount=roster.length +

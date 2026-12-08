@@ -128,7 +128,7 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton(services => new RtcTransport(startup, network, builder.Configuration,
             services.GetRequiredService<SignalingSettings>(),
             services.GetRequiredService<IHostApplicationLifetime>(),events));
-        builder.Services.AddSingleton(services => new FederationClient(startup, events, services.GetRequiredService<RtcTransport>()));
+        builder.Services.AddSingleton(services => new FederationClient(startup, events, services.GetRequiredService<RtcTransport>(), services.GetRequiredService<Workbench>()));
         builder.Services.AddHostedService(services => services.GetRequiredService<FederationClient>());
         builder.Services.AddSingleton(_ => new SessionCatalog(startup));
         builder.Services.AddSingleton(services => new Workbench(startup, services.GetRequiredService<SessionCatalog>(), services.GetRequiredService<ILogger<Workbench>>(), events,
@@ -141,7 +141,7 @@ internal static class WorkbenchHost
         _ = app.Services.GetRequiredService<PluginService>();
         var rtc = app.Services.GetRequiredService<RtcTransport>();
         var devices=app.Services.GetRequiredService<RemoteDevices>();
-        using var federation = new FederationEndpoints(startup, network, events, rtc, app.Services.GetRequiredService<SignalingSettings>());
+        using var federation = new FederationEndpoints(startup, network, events, rtc, app.Services.GetRequiredService<SignalingSettings>(), app.Services.GetRequiredService<Workbench>());
         app.UseRouting();
         app.Use(lanAccess.Invoke);
         app.UseWebSockets();

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { modelLabel, modelTitle, type Snapshot, type Topic, type WindowView } from "../../store/workbenchStore";
 import { engineNames } from "../../services/engines";
-import { navigation, openChatRecipient, peerPresence, remoteOnline } from "../../services/navigation";
+import { navigation, openChatRecipient, peerAgentPresence, peerPresence, remoteOnline } from "../../services/navigation";
 import { openGroupCollaboration, approvedGroupRecipients } from "../../services/permanentGroups";
 import { openRemoteDetails, viewReturnContact } from "../federation/Federation";
 import { chatTargets, groupLinks } from "../chat/chatModel";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
-import { supervisionStatus } from "./agentSupervision";
+import { supervisionByActivity, supervisionStatus } from "./agentSupervision";
 import { WorkstationCard, type DeskMember } from "./WorkstationCard";
 import { stopWorkstationEffects } from "./workstationFx";
 import { OfficeProp, ReceptionDesk } from "./OfficeAvatar";
@@ -46,10 +46,11 @@ export function externalDesks(topic:Topic,snapshot:Snapshot,local:DeskMember[]):
   for (const remote of snapshot.federation?.remotes??[]) {
     if (remote.topicId!==topic.id || remote.status!=="approved") continue;
     const online=remoteOnline(remote), remaining=remote.quota?.remaining;
+    const {activity,label}=peerAgentPresence(online,remote.connected,remote.activity);
     add({id:remote.id,name:remote.agentName,engine:remote.engine?engineLabel(remote.engine):"远程 Agent",engineId:remote.engine,
-      status:peerPresence(online,remote.connected),online,detail:remote.nodeName,
+      status:label,online,detail:remote.nodeName,
       quota:remaining==null?undefined:String(remaining),
-      open:()=>void openChatRecipient(topic.id,[remote.id],()=>openRemoteDetails(remote.id,topic.id))});
+      open:()=>void openChatRecipient(topic.id,[remote.id],()=>openRemoteDetails(remote.id,topic.id))},supervisionByActivity[activity]);
   }
   const localIds=new Set(local.map(member=>member.id));
   for (const contact of snapshot.federation?.contacts??[]) {
@@ -71,11 +72,11 @@ export function externalDesks(topic:Topic,snapshot:Snapshot,local:DeskMember[]):
       if (view) navigation.selectAgent(view.agent.topicId,view.agent.id);
       else if (recipient) openGroupCollaboration(recipient.link,"external",recipient.window);
     };
-    const online=view?.agent.online??target.activity==="idle";
+    const online=view?.agent.online??recipient?.online??false;
     add({id:target.key,name:target.name.slice(1),engine:target.engine??"协作 Agent",engineId:view?.agent.engine??recipient?.engine,
       model:modelLabel(view?.agent),modelTitle:modelTitle(view?.agent),badge:state?.badge,statusDetail:state?.statusDetail,
       online,status:state?.status??target.status??peerPresence(online),detail:target.detail,
-      open:()=>void openChatRecipient(topic.id,[target.key],open)},state?.supervision);
+      open:()=>void openChatRecipient(topic.id,[target.key],open)},state?.supervision??(target.activity && supervisionByActivity[target.activity]));
   }
   return [...desks.values()];
 }

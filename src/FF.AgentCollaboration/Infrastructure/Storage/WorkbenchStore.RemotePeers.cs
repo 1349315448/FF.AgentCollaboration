@@ -55,12 +55,13 @@ internal sealed partial class WorkbenchStore
     private List<RemoteCapsule> RemoteCapsules() => Read("""
         SELECT r.id,t.topic,r.provider,r.name,r.agent,r.status,r.online,r.connected,r.last_reply,r.error,r.quota_snapshot,b.agent,
             (SELECT json_group_array(d.agent) FROM fed_remote_denial d WHERE d.remote=r.id),
-            EXISTS(SELECT 1 FROM team_remote_members m WHERE m.remote_id=r.id AND m.topic_id=t.topic),r.group_name,r.engine
+            EXISTS(SELECT 1 FROM team_remote_members m WHERE m.remote_id=r.id AND m.topic_id=t.topic),r.group_name,r.engine,r.activity
         FROM fed_remote r JOIN fed_remote_topic t ON t.remote=r.id LEFT JOIN fed_contact_binding b ON b.remote=r.id AND b.topic=t.topic ORDER BY r.rowid
         """, r => new RemoteCapsule(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.GetBoolean(6), r.GetBoolean(7), Optional(r, 8), Optional(r, 9),
         r.GetString(5) == "approved" && !r.IsDBNull(10) ? JsonSerializer.Deserialize<PeerQuota>(r.GetString(10)) : null, Optional(r,11),
-        JsonSerializer.Deserialize<string[]>(r.GetString(12))!,r.GetBoolean(13),Optional(r,14),Optional(r,15)));
+        JsonSerializer.Deserialize<string[]>(r.GetString(12))!,r.GetBoolean(13),Optional(r,14),Optional(r,15),
+        PeerActivity.Normalize(r.GetString(5)=="approved" && r.GetBoolean(6) && r.GetBoolean(7),Optional(r,16))));
 
     internal string? ManualContactAgent(string remote, string? topic) => Read("""
         SELECT b.agent FROM fed_remote_topic t LEFT JOIN fed_contact_binding b ON b.remote=t.remote AND b.topic=t.topic
@@ -69,10 +70,11 @@ internal sealed partial class WorkbenchStore
 
     internal bool RemoteStatus(string id, PeerSession peer, bool connected) => WithRemoteDecision(id,peer.Status,()=>Exec("""
         UPDATE fed_remote SET name=$p1,agent=$p2,status=$p3,online=$p4,connected=$p5,token=coalesce($p6,token),
-        group_name=$p9,engine=$p10,quota_snapshot=$p8,share=CASE WHEN $p3='applying' THEN share ELSE NULL END,error=NULL WHERE id=$p0 AND provider=$p7 AND
-        (name!=$p1 OR agent!=$p2 OR status!=$p3 OR online!=$p4 OR connected!=$p5 OR ($p6 IS NOT NULL AND token IS NOT $p6) OR quota_snapshot IS NOT $p8 OR group_name IS NOT $p9 OR engine IS NOT $p10 OR error IS NOT NULL)
+        group_name=$p9,engine=$p10,activity=$p11,quota_snapshot=$p8,share=CASE WHEN $p3='applying' THEN share ELSE NULL END,error=NULL WHERE id=$p0 AND provider=$p7 AND
+        (name!=$p1 OR agent!=$p2 OR status!=$p3 OR online!=$p4 OR connected!=$p5 OR ($p6 IS NOT NULL AND token IS NOT $p6) OR quota_snapshot IS NOT $p8 OR group_name IS NOT $p9 OR engine IS NOT $p10 OR activity IS NOT $p11 OR error IS NOT NULL)
         """, id, peer.NodeName, peer.AgentName, peer.Status, connected && peer.Online, connected, peer.Token, peer.NodeId,
-        peer.Status == "approved" && peer.Quota != null ? JsonSerializer.Serialize(peer.Quota) : null,peer.GroupName,peer.Engine) > 0);
+        peer.Status == "approved" && peer.Quota != null ? JsonSerializer.Serialize(peer.Quota) : null,peer.GroupName,peer.Engine,
+        PeerActivity.Normalize(connected && peer.Online && peer.Status=="approved",peer.Activity)) > 0);
 
     internal bool RemoteFailure(string id, string reason, string? status = null) => WithRemoteDecision(id,status,()=>Exec("""
         UPDATE fed_remote SET online=0,connected=0,status=coalesce($p2,status),error=$p1
