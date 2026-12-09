@@ -248,6 +248,10 @@ for await(const line of readline.createInterface({input:process.stdin})){
  }else{
    if(method==="initialize"){
      if(engine!=="dsh") assert.ok(process.argv.includes(["opencode","antigravity"].includes(engine)?"acp":"--acp"));
+     if(engine==="copilot")
+       assert.deepEqual(process.argv.filter(arg=>arg.startsWith("--allow-")),["--allow-tool=ff_collab(request_user_confirmation)"]);
+     if(engine==="codebuddy")
+       assert.deepEqual(process.argv.slice(2),["--acp","--allowedTools","mcp__ff_collab__request_user_confirmation"]);
      if(errors) assert.deepEqual(p.clientCapabilities.session.notices,{});
      reply(id,{protocolVersion:1,agentCapabilities:{loadSession:true,sessionCapabilities:{resume:{}}}});
    }

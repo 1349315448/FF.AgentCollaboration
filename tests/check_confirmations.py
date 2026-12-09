@@ -276,25 +276,34 @@ try {
             print("PASS paired LAN clients can read cards but cannot approve")
         assert decide(cli_id,"reject")["status"]=="rejected"
         notified(cli_id,"rejected")
+        request={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test",
+                "fields":fields,"choices":choices}
+        }}
+        def mcp_call(grant, *options):
+            run=subprocess.run([*command_line,"workbench-mcp",root,*options],
+                input=json.dumps(request)+"\n",capture_output=True,encoding="utf-8",timeout=15,
+                env=dict(os.environ,FF_P0_WINDOW_GRANT=grant))
+            assert run.returncode==0,run.stderr
+            return json.loads(run.stdout)["result"]
+
+        before=db.execute("SELECT count(*) FROM user_confirmations").fetchone()
+        unbound=mcp_call("sender")
+        assert unbound.get("isError") and "缺少工作台地址" in unbound["content"][0]["text"],unbound
+        port_options=("--notify-port",str(urlsplit(base).port))
+        assert mcp_call("invalid-grant",*port_options).get("isError")
+        assert db.execute("SELECT count(*) FROM user_confirmations").fetchone()==before
         client=build_opener(ProxyHandler({}))
         with client.open(base+"/api/events?page="+view["X-FF-View"],timeout=5) as events:
             next_state(events)
-            request={"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-                "name":"request_user_confirmation","arguments":{"kind":"approval","title":"MCP fixture","summary":"test",
-                    "fields":fields,"choices":choices}
-            }}
-            mcp=subprocess.run([*command_line,"workbench-mcp",root,"--notify-port",str(urlsplit(base).port)],
-                input=json.dumps(request)+"\n",capture_output=True,encoding="utf-8",timeout=15,
-                env=dict(os.environ,FF_P0_WINDOW_GRANT="sender"))
-            assert mcp.returncode==0,mcp.stderr
-            returned=json.loads(mcp.stdout)["result"]
+            returned=mcp_call("sender",*port_options)
             assert not returned.get("isError"),returned
             mcp_id=json.loads(returned["content"][0]["text"])["id"]
             next_state(events)
             mcp_card=next(post["confirmation"] for post in api(route+"/chat") if post["id"]==mcp_id)
             assert mcp_card["request"]["fields"][0]==fields[0] and len(mcp_card["request"]["choices"])==2,mcp_card
         print("PASS generic fields, old signing details, MCP/CLI options, invalid decisions, atomic choice and native result")
-        print("PASS MCP card creation notifies the host after commit, SSE reflects final decisions, native exit status is preserved")
+        print("PASS MCP cards require a bound host and valid grant, SSE reflects commits, native exit status is preserved")
         print("PASS envelope policies, confirmation permissions, CAS, local execution/redaction, signing path/digest, and automatic result")
 
 

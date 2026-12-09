@@ -9,6 +9,15 @@ namespace FF.AgentCollaboration.Engines;
 
 internal sealed class CodeBuddyEngine(string cwd) : ConfiguredTerminalEngine
 {
+    internal const string ConfirmationTool = "mcp__ff_collab__" + CollaborationTools.RequestUserConfirmation;
+
+    internal override List<string> NativeArguments(AgentWindow window, EngineMcp mcp, string? newTitle, string? forkSource)
+    {
+        var args = base.NativeArguments(window, mcp, newTitle, forkSource);
+        args.AddRange(["--allowedTools", ConfirmationTool]);
+        return args;
+    }
+
     internal override ISubmissionReceiptSource? SubmissionReceipts(AgentWindow window)
     {
         if (!Guid.TryParseExact(window.Session, "D", out _)) return null;

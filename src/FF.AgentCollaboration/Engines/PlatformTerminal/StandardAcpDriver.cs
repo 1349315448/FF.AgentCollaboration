@@ -26,10 +26,12 @@ internal sealed class StandardAcpDriver(RpcPipe pipe,string resume,string? fallb
 
     private static RpcPipe OpenPipe(string engine,string cwd) =>
         new(EngineExecutable.FindExecutable(engine), engine switch {
-            "copilot" => ["--acp","--no-auto-update","--log-level","none"],
+            "copilot" => ["--acp","--no-auto-update","--log-level","none",
+                "--allow-tool=ff_collab("+CollaborationTools.RequestUserConfirmation+")"],
             "antigravity" or "opencode" => ["acp"],
             MiniMaxEngine.Id => ["acp", "--no-ptc"],
-            "qwen" or "codebuddy" or "qoder" => ["--acp"],
+            "codebuddy" => ["--acp","--allowedTools",CodeBuddyEngine.ConfirmationTool],
+            "qwen" or "qoder" => ["--acp"],
             _ => throw new WorkbenchError("当前引擎不提供 ACP v1")
         },cwd,null);
 

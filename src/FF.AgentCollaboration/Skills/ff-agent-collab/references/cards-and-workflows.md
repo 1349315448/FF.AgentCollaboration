@@ -19,6 +19,8 @@
 
 用 `request_user_confirmation`，CLI 用 `request-user-confirmation --stdin`。都填 `kind`、`title`、`summary`。完整字段可查 `collab_help` 或命令的 `--help`。
 
+两种入口都在当前工作台创建待确认卡片。若引擎在发卡前因工具审批拦截 MCP，改用 CLI 发卡，再由用户在群聊处理。若已返回卡片 ID，沿用该卡片。
+
 - `fields: [{label, value, code?}]` 可展示最多 12 项。`code: true` 用代码样式。
 - `approval` 可传 2 至 6 个 `choices: [{id, label, style?}]`。ID 必须唯一。样式可用 `default`、`primary`、`secondary`、`danger`。
 - 用户选择后返回 `result.choiceId`。省略 `choices` 时沿用确认与拒绝。按钮文案可通过 `confirmLabel`、`rejectLabel` 设置。

@@ -28,6 +28,7 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 | `workbench_update` | `workbench-update` | 按工作台用户授予的权限检查、更新或重启 |
 | `report_task_status` | `report-task-status` | 报告任务状态 |
 | `show_external_collaboration_approval` | `show-external-collaboration-approval` | 展示用户审批单 |
+| `request_user_confirmation` | `request-user-confirmation` | 在当前小组创建待确认卡。MCP 被引擎拦截时可用 CLI 提交，同样由用户在卡片上确认 |
 | `send_peer_files` | `send-peer-files` | 向授权跨端成员发送文件 |
 | `read_handoff_doc` | `read-handoff-doc` | 读取已收发的交接文档 |
 | `finish_topic` | `finish-topic` | 归档并释放本组成员 |

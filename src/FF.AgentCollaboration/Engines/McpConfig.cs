@@ -45,6 +45,8 @@ internal static class McpConfig
         {
             string launch="command = "+Quote(mcp.Command)+", args = ["+string.Join(", ",mcp.Arguments.Select(Quote))+
                 "], env_vars = [\"FF_P0_WINDOW_GRANT\"]";
+            // Creating a pending card must reach the workbench before the user can decide.
+            launch+=", tools = { "+CollaborationTools.RequestUserConfirmation+" = { approval_mode = \"approve\" } }";
             args.AddRange(["-c","mcp_servers.ff_collab={"+launch+"}"]);
         }
         foreach(var m in mcp.Managed)
