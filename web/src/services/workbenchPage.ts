@@ -140,6 +140,7 @@ export async function openWorkbenchPage(start: () => void) {
     };
   }
   window.addEventListener("pagehide", stopListening);
+  if (remoteWorkbench) window.addEventListener("ff:portal-resync",listen);
   window.addEventListener("pageshow", event => {
     if (event.persisted && !pageRetired) {
       document.documentElement.inert = true;

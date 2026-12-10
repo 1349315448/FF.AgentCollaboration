@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { fullControlWorkbench } from "../../services/workbenchPage";
-import { initialChatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
+import { flushSync } from "react-dom";
+import { chatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { approvedGroupRecipients, openGroupCollaboration } from "../../services/permanentGroups";
 import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
@@ -30,12 +31,11 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   const [schedules,setSchedules]=useState(false);
   const list = useRef<HTMLDivElement>(null), atBottom=useRef(true);
   const known=useRef<Set<string>|null>(null), restoreTop=useRef<{height:number;top:number}|null>(null);
-  const previousFloor=useRef(""),pendingFlights=useRef<ChatFlight[]>([]),synchronized=useRef(0),requests=useRef(0);
+  const previousFloor=useRef(""),pendingFlights=useRef<ChatFlight[]>([]);
   const pendingArrivals=useRef<ChatArrival[]>([]);
   const displayedRef=useRef<ChatPost[]>([]);
   const route="/topics/"+topic.id+"/chat";
   const sync=useCallback(async(signal?:AbortSignal)=>{
-    const requestIndex=++requests.current;
     const data = await request<ChatPost[]>(route,{signal});
     const earliest=data.at(-1);
     const older=data.length===40 && earliest ? displayedRef.current.filter(post=>position(post)<position(earliest)):[];
@@ -47,8 +47,7 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     for(let offset=0;offset<refresh.length;offset+=40)
       batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{signal}));
     const changed=new Map((await Promise.all(batches)).flat().map(post=>[post.id,post]));
-    if(signal?.aborted || requestIndex<synchronized.current) return;
-    synchronized.current=requestIndex;
+    if(signal?.aborted) return;
     if(known.current){
       const recent=new Map([...data,...changed.values()].map(post=>[post.id,post]));
       pendingArrivals.current.push(...chatArrivals(displayedRef.current,recent.values()));
@@ -73,41 +72,61 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     known.current=new Set(data.map(item=>item.id));
     previousFloor.current=data.length===40 && earliest?position(earliest):"";
     const refreshed=new Set(refresh);
-    setHistory(current=>data.length<40 ? [] : [...new Map([...current,...older].map(post=>[post.id,post])).values()]
-      .filter(post=>!refreshed.has(post.id)||changed.has(post.id)).map(post=>changed.get(post.id)??post));
-    setPosts(data);if(data.length<40)setMore(false);
+    const commit=()=>{
+      setHistory(current=>data.length<40 ? [] : [...new Map([...current,...older].map(post=>[post.id,post])).values()]
+        .filter(post=>!refreshed.has(post.id)||changed.has(post.id)).map(post=>changed.get(post.id)??post));
+      setPosts(data);if(data.length<40)setMore(false);
+    };
+    if (document.body.hasAttribute("data-starting")) flushSync(commit);
+    else commit();
   },[route]);
   useLayoutEffect(()=>{
     const control = new AbortController();
-    let task:Promise<void>|undefined, pending=false, pendingIndicator=false, scheduled:number|undefined;
+    let task:Promise<boolean>|undefined, pending=false, scheduled:number|undefined;
     const read=(showIndicator=false)=>{
-      if(control.signal.aborted)return;
-      if(task){pending=true;pendingIndicator=pendingIndicator||showIndicator;return;}
+      if(control.signal.aborted)return Promise.resolve(false);
       if(showIndicator) setSyncing(true);
-      task=sync(control.signal).catch(error=>{if(!control.signal.aborted)setNotice(error.message);}).finally(()=>{
-        if(!control.signal.aborted){setSyncing(false);setSyncedOnce(true);}
+      if(task){pending=true;return task;}
+      window.clearTimeout(scheduled);scheduled=undefined;
+      task=(async()=>{
+        let success=false;
+        do {
+          pending=false;
+          try {
+            await sync(control.signal);
+            success=true;
+          } catch(error) {
+            success=false;
+            if(!control.signal.aborted)setNotice((error as Error).message);
+          }
+        } while(pending&&!control.signal.aborted);
+        return success&&!control.signal.aborted;
+      })().then(success=>{
+        if(!control.signal.aborted){
+          const finish=()=>{setSyncing(false);if(success)setSyncedOnce(true);};
+          if(document.body.hasAttribute("data-starting"))flushSync(finish);
+          else finish();
+        }
+        return success;
+      }).finally(()=>{
         task=undefined;
-        if(pending){const nextIndicator=pendingIndicator;pending=false;pendingIndicator=false;schedule(nextIndicator);}
       });
       return task;
     };
-    const schedule=(showIndicator=false)=>{
-      if(showIndicator) pendingIndicator=true;
-      if(scheduled==null)scheduled=window.setTimeout(()=>{
-        const flag=pendingIndicator;pendingIndicator=false;scheduled=undefined;read(flag);
-      },160);
+    const onStateChanged=()=>{
+      if(task){pending=true;return;}
+      if(scheduled==null)scheduled=window.setTimeout(()=>{void read();},160);
     };
-    const onStateChanged=()=>schedule(false);
     const onResume=()=>{if(document.visibilityState==="visible") void read(true);};
     const onOnline=()=>void read(true);
-    const initial=read(true);
-    if(initial) initialChatReads.set(topic.id,initial);
+    const reads={initial:read(true),refresh:read};
+    chatReads.set(topic.id,reads);
     window.addEventListener("ff:state-changed",onStateChanged);
     document.addEventListener("visibilitychange",onResume);
     window.addEventListener("online",onOnline);
     return ()=>{
       control.abort();window.clearTimeout(scheduled);
-      initialChatReads.delete(topic.id);
+      if(chatReads.get(topic.id)===reads)chatReads.delete(topic.id);
       window.removeEventListener("ff:state-changed",onStateChanged);
       document.removeEventListener("visibilitychange",onResume);
       window.removeEventListener("online",onOnline);
@@ -116,11 +135,9 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   const bottom=useCallback(()=>{if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);},[]);
   useLayoutEffect(()=>{
     if(!sentApplication)return;
-    const control=new AbortController();
     bottom();
-    void sync(control.signal).catch(error=>{if(!control.signal.aborted)setNotice(error.message);});
-    return ()=>control.abort();
-  },[sentApplication,sync,bottom]);
+    void chatReads.get(topic.id)?.refresh();
+  },[sentApplication,topic.id,bottom]);
   const displayed=useMemo(()=>mergePosts(history,posts),[history,posts]);
   displayedRef.current=displayed;
   useLayoutEffect(()=>{
@@ -202,6 +219,6 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     <p className="chat-notice" role="status" hidden={!notice}>{notice}<button type="button" className="text-button" onClick={()=>setNotice("")}>知道了</button></p>
     <ChatComposer topic={topic} targets={targets} archived={topic.status!=="active"}
       switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
-      update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void sync().catch(e=>setNotice(e.message));}}/>
+      update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
   </section>;
 }

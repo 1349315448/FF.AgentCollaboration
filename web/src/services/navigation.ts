@@ -54,4 +54,7 @@ export async function openChatRecipient(topic:string,keys:string[],unavailable:(
 }
 
 // A topic switch waits for the first chat read, independently of background refreshes.
-export const initialChatReads = new Map<string, Promise<void>>();
+export const chatReads = new Map<string, {
+  initial: Promise<boolean>;
+  refresh: (showIndicator?: boolean) => Promise<boolean>;
+}>();

@@ -292,13 +292,15 @@ function bindPortalWorker(signal) {
   });
 }
 
-function waitForWorkbench(frame,signal) {
+function waitForWorkbench(frame,signal,reused=false) {
   return new Promise((resolve,reject)=>{
     let observer;
     const deadline=setTimeout(()=>{
-      frame.remove();
-      iframe=undefined;
-      frameCredential=undefined;
+      if (!reused) {
+        frame.remove();
+        iframe=undefined;
+        frameCredential=undefined;
+      }
       finish(new Error("工作台加载超时，请重新连接。"));
     },30_000);
     const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
@@ -354,7 +356,10 @@ async function open(ticket,relayOnly=false,heldBrowser) {
     code.placeholder="已绑定此浏览器";
     await bindPortalWorker(tunnel.closed.signal);
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
-    await waitForWorkbench(showWorkbench(credential),tunnel.closed.signal);
+    const reused=!!iframe && frameCredential===credential;
+    const frame=showWorkbench(credential);
+    if (reused) frame.contentWindow.dispatchEvent(new Event("ff:portal-resync"));
+    await waitForWorkbench(frame,tunnel.closed.signal,reused);
     tunnel.ready=true;
   } catch(error) {
     if (!relayOnly && tunnel?.rtcLost) relayRetry=credential;

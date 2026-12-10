@@ -1,7 +1,8 @@
 import { animateGroupHandoffs } from "./activity.js";
 import { animateWorkstationSnapshot } from "../components/workspace/workstationFx";
 import { request } from "../services/api";
-import { pageRetired } from "../services/workbenchPage";
+import { pageRetired, remoteWorkbench } from "../services/workbenchPage";
+import { chatReads } from "../services/navigation";
 import { byId, feedback, setBusy } from "./dom.js";
 import { attachLayoutControls, renderLayout } from "./layout.js";
 import { applyMentionShortcut, picking, renderPeers } from "./mentions.js";
@@ -13,10 +14,15 @@ import { cachedPrompt, syncTerminal } from "./terminal.js";
 import { attachTopicControls, renderTopics } from "./topics.js";
 
 let refreshing;
+let nextRefresh;
 let retrySnapshot;
+let retryPortalSync;
+let portalSyncVersion = 0;
 let workbenchStarted = false;
 window.addEventListener("ff:page-retired", () => {
+  portalSyncVersion++;
   clearTimeout(retrySnapshot);
+  clearTimeout(retryPortalSync);
   removeMissingWindows(new Set());
   if (byId("engine-login-dialog")?.open) byId("engine-login-dialog").close();
 }, {once:true});
@@ -52,6 +58,7 @@ function refresh() {
       connection.dataset.state = "online";
       feedback("connection-error");
       clearTimeout(retrySnapshot);
+      return data;
     }).catch(error => {
       if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
       connection.textContent = "连接中断";
@@ -60,10 +67,34 @@ function refresh() {
       connection.dataset.state = "offline";
       feedback("connection-error", error.message);
       clearTimeout(retrySnapshot);
-      retrySnapshot = setTimeout(refresh, 3000);
+      if (!remoteWorkbench || !document.body.hasAttribute("data-starting"))
+        retrySnapshot = setTimeout(refresh, 3000);
     }).finally(() => { refreshing = undefined; if(selectedTopicId!==requestedTopic) void refresh(); });
   }
   return refreshing;
+}
+
+async function syncPortal(reconnect = false) {
+  const version = ++portalSyncVersion;
+  const current = () => !pageRetired && version === portalSyncVersion;
+  clearTimeout(retrySnapshot);
+  clearTimeout(retryPortalSync);
+  document.body.setAttribute("data-starting", "");
+  if (reconnect) await refreshing;
+  if (!current()) return;
+  let state = await refresh();
+  const topic = selectedTopicId;
+  // The first snapshot can select a topic whose timeline needs a scoped request.
+  if (state && topic && snapshot.timelineTopic !== topic && current()) state = await refresh();
+  if (!current()) return;
+  const reads = topic && chatReads.get(topic);
+  const synced = state && (!topic || (snapshot.timelineTopic === topic &&
+    await (reconnect ? reads?.refresh(true) : reads?.initial)));
+  const pendingState = nextRefresh ?? refreshing;
+  const settled = synced && (!pendingState || await pendingState);
+  if (!current()) return;
+  if (settled && selectedTopicId === topic) document.body.removeAttribute("data-starting");
+  else retryPortalSync = setTimeout(() => { void syncPortal(true); }, 3000);
 }
 
 function normalizeActivities(data) {
@@ -118,27 +149,31 @@ document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("c
   if (dialog.dataset.busy === "true") event.preventDefault();
 }));
 function listenForChanges() {
-  let scheduled = false;
   window.addEventListener("ff:state-changed", () => {
-    if (scheduled) return;
-    scheduled = true;
-    setTimeout(async () => {
+    if (nextRefresh) return;
+    const debounce = new Promise(resolve => setTimeout(resolve, 70));
+    nextRefresh = debounce.then(async () => {
       // 事件若落在快照请求途中，再取一次，避免使用提交前的旧结果。
       await refreshing;
-      scheduled = false;
-      refresh();
-    }, 70);
+      nextRefresh = undefined;
+      return refresh();
+    });
   });
 }
 
 function startWorkbench() {
   if (workbenchStarted) return;
   workbenchStarted = true;
-  document.body.removeAttribute("data-starting");
   attachTopicControls();
   attachLayoutControls();
-  refresh();
   listenForChanges();
+  if (remoteWorkbench) {
+    window.addEventListener("ff:portal-resync", () => { void syncPortal(true); });
+    void syncPortal();
+  } else {
+    document.body.removeAttribute("data-starting");
+    void refresh();
+  }
 }
 
 export { normalizeActivities, refresh, refreshing, render, startWorkbench };

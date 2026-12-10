@@ -6,7 +6,7 @@ import { openFolders, openProjectFolders } from "./folders.js";
 import { panes } from "../services/terminalRegistry";
 import { focusAgent, readLayout } from "./layout.js";
 import { openPaneSessions } from "./session-history.js";
-import { initialChatReads, navigation, projectKey } from "../services/navigation";
+import { chatReads, navigation, projectKey } from "../services/navigation";
 import { flushSync } from "react-dom";
 import { layout, publishFrame, selectedTopicId, setTopic, setTopicSwitching, snapshot, switchingTopic } from "../store/workbenchStore";
 import { refresh, refreshing, render } from "./workbench.js";
@@ -151,7 +151,7 @@ function switchTopic(id, agentId) {
     // Wait outside the project write queue so a newer selection can take over immediately.
     await content;
     if (content && current() && snapshot.timelineTopic !== id && refreshing) await refreshing;
-    if (groupSwitch && current()) await initialChatReads.get(id);
+    if (groupSwitch && current()) await chatReads.get(id)?.initial;
     if (groupSwitch && current() && !agentId) focusChatSurface();
   }).catch(error => {
     if (current()) feedback("connection-error", error?.message || "切换小组失败，请重试。");
