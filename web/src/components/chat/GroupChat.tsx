@@ -1,6 +1,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
-import { fullControlWorkbench } from "../../services/workbenchPage";
+import { useMobileViewport } from "../../services/mobileViewport";
+import { ChatActivity } from "./ChatActivity";
+import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
 import { flushSync } from "react-dom";
 import { chatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
@@ -16,16 +18,25 @@ import { agentActivity } from "../workspace/agentSupervision";
 import { animateWorkstationArrivals } from "../workspace/workstationFx";
 import "../../styles/chat.css";
 
-export function GroupChat({sentApplication}:{sentApplication?:{topic:string;id:string}}) {
+export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplication?:{topic:string;id:string}}) {
   const {topic} = useWorkbench(), drafts=useRef(new Map<string,ChatDraft>());
-  return topic ? <Group key={topic.id} topic={topic} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
+  const wasVisible=useRef(visible);
+  useLayoutEffect(()=>{
+    if (remoteWorkbench && visible && !wasVisible.current && topic)
+      void chatReads.get(topic.id)?.refresh(true);
+    wasVisible.current=visible;
+  },[visible,topic]);
+  return topic ? <Group key={topic.id} topic={topic} visible={visible} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
 }
 
-function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
-  const {snapshot,rosters,selectedTopicId,switchingTopic} = useWorkbench();
+function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
+  const [collapsed,setCollapsed]=useState(false);
+  const [drawer,setDrawer]=useState(false);
+  const {snapshot,rosters,selectedTopicId,switchingTopic,workspaceMode} = useWorkbench();
   const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
   const [posts,setPosts]=useState<ChatPost[]>([]), [history,setHistory]=useState<ChatPost[]>([]);
   const [more,setMore]=useState(true), [loading,setLoading]=useState(false);
+  const [syncError,setSyncError]=useState("");
   const [syncing,setSyncing]=useState(true), [syncedOnce,setSyncedOnce]=useState(false);
   const [notice,setNotice]=useState(""), [unread,setUnread]=useState(0);
   const [schedules,setSchedules]=useState(false);
@@ -77,12 +88,13 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
         .filter(post=>!refreshed.has(post.id)||changed.has(post.id)).map(post=>changed.get(post.id)??post));
       setPosts(data);if(data.length<40)setMore(false);
     };
-    if (document.body.hasAttribute("data-starting")) flushSync(commit);
+    if (remoteWorkbench || document.body.hasAttribute("data-starting")) flushSync(commit);
     else commit();
   },[route]);
   useLayoutEffect(()=>{
     const control = new AbortController();
     let task:Promise<boolean>|undefined, pending=false, scheduled:number|undefined;
+    let lastSuccess=false;
     const read=(showIndicator=false)=>{
       if(control.signal.aborted)return Promise.resolve(false);
       if(showIndicator) setSyncing(true);
@@ -94,14 +106,16 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
           pending=false;
           try {
             await sync(control.signal);
+            if(!control.signal.aborted)setSyncError("");
             success=true;
           } catch(error) {
             success=false;
-            if(!control.signal.aborted)setNotice((error as Error).message);
+            if(!control.signal.aborted)setSyncError((error as Error).message);
           }
         } while(pending&&!control.signal.aborted);
         return success&&!control.signal.aborted;
       })().then(success=>{
+        lastSuccess=success;
         if(!control.signal.aborted){
           const finish=()=>{setSyncing(false);if(success)setSyncedOnce(true);};
           if(document.body.hasAttribute("data-starting"))flushSync(finish);
@@ -119,7 +133,13 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     };
     const onResume=()=>{if(document.visibilityState==="visible") void read(true);};
     const onOnline=()=>void read(true);
-    const reads={initial:read(true),refresh:read};
+    const settle=async()=>{
+      while(!control.signal.aborted && (task || scheduled!=null)){
+        if(!await (task ?? read(true)))return false;
+      }
+      return lastSuccess && !control.signal.aborted;
+    };
+    const reads={initial:read(true),refresh:read,settle};
     chatReads.set(topic.id,reads);
     window.addEventListener("ff:state-changed",onStateChanged);
     document.addEventListener("visibilitychange",onResume);
@@ -180,7 +200,12 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
   const totalCount=roster.length +
     (snapshot?.federation?.remotes.filter(r=>r.topicId===topic.id && r.status==="approved").length ?? 0);
   const active=topic.status==="active";
-  return <section id="group-chat" aria-label="小组群聊">
+  const mobile=useMobileViewport();
+  const chatMode=visible && (workspaceMode==="chat" || mobile);
+  useLayoutEffect(()=>{
+    if(!chatMode)setDrawer(false);
+  },[chatMode]);
+  return <><section id="group-chat" aria-label="小组群聊">
     <header className="chat-header">
       <div className="chat-header-title" data-activity={topic.activity}>
         <span className="nav-dot" aria-hidden="true"/>
@@ -199,6 +224,10 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
           <WorkspaceIcon name="settings"/>
         </button>
         <TopicActions topic={topic}/>
+        {chatMode && <>
+          <button className="activity-toggle activity-wide" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>群动态</button>
+          <button className="activity-toggle activity-small" aria-expanded={drawer} onClick={()=>setDrawer(true)}>群动态</button>
+        </>}
       </div>
     </header>
     {schedules && <ScheduleDialog topic={topic.id} archived={!active} close={()=>setSchedules(false)} preset={template=>{
@@ -208,6 +237,9 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     }}/>}
     {syncedOnce && syncing && <div className="chat-sync-bar" role="status" aria-live="polite">
       <span className="chat-sync-spinner" aria-hidden="true"/>正在同步最新消息…
+    </div>}
+    {syncError && !syncing && <div className="chat-sync-bar" role="alert">
+      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true)}>重新同步</button>
     </div>}
     <ChatThread topic={topic.id} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
       canReply={active&&!switchingTopic&&topic.id===selectedTopicId}
@@ -220,5 +252,9 @@ function Group({topic,drafts,sentApplication}:{topic:Topic;drafts:Map<string,Cha
     <ChatComposer topic={topic} targets={targets} archived={topic.status!=="active"}
       switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
       update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
-  </section>;
+  </section>
+  {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} collapsed={collapsed} drawer={drawer}
+    close={()=>setDrawer(false)} canSend={active&&!switchingTopic&&topic.id===selectedTopicId}
+    notice={setNotice}/>}
+  </>;
 }

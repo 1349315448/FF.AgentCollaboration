@@ -334,3 +334,30 @@
 .chat-member-picker .chat-forward-actions .ui-button--primary:disabled {
   opacity:.5; color:#fff;
 }
+
+#group-workspace[data-mode=chat] {justify-content:center}
+#group-workspace:has(.chat-activity) {container-type:inline-size}
+#group-workspace[data-mode=chat] #group-chat {max-width:860px;width:100%}
+.activity-toggle,.chat-activity button,.activity-shade {border:0;background:transparent;color:var(--text)}
+.activity-toggle {font-size:var(--font-caption);padding:4px 6px;border-radius:6px;white-space:nowrap}
+.activity-toggle[aria-expanded=true] {background:var(--raised);color:var(--accent-text)}
+.chat-activity {flex:0 0 280px;min-width:0;overflow:auto;background:var(--surface);border-inline-start:1px solid var(--line)}
+.chat-activity header {display:flex;align-items:center;justify-content:space-between;padding-inline:16px;height:36px;border-bottom:1px solid var(--line);font-weight:600}
+.chat-activity section {padding:12px 10px;border-bottom:1px solid var(--line)}
+.chat-activity h3,.chat-activity p {margin:4px 8px 8px;color:var(--muted);font-size:var(--font-caption)}
+.chat-activity button {display:flex;align-items:center;width:100%;gap:8px;padding:8px;border-radius:8px;text-align:start}
+.chat-activity button:enabled:hover,.activity-toggle:hover {background:var(--raised)}
+.chat-activity button>span:not(.cubicle-scene),.chat-activity small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.chat-activity small {color:var(--muted);max-width:40%;margin-inline-start:auto;flex:none;font-size:var(--font-caption)}
+.chat-activity small[data-status=working] {color:var(--accent-text)}
+.chat-activity .cubicle-scene {flex:none;width:60px;height:40px}
+.chat-activity header button {width:auto;font-size:18px}
+@container (width >= 920px) {
+  .chat-activity[data-collapsed=true],.activity-small,.chat-activity .activity-small,.activity-shade {display:none}
+}
+@container (width < 920px) {
+  .activity-wide,.chat-activity[data-drawer=false] {display:none}
+  .activity-shade {position:absolute;inset:0;z-index:18;background:color-mix(in srgb,var(--stage) 60%,transparent)}
+  .chat-activity {position:absolute;inset:0 0 0 auto;z-index:19;width:min(85%,300px)}
+}
+.chat-activity .cubicle-chair-logo {display:none}

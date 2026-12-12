@@ -8,6 +8,8 @@ const { chromium } = require("playwright");
 const dist = resolve(process.argv[2]);
 const portal = resolve(__dirname, "../src/FF.AgentCollaboration.Signaling/PortalAssets");
 const topic = "a".repeat(32), project = "D:\\project";
+const secondTopic="b".repeat(32), secondProject="D:\\second";
+let currentProject=project, projectWrites=0;
 const clients = new Set();
 const event = () => { for (const stream of clients) stream.write("data: state\n\n"); };
 const requests = [];
@@ -48,9 +50,23 @@ const server=createServer((request,response)=>{
     return response.write("data: state\n\n");
   }
   if(path==="/api/initialize") return json(response,{initialized:true});
+  if(path==="/api/project" && request.method==="PUT") {
+    let body="";
+    request.on("data",chunk=>body+=chunk);
+    request.on("end",()=>{
+      currentProject=JSON.parse(body).path;
+      projectWrites++;
+      json(response,{project:currentProject});
+    });
+    return;
+  }
+  if(path===`/api/topics/${secondTopic}/chat`)
+    return json(response,[{...message(6,"第二项目的消息"),topic:secondTopic}]);
   if(path==="/api/state") {
-    const send=()=>json(response,{project,projects:[project],windows:[],timeline:[],
-      timelineTopic:url.searchParams.get("topic"),topics:[{id:topic,project,name:"远程测试组",status:"active",activity:"idle"}]});
+    const send=()=>json(response,{project:currentProject,projects:[project,secondProject],windows:[],timeline:[],
+      timelineTopic:url.searchParams.get("topic"),topics:[
+        {id:topic,project,name:"远程测试组",status:"active",activity:"idle"},
+        {id:secondTopic,project:secondProject,name:"第二项目",status:"active",activity:"idle"}]});
     if(holdSnapshot) { snapshots.push(send); return; }
     return send();
   }
@@ -76,7 +92,7 @@ const server=createServer((request,response)=>{
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   try {
-    const page=await browser.newPage({viewport:{width:390,height:844}});
+    const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
     const errors=[];
     page.on("pageerror",error=>errors.push(error.message));
     page.setDefaultTimeout(7000);
@@ -107,11 +123,16 @@ const server=createServer((request,response)=>{
     const latestSnapshot=await nextResponse("scoped workbench snapshot",snapshots);
     await frame.getByText("首屏最新消息",{exact:true}).waitFor({state:"attached"});
     assert(await mask.isVisible(),"the chat was ready but a workbench snapshot was still pending");
+    // Another SSE arrives after the chat queue drained, while the snapshot is still pending.
+    await frame.locator("body").evaluate(()=>window.dispatchEvent(new Event("ff:state-changed")));
     holdSnapshot=false;
     latestSnapshot();
     snapshots.splice(0).forEach(send=>send());
+    const late=await nextResponse("late chat notification");
+    assert(await mask.isVisible(),"snapshot completed before queued chat read");
+    json(late,[message(4,"最后一条更新")]);
     await mask.waitFor({state:"hidden"});
-    await frame.getByText("首屏最新消息",{exact:true}).waitFor();
+    await frame.getByText("最后一条更新",{exact:true}).waitFor();
     const input=frame.getByRole("textbox",{name:"群聊消息"});
     await input.fill("未发送草稿");
 
@@ -126,6 +147,39 @@ const server=createServer((request,response)=>{
     await mask.waitFor({state:"hidden"});
     await frame.getByText("重连后的新消息",{exact:true}).waitFor();
     assert.equal(await input.inputValue(),"未发送草稿");
+    await frame.locator(".activity-toggle.activity-small").click();
+    await frame.locator(".activity-shade").waitFor();
+    await frame.locator(".mobile-navigation").getByText("成员与终端",{exact:true}).click();
+    assert.equal(await frame.locator(".chat-activity,.activity-shade").count(),0);
+    await frame.locator(".mobile-navigation").getByText("小组",{exact:true}).click();
+    hold=true;
+    await frame.locator(".mobile-navigation").getByText("群聊",{exact:true}).click();
+    const resumed=await nextResponse("mobile tab resume");
+    await frame.locator(".chat-sync-bar").waitFor();
+    json(resumed,[message(5,"切回最新消息")]);
+    await frame.locator(".chat-sync-bar").waitFor({state:"hidden"});
+    await frame.getByText("切回最新消息",{exact:true}).waitFor();
+    assert.equal(await frame.locator(".activity-shade").count(),0);
+    assert.equal(await input.inputValue(),"未发送草稿");
+    await frame.locator("#project-switcher-trigger").tap();
+    const row=frame.locator(".project-popover-item").filter({hasText:"second"});
+    const box=await row.boundingBox();
+    await page.touchscreen.tap(box.x+1,box.y+box.height/2);
+    await frame.getByText("第二项目的消息",{exact:true}).waitFor();
+    assert.equal(projectWrites,1);
+    await frame.locator("#project-switcher-trigger").tap();
+    await frame.locator(".project-popover-item").first().locator(".row-actions-trigger").tap();
+    await frame.locator(".project-popover .row-actions:popover-open").waitFor();
+    assert.equal(projectWrites,1);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({width:1280,height:800});
+    const trigger=frame.locator("#project-switcher-trigger");
+    if(await trigger.getAttribute("aria-expanded")==="false")await trigger.click();
+    hold=false;
+    await frame.locator(".project-popover-item").first().click({position:{x:1,y:12}});
+    await frame.getByText("重连后的新消息",{exact:true}).waitFor();
+    assert.equal(projectWrites,2);
+    console.log("PASS single tap and single click switch projects, separate actions menu");
     assert.deepEqual(errors,[]);
     console.log("PASS phone Portal waits for fresh chat on cold start and reconnect, including trailing SSE sync and draft preservation");
   } finally {

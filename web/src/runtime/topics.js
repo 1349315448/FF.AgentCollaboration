@@ -25,6 +25,7 @@ function focusChatSurface() {
 }
 function selectProject(path, knowledgeMode) {
   const version = ++selectionVersion;
+  pendingTopicId = undefined;
   const current = () => version === selectionVersion;
   const stage = byId("workspace-stage");
   const indicator = byId("navigation-loading");

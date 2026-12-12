@@ -91,7 +91,9 @@ async function syncPortal(reconnect = false) {
   const synced = state && (!topic || (snapshot.timelineTopic === topic &&
     await (reconnect ? reads?.refresh(true) : reads?.initial)));
   const pendingState = nextRefresh ?? refreshing;
-  const settled = synced && (!pendingState || await pendingState);
+  // A state event can schedule a delayed chat read while the snapshot is in flight.
+  const settled = synced && (!pendingState || await pendingState) &&
+    (!topic || (reads === chatReads.get(topic) && await reads.settle()));
   if (!current()) return;
   if (settled && selectedTopicId === topic) document.body.removeAttribute("data-starting");
   else retryPortalSync = setTimeout(() => { void syncPortal(true); }, 3000);

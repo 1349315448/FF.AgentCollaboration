@@ -69,7 +69,7 @@ export function App() {
             <section className="topic-workspace" id="agent-stage">
               <div id="terminal-parking" hidden />
               <div id="group-workspace">
-                <GroupChat sentApplication={sentApplication}/>
+                <GroupChat visible={!mobile || mobileSurface==="chat"} sentApplication={sentApplication}/>
                 <div id="chat-divider" className="pane-divider" role="separator" tabIndex={0} aria-orientation="vertical"
                   aria-label="调整群聊宽度" aria-controls="group-chat workspace-layout" aria-valuemin={0} aria-valuemax={100} hidden />
                 <WorkspaceLayout mobile={mobile}/>
