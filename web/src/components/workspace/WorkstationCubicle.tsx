@@ -1,5 +1,5 @@
 import { useId, type CSSProperties } from "react";
-import cubicleSprites from "../../assets/sprites/office-cubicle-sprites.png";
+import cubicleSprites from "../../assets/sprites/office-cubicle-sprites.webp";
 import { useAgentAvatar } from "../../services/agentAvatars";
 import { engineLogoSvg } from "../../services/engineLogos";
 import type { OfficeStyle } from "../../services/officeStyle";

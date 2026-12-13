@@ -12,28 +12,30 @@ internal sealed partial class WorkbenchStore
         AND (id=$p0 AND delivery_batch IS NULL OR delivery_batch=$p0)
         """;
 
-    private bool Batchable(InboxItem item) =>
+    private bool Batchable(InboxItem item, BatchSnapshot? snapshot) =>
         item.Source is not (InboxItem.RestartSource or InboxItem.InterruptRetrySource) && item.StalledReason==null &&
         (item.RetryCount==0 || item.DeliveryBatch!=null) &&
         item.NativeOffer!="priority" && (item.DeliveryBatch!=null || item.NativeOffer is not ("deferred" or "deferred-automatic")) &&
         (item.NativeOffer!="manual" || item.IsPaneInput) &&
-        !IsContinuationHandoff(item.Id) && !ContinuationBlocks(item) &&
-        (item.Source!="peer-mailbox" || GroupTerminalAllowed(item));
+        (snapshot != null ? !snapshot.Blocked.Contains(item.Id) : !IsContinuationHandoff(item.Id) && !ContinuationBlocks(item)) &&
+        (item.Source!="peer-mailbox" || (snapshot?.AllowsPeer(item) ?? GroupTerminalAllowed(item)));
 
-    private bool PtyOfferAvailable(InboxItem item) =>
+    private bool PtyOfferAvailable(InboxItem item, BatchSnapshot? snapshot) =>
         item.NativeOffer==null || item.NativeOffer=="batch-manual" || item.IsPaneInput && item.NativeOffer=="manual" ||
-        AwaitingCompatibility(item.Id);
+        (snapshot?.Compatible.Contains(item.Id) ?? AwaitingCompatibility(item.Id));
 
-    private InboxDelivery PendingBatch(AgentWindow window,InboxItem head,bool native,bool enabled)
+    private InboxDelivery PendingBatch(AgentWindow window,InboxItem head,bool native,bool enabled,BatchSnapshot? snapshot=null)
     {
         if (!enabled && head.DeliveryBatch==null || window.DedicatedReadOnly || (!window.AutoReceive && !head.IsPaneInput) ||
-            head.State!="pending" || !Batchable(head) || (!native && !PtyOfferAvailable(head)) ||
+            head.State!="pending" || !Batchable(head,snapshot) || (!native && !PtyOfferAvailable(head,snapshot)) ||
             (native && head.Source=="peer-mailbox" && head.NativeOffer==null))
             return new([head]);
 
-        bool Eligible(InboxItem item) => item.IsPaneInput==head.IsPaneInput && Batchable(item) &&
-            (native ? item.Source!="peer-mailbox" || item.NativeOffer!=null : PtyOfferAvailable(item));
-        var next=Read($"""
+        bool Eligible(InboxItem item) => item.IsPaneInput==head.IsPaneInput && Batchable(item,snapshot) &&
+            (native ? item.Source!="peer-mailbox" || item.NativeOffer!=null : PtyOfferAvailable(item,snapshot));
+        var next=snapshot != null ? snapshot.Items[head.Target].SkipWhile(item=>item.Id!=head.Id).Skip(1)
+            .Where(item=>item.State=="pending" && item.StalledReason==null && item.DeliveryBatch==head.DeliveryBatch)
+            .Take(InboxDelivery.Limit-1) : Read($"""
             SELECT {InboxColumns} FROM inbox
             WHERE target=$p0 AND rowid>(SELECT rowid FROM inbox WHERE id=$p1)
               AND state='pending' AND acknowledged=0 AND stalled_reason IS NULL AND delivery_batch IS $p3

@@ -1,26 +1,27 @@
-import { useSyncExternalStore } from "react";
+import { lazy, Suspense, useSyncExternalStore } from "react";
 import { NodePreferences } from "../federation/Federation";
-import { SignalingPreferences } from "../federation/SignalingPreferences";
-import { LanAccessSettings } from "./LanAccessSettings";
-import { EmailReminderSettings } from "./EmailReminderSettings";
-import { IdleSleepSettings } from "./IdleSleepSettings";
-import { FailedTurnRetrySettings } from "./FailedTurnRetrySettings";
-import { RemoteDeviceSettings } from "./RemoteDeviceSettings";
 import { fullControlWorkbench } from "../../services/workbenchPage";
-import { ResourceManager } from "./ResourceManager";
-import { SecretSettings } from "./SecretSettings";
-import { PluginSettings } from "./PluginSettings";
-import { StorageCleanupSettings } from "./StorageCleanupSettings";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
 import { setOfficeStylePreference, useOfficeStyle, type OfficeStyle } from "../../services/officeStyle";
-
 import type { SettingsCategory } from "./MobileSettings";
+
+const SignalingPreferences = lazy(() => import("../federation/SignalingPreferences").then(m => ({ default: m.SignalingPreferences })));
+const LanAccessSettings = lazy(() => import("./LanAccessSettings").then(m => ({ default: m.LanAccessSettings })));
+const EmailReminderSettings = lazy(() => import("./EmailReminderSettings").then(m => ({ default: m.EmailReminderSettings })));
+const IdleSleepSettings = lazy(() => import("./IdleSleepSettings").then(m => ({ default: m.IdleSleepSettings })));
+const FailedTurnRetrySettings = lazy(() => import("./FailedTurnRetrySettings").then(m => ({ default: m.FailedTurnRetrySettings })));
+const RemoteDeviceSettings = lazy(() => import("./RemoteDeviceSettings").then(m => ({ default: m.RemoteDeviceSettings })));
+const ResourceManager = lazy(() => import("./ResourceManager").then(m => ({ default: m.ResourceManager })));
+const SecretSettings = lazy(() => import("./SecretSettings").then(m => ({ default: m.SecretSettings })));
+const PluginSettings = lazy(() => import("./PluginSettings").then(m => ({ default: m.PluginSettings })));
+const StorageCleanupSettings = lazy(() => import("./StorageCleanupSettings").then(m => ({ default: m.StorageCleanupSettings })));
 
 export function SettingsContent({category,active}:{category:SettingsCategory|null;active:boolean}) {
   const theme = useSyncExternalStore(subscribeTheme, themePreference);
   const officeStyle = useOfficeStyle();
   return (
   <div className="settings-scroll" data-resource={category==="mcps"||category==="skills"}>
+    <Suspense fallback={null}>
     <div id="settings-section-general" hidden={category!=="general"}>
       <section>
         <h3>外观</h3>
@@ -46,8 +47,8 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
     </div>
     <div id="settings-section-connection" hidden={category!=="connection"}>
       <NodePreferences active={active} />
-      {fullControlWorkbench && <SignalingPreferences active={active}/>}
-      {fullControlWorkbench && <LanAccessSettings active={active}/>}
+      {fullControlWorkbench && category==="connection" && <SignalingPreferences active={active}/>}
+      {fullControlWorkbench && category==="connection" && <LanAccessSettings active={active}/>}
     </div>
     <div id="settings-section-email" hidden={category!=="email"}>
       {category==="email" && <EmailReminderSettings />}
@@ -78,6 +79,7 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
       <button type="button" id="mention-reset" className="text-button">恢复默认</button></div>
     <small id="mention-key-feedback" role="status"></small>
     </section>
+    </Suspense>
   </div>
   );
 }

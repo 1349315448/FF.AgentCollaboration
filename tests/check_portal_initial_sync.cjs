@@ -11,6 +11,12 @@ const topic = "a".repeat(32), project = "D:\\project";
 const secondTopic="b".repeat(32), secondProject="D:\\second";
 let currentProject=project, projectWrites=0;
 const clients = new Set();
+let revision=0, stateReads=0, chatReads=0, subscriptions=0;
+function change(scope, target=null, skip=0) {
+  const from=revision+skip;
+  revision=from+1;
+  for(const stream of clients)stream.write("data: "+JSON.stringify({epoch:"host",revision,from,scope,topic:target})+"\n\n");
+}
 const event = () => { for (const stream of clients) stream.write("data: state\n\n"); };
 const requests = [];
 const snapshots = [];
@@ -43,11 +49,14 @@ const server=createServer((request,response)=>{
   const url=new URL(request.url,"http://127.0.0.1");
   const path=url.pathname;
   if(path==="/api/page") return json(response,"test-page");
+  if(path==="/api/events/revision")return json(response,{epoch:"host",revision});
   if(path==="/api/events") {
+    subscriptions++;
+    assert.equal(url.searchParams.get("scoped"),"1");
     response.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-store"});
     clients.add(response);
     response.on("close",()=>clients.delete(response));
-    return response.write("data: state\n\n");
+    return response.write("retry: 100\ndata: "+(revision ? JSON.stringify({epoch:"host",revision,from:-1,scope:"both"}) : "state")+"\n\n");
   }
   if(path==="/api/initialize") return json(response,{initialized:true});
   if(path==="/api/project" && request.method==="PUT") {
@@ -63,6 +72,7 @@ const server=createServer((request,response)=>{
   if(path===`/api/topics/${secondTopic}/chat`)
     return json(response,[{...message(6,"第二项目的消息"),topic:secondTopic}]);
   if(path==="/api/state") {
+    stateReads++;
     const send=()=>json(response,{project:currentProject,projects:[project,secondProject],windows:[],timeline:[],
       timelineTopic:url.searchParams.get("topic"),topics:[
         {id:topic,project,name:"远程测试组",status:"active",activity:"idle"},
@@ -71,6 +81,7 @@ const server=createServer((request,response)=>{
     return send();
   }
   if(path===`/api/topics/${topic}/chat`) {
+    chatReads++;
     if(hold) { requests.push(response); return; }
     return json(response,[message(3,"重连后的新消息")]);
   }
@@ -180,6 +191,26 @@ const server=createServer((request,response)=>{
     await frame.getByText("重连后的新消息",{exact:true}).waitFor();
     assert.equal(projectWrites,2);
     console.log("PASS single tap and single click switch projects, separate actions menu");
+    await page.waitForTimeout(500);
+    async function check(trigger,state,chat) {
+      const before=[stateReads,chatReads];
+      await trigger();
+      await page.waitForTimeout(600);
+      assert.deepEqual([stateReads-before[0],chatReads-before[1]],[state,chat]);
+    }
+    await check(()=>change("both",topic),1,1); // legacy stream upgrades
+    await check(()=>change("state"),1,0);
+    await check(()=>change("chat",secondTopic),0,0);
+    await check(()=>change("chat",topic),0,1);
+    await check(()=>change("state",null,1),1,1);
+    const count=subscriptions;
+    await check(()=>{for(const client of clients)client.end();},1,1);
+    assert.ok(subscriptions>count);
+    revision++;
+    await frame.locator("body").evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(650);
+    assert.ok(subscriptions>count+1,"resume detects missing revision");
+    console.log("PASS scoped state/chat, topic isolation, revision gap, SSE reconnect and resume");
     assert.deepEqual(errors,[]);
     console.log("PASS phone Portal waits for fresh chat on cold start and reconnect, including trailing SSE sync and draft preservation");
   } finally {

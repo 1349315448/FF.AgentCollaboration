@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
 import { ChatActivity } from "./ChatActivity";
@@ -10,7 +10,7 @@ import { approvedGroupRecipients, openGroupCollaboration } from "../../services/
 import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
 import { ChatThread } from "./ChatThread";
 import { replaceText } from "./chatDraft";
-import { ScheduleDialog } from "./ScheduleDialog";
+const ScheduleDialog = lazy(() => import("./ScheduleDialog").then(m => ({ default: m.ScheduleDialog })));
 import { TopicActions } from "../layout/TopicActions";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { chatArrivals, chatTargets, groupLinks, mergePosts, position, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
@@ -127,7 +127,9 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       });
       return task;
     };
-    const onStateChanged=()=>{
+    const onStateChanged=(event:Event)=>{
+      const change=(event as CustomEvent).detail;
+      if(change?.scope==="state" || (change?.topic && change.topic!==topic.id))return;
       if(task){pending=true;return;}
       if(scheduled==null)scheduled=window.setTimeout(()=>{void read();},160);
     };
@@ -230,11 +232,11 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
         </>}
       </div>
     </header>
-    {schedules && <ScheduleDialog topic={topic.id} archived={!active} close={()=>setSchedules(false)} preset={template=>{
+    {schedules && <Suspense fallback={null}><ScheduleDialog topic={topic.id} archived={!active} close={()=>setSchedules(false)} preset={template=>{
       const value=replaceText(draft,draft.text.length,draft.text.length,(draft.text?"\n":"")+template);
       drafts.set(topic.id,value);setDraft(value);
       requestAnimationFrame(()=>document.getElementById("group-chat-input")?.focus());
-    }}/>}
+    }}/></Suspense>}
     {syncedOnce && syncing && <div className="chat-sync-bar" role="status" aria-live="polite">
       <span className="chat-sync-spinner" aria-hidden="true"/>正在同步最新消息…
     </div>}

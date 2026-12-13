@@ -88,14 +88,14 @@ internal static class AgentCommandEndpoints
         {
             using var state=new WorkbenchStore(startup.Root);
             state.ConfirmNativeRead(context.Request.Headers["X-FF-Window-Grant"].ToString(),WorkbenchInput.Id(id));
-            events.Changed();
+            events.StateChanged();
             return Results.NoContent();
         });
         group.MapPost("/native-inbox/{id}/processing",(string id,bool? failed,HttpContext context,WorkbenchEvents events)=>
         {
             using var state=new WorkbenchStore(startup.Root);
             state.UpdateDshClaim(context.Request.Headers["X-FF-Window-Grant"].ToString(),WorkbenchInput.Id(id),failed==true);
-            if (failed==true) events.Changed();
+            if (failed==true) events.StateChanged();
             return Results.NoContent();
         });
         group.MapGet("/native-inbox",(HttpContext context,WorkbenchEvents events)=>

@@ -27,20 +27,21 @@ internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvent
         {
             var scheduled=db.CompleteScheduleCard(topic,id,decision,card=>TaskSchedulerService.Create(db,card),
                 ()=>RequireActivePage(events,page));
-            events.Changed();
+            events.Wake();
             return scheduled;
         }
-        var (card,choice)=db.ClaimConfirmation(topic,id,decision);
-        events.Changed();
+        var card=db.ClaimConfirmation(topic,id,decision);
+        // The data_version reader owns publication. Wake it for each committed transition.
+        events.Wake();
+        if (card.Status!="running") return card;
 
         UserConfirmation Finish(string status,UserConfirmationResult result)
         {
             var finished=db.FinishConfirmation(card,status,result);
-            events.Changed();
+            events.Wake();
             return finished;
         }
 
-        if (choice!=null) return Finish("completed",new("用户已选择："+choice.Label,ChoiceId:choice.Id));
         if (decision.Decision=="reject")
         {
             if (kind==PluginToolGateway.ConfirmationKind) pluginTools.Reject(id);

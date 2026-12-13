@@ -216,7 +216,21 @@ internal static class WorkbenchHost
                 }
                 using var hide = exposure.Register(context.Abort);
                 await next(context);
-                if (mutation && request.Path != "/api/page" && context.Response.StatusCode is >= 200 and < 300) events.Changed();
+                if (mutation && request.Path != "/api/page" && context.Response.StatusCode is >= 200 and < 300 &&
+                    !request.Path.StartsWithSegments("/api/agent/platform-terminal") &&
+                    !request.Path.StartsWithSegments("/api/agent/receipts") &&
+                    !request.Path.StartsWithSegments("/api/agent/native-inbox"))
+                {
+                    if (request.RouteValues["topic"] is string ownerTopic &&
+                        request.Path.StartsWithSegments($"/api/topics/{ownerTopic}/confirmations"))
+                        events.Wake();
+                    else if (request.Path.StartsWithSegments("/api/topics") &&
+                        (request.RouteValues["topic"] ?? request.RouteValues["id"]) is string topic &&
+                        Guid.TryParseExact(topic,"N",out _) &&
+                        request.Path.StartsWithSegments($"/api/topics/{topic}/chat"))
+                        events.TopicChanged(topic);
+                    else events.Changed();
+                }
             }
             catch (FederationException error) when (!context.Response.HasStarted)
             {
@@ -265,8 +279,9 @@ internal static class WorkbenchHost
             if (IsBoundRemote(request.HttpContext)) privacy.LockForRemote();
             return Results.Json(events.OpenPage(DeviceScope(request.HttpContext)));
         });
+        app.MapGet("/api/events/revision", () => events.Revision());
         app.MapGet("/api/events", (Guid? page,HttpContext context) => TypedResults.ServerSentEvents(
-            events.Subscribe(context.RequestAborted,page,DeviceScope(context))));
+            events.Subscribe(context.RequestAborted,page,DeviceScope(context),context.Request.Query["scoped"]=="1")));
         // MCP 只提示重新读取已提交数据。该入口没有消息正文、Grant 或直接写终端的能力。
         app.MapPost("/api/events/wake", (HttpRequest request) =>
             request.Headers["X-FF-Notify"] == "1" ? Results.NoContent() : Results.StatusCode(403));

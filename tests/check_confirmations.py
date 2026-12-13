@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 from check_workbench import host, http, new_id
 
@@ -109,6 +110,38 @@ def verify(executable, case, check_lan=False):
         reject=card("approval")
         expect_decision(reject,"reject","rejected")
         notified(reject,"rejected")
+
+        # Separate committed work from duplicate invalidations of the same decision.
+        quick=card("approval")
+        time.sleep(.6)
+        with build_opener(ProxyHandler({})).open(base+"/api/events?scoped=1&page="+view["X-FF-View"],timeout=6) as stream:
+            def change():
+                return json.loads(next(line[5:] for line in stream if line.startswith(b"data:")))
+            initial=change()
+            assert decide(quick,"reject")["status"]=="rejected"
+            one=change()
+            assert one["from"]==initial["revision"] and one["revision"]==one["from"]+1,one
+            assert one["topic"]==topic and one["scope"]=="both",one
+            time.sleep(.7)
+            assert api("events/revision")["revision"]==one["revision"],"duplicate decision notification"
+        notified(quick,"rejected")
+        print("PASS quick refusal emits exactly one snapshot + chat revision",flush=True)
+
+        slow=card("local_command",command="Start-Sleep -Seconds 2" if os.name=="nt" else "sleep 2")
+        time.sleep(.6)
+        with build_opener(ProxyHandler({})).open(base+"/api/events?page="+view["X-FF-View"],timeout=8) as stream:
+            next_state(stream)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                result=pool.submit(decide,slow,"confirm")
+                next_state(stream)
+                def slow_status():
+                    return next(p["confirmation"]["status"] for p in api(route+"/chat") if p["id"]==slow)
+                assert slow_status()=="running" and not result.done()
+                assert result.result()["status"]=="completed"
+                next_state(stream)
+                assert slow_status()=="completed"
+        notified(slow,"completed")
+        print("PASS slow approval exposes running and completed separately",flush=True)
 
         fields=[{"label":"提交","value":"<tag>","code":True},{"label":"环境","value":"测试"}]
         choices=[{"id":"staging","label":"部署测试","style":"primary"},{"id":"skip","label":"本次跳过"}]

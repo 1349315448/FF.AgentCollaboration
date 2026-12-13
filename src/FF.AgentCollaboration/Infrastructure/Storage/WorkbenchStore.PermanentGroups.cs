@@ -97,12 +97,12 @@ internal sealed partial class WorkbenchStore
     private GroupLink Group(string id) => Read($"SELECT {GroupFields} FROM fed_group_link WHERE id=$p0",ReadGroup,WorkbenchInput.Id(id))
         .SingleOrDefault() ?? throw new FederationException(404,"unknown_group_link");
 
-    private GroupRoster LocalGroupRoster(GroupLink link,PeerGrant grant)
+    private GroupRoster LocalGroupRoster(GroupLink link,PeerGrant grant,List<AgentWindow>? agents=null)
     {
         var topic = Topic(link.Topic, includeDeleted: true);
         string leader = topic.LeaderWindowId ?? grant.WindowId;
         bool all=grant.CommandAuthorized || link.MemberMode=="all";
-        var members = Windows().Where(window=>window.TopicId==topic.Id && (all || link.Members.Contains(window.Id)) && !DedicatedReader(window.Id))
+        var members = (agents ?? Windows()).Where(window=>window.TopicId==topic.Id && (all || link.Members.Contains(window.Id)) && !window.DedicatedReadOnly)
             .Select(window=>new GroupMember(window.Id,window.Name,window.Engine,window.Online)).ToArray();
         bool active = topic.Status=="active" && topic.LeaderWindowId==grant.WindowId && grant.Status=="approved" && !grant.Paused && !link.ReviewRequired
             && (link.ExpiresAt==null || link.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()) && members.Length is >0 and <=50;

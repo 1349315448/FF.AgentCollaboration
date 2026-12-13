@@ -69,7 +69,7 @@ function loadPageEvents() {
   const exports = {};
   runInContext(pageModule, createContext({ exports, window, EventTarget, Event, CustomEvent, EventSource: Source,
     fetch: async path => { requests.push(path); return { ok: true, json: async () => "original-view" }; },
-    document: { getElementById: () => connection, documentElement: {},
+    document: { addEventListener() {}, getElementById: () => connection, documentElement: {},
       implementation: { createHTMLDocument: () => ({ body: { childElementCount: 0 } }) } }
   }));
   return { exports, window, requests, sources, timers, connection,
@@ -485,7 +485,7 @@ test("a closed EventSource reconnects once with the original view after its work
   page.reconnect();
   assert.deepEqual(page.requests, ["/api/page"]);
   assert.deepEqual(page.sources.map(source => source.url), [original.url, original.url]);
-  assert.equal(original.url, "/api/events?page=original-view");
+  assert.equal(original.url, "/api/events?page=original-view&scoped=1");
   original.message("replaced");
   page.sources[1].message("state");
   assert.equal(page.exports.pageRetired, false);

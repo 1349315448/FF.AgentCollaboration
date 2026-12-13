@@ -88,7 +88,21 @@ export async function openWorkbenchPage(start: () => void) {
   const response = await fetch("/api/page", { method:"POST", headers:{"X-FF-Page":"open"}, cache:"no-store" });
   if (!response.ok) throw new Error("无法连接工作台，请刷新页面重试。");
   pageId = await response.json();
-  const eventUrl = "/api/events?page=" + encodeURIComponent(pageId);
+  const eventUrl = "/api/events?page=" + encodeURIComponent(pageId) + "&scoped=1";
+  type Revision = {epoch:string;revision:number};
+  type Change = Revision & {from:number;scope:"state"|"chat"|"both";topic:string|null};
+  let cursor:Revision|undefined;
+  function invalidate(data:string) {
+    let change:Change|undefined;
+    if(data!=="state") {
+      try { change=JSON.parse(data); } catch { /* Legacy full refresh below. */ }
+    }
+    const continuous=change && cursor && cursor.epoch===change.epoch &&
+      change.from===cursor.revision && change.revision>cursor.revision;
+    cursor=change;
+    if(started) window.dispatchEvent(new CustomEvent("ff:state-changed",{detail:continuous ? change : null}));
+    else { started=true;start(); }
+  }
   let started = false;
   let events: EventSource | undefined;
   let reconnectTimer: number | undefined;
@@ -112,14 +126,10 @@ export async function openWorkbenchPage(start: () => void) {
       } else if (event.data === "locked") {
         document.documentElement.inert = false;
         window.dispatchEvent(new Event("ff:privacy-locked"));
-      } else if (event.data === "state") {
+      } else if (event.data === "state" || event.data.startsWith("{")) {
         window.dispatchEvent(new Event("ff:privacy-unlocked"));
         document.documentElement.inert = false;
-        if (started) window.dispatchEvent(new Event("ff:state-changed"));
-        else {
-          started = true;
-          start();
-        }
+        invalidate(event.data);
       }
     };
     source.onerror = () => {
@@ -139,6 +149,18 @@ export async function openWorkbenchPage(start: () => void) {
       }
     };
   }
+  document.addEventListener("visibilitychange",async()=>{
+    if(document.hidden || !cursor || !events || pageRetired)return;
+    const source=events;
+    try {
+      const result=await fetch("/api/events/revision",{cache:"no-store"});
+      if(!result.ok)throw new Error("无法核对修订号");
+      const latest:Revision=await result.json();
+      if(events===source && cursor && (latest.epoch!==cursor.epoch || latest.revision>cursor.revision)) listen();
+    } catch {
+      if(events===source && !document.hidden)listen();
+    }
+  });
   window.addEventListener("pagehide", stopListening);
   if (remoteWorkbench) window.addEventListener("ff:portal-resync",listen);
   window.addEventListener("pageshow", event => {

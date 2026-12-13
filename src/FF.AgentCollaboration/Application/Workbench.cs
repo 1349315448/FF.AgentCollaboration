@@ -51,54 +51,31 @@ internal sealed partial class Workbench : BackgroundService
     private readonly SemaphoreSlim lifecycle = new(1);
     private int disposed;
 
-    internal WorkbenchView Snapshot(string? topicId, int recent = 6)
+    internal WorkbenchView Snapshot(string? topicId, int recent = 6) =>
+        WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow);
+
+    private WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
+        bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task)
     {
-        using var state = new WorkbenchStore(Root);
-        var pendingMcps = state.McpRevisions();
-        var continuations=state.SessionContinuations().ToDictionary(job=>job.Window,job=>job.Stage);
-        var workingTasks=state.WorkingTaskActivity();
-        var windows = state.Windows().Select(agent =>
+        terminals.TryGetValue(agent.Id, out var terminal);
+        var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
+        var appearance=events.WindowActivity.View(agent.Id,ObserveActivity(terminal,online,activity),task);
+        activity=WakeActivity(agent.Id,appearance.Activity);
+        var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
+        if (online && terminal?.ControlName != null && terminal.Transcript.ActiveTurnStartedAtUtc is { } turnStart)
         {
-            terminals.TryGetValue(agent.Id, out var terminal);
-            var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
-            var appearance=events.WindowActivity.View(agent.Id,ObserveActivity(terminal,online,activity),workingTasks.GetValueOrDefault(agent.Id));
-            activity=WakeActivity(agent.Id,appearance.Activity);
-            var (workingMs, workingSince) = terminal?.WorkClock() ?? (null, null);
-            if (online && terminal?.ControlName != null && terminal.Transcript.ActiveTurnStartedAtUtc is { } turnStart)
-            {
-                workingMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - turnStart).TotalMilliseconds);
-                workingSince = turnStart.ToString("O");
-            }
-            var inbox=state.Inbox(agent.Id);
-            string? deliveryWait=online && !inputReady && terminal is {NativeInbox:false,Enqueue:null}
-                && inbox.Any(item=>item.State=="pending") ? terminal.DeliveryWaitReason() : null;
-            return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
-                inputReady, activity, inbox, wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcps.ContainsKey(agent.Id),
-                terminal?.NativeInbox == true || terminal?.Enqueue != null,
-                backingUpSessions.ContainsKey(agent.Id)?"backup":continuations.GetValueOrDefault(agent.Id),
-                workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
-                terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
-                inbox.Count>1 && state.CanMergeBatch(agent),activity=="idle" && appearance.BackgroundWorking);
-        }).ToArray();
-        var byTopic = windows.ToLookup(w => w.Agent.TopicId);
-        var schedules = state.ScheduleCounts();
-        var topics = state.Topics().Select(topic =>
-        {
-            var members = byTopic[topic.Id];
-            // 开机中不并入工作：话题先反映进行中与需要处理，其次是正在查看信息与成员正在启动。
-            string activity = topic.Status == "finished" ? "finished" :
-                members.Any(w => w.Activity == "working" || w.BackgroundWorking) ? "working" :
-                members.Any(w => w.Activity == "waiting" || w.Inbox.Any(i => i.State is "pending" or "delivery_uncertain")) ? "waiting" :
-                members.Any(w => w.Activity == "reading") ? "reading" :
-                members.Any(w => w.Activity == "starting") ? "starting" : "idle";
-            return topic with { Activity = activity, EnabledScheduleCount = schedules.GetValueOrDefault(topic.Id) };
-        }).ToArray();
-        var (current, projects) = state.ProjectList(topics.Select(t => t.Project).Concat(windows.Select(w => w.Agent.Project)));
-        if (topicId != null && !topics.Any(topic => topic.Id == topicId)) topicId = null;
-        return new(current, projects, topics, windows, topicId, topicId == null ? [] : state.Timeline(topicId, recent),
-            state.MentionShortcut(), state.RecentHandoffs(), state.FederationSummary() with { Presence=rtc.Presence() },
-            projects.Distinct(ProjectFolders.Comparer).ToDictionary(path => path, state.KnowledgeMode, ProjectFolders.Comparer),
-            state.PendingTeamProposals(), state.GroupPairs(), BuildVersion);
+            workingMs = Math.Max(0, (long)(DateTimeOffset.UtcNow - turnStart).TotalMilliseconds);
+            workingSince = turnStart.ToString("O");
+        }
+        string? deliveryWait=online && !inputReady && terminal is {NativeInbox:false,Enqueue:null}
+            && inbox.Any(item=>item.State=="pending") ? terminal.DeliveryWaitReason() : null;
+        return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
+            inputReady, activity, inbox, wakeErrors.GetValueOrDefault(agent.Id), online && pendingMcp,
+            terminal?.NativeInbox == true || terminal?.Enqueue != null,
+            backingUpSessions.ContainsKey(agent.Id)?"backup":continuation,
+            workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
+            terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
+            canMerge,activity=="idle" && appearance.BackgroundWorking);
     }
 
     private static WindowActivityReconciler.Observation ObserveActivity(TerminalSession? terminal,bool online,string activity) =>
@@ -111,11 +88,6 @@ internal sealed partial class Workbench : BackgroundService
         var (online,_,activity)=terminal?.ViewState() ?? (false,false,"offline");
         return ObserveActivity(terminal,online,activity);
     }
-
-    private static readonly string BuildVersion =
-        ((System.Reflection.AssemblyInformationalVersionAttribute?)Attribute.GetCustomAttribute(
-            typeof(Workbench).Assembly,typeof(System.Reflection.AssemblyInformationalVersionAttribute)))?
-            .InformationalVersion.Split('+')[0] ?? typeof(Workbench).Assembly.GetName().Version!.ToString(3);
 
     internal object DeliveryStatus(string id)
     {
@@ -612,7 +584,7 @@ internal sealed partial class Workbench : BackgroundService
             string cwd=ProjectFolders.Same(state.LogicalProject(window.Project),window.Project) ?
                 ProjectFolders.Resolve(window.Project) : state.WorkspacePath(window.Project);
             terminals[window.Id] = new TerminalSession(window.Engine, executable, launch.Arguments,
-                cwd, grant, 100, 30, () => { events.WindowActivity.Signal(window.Id); events.Changed(); },
+                cwd, grant, 100, 30, () => { events.WindowActivity.Signal(window.Id); events.StateChanged(); },
                 launch.Environment, engine.SubmissionReceipts(window))
                 { ControlName = controlName, GrantHash = WorkbenchStore.Hash(grant),
                     FallbackReason = fallback, NativeInbox = launch.NativeInbox, Enqueue = launch.Enqueue,
@@ -1014,6 +986,7 @@ internal sealed partial class Workbench : BackgroundService
         await RestoreStartupAgents(stoppingToken);
         using var state = new WorkbenchStore(Root);
         long version = -1;
+        var chatChanges = new ChatChangeTracker();
         using var fallback = new Timer(_ => events.Wake(), null, IdleSleepMonitor.CheckInterval, IdleSleepMonitor.CheckInterval);
         using var reviewStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         var deliveries = new Dictionary<string, Task>();
@@ -1028,7 +1001,7 @@ internal sealed partial class Workbench : BackgroundService
                 if (current != version)
                 {
                     events.WindowActivity.UpdateTasks(state.WorkingTaskActivity());
-                    events.RefreshPages();
+                    chatChanges.Refresh(state,events);
                 }
                 version = current;
                 var windows = state.Windows().ToDictionary(w => w.Id);
@@ -1153,7 +1126,7 @@ internal sealed partial class Workbench : BackgroundService
                     if (w.SessionModel==null) stamp=default;
                     var model=w.Engine=="codex" ? CodexEngine.SessionModel(w.Session!) : CopilotHistory.SessionModel(w.Session!,ref stamp);
                     if (w.Engine=="copilot") copilotLogs[w.Id]=stamp;
-                    if (db.ObserveModel(w,model)) events.RefreshPages();
+                    if (db.ObserveModel(w,model)) events.RefreshState();
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or SqliteException or WorkbenchError or InvalidOperationException)
                 { logger.LogDebug("Native model observation deferred for {Window}",w.Id); }

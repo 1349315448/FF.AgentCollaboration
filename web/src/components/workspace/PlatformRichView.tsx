@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { MarkdownBody } from "../inspector/MarkdownBody";
+import { LazyMarkdownBody } from "../inspector/LazyMarkdownBody";
 
 interface TurnInput {text:string; sender?:string; shortId?:string; attachments:number; hasDocument:boolean}
 interface ToolStep {
@@ -175,7 +175,7 @@ const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:E
     {entry.input ? <Input input={entry.input} timing={timing}/> : timing && <div className="platform-turn-time-row"><TurnTiming {...timing}/></div>}
     {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
     <Steps entry={entry} live={liveSteps}/>
-    {entry.answer && <div className="platform-answer markdown-preview"><MarkdownBody content={entry.answer} project={project}/></div>}
+    {entry.answer && <div className="platform-answer markdown-preview"><LazyMarkdownBody content={entry.answer} project={project}/></div>}
     {entry.inProgress && !liveSteps && <div className="platform-answer-progress" role="status">
       <span className="platform-status-spin" aria-hidden="true"/>继续处理中…
     </div>}

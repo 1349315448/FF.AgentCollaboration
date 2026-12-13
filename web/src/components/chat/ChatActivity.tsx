@@ -57,7 +57,7 @@ export function ChatActivity({topic,posts,targets,collapsed,drawer,close,canSend
               close();
               void openChatRecipient(topic.id,[person.key],()=>notice("该 Agent 当前不可联系"));
             }}>
-            <WorkstationCubicle agentId={person.key} engineId={view?.agent.engine} state={supervision} leader={leader}/>
+            <WorkstationCubicle agentId={person.key} engineId={view?.agent.engine} state={supervision} leader={leader} styleMode="minimal"/>
             <span>{person.name}</span><small data-status={supervision}>{status}</small>
           </button>;
         })}

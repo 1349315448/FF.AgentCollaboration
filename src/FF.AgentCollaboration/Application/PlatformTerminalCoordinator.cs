@@ -22,7 +22,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
             events.WindowActivity.Signal(id);
         }
         if (activity != "starting") terminal.PlatformReady = true;
-        events.Changed();
+        events.StateChanged();
     }
 
     internal void UpdatePlatformStatus(string id,string control,PlatformTerminalStatus status)
@@ -50,8 +50,8 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
             events.Wake();
         }
         if (status is {CanSteer:true,PendingApproval:null} && previous is not {CanSteer:true,PendingApproval:null})
-            events.Changed();
-        else events.RefreshPages();
+            events.StateChanged();
+        else events.RefreshState();
     }
 
     private TerminalSession PlatformTerminal(string id,string control) =>
@@ -104,7 +104,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
             if (terminal.Transcript.HasInProgress != wasInProgress)
             {
                 events.WindowActivity.Signal(id);
-                events.Changed();
+                events.StateChanged();
             }
             interrupts.PlatformBatch(id,terminal,batch);
         }
@@ -164,6 +164,6 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
             state.TakeOverInterrupt(id,terminal.GrantHash);
         }
         try { await PlatformTerminalControl.Send(control,new(action,value,model,effort,requestId),ct); }
-        finally { events.Changed(); }
+        finally { events.StateChanged(); }
     }
 }

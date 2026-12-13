@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { copyText } from "../../services/clipboard";
-import { MarkdownBody } from "../inspector/MarkdownBody";
+import { LazyMarkdownBody } from "../inspector/LazyMarkdownBody";
 import { SecretFileField } from "../common/SecretFileField";
 import { secretFileSize,secretUpload } from "../../services/secrets";
 import { scheduleTime } from "../../services/schedules";
@@ -60,7 +60,7 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     <p><LinkText text={action.summary}/></p>
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
-    {action.details && !scheduleCard && <MarkdownBody content={action.details}/>}
+    {action.details && !scheduleCard && <LazyMarkdownBody content={action.details}/>}
     {!!action.fields?.length && <dl>
       {action.fields.map((field,index)=><Fragment key={index}>
         <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : <LinkText text={field.value}/>}</dd>

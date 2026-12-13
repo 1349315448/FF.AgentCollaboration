@@ -151,7 +151,8 @@ document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("c
   if (dialog.dataset.busy === "true") event.preventDefault();
 }));
 function listenForChanges() {
-  window.addEventListener("ff:state-changed", () => {
+  window.addEventListener("ff:state-changed", event => {
+    if(event.detail?.scope==="chat")return;
     if (nextRefresh) return;
     const debounce = new Promise(resolve => setTimeout(resolve, 70));
     nextRefresh = debounce.then(async () => {

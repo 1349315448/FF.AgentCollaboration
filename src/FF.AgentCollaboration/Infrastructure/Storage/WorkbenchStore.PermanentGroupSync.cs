@@ -148,8 +148,13 @@ internal sealed partial class WorkbenchStore
         if (link.Id==null) return true;
         var binding=Group(link.Id);
         var roster=LocalGroupRoster(binding,Grant(binding.Id));
+        return GroupTerminalAllowed(item,link.Sender,binding,roster);
+    }
+
+    private static bool GroupTerminalAllowed(InboxItem item,string? sender,GroupLink binding,GroupRoster roster)
+    {
         return roster.Active && binding.Remote.Active && binding.RemoteStatus=="approved" &&
             roster.Members.Any(member=>member.Id==item.Target) &&
-            (link.Sender==null || binding.Remote.Members.Any(member=>member.Id==link.Sender));
+            (sender==null || binding.Remote.Members.Any(member=>member.Id==sender));
     }
 }

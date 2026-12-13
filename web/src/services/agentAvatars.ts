@@ -1,16 +1,16 @@
 import { useSyncExternalStore } from "react";
-import leadMaleSheet from "../assets/sprites/avatar-lead-male.png";
-import leadFemaleSheet from "../assets/sprites/avatar-lead-female.png";
-import devMaleSheet from "../assets/sprites/avatar-dev-male.png";
-import devFemaleSheet from "../assets/sprites/avatar-dev-female.png";
-import casualMaleSheet from "../assets/sprites/avatar-casual-male.png";
-import designFemaleSheet from "../assets/sprites/avatar-design-female.png";
-import leadMaleCubicle from "../assets/sprites/cubicle-lead-male.png";
-import leadFemaleCubicle from "../assets/sprites/cubicle-lead-female.png";
-import devMaleCubicle from "../assets/sprites/cubicle-dev-male.png";
-import devFemaleCubicle from "../assets/sprites/cubicle-dev-female.png";
-import casualMaleCubicle from "../assets/sprites/cubicle-casual-male.png";
-import designFemaleCubicle from "../assets/sprites/cubicle-design-female.png";
+import leadMaleSheet from "../assets/sprites/avatar-lead-male.webp";
+import leadFemaleSheet from "../assets/sprites/avatar-lead-female.webp";
+import devMaleSheet from "../assets/sprites/avatar-dev-male.webp";
+import devFemaleSheet from "../assets/sprites/avatar-dev-female.webp";
+import casualMaleSheet from "../assets/sprites/avatar-casual-male.webp";
+import designFemaleSheet from "../assets/sprites/avatar-design-female.webp";
+import leadMaleCubicle from "../assets/sprites/cubicle-lead-male.webp";
+import leadFemaleCubicle from "../assets/sprites/cubicle-lead-female.webp";
+import devMaleCubicle from "../assets/sprites/cubicle-dev-male.webp";
+import devFemaleCubicle from "../assets/sprites/cubicle-dev-female.webp";
+import casualMaleCubicle from "../assets/sprites/cubicle-casual-male.webp";
+import designFemaleCubicle from "../assets/sprites/cubicle-design-female.webp";
 
 export type AvatarId =
   | "lead-male"

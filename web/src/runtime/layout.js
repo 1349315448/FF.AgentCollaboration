@@ -267,7 +267,8 @@ function layoutPanes(moving = null) {
   group.style.setProperty("--chat-ratio",layout.chatRatio);
   applyWorkspaceSurface();
   workspace.hidden = !selectedTopicId || isChatOnly;
-  byId("workstation-overview").hidden = isChatOnly || isTiles || !!left;
+  const overviewEl = byId("workstation-overview");
+  if (overviewEl) overviewEl.hidden = isChatOnly || isTiles || !!left;
   byId("workstation-focus").hidden = !left;
   byId("workstation-strip").hidden = isChatOnly || isTiles || !left;
   workspaceWidth = workspace.clientWidth;
@@ -550,9 +551,11 @@ function attachLayoutControls() {
     if (!id || layout.workspaceMode!=="workstation" || layout.workspaceSurface==="chat" && narrow.matches) return;
     change({workstationFocusedId:null});
     const overview=byId("workstation-overview");
-    const target=CSS.escape(id);
-    overview.querySelector(`[data-workstation="${target}"] .desk-bubble-open, [data-mobile-agent="${target}"] .mobile-agent-open`)?.focus({preventScroll:true});
-    transitionFocus(overview,"overview");
+    if (overview) {
+      const target=CSS.escape(id);
+      overview.querySelector(`[data-workstation="${target}"] .desk-bubble-open, [data-mobile-agent="${target}"] .mobile-agent-open`)?.focus({preventScroll:true});
+      transitionFocus(overview,"overview");
+    }
   };
   const handleWorkstationEscape=e=>{
     if (e.key!=="Escape" || e.defaultPrevented || e.isComposing || e.repeat || e.metaKey || e.ctrlKey || e.shiftKey ||

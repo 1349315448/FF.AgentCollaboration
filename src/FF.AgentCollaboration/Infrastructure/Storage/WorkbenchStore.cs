@@ -131,6 +131,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
         Exec("CREATE TABLE IF NOT EXISTS released_sessions(window_id TEXT PRIMARY KEY,session TEXT NOT NULL)");
         Exec("CREATE TABLE IF NOT EXISTS task_workspaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,topic TEXT NOT NULL,project TEXT NOT NULL,path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL)");
         InitializeUpdateAuthorizations();
+        InitializeChatChanges();
         foreach (string id in Read("""
             SELECT DISTINCT t.id FROM topics t JOIN windows w ON w.topic_id=t.id
             WHERE t.status='finished' AND (w.closed=0 OR w.session IS NOT NULL)

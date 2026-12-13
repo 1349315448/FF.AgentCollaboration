@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
-import secretarySprites from "../../assets/sprites/office-secretary-sprites.png";
-import receptionSprites from "../../assets/sprites/office-reception-sprites.png";
-import propsSprites from "../../assets/sprites/office-props-sprites.png";
+import secretarySprites from "../../assets/sprites/office-secretary-sprites.webp";
+import receptionSprites from "../../assets/sprites/office-reception-sprites.webp";
+import propsSprites from "../../assets/sprites/office-props-sprites.webp";
 import { useAgentAvatar } from "../../services/agentAvatars";
 import { engineLogoSvg } from "../../services/engineLogos";
 

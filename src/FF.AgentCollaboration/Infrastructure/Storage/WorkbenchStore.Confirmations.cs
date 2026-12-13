@@ -72,9 +72,9 @@ internal sealed partial class WorkbenchStore
         Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE topic=$p0 AND id IN (SELECT value FROM json_each($p1))",
             ReadConfirmation, topic, JsonSerializer.Serialize(posts)).ToDictionary(card => card.Id);
 
-    internal (UserConfirmation Card,ConfirmationChoice? Choice) ClaimConfirmation(string topic, string id,UserConfirmationDecision decision)
+    internal UserConfirmation ClaimConfirmation(string topic, string id,UserConfirmationDecision decision)
     {
-        (UserConfirmation Card,ConfirmationChoice? Choice) claimed=default!;
+        UserConfirmation claimed=default!;
         Atomic(() =>
         {
             var card=ClaimConfirmationCore(topic,id);
@@ -84,7 +84,12 @@ internal sealed partial class WorkbenchStore
                 throw new WorkbenchError("请在定时任务卡片中确认创建");
             if (PluginConfirmation.Handles(card.Request.Kind))
                 throw new WorkbenchError("请在插件卡片中确认");
-            claimed=(card,decision.Resolve(card.Request));
+            var choice=decision.Resolve(card.Request);
+            // A plain decision has no external work. Publish only the committed result and its receipt.
+            claimed=card.Request.Kind!="approval" ? card :
+                choice!=null ? FinishConfirmationCore(card,"completed",new("用户已选择："+choice.Label,ChoiceId:choice.Id)) :
+                decision.Decision=="reject" ? FinishConfirmationCore(card,"rejected",new("用户已拒绝")) :
+                FinishConfirmationCore(card,"completed",new("用户已确认"));
         });
         return claimed;
     }

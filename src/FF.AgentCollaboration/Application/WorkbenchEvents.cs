@@ -1,14 +1,62 @@
-using System.Collections.Concurrent;
+using System.Text.Json;
+using FF.AgentCollaboration.Infrastructure.Storage;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 
 namespace FF.AgentCollaboration.Application;
 
+internal sealed class ChatChangeTracker
+{
+    private long revision;
+
+    internal void Refresh(WorkbenchStore state,WorkbenchEvents events)
+    {
+        var changes = state.ChatChanges(revision);
+        if (changes.Count == 0) { events.RefreshState(); return; }
+        revision = changes[^1].Revision;
+        if (changes.Count == 1 && changes[0].Topic.Length > 0) events.RefreshTopic(changes[0].Topic);
+        else events.RefreshPages();
+    }
+}
+
 // 通道只存“状态已变”，消息正文和认领状态始终由 SQLite 管理。
 internal sealed class WorkbenchEvents
 {
     private readonly Channel<bool> delivery = Channel.CreateBounded<bool>(1);
-    private readonly ConcurrentDictionary<Channel<bool>, byte> pages = new();
+    private readonly Dictionary<Channel<bool>,PendingChange> pages = new();
+    private readonly string epoch = Guid.NewGuid().ToString("N");
+    private long revision;
+
+    // Every subscriber keeps one union of changes since its last frame, never an event backlog.
+    private sealed class PendingChange
+    {
+        internal long From = -1;
+        internal bool State = true;
+        internal bool Chat = true;
+        internal string? Topic;
+
+        internal void Merge(bool state,bool chat,string? topic)
+        {
+            State |= state;
+            if (!chat) return;
+            Topic = !Chat || Topic == topic ? topic : null;
+            Chat = true;
+        }
+
+        internal string Frame(string epoch,long revision)
+        {
+            var frame = new { epoch,revision,from=From,scope=Chat ? State ? "both" : "chat" : "state",topic=Topic };
+            From=revision;
+            State=Chat=false;
+            Topic=null;
+            return JsonSerializer.Serialize(frame);
+        }
+    }
+
+    internal object Revision()
+    {
+        lock (pages) return new { epoch,revision };
+    }
     private readonly object ownerLock = new();
     private sealed class View(Guid id)
     {
@@ -23,7 +71,7 @@ internal sealed class WorkbenchEvents
     internal int? NotifyPort { get; set; }
     internal WindowActivityReconciler WindowActivity { get; }
 
-    internal WorkbenchEvents() => WindowActivity = new(TimeProvider.System, Changed);
+    internal WorkbenchEvents() => WindowActivity = new(TimeProvider.System, StateChanged);
 
     internal bool LocalLocked { get { lock (ownerLock) return localLocked; } }
     internal CancellationToken LocalExposure { get { lock (ownerLock) return localExposure.Token; } }
@@ -116,11 +164,29 @@ internal sealed class WorkbenchEvents
 
     internal void RefreshPages()
     {
-        foreach (var page in pages.Keys) page.Writer.TryWrite(true);
+        Publish(true,true,null);
+    }
+
+    internal void StateChanged() { Wake(); RefreshState(); }
+    internal void RefreshState() => Publish(true,false,null);
+    internal void RefreshTopic(string topic) => Publish(true,true,topic);
+    internal void TopicChanged(string topic,bool snapshot=true) { Wake(); Publish(snapshot,true,topic); }
+
+    private void Publish(bool state,bool chat,string? topic)
+    {
+        lock (pages)
+        {
+            revision++;
+            foreach (var (page,pending) in pages)
+            {
+                pending.Merge(state,chat,topic);
+                page.Writer.TryWrite(true);
+            }
+        }
     }
 
     internal async IAsyncEnumerable<string> Subscribe([EnumeratorCancellation] CancellationToken ct, Guid? pageId = null,
-        string device = LocalDevice)
+        string device = LocalDevice,bool scoped=false)
     {
         var page = Channel.CreateBounded<bool>(1);
         View? view = null;
@@ -133,14 +199,21 @@ internal sealed class WorkbenchEvents
             }
             if (view == null) { yield return "replaced"; yield break; }
         }
-        pages.TryAdd(page, 0);
+        var pending=new PendingChange();
+        lock (pages) pages.Add(page,pending);
         if(device.StartsWith("device:",StringComparison.Ordinal))RefreshPages();
         try
         {
             var closed = view?.Lifetime.Token ?? CancellationToken.None;
             while (!closed.IsCancellationRequested)
             {
-                yield return device == LocalDevice && LocalLocked ? "locked" : "state";
+                string frame;
+                lock (pages)
+                {
+                    page.Reader.TryRead(out _);
+                    frame=scoped ? pending.Frame(epoch,revision) : "state";
+                }
+                yield return device == LocalDevice && LocalLocked ? "locked" : frame;
                 await page.Reader.ReadAsync(ct);
             }
             yield return "replaced";
@@ -148,7 +221,7 @@ internal sealed class WorkbenchEvents
         finally
         {
             if (view != null) lock (ownerLock) view.Streams--;
-            pages.TryRemove(page, out _);
+            lock (pages) pages.Remove(page);
             if(device.StartsWith("device:",StringComparison.Ordinal))RefreshPages();
         }
     }
