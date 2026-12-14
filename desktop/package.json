@@ -1,0 +1,9 @@
+{
+  "name": "ff-desktop-preview",
+  "private": true,
+  "scripts": {
+    "icons": "tauri icon ../web/public/platform-mark.svg",
+    "build": "tauri build"
+  },
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}
