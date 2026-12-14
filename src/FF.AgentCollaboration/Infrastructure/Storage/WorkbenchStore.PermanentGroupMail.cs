@@ -21,6 +21,8 @@ internal sealed partial class WorkbenchStore
         var link=Group(target.Link);
         var grant=Grant(link.Id);
         var roster=LocalGroupRoster(link,grant);
+        if (link.Remote.RepliesOnly && replyTo==null)
+            throw new WorkbenchError("对方尚未开放成员，仅可回复原消息",WorkbenchFailure.Forbidden);
         if (!roster.Active || link.RemoteStatus!="approved" || !link.Remote.Active ||
             (actor.Id!=InboxItem.ChatUser && !roster.Members.Any(member=>member.Id==actor.Id)))
             throw new WorkbenchError("当前成员没有此小组的协作权限",WorkbenchFailure.Forbidden);
@@ -208,8 +210,10 @@ internal sealed partial class WorkbenchStore
                 VALUES($p0,$p1,$p2,$p3,$p4,$p5)
                 """,link.Id,id,text,grant.PermissionMode,packet.ExpectsReply,packet.Sender);
             Exec("INSERT INTO fed_incoming(local,grant_id,request) VALUES($p0,$p1,$p2)",inbox,link.Id,id);
+            var policy=link.MemberMode=="client" ? "none" : packet.Sender==null ? "required" :
+                InboxItem.ValidateReplyPolicy(packet.ReplyPolicy) ?? (packet.ReplyTo!=null?"none":null);
             QueueIncoming(inbox,window,"peer-mailbox",from.Name+" · "+link.Remote.Name,readMode+text+
-                (packet.ReplyTo==null && !packet.ExpectsReply?"\nGROUP_REPLY: "+reply:""),null,packet.ExpectsReply?reply:null, packet.Sender==null?"required":InboxItem.ValidateReplyPolicy(packet.ReplyPolicy) ?? (packet.ReplyTo!=null?"none":null));
+                (packet.ReplyTo==null && !packet.ExpectsReply?"\nGROUP_REPLY: "+reply:""),null,packet.ExpectsReply?reply:null,policy);
             Exec("UPDATE inbox SET files=$p1,work_state='queued' WHERE id=$p0",inbox,JsonSerializer.Serialize(paths));
             LinkChat(inbox,id,topic.Id,window.Id,window.Name);
         }
@@ -234,6 +238,12 @@ internal sealed partial class WorkbenchStore
 
     private string? GroupPacketDenial(GroupLink link,PeerGrant grant,GroupPacket packet)
     {
+        if (link.MemberMode=="client" && (packet.ReplyTo==null || packet.ExpectsReply ||
+            !Read("""
+                SELECT 1 FROM fed_group_mail WHERE link=$p0 AND id=$p1 AND incoming=0 AND checked>0
+                AND sender IS $p2 AND target IS $p3 AND delivery IN ('pending','accepted','delivered','delivery_uncertain')
+                AND json_extract(packet,'$.replyTo') IS NULL
+                """,_=>true,link.Id,packet.ReplyTo,packet.Recipient,packet.Sender).Any())) return "blocked";
         if (!GroupCanReceive(link,grant,packet.Sender,packet.Recipient)) return "blocked";
         if (packet.Files is not {Length:<=20} || packet.Files.Any(file=>file==null) ||
             packet.Files.Select(file=>file.Id).Distinct().Count()!=packet.Files.Length)
@@ -253,6 +263,7 @@ internal sealed partial class WorkbenchStore
 
     private string? OutboundGroupDenial(GroupLink link,GroupRoster local,GroupPacket packet)
     {
+        if (link.Remote.RepliesOnly && packet.ReplyTo==null) return "blocked";
         if (!local.Active || link.RemoteStatus!="approved" || !link.Remote.Active ||
             packet.Sender!=null && !local.Members.Any(member=>member.Id==packet.Sender) ||
             packet.Recipient!=null && !link.Remote.Members.Any(member=>member.Id==packet.Recipient)) return "blocked";
@@ -271,8 +282,10 @@ internal sealed partial class WorkbenchStore
                 ApplyGroupReceipts(link.Id,[new(packet.Id,denied,null)]);
                 continue;
             }
-            Exec("UPDATE fed_group_mail SET checked=unixepoch() WHERE id=$p0",packet.Id);
-            return packet;
+            if (Exec("""
+                UPDATE fed_group_mail SET checked=unixepoch()
+                WHERE id=$p0 AND link=$p1 AND incoming=0 AND delivery='pending'
+                """,packet.Id,link.Id)==1) return packet;
         }
         return null;
     }

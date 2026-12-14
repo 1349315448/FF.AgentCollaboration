@@ -42,6 +42,15 @@ switch (args[2])
         string token = (string)Call(provider, "CreateGroupShare", id, Get(scope, "Selection"))!;
         result = new { link = Link(token) };
         break;
+    case "issue":
+        var spec=Deserialize("GroupInvitation")!;
+        string next=(string)Call(provider,"CreateGroupShare",id,Get(spec,"Selection"))!;
+        Call(provider,"SaveInvitation",spec,next,args.Length>4?args[4]:null);
+        result=new {link=Link(next)};
+        break;
+    case "pull":
+        result=Call(provider,"ReceiveGroupPull",id,Deserialize("GroupPacket"));
+        break;
     case "exchange":
         result = Call(provider,"ExchangeGroup",id,args[4],args[5],"测试设备",Deserialize("GroupExchange"),false);
         break;
@@ -93,6 +102,7 @@ switch (args[2])
                 var push = Call(requester,"PrepareGroupPush",id,Array.Empty<string>(),null)!;
                 var exchange = Call(provider,"ExchangeGroup",id,access,nodeId,name,Get(push,"Exchange"),false)!;
                 session = Get(exchange,"Session");
+                Call(requester,"ReceiveGroupReceipts",id,Get(exchange,"Receipts"));
             }
             else if (revoking || application == null)
                 session = Call(provider,"ClaimGroupCollaboration",id,Get(remote,"Claim"),nodeId,revoking);

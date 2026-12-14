@@ -64,10 +64,10 @@
   }
   .mobile-topic-card {
     width:100%; display:grid; gap:var(--space-1); min-width:0; padding:var(--space-3);
-    border:1px solid var(--line); border-inline-start:3px solid var(--line);
+    border:1px solid var(--line);
     border-radius:var(--radius-medium); color:var(--text); background:var(--surface); text-align:start;
   }
-  .mobile-topic-card[aria-current=page] { background:var(--selected); border-inline-start-color:var(--accent); }
+  .mobile-topic-card[aria-current=page] { background:var(--selected); border-color:var(--line-accent); }
   .mobile-topic-title,.mobile-topic-meta { display:flex; align-items:center; min-width:0; gap:var(--space-2); }
   .mobile-topic-title strong,.mobile-topic-meta small {
     flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;

@@ -21,7 +21,7 @@ internal sealed partial class WorkbenchStore
         if (link.Endpoint==null || link.RemoteStatus is "revoked" or "rejected") return null;
         var transport=new RemoteConnection(id,link.InvitedWindow,link.Endpoint,link.Pin!,link.Node,link.Share,link.Claim!,
             link.Token,link.RemoteStatus,grant.Purpose,0,false);
-        var application=link.Share==null?null:new GroupApplication(id,link.Claim!,grant.Purpose,LocalGroupRoster(link,grant),
+        var application=link.Share==null?null:new GroupApplication(id,link.Claim!,grant.Purpose,Advertise(link,LocalGroupRoster(link,grant)),
             link.SuggestedMember,link.MemberMode=="all" && link.SuggestedMember==null);
         return new(transport,application,grant.Status=="revoked");
     }
@@ -74,6 +74,18 @@ internal sealed partial class WorkbenchStore
             WHERE l.endpoint IS NULL AND (l.invited_window=$p0 OR g.window_id=$p0) AND g.status='approved' LIMIT 1
             """,r=>true,window).Any();
 
+    // A client discloses reply addresses only. Older peers require one member on an active roster.
+    private GroupRoster Advertise(GroupLink link,GroupRoster roster)
+    {
+        if (!roster.RepliesOnly) return roster;
+        var senders=Read("""
+            SELECT DISTINCT sender FROM fed_group_mail WHERE link=$p0 AND incoming=0 AND sender IS NOT NULL
+            """,r=>r.GetString(0),link.Id).ToHashSet();
+        var addresses=roster.Members.Where(m=>senders.Contains(m.Id))
+            .Select(m=>new GroupMember(m.Id,m.Name,"agent",false)).ToArray();
+        return roster with {Members=addresses.Length==0 ? [new(roster.Leader,"接入方","agent",false)] : addresses};
+    }
+
     internal GroupPush PrepareGroupPush(string id,string[] track,GroupReceipt? next)
     {
         var link=Group(id);
@@ -84,7 +96,7 @@ internal sealed partial class WorkbenchStore
         var receipts=GroupReceipts(id,track);
         if (next!=null) receipts=[..receipts,next];
         var files=packet==null?[]:OutgoingGroupFiles(packet.Id);
-        return new(new(roster,PeerQuota.From(grant),grant.GroupAllowsUpload,grant.Status=="revoked",
+        return new(new(Advertise(link,roster),PeerQuota.From(grant),grant.GroupAllowsUpload,grant.Status=="revoked",
             packet,GroupTracking(id),receipts,grant.CommandAuthorized),files);
     }
 

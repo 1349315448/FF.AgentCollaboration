@@ -2,6 +2,8 @@ namespace FF.AgentCollaboration.Domain;
 
 internal sealed record ChatInput(string? Text, string[]? Targets, string[]? Files, bool RequestReply = false, string? HumanPeer = null, bool Temporary = false, string? RequestId = null);
 internal sealed record ChatForwardInput(string[]? Targets,string? HumanPeer,string? RequestId,string? Note=null);
+internal sealed record ChatCancelSkip(string Id,string Target,string Reason);
+internal sealed record ChatCancelResult(int CancelledCount,ChatCancelSkip[] Skipped,ChatReceipt[] Receipts,string? Error);
 internal sealed record ChatForwardSource(string Id,string Text,string[] FileKeys,long? ExpiresAt);
 internal sealed record TeamRoleEdit(string AgentId, string? Role);
 internal sealed record ChatLink(string Id,string Name,string? LeaderId,string? LeaderName);

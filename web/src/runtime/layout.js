@@ -37,7 +37,7 @@ function saveLayout() {
 async function focusAgent(id) {
   const pane = panes.get(id);
   if (!pane || pane.agent.topicId !== selectedTopicId) return;
-  if (layout.workspaceMode === "chat") layout.workspaceMode = "workstation";
+  if (!narrow.matches && layout.workspaceMode === "chat") layout.workspaceMode = "workstation";
   const tiles = layout.workspaceMode === "tiles";
   const previousDesk = layout.workstationFocusedId;
   const previousAgent = layout.activeWindowId;
@@ -258,7 +258,8 @@ function layoutPanes(moving = null) {
     saveLayout();
   }
   applyWorkspaceMode();
-  const isChatOnly = layout.workspaceMode === "chat";
+  const compact = narrow.matches;
+  const isChatOnly = !compact && layout.workspaceMode === "chat";
   const isTiles = layout.workspaceMode === "tiles";
   const left = isChatOnly ? null : isTiles ? layout.focusedWindowId : layout.workstationFocusedId;
   const leftPanes = byId("primary-panes"), rightPanes = byId("panes"), tray = byId("terminal-parking");
@@ -500,9 +501,9 @@ function applyWorkspaceMode() {
 function applyWorkspaceSurface() {
   const group=byId("group-workspace");
   const compact=narrow.matches;
-  const chatOnly=layout.workspaceMode==="chat";
+  const chatOnly=!compact && layout.workspaceMode==="chat";
   const chatHidden=!compact && layout.workspaceMode==="tiles" && layout.tilesChatHidden;
-  group.dataset.mode=layout.workspaceMode;
+  group.dataset.mode=compact && layout.workspaceMode==="chat" ? "workstation" : layout.workspaceMode;
   group.dataset.surface=chatOnly ? "chat" : layout.workspaceSurface;
   group.dataset.compact=String(compact);
   group.dataset.chatHidden=String(chatHidden);
@@ -546,9 +547,10 @@ function attachLayoutControls() {
     window.dispatchEvent(new Event("ff:layout-changed"));
   };
   const modes=["chat","workstation","tiles"];
+  const effectiveWorkspaceMode=()=>narrow.matches && layout?.workspaceMode==="chat" ? "workstation" : layout?.workspaceMode;
   const returnToWorkstations=()=>{
     const id=layout?.workstationFocusedId;
-    if (!id || layout.workspaceMode!=="workstation" || layout.workspaceSurface==="chat" && narrow.matches) return;
+    if (!id || effectiveWorkspaceMode()!=="workstation" || layout.workspaceSurface==="chat" && narrow.matches) return;
     change({workstationFocusedId:null});
     const overview=byId("workstation-overview");
     if (overview) {
@@ -559,7 +561,7 @@ function attachLayoutControls() {
   };
   const handleWorkstationEscape=e=>{
     if (e.key!=="Escape" || e.defaultPrevented || e.isComposing || e.repeat || e.metaKey || e.ctrlKey || e.shiftKey ||
-        layout?.workspaceMode!=="workstation" || !layout.workstationFocusedId ||
+        effectiveWorkspaceMode()!=="workstation" || !layout.workstationFocusedId ||
         narrow.matches && layout.workspaceSurface==="chat" || document.querySelector("dialog[open], :popover-open") ||
         !e.altKey && e.target instanceof Element && e.target.closest(".xterm")) return false;
     e.preventDefault();
@@ -587,7 +589,8 @@ function attachLayoutControls() {
     },
     focusWorkstation:id=>{
       if (!layout) return;
-      if (layout.workspaceMode==="workstation" || layout.workspaceMode==="tiles") void focusAgent(id);
+      const effective=effectiveWorkspaceMode();
+      if (effective==="workstation" || effective==="tiles") void focusAgent(id);
     },
     returnToWorkstations,
     toggleTilesChat:()=>{if (layout?.workspaceMode==="tiles") change({tilesChatHidden:!layout.tilesChatHidden});},

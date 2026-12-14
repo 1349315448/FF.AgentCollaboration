@@ -101,12 +101,13 @@ internal sealed partial class WorkbenchStore
     {
         var topic = Topic(link.Topic, includeDeleted: true);
         string leader = topic.LeaderWindowId ?? grant.WindowId;
-        bool all=grant.CommandAuthorized || link.MemberMode=="all";
+        bool client=link.MemberMode=="client";
+        bool all=grant.CommandAuthorized || link.MemberMode=="all" || client;
         var members = (agents ?? Windows()).Where(window=>window.TopicId==topic.Id && (all || link.Members.Contains(window.Id)) && !window.DedicatedReadOnly)
             .Select(window=>new GroupMember(window.Id,window.Name,window.Engine,window.Online)).ToArray();
         bool active = topic.Status=="active" && topic.LeaderWindowId==grant.WindowId && grant.Status=="approved" && !grant.Paused && !link.ReviewRequired
             && (link.ExpiresAt==null || link.ExpiresAt>DateTimeOffset.UtcNow.ToUnixTimeSeconds()) && members.Length is >0 and <=50;
-        return new(topic.Id,topic.Name,leader,members.Length<=50?members:[],active);
+        return new(topic.Id,topic.Name,leader,members.Length<=50?members:[],active,client);
     }
 
     private string[] SelectGroupMembers(AgentWindow leader,string[] members,string? mode=null)
@@ -156,6 +157,7 @@ internal sealed partial class WorkbenchStore
         Atomic(()=>{
             var leader=ExternalLeader(topic);
             if (node==FederationNode().NodeId) throw new WorkbenchError("请选择另一台工作台的小组",WorkbenchFailure.Conflict);
+            if (selection.RestoreId is { } restore) RequireGroupRestore(restore,topic,node,window,pin,remoteTopic);
             var existing=Read("""
                 SELECT l.id,l.pin FROM fed_group_link l JOIN fed_grant g ON g.id=l.id
                 WHERE l.topic=$p0 AND l.peer_node=$p1 AND l.endpoint IS NOT NULL
@@ -164,6 +166,8 @@ internal sealed partial class WorkbenchStore
                 """,r=>(Id:r.GetString(0),Pin:r.GetString(1)),topic,node,window,remoteTopic).SingleOrDefault();
             if (existing.Id!=null)
             {
+                if (selection.RestoreId!=null && selection.RestoreId!=existing.Id)
+                    throw new WorkbenchError("新链接与当前协作不匹配",WorkbenchFailure.Conflict);
                 if (!string.Equals(existing.Pin,pin,StringComparison.OrdinalIgnoreCase))
                     throw new FederationException(409,"certificate_changed");
                 id=existing.Id;
@@ -173,7 +177,9 @@ internal sealed partial class WorkbenchStore
                     """,id,endpoint,token);
                 return;
             }
-            var members=SelectGroupMembers(leader,selection.Members,selection.MemberMode);
+            if (selection.RestoreId!=null) throw new WorkbenchError("原协作已失效",WorkbenchFailure.Conflict);
+            if (selection.MemberMode=="client") selection=GroupSelection.Client with {SuggestedMember=selection.SuggestedMember};
+            var members=SelectGroupMembers(leader,selection.Members,selection.MemberMode=="client"?"all":selection.MemberMode);
             CheckGroupDuplicate(topic,node,remoteTopic,window);
             CheckPeerPolicy(selection.Policy,"read_write");
             Exec("""
@@ -291,6 +297,24 @@ internal sealed partial class WorkbenchStore
             StopGroupLink(id,action=="reject"?"rejected":"revoked");
             return;
         }
+        if (link.MemberMode=="client")
+        {
+            if (grant.Status!="approved" || link.Endpoint==null || selection.CommandAuthorized)
+                throw new WorkbenchError("当前接入不能直接开启指挥授权",WorkbenchFailure.Forbidden);
+            if (action=="configure" && selection.MemberMode=="client")
+            {
+                Exec("UPDATE fed_grant SET paused=$p1 WHERE id=$p0",id,selection.Policy.Paused);
+                RecheckGroupInbox(link,Grant(id));
+                return;
+            }
+            if (action!="open" || link.RemoteStatus!="approved" || selection.MemberMode is not ("all" or "selected"))
+                throw new WorkbenchError("请明确选择要向对方开放的成员",WorkbenchFailure.Forbidden);
+            action="configure";
+        }
+        if (action=="approve" && link.Proposal?.MemberMode=="selected" && selection.CommandAuthorized)
+            throw new WorkbenchError("指定成员的邀请不能同时授权全组指挥",WorkbenchFailure.Forbidden);
+        if (action=="approve" || action=="configure" && selection.ExpiresAt!=link.ExpiresAt)
+            CheckCooperationDeadline(selection);
         if (action=="configure" && grant.Status=="approved" && selection.CommandAuthorized!=grant.CommandAuthorized)
         {
             if (selection.CommandAuthorized)
@@ -394,7 +418,7 @@ internal sealed partial class WorkbenchStore
         }).ToList();
 
     private static IEnumerable<GroupRouteMember> GroupMembers(GroupLink link) =>
-        link.Remote.Members.Select(member=>GroupMemberTarget(link,member.Id)).Append(GroupMemberTarget(link,null));
+        link.Remote.RepliesOnly ? [] : link.Remote.Members.Select(member=>GroupMemberTarget(link,member.Id)).Append(GroupMemberTarget(link,null));
 
     internal IEnumerable<GroupRouteMember> GroupRecipients(string topic,string? caller=null)
     {

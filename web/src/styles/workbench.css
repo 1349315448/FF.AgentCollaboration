@@ -569,9 +569,9 @@ button:disabled { cursor: default; opacity: .42; }
 .auto-receive input, .file-item input { accent-color: var(--text); flex: none; }
 .inbox {
   display: flex; flex-shrink: 0; align-items: center; min-height: 30px; gap: 5px; padding: 3px 8px;
-  border-inline-start:2px solid var(--accent); background:var(--raised); font-size:var(--font-control); color:var(--text);
+  border:1px solid var(--line-accent); border-radius:var(--radius-small); margin:4px 7px 0; background:var(--raised); font-size:var(--font-control); color:var(--text);
 }
-.inbox[data-state="delivery_uncertain"] { border-left-color: var(--danger); }
+.inbox[data-state="delivery_uncertain"] { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
 .inbox-caption { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .terminal-surface { position: relative; flex: 1; min-height: 0; background: var(--terminal); contain: layout paint; }
 .pane-input-panel { flex:none; min-width:0; background:var(--surface); border-top:1px solid var(--line-soft); }

@@ -161,19 +161,23 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
         });
         local.MapPost("/windows/{id}/signaling-invitation", async (string id, CancellationToken ct) =>
             new { link = await rtc.Invite(WorkbenchInput.Id(id), ct) });
-        local.MapPost("/windows/{id}/group-share", async (string id, GroupShareInput input, CancellationToken ct) =>
+        var invitations=new GroupInvitations(network,rtc,signaling);
+        local.MapPost("/windows/{id}/group-share", async (string id,GroupShareInput input,CancellationToken ct) =>
         {
-            if (input.Connection is not ("direct" or "rtc")) throw new WorkbenchError("请选择协作连接方式");
-            using var db = Store();
-            var leader = db.Window(WorkbenchInput.Id(id));
-            if (input.Connection=="direct" && (network.ActiveIp==null || db.FederationNode().NodeName==null))
-                throw new WorkbenchError("直连暂不可用，请检查节点设置");
-            if (input.Connection=="rtc" && rtc.ShareBlockReason(signaling.Read())!=null)
-                throw new WorkbenchError("跨内网连接暂不可用，请检查信令设置");
-            string token = db.CreateGroupShare(leader.Id,input.Selection);
-            string link = input.Connection=="rtc" ? await rtc.Invite(leader.Id,ct,token) :
-                network.DirectShareLink(db,leader,token) ?? throw new WorkbenchError("直连暂不可用，请检查节点设置");
-            return new { link = QueryHelpers.AddQueryString(link,"ffGroup",db.Topic(leader.TopicId).Name) };
+            using var db=Store();
+            return await invitations.Issue(db,WorkbenchInput.Id(id),input,ct);
+        });
+        var shares=local.MapGroup("/shares").RequireFullControlPage();
+        shares.MapGet("",(string topicId)=>{using var db=Store();return db.Invitations(WorkbenchInput.Id(topicId));});
+        shares.MapPost("/{id}/reissue",async (string id,CancellationToken ct)=>{
+            using var db=Store();
+            var (record,hash)=db.Invitation(WorkbenchInput.Id(id));
+            return await invitations.Issue(db,record.WindowId,new(record.Connection,record.Selection,record.Purpose),ct,record,hash);
+        });
+        shares.MapDelete("/{id}",(string id)=>{
+            using var db=Store();
+            db.StopInvitation(WorkbenchInput.Id(id));
+            return Results.NoContent();
         });
         local.MapPost("/remotes", async (RemoteApplication input, CancellationToken ct) =>
         {
@@ -211,22 +215,13 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
             return Results.NoContent();
         });
         local.MapPost("/remotes/{id}/messages", (string id, PeerMessage input, FederationClient client, CancellationToken ct) => client.Send(id, input, ct));
-        local.MapPost("/groups", async (GroupLaunch input,CancellationToken ct)=>
+        local.MapPost("/groups",(GroupLaunch input,CancellationToken ct)=>JoinGroup(input,ct));
+        local.MapPost("/groups/{id}/restore",(string id,RestoreLink input,CancellationToken ct)=>
         {
-            if (input.Selection?.Policy is null) throw new WorkbenchError("请选择常驻协作的成员及权限");
-            var application=new RemoteApplication(input.TopicId,input.Link,input.Purpose);
-            string id;
-            if (application.Link?.Length<=1500 && Uri.TryCreate(application.Link,UriKind.Absolute,out var uri) &&
-                uri.AbsolutePath.StartsWith("/signal/",StringComparison.Ordinal))
-                id=await rtc.Join(application,uri,ct,input.Selection);
-            else
-            {
-                using var db=Store();
-                id=FederationNetwork.AddRemote(db,application,input.Selection);
-            }
-            events.Changed();
-            return new { id };
-        });
+            using var db=Store();
+            var original=db.RestoreContext(WorkbenchInput.Id(id));
+            return JoinGroup(new(original.Topic,input.Link,original.Purpose,GroupSelection.Client with {RestoreId=id}),ct);
+        }).RequireFullControlPage();
         local.MapPut("/groups/{id}",(string id,GroupSelection selection)=>
         {
             using var db=Store();
@@ -339,7 +334,33 @@ internal sealed class FederationEndpoints(WorkbenchStartup startup, FederationNe
 
     private sealed record UploadBody(bool Attachments,bool Group=false);
     private sealed record GroupExchangeBody;
-    private sealed record GroupLaunch(string TopicId,string Link,string Purpose,GroupSelection Selection);
+    private sealed record RestoreLink(string Link);
+    private sealed record GroupLaunch(string TopicId,string Link,string? Purpose,GroupSelection? Selection);
+
+    private async Task<IResult> JoinGroup(GroupLaunch input,CancellationToken ct)
+    {
+        var selection=input.Selection??GroupSelection.Client;
+        if (selection.Policy==null) throw new WorkbenchError("请选择开放权限");
+        if (input.Link is not {Length:>0 and <=8192} || !Uri.TryCreate(input.Link,UriKind.Absolute,out var uri))
+            throw new WorkbenchError("请粘贴有效的分享链接");
+        var fields=QueryHelpers.ParseQuery(uri.Query);
+        if (selection.MemberMode=="client" && selection.SuggestedMember==null &&
+            fields.TryGetValue("ffMember",out var member))
+            selection=selection with {SuggestedMember=WorkbenchInput.Id(member)};
+        var purpose=string.IsNullOrWhiteSpace(input.Purpose) && fields.TryGetValue("ffPurpose",out var hint)
+            ?hint.ToString():input.Purpose;
+        var application=new RemoteApplication(input.TopicId,input.Link,string.IsNullOrWhiteSpace(purpose)?"申请使用 Agent":purpose);
+        string id;
+        if (uri.AbsolutePath.StartsWith("/signal/",StringComparison.Ordinal))
+            id=await rtc.Join(application,uri,ct,selection);
+        else
+        {
+            using var db=Store();
+            id=FederationNetwork.AddRemote(db,application,selection);
+        }
+        events.Changed();
+        return Results.Ok(new {id});
+    }
     private sealed record SignalUpdate(string? AdminKey,string? Version);
     private async Task<IResult> UploadGroupFile(HttpContext c,string id)
     {

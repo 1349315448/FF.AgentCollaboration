@@ -73,6 +73,9 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
     }
 
     internal async Task<string> Invite(string windowId, CancellationToken ct, string? groupToken = null)
+        => (await IssueInvitation(windowId,ct,groupToken)).Link;
+
+    internal async Task<(string Link,long ExpiresAt)> IssueInvitation(string windowId,CancellationToken ct,string? groupToken)
     {
         var values = settings.Read().Values;
         var trust = Require(values);
@@ -103,7 +106,7 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         };
         db.SetSetting("rtc_room." + roomId, JsonSerializer.Serialize(room, Web));
         Activate(room, trust);
-        return shared.Uri.AbsoluteUri;
+        return (shared.Uri.AbsoluteUri,invite.ExpiresAt.ToUnixTimeSeconds());
     }
 
     internal async Task<string> Join(RemoteApplication input, Uri invite, CancellationToken ct,GroupSelection? group=null)
@@ -127,6 +130,8 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
         if (db.FederationNode().NodeId == node) throw new WorkbenchError("不能添加本工作台的 Agent", WorkbenchFailure.Conflict);
         if (db.Topic(topic).Status != "active") throw new WorkbenchError("请先重新打开话题");
         if (input.ResumeRemoteId != null) db.RequireRemoteResume(input.ResumeRemoteId, topic, node, window, pin);
+        if (group?.RestoreId is { } restore)
+            db.RequireGroupRestore(restore,topic,node,window,pin,fields.TryGetValue("topic",out var rt)?WorkbenchInput.Id(rt):null);
         var room = db.Setting("rtc_room." + roomId) is { } saved ? JsonSerializer.Deserialize<Credential>(saved, Web) : null;
         if (room == null)
         {
@@ -135,7 +140,10 @@ internal sealed class RtcTransport(WorkbenchStartup startup, FederationNetwork n
             claim.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secrets[0]);
             claim.Content=JsonContent.Create(new {db.FederationNode().NodeId});
             using var response = await client.SendAsync(claim, ct);
-            if (!response.IsSuccessStatusCode) throw new WorkbenchError("邀请已过期或已被使用，请重新获取跨内网链接", WorkbenchFailure.Conflict);
+            if (response.StatusCode==System.Net.HttpStatusCode.Unauthorized)
+                throw new WorkbenchError("邀请无效、已过期或已被使用，请对方重新生成链接",WorkbenchFailure.Conflict);
+            if (!response.IsSuccessStatusCode)
+                throw new WorkbenchError($"信令服务暂时无法接入（HTTP {(int)response.StatusCode}），请稍后重试",WorkbenchFailure.Conflict);
             var receipt = await response.Content.ReadFromJsonAsync<Receipt>(ct) ?? throw new IOException("信令服务器未返回票据");
             if (!FederationPolicy.IsSecret(receipt.Ticket)) throw new IOException("信令票据无效");
             room = new(roomId, receipt.Ticket, receipt.ExpiresAt, false, window, trust.Identity,receipt.ResumeTicket);

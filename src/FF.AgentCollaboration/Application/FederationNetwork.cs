@@ -158,7 +158,7 @@ internal sealed class FederationNetwork(WorkbenchStartup startup) : IDisposable
     }
     internal static string AddRemote(WorkbenchStore store, RemoteApplication input,GroupSelection? group=null)
     {
-        if (input.Link?.Length > 1500 || !Uri.TryCreate(input.Link, UriKind.Absolute, out var uri) || uri.Scheme != "ffcp" ||
+        if (input.Link?.Length > (group==null?1500:8192) || !Uri.TryCreate(input.Link, UriKind.Absolute, out var uri) || uri.Scheme != "ffcp" ||
             uri.Port == 0 || !PeerHost(uri) ||
             uri.UserInfo != "" || uri.Fragment != "" || !uri.AbsolutePath.StartsWith("/share/", StringComparison.Ordinal))
             throw new WorkbenchError("请粘贴有效的 Agent 分享链接");

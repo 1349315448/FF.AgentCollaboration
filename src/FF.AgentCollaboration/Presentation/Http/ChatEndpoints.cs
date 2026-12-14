@@ -70,6 +70,14 @@ internal static class ChatEndpoints
                 host.PlatformTerminals.Traces.Enrich(db,topic,posts);
             return posts;
         });
+        chat.MapPost("/{postId}/cancel",(string id,string postId,HttpContext http,WorkbenchEvents events)=>
+        {
+            if (http.Request.Headers.ContainsKey("X-FF-Window-Grant") || SecretEndpoints.Page(http) is not { } page ||
+                !events.ActivePage(page.Id,page.Device)) return Results.StatusCode(403);
+            using var db=new WorkbenchStore(startup.Root);
+            var result=db.CancelUserChat(WorkbenchInput.Id(id),WorkbenchInput.Id(postId));
+            return Results.Json(result,statusCode:result.Error==null?200:409);
+        }).RequireFullControlPage("请从已解锁的工作台页面撤回消息");
         chat.MapGet("/{postId}/receipts/{receiptId}/trace",(string id,string postId,string receiptId,
             HttpContext http,Workbench host,WorkbenchEvents events)=>{
             http.Response.Headers.CacheControl="no-store";

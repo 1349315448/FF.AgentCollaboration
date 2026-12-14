@@ -186,3 +186,27 @@ test("formatTraceSummary and resolveTraceSummary keep hidden or cold list update
     await server.close();
   }
 });
+
+test("splitFollowupPrefix, canCancelPost, and isAllCancelled handle nested followups and withdrawal states", async () => {
+  const server = await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {splitFollowupPrefix, canCancelPost, isAllCancelled} = await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    assert.deepEqual(splitFollowupPrefix("【追加补充（原消息 31f5d717）：【追加补充（原消息 da8bd455）：旧文】】 新补充"), {
+      followupOf: "31f5d717", body: "新补充"
+    });
+    assert.deepEqual(splitFollowupPrefix("普通消息"), { body: "普通消息" });
+    const base = { receipts: [{ delivery: "pending" }] };
+    assert.equal(canCancelPost(base, true, false), true);
+    assert.equal(canCancelPost({ receipts: [{ delivery: "offered" }, { delivery: "delivered" }] }, true, false), true);
+    assert.equal(canCancelPost({ receipts: [{ delivery: "delivered" }] }, true, false), false);
+    assert.equal(canCancelPost({ receipts: [{ delivery: "cli_queued" }] }, true, false), false);
+    assert.equal(canCancelPost(base, false, false), false);
+    assert.equal(canCancelPost(base, true, true), false);
+    assert.equal(isAllCancelled({ receipts: [{ delivery: "cancelled" }] }), true);
+    assert.equal(isAllCancelled({ receipts: [{ delivery: "cancelled" }, { delivery: "delivered" }] }), false);
+    assert.equal(isAllCancelled({ receipts: [] }), false);
+  } finally {
+    await server.close();
+  }
+});

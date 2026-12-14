@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { activityLabels, navigation, openChatRecipient } from "../../services/navigation";
+import { activityLabels, chatReads, navigation, openChatRecipient } from "../../services/navigation";
 import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { openRemoteDetails,viewApplication } from "../federation/Federation";
@@ -8,7 +8,7 @@ import { request } from "../../services/api";
 import { remoteWorkbench } from "../../services/workbenchPage";
 import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollaboration,groupConnectionLabel,
   openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
-import { deliveryLabel, isReplyToUser, shortMessageId, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
+import { canCancelPost, deliveryLabel, isAllCancelled, isReplyToUser, shortMessageId, splitFollowupPrefix, workLabels, type Attachment, type ChatCancelResponse, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { findChatTextMarks } from "./ChatMarkedText";
 import { ChatRichText } from "../common/DataReport";
 import { ChatReceiptTraces } from "./ChatReceiptTrace";
@@ -105,7 +105,7 @@ function ApplicationActions({id,status,group,presence,notice}:{id:string;status?
       if (!group) viewApplication(id);
       else if (quick) void decide("approve");
       else details();
-    }}>同意</button>
+    }}>同意使用</button>
     <button className="text-button" type="button" disabled={sending} onClick={()=>void decide("reject")}>拒绝</button>
     {group&&<button className="text-button" type="button" onClick={details}>查看详情</button>}
   </div>;
@@ -150,6 +150,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
   targets:ChatTarget[];
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
+  const [cancellingIds,setCancellingIds]=useState<Set<string>>(()=>new Set());
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map<string,string>();
   for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
@@ -160,6 +161,26 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
     window.dispatchEvent(new CustomEvent("ff:open-chat-files",{detail:{
       selected:file.key,files:post.attachments.map(f=>({name:f.name,key:f.key,route:attachmentRoute(topic,post.id,f.key),project:f.project,path:f.path}))
     }}));
+  }
+  async function withdrawPost(post:ChatPost) {
+    if (cancellingIds.has(post.id)) return;
+    setCancellingIds(prev=>new Set(prev).add(post.id));
+    try {
+      const res=await request<ChatCancelResponse>(`/topics/${encodeURIComponent(post.topic)}/chat/${encodeURIComponent(post.id)}/cancel`,{method:"POST",body:{}});
+      if (res.skipped?.length>0 && res.cancelledCount>0) {
+        notice(`已撤回 ${res.cancelledCount} 位收件人，${res.skipped.length} 位已接收无法撤回`);
+      } else if (res.cancelledCount>0) {
+        notice("已撤回消息");
+      } else {
+        notice("消息已全部撤回");
+      }
+      void chatReads.get(topic)?.refresh(true);
+    } catch (error) {
+      notice((error as Error).message || "对方已接收，无法撤回");
+      void chatReads.get(topic)?.refresh(true);
+    } finally {
+      setCancellingIds(prev=>{ const next=new Set(prev); next.delete(post.id); return next; });
+    }
   }
   return <div className="chat-thread" aria-label="群聊消息" ref={listRef} onScroll={onScroll} aria-busy={busy}>
     {hasOlder&&<button className="chat-history text-button" type="button" onClick={loadOlder} disabled={busy}>查看更早消息</button>}
@@ -188,7 +209,10 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
       const toMe=isReplyToUser(post,mine,system,destination,recipients);
       const msgShortId=shortMessageId(post.id);
       const replyShortId=shortMessageId((reply ? reply.id : undefined) ?? post.replyTo);
-      return <article className="chat-message" key={post.id} data-message={post.id} data-mine={mine} data-to-me={toMe} data-system={system}>
+      const {followupOf, body:displayText}=splitFollowupPrefix(post.text);
+      const revocable=canReply && canCancelPost(post,mine,system);
+      const withdrawn=isAllCancelled(post);
+      return <article className="chat-message" key={post.id} data-message={post.id} data-mine={mine} data-to-me={toMe} data-system={system} data-withdrawn={withdrawn||undefined}>
         <div className="chat-message-body">
           <header>{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
             <strong>{senderName}</strong>{destination&&<span className="chat-destination" title={"发给 "+destination}>
@@ -214,8 +238,13 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
             <span className="chat-quote-text">回复历史消息</span>
           </span>:null}
           {group?.requester&&<strong>向「{group.remote.name||group.user||"对端小组"}」发起协作申请</strong>}
-          {!post.confirmation && <div className="chat-text"><ChatRichText text={post.text} marks={findChatTextMarks(post.text,
-            post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>}
+          {followupOf && !withdrawn && <div className="chat-followup-pill" title={"追加自原消息 #"+followupOf}>追加自 <span>#{followupOf}</span></div>}
+          {!post.confirmation && (withdrawn ? <details className="chat-withdrawn">
+            <summary>已撤回此消息（点击查看原文）</summary>
+            <div className="chat-text"><ChatRichText text={displayText} marks={findChatTextMarks(displayText,
+              post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>
+          </details> : <div className="chat-text"><ChatRichText text={displayText} marks={findChatTextMarks(displayText,
+            post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>)}
           {post.application && (post.kind==="agent-application-outgoing"?
             <AgentApplication topic={topic} id={post.application} status={agentApplications.get(post.application)}/>:
             <ApplicationActions id={post.application} group={group} presence={groupPresence?.[post.application]}
@@ -238,22 +267,26 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
               </div>
             </div>;
           })}</div>}
-          <Receipts post={post} presence={presence}/>
-          <ChatReceiptTraces topic={topic} postId={post.id} receipts={post.receipts}/>
-          {(quickReply||followupKeys.length>0||canReply&&post.canForward)&&<div className="chat-message-links">
-            {quickReply&&<button type="button" className="text-button chat-quick-reply" aria-label={"回复给 "+quickReply}
-              onClick={()=>void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"))}>回复</button>}
-            {followupKeys.length>0&&<button type="button" className="text-button chat-quick-reply" aria-label="追加补充到原收件人"
-              onClick={()=>window.dispatchEvent(new CustomEvent("ff:chat-followup",{cancelable:true,detail:{topic,keys:followupKeys,postId:post.id,summary:followupSummary||"原消息"}}))}>追加</button>}
-            {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>{
-              const raw=post.text.replace(/\s+/g," ").trim();
-              const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
-              window.dispatchEvent(new CustomEvent("ff:chat-forward-compose",{cancelable:true,detail:{
-                topic,postId:post.id,summary,attachmentCount:post.attachments.length,
-                textOnly:post.attachments.length===0&&post.text.length<=8000
-              }}));
-            }}>转发</button>}
+          {(post.receipts.length>0 || quickReply || followupKeys.length>0 || revocable || canReply&&post.canForward) && <div className="chat-message-footer">
+            <Receipts post={post} presence={presence}/>
+            {(quickReply||followupKeys.length>0||revocable||canReply&&post.canForward)&&<div className="chat-message-links">
+              {quickReply&&<button type="button" className="text-button chat-quick-reply" aria-label={"回复给 "+quickReply}
+                onClick={()=>void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"))}>回复</button>}
+              {revocable&&<button type="button" className="text-button chat-quick-reply chat-cancel-btn" disabled={cancellingIds.has(post.id)}
+                onClick={()=>void withdrawPost(post)}>{cancellingIds.has(post.id)?"撤回中…":"撤回"}</button>}
+              {followupKeys.length>0&&!withdrawn&&<button type="button" className="text-button chat-quick-reply" aria-label="追加补充到原收件人"
+                onClick={()=>window.dispatchEvent(new CustomEvent("ff:chat-followup",{cancelable:true,detail:{topic,keys:followupKeys,postId:post.id,summary:followupSummary||"原消息"}}))}>追加</button>}
+              {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>{
+                const raw=post.text.replace(/\s+/g," ").trim();
+                const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
+                window.dispatchEvent(new CustomEvent("ff:chat-forward-compose",{cancelable:true,detail:{
+                  topic,postId:post.id,summary,attachmentCount:post.attachments.length,
+                  textOnly:post.attachments.length===0&&post.text.length<=8000
+                }}));
+              }}>转发</button>}
+            </div>}
           </div>}
+          <ChatReceiptTraces topic={topic} postId={post.id} receipts={post.receipts}/>
         </div>
       </article>;
     })}

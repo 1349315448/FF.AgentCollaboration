@@ -37,5 +37,20 @@ test("group links retain routing credentials and preview old and current links",
     }
     assert.equal(collaborationDecisionLabel({status:"approved",requester:true,needsInvitation:true}),
       "链接已过期，需对方重新分享链接");
+
+    const {isOneWayClient,isOneWayProvider,groupDirectionLabel,approvedGroupRecipients}=
+      await server.ssrLoadModule("/src/services/permanentGroups.ts");
+    const clientGroup={id:"g1",topic:"t1",status:"approved",memberMode:"client",members:[],connected:true,
+      policy:{nodeId:"n1"},remote:{topic:"rt",repliesOnly:false},recipients:[{key:"r1",name:"远端助手"}]};
+    const providerGroup={id:"g2",topic:"t1",status:"approved",memberMode:"all",members:["w1"],connected:true,
+      policy:{nodeId:"n2"},remote:{topic:"rt2",repliesOnly:true},recipients:[]};
+    const legacyBi={id:"g3",topic:"t1",status:"approved",memberMode:"all",members:["w1"],connected:true,
+      policy:{nodeId:"n3"},remote:{topic:"rt3",repliesOnly:false},recipients:[]};
+    assert.equal(isOneWayClient(clientGroup),true);
+    assert.equal(isOneWayProvider(providerGroup),true);
+    assert.equal(groupDirectionLabel(clientGroup),"我接入");
+    assert.equal(groupDirectionLabel(providerGroup),"我开放");
+    assert.equal(groupDirectionLabel(legacyBi),"双向协作");
+    assert.equal(approvedGroupRecipients([clientGroup],"t1","any-actor").length,1);
   } finally { await server.close(); }
 });

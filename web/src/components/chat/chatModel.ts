@@ -104,9 +104,40 @@ export function chatArrivals(previous:ChatPost[],updated:Iterable<ChatPost>):Cha
 }
 export const position = (item:ChatPost) => item.createdAt + "/" + item.id;
 export const sortPosts = (posts:ChatPost[]) => posts.sort((a,b)=>position(a).localeCompare(position(b)));
+export interface ChatCancelResponse {
+  cancelledCount: number;
+  skipped: { id: string; target: string; reason: string }[];
+  receipts: Receipt[];
+  error: string | null;
+}
+export function canCancelPost(post:Pick<ChatPost,"confirmation"|"application"|"authorizations"|"receipts">, mine:boolean, system:boolean) {
+  if (!mine || system || post.confirmation || post.application || (post.authorizations?.length ?? 0)>0) return false;
+  return post.receipts.some(r=>r.delivery==="pending" || r.delivery==="offered");
+}
+export function isAllCancelled(post:Pick<ChatPost,"receipts">) {
+  return post.receipts.length>0 && post.receipts.every(r=>r.delivery==="cancelled");
+}
 export function shortMessageId(id?:string) {
   const value = id?.trim() ?? "";
   return value ? value.slice(0, 8) : "";
+}
+export function splitFollowupPrefix(text:string): { followupOf?:string; body:string } {
+  const trimmed = text.trimStart();
+  if (!trimmed.startsWith("【追加补充（原消息 ")) return { body: text };
+  let depth = 0;
+  let end = -1;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === "【") depth++;
+    else if (trimmed[i] === "】") {
+      depth--;
+      if (depth === 0) { end = i; break; }
+    }
+  }
+  if (end < 0) return { body: text };
+  const head = trimmed.slice(0, end + 1);
+  const idMatch = head.match(/原消息\s+([0-9a-f]{6,32})/i);
+  const rest = trimmed.slice(end + 1).trimStart();
+  return idMatch && rest ? { followupOf: idMatch[1].slice(0, 8), body: rest } : { body: text };
 }
 export function isReplyToUser(post:Pick<ChatPost,"kind">, mine:boolean, system:boolean, destination:string, recipients:string[]) {
   if (mine || system) return false;

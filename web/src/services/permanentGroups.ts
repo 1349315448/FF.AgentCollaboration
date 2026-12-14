@@ -12,10 +12,14 @@ export interface GroupPolicy {
 export interface GroupSelection {
   members:string[]; memberMode:string; expiresAt?:number|null; policy:GroupPolicy & {confirmWrite?:boolean}; commandAuthorized?:boolean;
 }
+export interface ShareTemplate {
+  id:string; windowId:string; topicId:string; purpose:string; connection:string;
+  selection?:GroupSelection|null; expiresAt?:number|null;
+}
 export interface GroupCollaborationView {
   id:string; topic:string; status:string; requester:boolean; connected:boolean; needsInvitation?:boolean; user:string; purpose:string;
   memberMode?:string; suggestedMember?:string; expiresAt?:number|null; members:string[]; policy:GroupPolicy & {nodeId:string}; remoteAllowsUpload:boolean; remoteQuota?:{remaining?:number|null};
-  remote:{topic:string;name:string;leader:string;active:boolean;members:{id:string;name:string;online:boolean;engine:string}[]};
+  remote:{topic:string;name:string;leader:string;active:boolean;repliesOnly?:boolean;members:{id:string;name:string;online:boolean;engine:string}[]};
   recipients:GroupRecipient[];
   configuredMembers?:string[]; remoteCommandAuthorized?:boolean;
   proposal?:GroupSelection|null;
@@ -24,6 +28,20 @@ export interface GroupCollaborationView {
 export const groupStates:Record<string,string> = {
   applying:"申请中", pending:"待审批", approved:"协作中", paused:"已暂停", rejected:"已拒绝", revoked:"已解除"
 };
+
+export function isOneWayClient(group:Pick<GroupCollaborationView,"memberMode">) {
+  return group.memberMode==="client";
+}
+
+export function isOneWayProvider(group:Pick<GroupCollaborationView,"remote">) {
+  return group.remote?.repliesOnly===true;
+}
+
+export function groupDirectionLabel(group:Pick<GroupCollaborationView,"memberMode"|"remote">) {
+  if (isOneWayClient(group)) return "我接入";
+  if (isOneWayProvider(group)) return "我开放";
+  return "双向协作";
+}
 
 export function groupConnectionLabel(group:GroupCollaborationView,presence?:string) {
   if (group.needsInvitation) return "需要新链接";
@@ -70,8 +88,10 @@ export function parseGroupShare(value:string) {
 
 export async function endGroupCollaboration(group:GroupCollaborationView) {
   const withdraw=canWithdrawGroupApplication(group);
-  const label=withdraw?"撤回申请":"解除协作";
-  if (!await confirmAction(withdraw?"撤回这条协作申请？":"解除与此小组的协作？",{title:label,confirmLabel:withdraw?"撤回":"解除",danger:true})) return false;
+  const client=isOneWayClient(group);
+  const label=withdraw?"撤回申请":client?"移除接入":"停止开放";
+  const prompt=withdraw?"撤回这条协作申请？":client?"移除这个已接入的外部协作？":"停止向对方开放本组 Agent？";
+  if (!await confirmAction(prompt,{title:label,confirmLabel:label,danger:true})) return false;
   await request("/peers/groups/"+group.id,{method:"PUT",body:{memberMode:group.memberMode,members:group.members,
     policy:{...group.policy,action:"revoke"}}});
   return true;
@@ -86,7 +106,7 @@ export function openGroupCollaboration(id?:string,tab:"local"|"external"|"people
 
 export function approvedGroupRecipients(groups:GroupCollaborationView[]|undefined,topic:string,actor?:string) {
   return (groups??[]).filter(group=>group.topic===topic && group.status==="approved" &&
-    (!actor||group.members.includes(actor))).flatMap(group=>group.recipients.map(recipient=>({
+    (!actor||group.memberMode==="client"||group.members.includes(actor))).flatMap(group=>group.recipients.map(recipient=>({
       ...recipient,connected:group.connected,nodeId:group.policy.nodeId,remoteTopic:group.remote.topic
     })));
 }
