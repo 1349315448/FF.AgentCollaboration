@@ -60,7 +60,8 @@ internal static class WorkbenchMcp
                 reply=DeliveryInbox.Describe(store,caller.Id,delivered.Body);
             }
             else if (name is CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail or
-                CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool or CollaborationTools.RequestUserConfirmation)
+                CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool or CollaborationTools.RequestUserConfirmation ||
+                (port!=null && Environment.GetEnvironmentVariable("FF_DESKTOP_NOTICES")=="1" && DesktopNotices.CompletesTask(name,input)))
                 reply=CallHost(port,grant,name,input);
             else reply=AgentOperations.Call(root,grant,name,input,port);
             inboxHint=reply.Hint;

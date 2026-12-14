@@ -299,6 +299,14 @@ internal static class WorkbenchHost
             try { location.RefreshPendingBackup(); }
             catch (Exception error) { app.Logger.LogWarning(error, "关闭时备份失败，下次启动将从原目录重新同步"); }
         });
+        if (loopbackOnly && Console.IsInputRedirected && Console.IsOutputRedirected &&
+            Environment.GetEnvironmentVariable("FF_DESKTOP_MANAGED")=="1")
+        {
+            Environment.SetEnvironmentVariable("FF_DESKTOP_MANAGED",null);
+            Environment.SetEnvironmentVariable("FF_DESKTOP_NOTICES","1");
+            if (startup.Ready.IsCompletedSuccessfully) location.RememberExisting();
+            DesktopLifetime.Attach(app.Lifetime);
+        }
         await app.StartAsync();
         int remotePort=remoteListener!.IPEndPoint!.Port;
         string address = app.Urls.Single(url => new Uri(url) is { Host: "127.0.0.1", Scheme: "http" } local && local.Port!=remotePort);

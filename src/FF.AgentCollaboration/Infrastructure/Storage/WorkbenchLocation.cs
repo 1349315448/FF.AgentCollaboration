@@ -113,6 +113,13 @@ internal sealed class WorkbenchLocation
         if (saved?.pending_migration == true) Publish(saved with { pending_migration = false });
     }
 
+    internal void RememberExisting()
+    {
+        if (config==null || saved!=null) return;
+        using var guard=LockConfig();
+        Publish(new(Root,null));
+    }
+
     internal void Activate(string target, string staged)
     {
         using var guard = config == null ? null : LockConfig();
