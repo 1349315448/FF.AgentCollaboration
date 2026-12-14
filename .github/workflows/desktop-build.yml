@@ -1,0 +1,69 @@
+name: Desktop M0
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2022, rid: win-x64, bundle: nsis, pattern: "nsis/*.exe" }
+          - { os: macos-15, rid: osx-arm64, bundle: dmg, pattern: "dmg/*.dmg" }
+          - { os: ubuntu-24.04, rid: linux-x64, bundle: deb, pattern: "deb/*.deb" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: src/FF.AgentCollaboration.WebRtc/go.mod
+          cache-dependency-path: src/FF.AgentCollaboration.WebRtc/go.sum
+      - name: Install WebKitGTK build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Build web assets
+        run: |
+          npm ci --prefix web
+          npm --prefix web run build
+      - name: Stage the managed workbench
+        run: dotnet publish src/FF.AgentCollaboration/FF.AgentCollaboration.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o desktop/src-tauri/host
+      - name: Probe WebView2
+        if: runner.os == 'Windows'
+        run: |
+          dotnet build desktop/checks/windows/Probe.csproj -c Release
+          python desktop/checks/windows/run.py desktop/src-tauri/host/FF.AgentCollaboration.exe dotnet desktop/checks/windows/bin/Release/net10.0-windows/Probe.dll
+      - name: Select pinned Rust toolchain and generate app icons
+        working-directory: desktop
+        shell: bash
+        run: |
+          rustup toolchain install "$(awk -F'"' '/^channel/ {print $2}' rust-toolchain.toml)" --profile minimal
+          rustup show active-toolchain
+          rustc --version
+          npm ci --no-audit --no-fund
+          npm run icons
+      - name: Test shell
+        working-directory: desktop
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml
+      - name: Package preview
+        working-directory: desktop
+        run: npm run build -- --bundles ${{ matrix.bundle }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ff-desktop-m0-${{ matrix.rid }}
+          path: desktop/src-tauri/target/release/bundle/${{ matrix.pattern }}
+          if-no-files-found: error
+          retention-days: 7
