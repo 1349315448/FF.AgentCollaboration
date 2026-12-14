@@ -4,7 +4,7 @@ import ctypes, os, queue, shutil, subprocess, sys, tempfile, threading, re
 sys.path.insert(0,str(Path(__file__).resolve().parents[3]/"tests"))
 from check_workbench import http, prepare_windows_test_process
 
-with tempfile.TemporaryDirectory(prefix="ff-webview-") as tmp:
+with tempfile.TemporaryDirectory(prefix="ff-webview-", ignore_cleanup_errors=True) as tmp:
     case=Path(tmp).resolve()
     project=case/"repo"
     project.mkdir()
