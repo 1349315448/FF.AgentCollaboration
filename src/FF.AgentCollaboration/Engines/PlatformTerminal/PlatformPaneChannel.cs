@@ -88,9 +88,9 @@ internal static partial class PlatformTerminalHost
 
         internal void Listen(ChannelWriter<bool> writer) => _=WatchInbox(client,writer,ct);
 
-        internal Task ReportClaim(string id,Task<bool> received) => ReportClaim(client,id,received,ct);
+        internal Task ReportClaim(string id,Task<bool> received,Action accepted) => ReportClaim(client,id,received,accepted,ct);
 
-        private static async Task ReportClaim(HttpClient client,string id,Task<bool> received,CancellationToken ct)
+        private static async Task ReportClaim(HttpClient client,string id,Task<bool> received,Action accepted,CancellationToken ct)
         {
             string processing="native-inbox/"+id+"/processing";
             async Task<bool> Post(string path)
@@ -116,7 +116,11 @@ internal static partial class PlatformTerminalHost
             if (ct.IsCancellationRequested) return;
             string result=await received ? "receipts/"+id : processing+"?failed=true";
             for (int attempt=0;attempt<3 && !ct.IsCancellationRequested;attempt++)
-                if (await Post(result)) return;
+                if (await Post(result))
+                {
+                    if (received.Result) accepted();
+                    return;
+                }
             Console.WriteLine("\n平台终端收件回执未确认，请在工作台核对消息状态。");
         }
 

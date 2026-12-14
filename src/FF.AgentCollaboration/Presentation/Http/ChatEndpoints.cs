@@ -60,11 +60,25 @@ internal static class ChatEndpoints
             return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",
                 name.StartsWith($"{index:00}-",StringComparison.Ordinal) ? name[3..] : name);
         });
-        chat.MapGet("", (string id,string? before,string? refresh,HttpContext http) =>
+        chat.MapGet("", (string id,string? before,string? refresh,HttpContext http,Workbench host) =>
         {
             using var db = new WorkbenchStore(startup.Root);
-            return db.ChatHistory(WorkbenchInput.Id(id),before,refresh?.Split(','),WorkbenchAccess.IsLoopback(http));
+            var topic=WorkbenchInput.Id(id);
+            bool local=WorkbenchAccess.IsLoopback(http);
+            var posts=db.ChatHistory(topic,before,refresh?.Split(','),local);
+            if (local && !http.Request.Headers.ContainsKey("X-FF-Window-Grant"))
+                host.PlatformTerminals.Traces.Enrich(db,topic,posts);
+            return posts;
         });
+        chat.MapGet("/{postId}/receipts/{receiptId}/trace",(string id,string postId,string receiptId,
+            HttpContext http,Workbench host,WorkbenchEvents events)=>{
+            http.Response.Headers.CacheControl="no-store";
+            if (http.Request.Headers.ContainsKey("X-FF-Window-Grant") || SecretEndpoints.Page(http) is not { } page ||
+                !events.ActivePage(page.Id,page.Device)) return Results.StatusCode(403);
+            using var db=new WorkbenchStore(startup.Root);
+            return Results.Ok(host.PlatformTerminals.Traces.Detail(db,WorkbenchInput.Id(id),
+                WorkbenchInput.Id(postId),WorkbenchInput.Id(receiptId)));
+        }).RequireFullControlPage("请从已解锁的工作台页面查看终端详情");
         app.MapPost("/api/topics/{topic}/confirmations/{id}/decide", (string topic,string id,
             UserConfirmationDecision input,HttpContext http,UserConfirmations confirmations)=>
             confirmations.Decide(topic,id,input,SecretEndpoints.Page(http)))

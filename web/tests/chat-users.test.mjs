@@ -143,3 +143,46 @@ test("chat merges group and direct user routes by node and keeps distinct destin
     await server.close();
   }
 });
+
+test("chat shortMessageId and isReplyToUser distinguish replies to the user from internal agent chatter", async () => {
+  const server = await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {shortMessageId, isReplyToUser} = await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    assert.equal(shortMessageId("a05601fa1234567890"), "a05601fa");
+    assert.equal(shortMessageId("  221f98df  "), "221f98df");
+    assert.equal(shortMessageId(""), "");
+    assert.equal(shortMessageId(undefined), "");
+    assert.equal(isReplyToUser({}, false, false, "我", ["工作台用户"]), true);
+    assert.equal(isReplyToUser({}, false, false, "@全栈GPT、我", ["@全栈GPT", "我"]), true);
+    assert.equal(isReplyToUser({kind:"human-in"}, false, false, "", []), true);
+    assert.equal(isReplyToUser({}, false, false, "@全栈GPT", ["@全栈GPT"]), false);
+    assert.equal(isReplyToUser({}, true, false, "@全栈GPT", ["@全栈GPT"]), false);
+    assert.equal(isReplyToUser({}, false, true, "我", ["工作台用户"]), false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("formatTraceSummary and resolveTraceSummary keep hidden or cold list updates authoritative over cached detail", async () => {
+  const server = await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {formatTraceSummary, resolveTraceSummary} = await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    assert.equal(formatTraceSummary({available:false}), "终端详情已隐藏或不可用");
+    assert.equal(formatTraceSummary({available:true, thoughtMs:50, toolCount:1, failedTools:1, hasAnswer:true}),
+      "思考 50ms · 工具 1 次（1 项失败） · 含终端回复");
+    assert.equal(formatTraceSummary({available:true, thoughtMs:2400, toolCount:3, failedTools:0, hasAnswer:false}),
+      "思考 2.4s · 工具 3 次");
+    assert.equal(formatTraceSummary({available:true}), "终端过程");
+    const cachedLive = { summary: { available: true, live: true, sharedTurn: false, thoughtMs: 800, toolCount: 2, hasAnswer: true } };
+    const hidden = resolveTraceSummary({ available: false, live: false, sharedTurn: true }, cachedLive);
+    assert.equal(hidden.available, false);
+    assert.equal(hidden.live, false);
+    const cold = resolveTraceSummary({ available: true, live: false, thoughtMs: 800, toolCount: 2, hasAnswer: true }, cachedLive);
+    assert.equal(cold.available, true);
+    assert.equal(cold.live, false);
+  } finally {
+    await server.close();
+  }
+});

@@ -8,9 +8,10 @@ import { request } from "../../services/api";
 import { remoteWorkbench } from "../../services/workbenchPage";
 import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollaboration,groupConnectionLabel,
   openGroupCollaboration,type GroupCollaborationView } from "../../services/permanentGroups";
-import { deliveryLabel, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
+import { deliveryLabel, isReplyToUser, shortMessageId, workLabels, type Attachment, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { findChatTextMarks } from "./ChatMarkedText";
 import { ChatRichText } from "../common/DataReport";
+import { ChatReceiptTraces } from "./ChatReceiptTrace";
 import { UserConfirmationCard } from "./UserConfirmationCard";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
@@ -184,14 +185,19 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
         else if (post.source==="workbench-user") destination="群聊";
         else if (post.kind==="human-in" || (post.recipients==null && post.kind==="post")) destination="我";
       }
-      return <article className="chat-message" key={post.id} data-message={post.id} data-mine={mine} data-system={system}>
+      const toMe=isReplyToUser(post,mine,system,destination,recipients);
+      const msgShortId=shortMessageId(post.id);
+      const replyShortId=shortMessageId((reply ? reply.id : undefined) ?? post.replyTo);
+      return <article className="chat-message" key={post.id} data-message={post.id} data-mine={mine} data-to-me={toMe} data-system={system}>
         <div className="chat-message-body">
           <header>{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
             <strong>{senderName}</strong>{destination&&<span className="chat-destination" title={"发给 "+destination}>
               → <span className={destination.startsWith("@")?"chat-address":undefined}>{destination}</span></span>}
+            {toMe&&<span className="chat-role-badge" data-role="to-me">回我</span>}
             {post.topic!==topic&&<small>跨组</small>}
             {post.forwardedFrom&&<small>已转发</small>}
             <time dateTime={post.createdAt}>{time(post.createdAt)}</time>
+            {msgShortId&&<span className="chat-msg-id" title={"消息 ID: "+post.id}>#{msgShortId}</span>}
             <div className="chat-message-actions">
               {members.has(post.source)&&<button className="text-button" type="button" title="查看终端" aria-label={"查看 "+post.sender+" 的终端"}
                 onClick={()=>navigation.selectAgent(topic,post.source)}><WorkspaceIcon name="terminal"/></button>}
@@ -199,8 +205,14 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
                 onClick={()=>void copyText(post.text).then(()=>notice("已复制消息"),e=>notice(e.message))}>复制</button>
             </div>
           </header>
-          {reply&&<button className="chat-quote" type="button" onClick={()=>listRef.current?.querySelector(
-            '[data-message="'+CSS.escape(reply.id)+'"]')?.scrollIntoView({block:"center"})}>回复 {reply.sender} · {reply.text}</button>}
+          {reply?<button className="chat-quote" type="button" title={replyShortId?"跳转到原消息 #"+replyShortId:undefined} onClick={()=>listRef.current?.querySelector(
+            '[data-message="'+CSS.escape(reply.id)+'"]')?.scrollIntoView({block:"center"})}>
+            {replyShortId&&<span className="chat-quote-id">#{replyShortId}</span>}
+            <span className="chat-quote-text">回复 {addressLabel(reply.sender)} · {reply.text}</span>
+          </button>:post.replyTo&&replyShortId?<span className="chat-quote chat-quote-orphan" title={"原消息 ID: "+post.replyTo}>
+            <span className="chat-quote-id">#{replyShortId}</span>
+            <span className="chat-quote-text">回复历史消息</span>
+          </span>:null}
           {group?.requester&&<strong>向「{group.remote.name||group.user||"对端小组"}」发起协作申请</strong>}
           {!post.confirmation && <div className="chat-text"><ChatRichText text={post.text} marks={findChatTextMarks(post.text,
             post.receipts.flatMap(receipt=>[names.get(receipt.target)??"@"+receipt.name,"@"+receipt.name]),references)}/></div>}
@@ -227,6 +239,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
             </div>;
           })}</div>}
           <Receipts post={post} presence={presence}/>
+          <ChatReceiptTraces topic={topic} postId={post.id} receipts={post.receipts}/>
           {(quickReply||followupKeys.length>0||canReply&&post.canForward)&&<div className="chat-message-links">
             {quickReply&&<button type="button" className="text-button chat-quick-reply" aria-label={"回复给 "+quickReply}
               onClick={()=>void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"))}>回复</button>}

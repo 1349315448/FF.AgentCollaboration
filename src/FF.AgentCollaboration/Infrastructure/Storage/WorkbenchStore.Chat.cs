@@ -13,6 +13,7 @@ internal sealed partial class WorkbenchStore
 
     private void InitializeChat()
     {
+        InitializeChatTraces();
         Exec("""
         CREATE TABLE IF NOT EXISTS chat_post(
             id TEXT PRIMARY KEY, topic TEXT NOT NULL, source TEXT NOT NULL, sender TEXT NOT NULL,

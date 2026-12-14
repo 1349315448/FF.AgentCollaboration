@@ -8,6 +8,8 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 优先使用 `ff_collab` MCP。发信、报告状态、收件分别用 `send_to_agent`、`report_task_status`、`receive_message`。其他操作用 `collab_call`，用 `collab_help` 查参数。MCP 不可用时，改用 `FF.AgentCollaboration agent`。
 
+**群聊自包含**。回复 @工作台用户 时，假设用户不看终端。把结论、建议和需要选择的方案完整写进群聊。终端详情仅作补充。
+
 ## 收件、回信与状态
 
 - `MSG_ID` 是原消息编号。`FROM_AGENT` 是来源，`MSG` 是正文。`SUMMARY` 和 `HANDOFF_DOC` 指向交接资料，`ATTACH_FILES` 列出附件。只有短编号的通知先用 `receive_message` 领取，CLI 可用 `receive-message --messageId <编号>`。返回 null 时结束本次检查。

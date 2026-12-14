@@ -10,6 +10,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
     Func<string,TerminalSession?> findTerminal, Func<string,TerminalSession> requireTerminal,
     Func<WorkbenchStore,TerminalSession,InboxItem,string,CancellationToken,Task> offerNative,AgentInterruptMonitor interrupts)
 {
+    internal ChatTraceService Traces {get;}=new(startup,events,findTerminal);
     internal void PlatformActivity(string id,string control,string activity)
     {
         var terminal=PlatformTerminal(id,control);
@@ -99,7 +100,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
                     tool.Status is not ("running" or "completed" or "failed"))==true))
             throw new WorkbenchError("终端对话增量格式不正确");
         bool wasInProgress = terminal.Transcript.HasInProgress;
-        if (terminal.Transcript.Apply(batch))
+        if (Traces.Apply(id,terminal,batch))
         {
             if (terminal.Transcript.HasInProgress != wasInProgress)
             {

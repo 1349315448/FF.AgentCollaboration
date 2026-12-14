@@ -21,6 +21,7 @@ internal sealed partial class WorkbenchStore
                 AND NOT EXISTS(SELECT 1 FROM chat_delivery d JOIN inbox i ON d.id=i.id WHERE d.post=chat_post.id AND i.state='writing')
                 """, cutoff);
             Exec("DELETE FROM chat_delivery WHERE NOT EXISTS(SELECT 1 FROM chat_post p WHERE p.id=chat_delivery.post)");
+            CleanChatTraces();
         });
         // 保留旧客户端的响应字段。文件改由独立的缓存清理入口回收。
         return new { deleted, files = 0, retained = 0, total = LogCount() };

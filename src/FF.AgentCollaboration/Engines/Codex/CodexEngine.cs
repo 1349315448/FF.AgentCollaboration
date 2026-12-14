@@ -140,12 +140,24 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         };
         if (existingId != null) parameters["threadId"] = existingId;
         if (model != null) parameters["model"] = model;
-        var reply = await Rpc.Request(existingId == null ? "thread/start" : "thread/resume", parameters, ct);
+        var reply = await OpenThread(Rpc,existingId,parameters,executable=="codex",ct);
         var id = (string)reply["thread"]!["id"]!;
         var actualModel = (string?)reply["model"];
         if (model != null && model != actualModel)
             throw new InvalidOperationException("Codex 未启用选定模型，请刷新模型列表");
         return new NativeSession(id, actualModel);
+    }
+
+    internal static async Task<JsonNode> OpenThread(RpcPipe rpc,string? target,object parameters,bool codex,CancellationToken ct)
+    {
+        if (target == null) return await rpc.Request("thread/start",parameters,ct);
+        try { return await rpc.Request("thread/resume",parameters,ct); }
+        catch (EngineRpcError error) when (codex && error.Code == -32600 &&
+            System.Text.RegularExpressions.Regex.IsMatch(error.RemoteMessage,@"(?i)\bis archived\b"))
+        {
+            await rpc.Request("thread/unarchive",new { threadId=target },ct);
+            return await rpc.Request("thread/resume",parameters,ct);
+        }
     }
 
     internal override async Task<IReadOnlyList<ModelChoice>> ListModels(CancellationToken ct)

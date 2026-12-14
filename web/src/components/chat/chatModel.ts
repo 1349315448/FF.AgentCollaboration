@@ -6,7 +6,31 @@ import type { Activity, Snapshot, Topic, WindowView } from "../../store/workbenc
 import { agentActivity } from "../workspace/agentSupervision";
 import type { SecretKind,SecretMetadata } from "../../services/secrets";
 
-export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean; retryCount?:number; stalledReason?:string|null; deliveredBy?:string|null }
+export interface ReceiptTraceSummary {
+  available: boolean;
+  live?: boolean;
+  sharedTurn?: boolean;
+  thoughtMs?: number;
+  toolCount?: number;
+  failedTools?: number;
+  hasAnswer?: boolean;
+}
+export interface ReceiptTraceTool {
+  name: string;
+  category: string;
+  status: string;
+  elapsedMs?: number;
+}
+export interface ReceiptTraceDetail {
+  summary?: ReceiptTraceSummary;
+  reason?: string | null;
+  thought?: string | null;
+  tools?: ReceiptTraceTool[];
+  answer?: string | null;
+  truncated?: boolean;
+  toolCounts?: Record<string, number>;
+}
+export interface Receipt { id:string; target:string; name:string; delivery:string; work?:string; acknowledged:boolean; retryCount?:number; stalledReason?:string|null; deliveredBy?:string|null; trace?:ReceiptTraceSummary }
 export interface Attachment { name:string; key:string; project?:string; path?:string; expiresAt?:number|null }
 export interface UpdateAuthorization { id:string; name:string; status:string; action:"apply"|"restart"; version:string; mode:"now"|"idle"; remembered?:boolean }
 export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
@@ -80,6 +104,40 @@ export function chatArrivals(previous:ChatPost[],updated:Iterable<ChatPost>):Cha
 }
 export const position = (item:ChatPost) => item.createdAt + "/" + item.id;
 export const sortPosts = (posts:ChatPost[]) => posts.sort((a,b)=>position(a).localeCompare(position(b)));
+export function shortMessageId(id?:string) {
+  const value = id?.trim() ?? "";
+  return value ? value.slice(0, 8) : "";
+}
+export function isReplyToUser(post:Pick<ChatPost,"kind">, mine:boolean, system:boolean, destination:string, recipients:string[]) {
+  if (mine || system) return false;
+  if (post.kind==="human-in") return true;
+  if (recipients.some(name=>name==="工作台用户" || name==="我")) return true;
+  return destination==="我" || destination.split("、").includes("我");
+}
+export function formatTraceSummary(trace:ReceiptTraceSummary) {
+  if (!trace.available) return "终端详情已隐藏或不可用";
+  const parts:string[]=[];
+  if (trace.thoughtMs && trace.thoughtMs>0) {
+    parts.push(trace.thoughtMs<1000 ? `思考 ${trace.thoughtMs}ms` : `思考 ${(trace.thoughtMs/1000).toFixed(1).replace(/\.0$/,"")}s`);
+  }
+  if (trace.toolCount && trace.toolCount>0) {
+    const fail=trace.failedTools && trace.failedTools>0 ? `（${trace.failedTools} 项失败）` : "";
+    parts.push(`工具 ${trace.toolCount} 次${fail}`);
+  }
+  if (trace.hasAnswer) parts.push("含终端回复");
+  return parts.length ? parts.join(" · ") : "终端过程";
+}
+export function resolveTraceSummary(initial:ReceiptTraceSummary, detail?:ReceiptTraceDetail|null): ReceiptTraceSummary {
+  if (!initial.available) return { ...initial, available: false, live: false };
+  if (detail?.summary && !detail.summary.available) return { ...initial, ...detail.summary, available: false, live: false };
+  if (!detail?.summary) return initial;
+  return {
+    ...detail.summary,
+    ...initial,
+    available: initial.available && detail.summary.available,
+    live: initial.live === false ? false : detail.summary.live ?? initial.live
+  };
+}
 export function mergePosts(older:ChatPost[], latest:ChatPost[]) {
   const earliest = latest.at(-1);
   return sortPosts(earliest ? [...older.filter(p=>position(p)<position(earliest)),...latest] : []);

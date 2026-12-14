@@ -10,6 +10,9 @@ internal static partial class PlatformTerminalHost
     {
         private Task<string?> ReadKeyboard() => keyboard ??= Task.Run(()=>editor.Read(stop.Token));
 
+        private static string[] ReceiptIds(JsonNode message,string id) =>
+            message["items"] is JsonArray items ? items.Select(item=>(string)item!["id"]!).ToArray() : [id];
+
         private PlatformTurnInput ReadInboxInput(JsonNode message) => new(
             Safe(Printable((string?)message["text"])),(string?)message["from"]??"工作台",
             (string?)message["id"],(int?)message["attachments"]??0,(bool?)message["document"]==true);
@@ -47,6 +50,7 @@ internal static partial class PlatformTerminalHost
                 available ??= inbox.Reader.ReadAsync(stop.Token).AsTask();
                 string? text, id=null;
                 PlatformTurnInput? turnInput=null;
+                string[] receiptIds=[];
                 bool manuallyOffered=false, interruptRetry=false;
                 var gate=Volatile.Read(ref connectionReady);
                 if (!rpc.Connected && await Task.WhenAny(ReadKeyboard(),gate.Task)==gate.Task) continue;
@@ -82,17 +86,18 @@ internal static partial class PlatformTerminalHost
                     if (id!=null)
                     {
                         turnInput=ReadInboxInput(message!);
+                        receiptIds=ReceiptIds(message!,id);
                         ShowInput(id,turnInput.Sender,turnInput.Text,turnInput.Attachments,turnInput.HasDocument);
                     }
                     text=(string?)message?["message"];
                 }
                 if (string.IsNullOrWhiteSpace(text)) continue;
                 showPrompt=true;
-                await SendPrompt(text,id,turnInput,manuallyOffered,interruptRetry);
+                await SendPrompt(text,id,turnInput,manuallyOffered,interruptRetry,receiptIds);
             }
         }
 
-        private async Task SendPrompt(string text,string? id,PlatformTurnInput? turnInput,bool manuallyOffered,bool interruptRetry)
+        private async Task SendPrompt(string text,string? id,PlatformTurnInput? turnInput,bool manuallyOffered,bool interruptRetry,string[] receiptIds)
         {
             await interaction.WaitAsync(stop.Token);
             if (interruptRetry && id!=null)
@@ -126,7 +131,9 @@ internal static partial class PlatformTerminalHost
             display.Begin();
             display.Input(turnInput??new(Safe(Printable(text))));
             if (id!=null) receipt=new(TaskCreationOptions.RunContinuationsAsynchronously);
-            var reporting=id==null ? Task.CompletedTask : channel.ReportClaim(id,receipt!.Task);
+            long traceTurn=display.TranscriptTurn;
+            var reporting=id==null ? Task.CompletedTask : channel.ReportClaim(id,receipt!.Task,
+                ()=>display.Origin(traceTurn,receiptIds,initial:true));
             string? failure=null;
             bool restoreCodeBuddy=false;
             try

@@ -28,6 +28,8 @@ const steering=process.env.TEST_PLATFORM_STEER;
 const lateSteer=process.env.TEST_LATE_CODEX_STEER==="1";
 const batchProof=process.env.TEST_BATCH_PROOF;
 const errors=process.env.TEST_PROTOCOL_ERRORS;
+const archive=process.env.TEST_ARCHIVE_CASE;
+let resumes=0;
 const providerError={code:429,message:"Provider cannot complete this request.\nAvailable again at 23:47 UTC+8. Choose another model.\nAuthorization: Bearer fake-wire-secret"};
 const send=message=>console.log(JSON.stringify(message));
 const reply=(id,result)=>send({id,result});
@@ -92,8 +94,23 @@ for await(const line of readline.createInterface({input:process.stdin})){
    assert.equal(process.argv[2],"app-server");
    if(method==="initialize")reply(id,{userAgent:"fixture"});
    if(method==="model/list")reply(id,{data:[{id:"model-one",displayName:"Model one",supportedReasoningEfforts:[]}]});
+   if(archive && method.startsWith("thread/")){
+     fs.appendFileSync("archive.log",JSON.stringify([method,p])+"\n");
+     if(method==="thread/unarchive"){
+       assert.deepEqual(p,{threadId:sid});
+       if(archive==="denied")send({id,error:{code:-32001,message:"unarchive denied"}});
+       else reply(id,{thread:{id:sid}});
+       continue;
+     }
+   }
    if(method==="thread/resume"){
      assert.equal(p.threadId,sid);approvalPolicy=p.approvalPolicy??approvalPolicy;
+     if(archive && (++resumes===1 || archive==="again")){
+       const message=archive==="invalid"?"invalid thread parameter":
+         "session "+sid+" is archived. "+(resumes>1?"retry failed":"Run 'codex unarchive "+sid+"' first.");
+       send({id,error:{code:archive==="wrong-code"?-32602:-32600,message}});
+       continue;
+     }
      if(errors==="startup"){send({id,error:providerError});continue;}
      reply(id,{thread:{id:sid,turns:[{items:[
        {type:"userMessage",content:[{type:"text",text:"FIXTURE_PREVIOUS_QUESTION"}]},
@@ -102,6 +119,13 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(method==="turn/start"){
      assert.equal(p.threadId,sid);
+     if(process.env.TEST_MCP_ASK){
+       reply(id,{turn:{id:"consent"}});
+       send({id:9010,method:"mcpServer/elicitation/request",params:{
+         threadId:sid,turnId:"consent",serverName:"fixture",mode:"form",
+         requestedSchema:{type:"object",properties:{}},message:"MCP_CONFIRM_FIXTURE"}});
+       continue;
+     }
      if(batchProof) fs.appendFileSync(batchProof,JSON.stringify([method,p.input[0].text])+"\n");
      if(errors) {
        const text=p.input[0].text;
@@ -175,6 +199,12 @@ for await(const line of readline.createInterface({input:process.stdin})){
      if(steering) fs.writeFileSync(steering+".interrupted","turn/interrupt");
      assert.equal(p.threadId,sid);assert.equal(p.turnId,"cancel-turn");reply(id,{});
      notice("turn/completed",{threadId:sid,turn:{id:"cancel-turn",status:"interrupted"}});
+   }
+   if(!method && id===9010){
+     assert.equal(result.action,process.env.TEST_MCP_ASK);
+     if(result.action==="accept")assert.deepEqual(result.content,{});
+     notice("item/agentMessage/delta",{threadId:sid,turnId:"consent",delta:"MCP_DECISION_"+result.action});
+     notice("turn/completed",{threadId:sid,turn:{id:"consent",status:"completed"}});
    }
    if(!method && id===9001) assert.equal(result.decision,"decline");
    if(!method && id===9002){
@@ -332,7 +362,29 @@ for await(const line of readline.createInterface({input:process.stdin})){
 }
 """
 
-def verify(dll, case, port, engine):
+def verify_archive(entry,folder,env,engine):
+    import json
+    resume="thread/resume"
+    recover=[resume,"thread/unarchive"]
+    cases=[("recover",recover+[resume],"FIXTURE_PREVIOUS_ANSWER"),
+           ("invalid",[resume],"invalid thread parameter"),
+           ("wrong-code",[resume],"is archived"),
+           ("denied",recover,"unarchive denied"),
+           ("again",recover+[resume],"retry failed")] if engine=="codex" else [
+           ("trae",[resume],"is archived")]
+    log=folder/"archive.log"
+    for name,expected,marker in cases:
+        log.write_text("",encoding="utf-8")
+        run=subprocess.run(entry,cwd=folder,env={**env,"TEST_ARCHIVE_CASE":name},input="/exit\n",
+                           text=True,encoding="utf-8",capture_output=True,timeout=30)
+        calls=[json.loads(line) for line in log.read_text("utf-8").splitlines()]
+        assert [method for method,_ in calls]==expected,(name,calls,run.stderr[-400:])
+        assert (run.returncode==0)==(name=="recover") and marker in run.stdout+run.stderr,(name,run.stderr[-500:])
+        if len(calls)==3: assert calls[0]==calls[2],calls
+        print("PASS archive",engine,name,expected,flush=True)
+
+
+def verify(dll, case, port, engine, archive_only=False, mcp_only=False):
     folder=case/engine
     folder.mkdir()
     script=folder/"fixture.mjs"
@@ -355,7 +407,17 @@ def verify(dll, case, port, engine):
     if explicit:
         env["FF_TEST_MODE"]=env["FF_PLATFORM_ACP_MODE"]=explicit
     entry=["dotnet",dll,"platform-terminal",engine,session]
+    if mcp_only:
+        for key,expected in [("y","accept"),("n","decline")]:
+            run=subprocess.run(entry,cwd=folder,env={**env,"TEST_MCP_ASK":expected},
+                input=f"/approval ask\nhello\n{key}\n/exit\n",capture_output=True,text=True,encoding="utf-8",timeout=30)
+            assert run.returncode==0 and "MCP_CONFIRM_FIXTURE" in run.stdout and "MCP_DECISION_"+expected in run.stdout,(run.stdout[-700:],run.stderr[-250:])
+            print("PASS Codex MCP ask",expected)
+        return engine
     if engine in ("codex","traecli"):
+        verify_archive(entry,folder,env,engine)
+        if archive_only:
+            return engine
         launch={}
         if os.name=="nt":
             startup=subprocess.STARTUPINFO()
@@ -577,6 +639,13 @@ if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="ff-driver-contracts-") as tmp,ThreadingHTTPServer(("127.0.0.1",0),NoInbox) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
+            if "--mcp-ask" in sys.argv:
+                verify(dll,Path(tmp),server.server_port,"codex",mcp_only=True)
+                sys.exit(0)
+            if "--archive" in sys.argv:
+                for engine in ("codex","traecli"):
+                    verify(dll,Path(tmp),server.server_port,engine,archive_only=True)
+                sys.exit(0)
             with ThreadPoolExecutor(max_workers=3) as pool:
                 print("PASS",", ".join(pool.map(lambda engine:verify(dll,Path(tmp),server.server_port,engine),engines)))
             verify_claude(dll,Path(tmp)/"claude")

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 namespace FF.AgentCollaboration.Domain;
 
 internal sealed record PlatformTurnInput(string Text, string? Sender=null, string? ShortId=null, int Attachments=0, bool HasDocument=false);
+internal sealed record TurnOrigin(string[] Ids,bool Private=false,bool Pending=false,bool AwaitingReceipt=false);
 internal sealed record PlatformToolStep(string Id,string Name,string Category,string Target,string Input,string Output,string Status,long? ElapsedMs=null);
 internal sealed record PlatformTurnNotice(string Text,bool WillRetry);
 internal sealed record PlatformTranscriptEntry(long Id,string Kind,string? Text=null,PlatformTurnInput? Input=null,
@@ -12,8 +13,14 @@ internal sealed record PlatformTranscriptEntry(long Id,string Kind,string? Text=
 {
     internal const int ErrorLimit=2048;
     internal const int NoticeLimit=6;
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal TurnOrigin? Origin {get;set;}
+    // Host-only, validated for this exact set of inputs. Never trust a previous list read.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool ChatVisible {get;set;}
 }
-internal sealed record PlatformTranscriptBatch(long Revision,long FirstId,bool Reset,PlatformTranscriptEntry[] Entries);
+internal sealed record PlatformTranscriptBatch(long Revision,long FirstId,bool Reset,PlatformTranscriptEntry[] Entries,
+    Dictionary<long,TurnOrigin>? Origins=null);
 
 // A reader catches up from the current ring. It never queues a separate copy for a slow browser.
 internal sealed class PlatformTranscriptLog
@@ -25,6 +32,7 @@ internal sealed class PlatformTranscriptLog
     private bool closed;
     internal long Revision { get { lock (gate) return revision; } }
     internal bool HasInProgress { get { lock (gate) return entries.Values.Any(e => e.Entry.InProgress); } }
+    internal PlatformTranscriptEntry? Find(long id) { lock(gate) return entries.GetValueOrDefault(id).Entry; }
     internal DateTimeOffset? ActiveTurnStartedAtUtc { get { lock (gate) return entries.Values.LastOrDefault(e => e.Entry.InProgress).Entry?.StartedAtUtc; } }
 
     private static TaskCompletionSource<bool> Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);

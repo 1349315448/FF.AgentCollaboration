@@ -18,11 +18,18 @@ internal sealed class PlatformTranscriptWriter
     private readonly Dictionary<string,PlatformToolStep> tools=[];
     private long nextId,thoughtStarted,thoughtMs;
     private long urgentRevision;
+    private enum Break { None, Paragraph, FollowUp }
+    private Break pendingBreak;
+    private void Separate()
+    {
+        if (pendingBreak==Break.None && current?.Answer is { Length:>0 }) pendingBreak=Break.Paragraph;
+    }
     internal long TurnId => current?.Id??0;
 
     internal void Begin(bool replay)
     {
         tools.Clear();
+        pendingBreak=Break.None;
         toolStarts.Clear();
         thoughtStarted=thoughtMs=0;
         current=new(++nextId,"turn",InProgress:!replay,StartedAtUtc:replay?null:DateTimeOffset.UtcNow);
@@ -37,20 +44,40 @@ internal sealed class PlatformTranscriptWriter
         Signal(true);
     }
 
-    internal void Input(PlatformTurnInput input) => Change(turn=>turn with {Input=BoundInput(input)},true);
+    internal void Input(PlatformTurnInput input) => Change(turn=>turn with {
+        Input=BoundInput(input),Origin=turn.StartedAtUtc==null?null:new([],Private:input.ShortId==null,AwaitingReceipt:input.ShortId!=null)
+    },true);
+
+    // Retain full receipt ids independently of the twelve visible follow-ups. Never bind replay.
+    internal void Origin(long id,string[] ids,bool pending=false,bool hide=false,bool initial=false)
+    {
+        var turn=current?.Id==id?current:log.Find(id);
+        if (turn?.Origin is not { } previous) return;
+        string[] all=[..previous.Ids,..ids];
+        var next=turn with {Origin=new(all.Take(256).ToArray(),previous.Private || hide || all.Length>256,
+            initial?previous.Pending:pending,!initial && previous.AwaitingReceipt)};
+        if (current?.Id==id) current=next;
+        log.Update(next);
+        Signal(true);
+    }
 
     internal void Steer(long id,PlatformTurnInput input)
     {
         var turn=current?.Id==id ? current : log.Read().Entries.FirstOrDefault(entry=>entry.Id==id);
         if (turn==null) return;
         var next=turn with {SteeredInputs=[..(turn.SteeredInputs??[]).TakeLast(11),BoundInput(input)]};
-        if (current?.Id==id) current=next;
+        if (current?.Id==id)
+        {
+            current=next;
+            if (turn.Answer is { Length:>0 }) pendingBreak=Break.FollowUp;
+        }
         log.Update(next);
         Signal(true);
     }
 
     internal void Thought(string text)
     {
+        if (text.Length>0) Separate();
         if (thoughtStarted==0) thoughtStarted=Stopwatch.GetTimestamp();
         Change(turn=>{
             string tail=turn.ThoughtTail+text;
@@ -61,12 +88,24 @@ internal sealed class PlatformTranscriptWriter
 
     internal void Answer(string text)
     {
+        if (text.Length==0) return;
         EndThought();
+        if (pendingBreak!=Break.None && current?.Answer is { Length:>0 } previous)
+        {
+            string gap=previous.EndsWith("\n\n",StringComparison.Ordinal) || previous.EndsWith("\r\n\r\n",StringComparison.Ordinal)
+                ? "" : previous.EndsWith('\n') ? "\n" : "\n\n";
+            if (pendingBreak==Break.FollowUp) gap+="---\n\n";
+            text=gap+text.TrimStart('\r','\n');
+            pendingBreak=Break.None;
+        }
         Change(turn=>turn with {Answer=Append(turn.Answer,text,48000),ThoughtMs=thoughtMs,ThoughtAfterAnswer=false});
     }
 
-    internal void Approval(string text) =>
+    internal void Approval(string text)
+    {
+        Separate();
         Change(turn=>turn with {Approvals=[..(turn.Approvals??[]).TakeLast(15),Limit(text,600)]},true);
+    }
 
     internal void ErrorNotice(PlatformTurnNotice notice) =>
         Change(turn=>turn with {Notices=[..(turn.Notices??[]).TakeLast(PlatformTranscriptEntry.NoticeLimit-1),notice]},true);
@@ -81,6 +120,7 @@ internal sealed class PlatformTranscriptWriter
     internal void Tool(string? id,string name,string? status,string? kind,string? server,JsonNode? rawInput,string? input,string? output,Func<string,string> safe)
     {
         EndThought();
+        Separate();
         id=Limit(id??"tool-"+tools.Count,128);
         var prior=tools.GetValueOrDefault(id);
         if (prior==null && tools.Count>=48)
@@ -159,6 +199,8 @@ internal sealed class PlatformTranscriptWriter
                     catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
                 }
                 var batch=log.Read(sent);
+                var origins=batch.Entries.Where(e=>e.Origin!=null).ToDictionary(e=>e.Id,e=>e.Origin!);
+                if (origins.Count>0) batch=batch with {Origins=origins};
                 if (batch.Revision==sent) continue;
                 try
                 {

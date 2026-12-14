@@ -26,11 +26,15 @@ internal static partial class PlatformTerminalHost
             // ACP launchers can build an isolated child environment. Pass credentials only
             // in the built-in bridge's session payload, never in the serialized launch environment.
             if (mcpServers.OfType<JsonObject>().FirstOrDefault(server=>(string?)server["name"]=="ff_collab") is { } bridge)
+            {
                 bridge["env"]=JsonSerializer.SerializeToNode(new[]
                 {
                     new {name="FF_P0_WINDOW_GRANT",value=grant},
                     new {name="FF_AGENT_PORT",value=port.ToString(System.Globalization.CultureInfo.InvariantCulture)}
                 });
+                if (Environment.GetEnvironmentVariable("FF_DESKTOP_NOTICES")=="1")
+                    bridge["env"]!.AsArray().Add(new JsonObject { ["name"]="FF_DESKTOP_NOTICES",["value"]="1" });
+            }
             bool copilotAutopilot=engine=="copilot" && Environment.GetEnvironmentVariable(CopilotAcpMode.LaunchVariable)=="autopilot";
             Environment.SetEnvironmentVariable(CopilotAcpMode.LaunchVariable,null);
             string? requestedMode=Environment.GetEnvironmentVariable(PlatformAcpMode.LaunchVariable);

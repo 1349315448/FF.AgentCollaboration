@@ -5,7 +5,7 @@ using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer) : IPlatformTerminalDriver
+internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,string engine) : IPlatformTerminalDriver
 {
     private string? session,turn,model,effort,finished;
     private bool cancelling;
@@ -13,7 +13,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
     private volatile bool steerUnsupported;
     private readonly object steerGate=new();
     private Task<JsonNode>? pendingSteer;
-    public bool CanSteer => supportsSteer && steerAvailable && !steerUnsupported;
+    public bool CanSteer => (engine is "codex" or "traecli") && steerAvailable && !steerUnsupported;
     private List<(string Method,JsonNode? Data)>? beforeTurnAck;
     private string? approvalPolicy;
     private bool settingsUnconfirmed;
@@ -32,7 +32,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
         List<string> args=["app-server","--listen","stdio://"];
         args.AddRange(overrides);
         var pipe=new RpcPipe(EngineExecutable.FindExecutable(engine),args,cwd,null);
-        var driver=new CodexRpcDriver(pipe,cwd,engine is "codex" or "traecli");
+        var driver=new CodexRpcDriver(pipe,cwd,engine);
         try
         {
             await pipe.Request("initialize",new {clientInfo=new {name="ff-workbench",version="1"},capabilities=new {experimentalApi=true}},ct);
@@ -119,6 +119,24 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
     }
     private async Task<object?> OnApproval(string method,JsonNode? data,CancellationToken ct)
     {
+        if (method=="mcpServer/elicitation/request")
+        {
+            // Only boolean consent can be represented by our approval UI. Never invent form data.
+            if (Permission==null || turn==null || finished!=null || cancelling ||
+                (string?)data?["threadId"]!=session || (string?)data?["turnId"]!=turn ||
+                (string?)data?["mode"]!="form" || data?["requestedSchema"] is not JsonObject schema ||
+                (string?)schema["type"]!="object" || schema["properties"] is not JsonObject { Count:0 } ||
+                schema["required"] is not (null or JsonArray { Count:0 }) ||
+                string.IsNullOrWhiteSpace((string?)data["message"]))
+                return new { action="decline" };
+            var consent=JsonSerializer.SerializeToNode(new {sessionId=session,requiresExplicitConsent=true,
+                toolCall=new {title=$"MCP · {(string?)data["serverName"]} · {(string?)data["message"]}"},
+                options=new[]{new {kind="allow_once",optionId="once"}}});
+            var response=JsonSerializer.SerializeToNode(await Permission(consent,ct));
+            if (!cancelling && (string?)response?["outcome"]?["optionId"]=="once")
+                return new {action="accept",content=new {}};
+            return new {action="decline"};
+        }
         if (method is not ("item/commandExecution/requestApproval" or "item/fileChange/requestApproval")) return null;
         if (Permission==null || turn==null || (string?)data?["threadId"]!=session || (string?)data?["turnId"]!=turn) return new {decision="decline"};
         var request=JsonSerializer.SerializeToNode(new {sessionId=session,requiresExplicitConsent=data?["networkApprovalContext"]!=null,toolCall=new {title=(string?)(data?["command"]??data?["reason"])??method},
@@ -181,7 +199,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,bool supportsSteer)
         if (approvalPolicy!=null) args["approvalPolicy"]=approvalPolicy;
         if (selectedModel!=null) args["model"]=selectedModel;
         if (selectedEffort!=null) args["config"]=new JsonObject {["model_reasoning_effort"]=selectedEffort};
-        var result=await pipe.Request(target==null?"thread/start":"thread/resume",args,ct);
+        var result=await CodexEngine.OpenThread(pipe,target,args,engine=="codex",ct);
         string? actual=(string?)result["thread"]?["id"];
         if (actual==null || (target!=null && target!=actual)) throw new WorkbenchError("原厂 RPC 返回了其他会话");
         session=actual;

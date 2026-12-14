@@ -134,6 +134,8 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
     internal void Input(PlatformTurnInput input) { lock (outputLock) Transcript?.Input(input); }
     internal void Marker(string kind,string text) { lock (outputLock) Transcript?.Marker(kind,text); }
     internal long TranscriptTurn { get { lock (outputLock) return Transcript?.TurnId??0; } }
+    internal void Origin(long turn,string[] ids,bool pending=false,bool hide=false,bool initial=false)
+    { lock(outputLock) Transcript?.Origin(turn,ids,pending,hide,initial); }
     internal void InputDuringTurn(long turn,PlatformTurnInput input) { lock (outputLock) Transcript?.Steer(turn,input); }
 
     internal void Answer(string text)

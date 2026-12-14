@@ -37,6 +37,7 @@ internal static partial class PlatformTerminalHost
                             using var deadline=CancellationTokenSource.CreateLinkedTokenSource(pane.stop.Token);
                             deadline.CancelAfter(TimeSpan.FromSeconds(4));
                             long activeTurn=pane.display.TranscriptTurn;
+                            pane.display.Origin(activeTurn,[],hide:true);
                             await pane.rpc.Request("session/steer",new {sessionId=pane.session,prompt=new[]{new {type="text",text}}},deadline.Token);
                             pane.display.Pause(()=>ShowInput(null,null,text,0,false));
                             pane.display.InputDuringTurn(activeTurn,new(pane.Safe(Printable(text))));
@@ -150,10 +151,12 @@ internal static partial class PlatformTerminalHost
                     using var deadline=CancellationTokenSource.CreateLinkedTokenSource(pane.stop.Token);
                     deadline.CancelAfter(TimeSpan.FromSeconds(4));
                     long activeTurn=pane.display.TranscriptTurn;
+                    pane.display.Origin(activeTurn,[],pending:true);
                     try
                     {
                         await pane.rpc.Request("session/steer",new {sessionId=pane.session,prompt=new[]{new {type="text",text=(string)delivery["message"]!}}},deadline.Token);
                         db.ConfirmNativeRead(pane.grant,claimed,steered:true);
+                        pane.display.Origin(activeTurn,ReceiptIds(delivery,claimed));
                         pane.display.Pause(()=>{
                             foreach(var entry in inputs) ShowInput(entry.ShortId,entry.Sender,entry.Text,entry.Attachments,entry.HasDocument);
                         });
@@ -162,6 +165,7 @@ internal static partial class PlatformTerminalHost
                     }
                     catch (EngineRpcError error)
                     {
+                        pane.display.Origin(activeTurn,[]);
                         db.ReturnSteerClaim(pane.grant,claimed,manuallyOffered);
                         pane.inbox.Writer.TryWrite(true);
                         pane.display.ErrorNotice(pane.FormatError(error.ProtocolError));
@@ -169,6 +173,7 @@ internal static partial class PlatformTerminalHost
                     }
                     catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException)
                     {
+                        pane.display.Origin(activeTurn,[],hide:true);
                         db.UpdateDshClaim(pane.grant,claimed,failed:true);
                         throw new WorkbenchError("追加回执未确认，请核对消息状态",WorkbenchFailure.Conflict);
                     }
