@@ -4,6 +4,7 @@ import { confirmAction } from "../../services/feedback";
 import { secretCatalog, secretFileSize, secretUpload, type SecretKind, type SecretMetadata } from "../../services/secrets";
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { SecretFileField } from "../common/SecretFileField";
+import { SecretValueInput } from "../common/SecretValueInput";
 
 export function SecretSettings() {
   const [catalog,setCatalog]=useState<{secrets:SecretMetadata[];projects:string[]}>();
@@ -12,6 +13,7 @@ export function SecretSettings() {
   const [scope,setScope]=useState<"global"|"project">("global");
   const [kind,setKind]=useState<SecretKind>("text");
   const [file,setFile]=useState<File|null>(null);
+  const [showValue,setShowValue]=useState(false);
   const fileInput=useRef<HTMLInputElement>(null);
   const [busy,setBusy]=useState(false);
   useEffect(()=>{
@@ -24,7 +26,11 @@ export function SecretSettings() {
   },[]);
 
   function edit(secret:SecretMetadata|null) {
-    setError("");setScope(secret?.scope??"global");setKind(secret?.kind??"text");setFile(null);setEditing(secret);
+    setError("");setScope(secret?.scope??"global");setKind(secret?.kind??"text");setFile(null);setShowValue(false);setEditing(secret);
+  }
+  function closeEditor() {
+    setShowValue(false);
+    setEditing(undefined);
   }
 
   async function save(event:FormEvent<HTMLFormElement>) {
@@ -40,13 +46,14 @@ export function SecretSettings() {
           kind==="file"?file:null)
       });
       setCatalog(current=>current && {...current,secrets:[...current.secrets.filter(item=>item.id!==next.id),next]});
-      setEditing(undefined);
+      closeEditor();
     } catch(error) {setError((error as Error).message);}
     finally {
       const password=form.elements.namedItem("value");
       if(password instanceof HTMLInputElement) password.value="";
       if(input) {input.value="";input.setCustomValidity("");}
       setFile(null);
+      setShowValue(false);
       setBusy(false);
     }
   }
@@ -79,7 +86,7 @@ export function SecretSettings() {
     {editing!==undefined && <form key={editing?.id??"new"} className="secret-form secret-form-card" onSubmit={save} autoComplete="off" aria-label={editing?"编辑密钥":"新增密钥"}>
       <div className="secret-form-head">
         <strong>{editing?"编辑密钥":"新增密钥"}</strong>
-        <button type="button" className="text-button" disabled={busy} onClick={()=>setEditing(undefined)}>收起</button>
+        <button type="button" className="text-button" disabled={busy} onClick={closeEditor}>收起</button>
       </div>
       <div className="secret-form-grid">
         <label className="ui-field">名称<input name="name" required maxLength={64} pattern={"[A-Za-z0-9_\\-]{1,64}"} defaultValue={editing?.name} readOnly={!!editing} placeholder="如 GITHUB_TOKEN"/></label>
@@ -90,8 +97,8 @@ export function SecretSettings() {
       <div className="secret-form-grid">
         <fieldset className="secret-kind" disabled={!!editing||busy}>
           <legend>类型</legend>
-          <label><input type="radio" name="kind" checked={kind==="text"} onChange={()=>{setKind("text");setFile(null);}}/>文本</label>
-          <label><input type="radio" name="kind" checked={kind==="file"} onChange={()=>{setKind("file");setFile(null);}}/>文件</label>
+          <label><input type="radio" name="kind" checked={kind==="text"} onChange={()=>{setKind("text");setFile(null);setShowValue(false);}}/>文本</label>
+          <label><input type="radio" name="kind" checked={kind==="file"} onChange={()=>{setKind("file");setFile(null);setShowValue(false);}}/>文件</label>
         </fieldset>
         {scope==="project" && <label className="ui-field">项目<select name="project" required disabled={!!editing} defaultValue={editing?.projectPath??""}>
           <option value="">选择项目</option>{catalog?.projects.map(project=><option key={project} value={project}>{project}</option>)}
@@ -99,11 +106,11 @@ export function SecretSettings() {
       </div>
       <label className="ui-field">用途<input name="description" maxLength={512} defaultValue={editing?.description??""} placeholder="可选备注，方便识别用途"/></label>
       {kind==="file" ? <SecretFileField input={fileInput} file={file} update={setFile} required={!editing} disabled={busy}/> :
-      <label className="ui-field">文本密钥<input type="password" name="value" autoComplete="new-password" maxLength={16384}
-        required={!editing} placeholder={editing?"留空保留原值":"输入密钥内容（加密存储，不回显）"}/></label>
+      <SecretValueInput required={!editing} disabled={busy} revealed={showValue} onRevealedChange={setShowValue}
+        placeholder={editing?"留空保留原值（仅显示本次输入）":"输入密钥内容（加密存储，不回显）"}/>
       }
       <div className="secret-actions secret-form-actions">
-        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={()=>setEditing(undefined)}>取消</button>
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={closeEditor}>取消</button>
         <button className="ui-button ui-button--primary ui-button--compact" disabled={busy}>保存密钥</button>
       </div>
     </form>}

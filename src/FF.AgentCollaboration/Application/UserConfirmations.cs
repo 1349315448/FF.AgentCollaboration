@@ -50,7 +50,7 @@ internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvent
 
         UserConfirmationResult result;
         try { result=kind==PluginToolGateway.ConfirmationKind
-            ? await pluginTools.ExecuteApproved(card) : await ConfirmationExecution.Execute(card); }
+            ? await pluginTools.ExecuteApproved(card,decision.Remember) : await ConfirmationExecution.Execute(card); }
         catch (WorkbenchError error) { return Finish("failed",new(error.Message)); }
         catch (Exception error)
         {

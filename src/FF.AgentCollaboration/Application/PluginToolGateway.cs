@@ -12,7 +12,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
     internal const string ConfirmationKind="plugin_call";
     private sealed record Context(AgentWindow Window,string Project,ManagedPlugin Plugin,PluginBinding Binding,IReadOnlyList<SecretMetadata> Secrets);
     private sealed record Call(string Plugin,string Server,string Tool,JsonObject Arguments);
-    private sealed record Pending(string Grant,string Window,string Topic,Call Call,string Revision,string? TargetDigest,DateTimeOffset Expiry);
+    private sealed record Pending(string Grant,string Window,string Topic,Call Call,string Revision,string? TargetDigest,DateTimeOffset Expiry,string? GrantId=null);
     private readonly Dictionary<string,Pending> pending=new(StringComparer.Ordinal);
     private readonly SemaphoreSlim capacity=new(4,4);
     private const int ResultLimit=48*1024;
@@ -49,16 +49,19 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         catch(JsonException) { throw new WorkbenchError("插件参数 JSON 层级超过上限"); }
         var call=new Call(pluginId,(string)input["server"]!,(string)input["tool"]!,frozen);
         string revision;
+        string? allowed=null;
         lock(vault.LaunchGate)
         {
             using var db=new WorkbenchStore(startup.Root);
             var context=Resolve(db,grant,pluginId);
             var server=Server(db,context,call.Server);
             revision=Revision(context,server);
-            if(PluginToolPolicy.RequiresConfirmation(context.Plugin,context.Window,call.Server,call.Tool,call.Arguments))
+            if(PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool))
+                allowed=db.GrantedTool(Scope(context,server,call.Tool));
+            if(allowed==null && PluginToolPolicy.RequiresConfirmation(context.Plugin,context.Window,call.Server,call.Tool,call.Arguments))
                 return Request(db,grant,context,server,call,revision);
         }
-        return await Invoke(grant,pluginId,call.Server,call,new Pending(grant,"","",call,revision,null,default),ct);
+        return await Invoke(grant,pluginId,call.Server,call,new Pending(grant,"","",call,revision,null,default,allowed),ct);
     }
 
     private JsonObject Request(WorkbenchStore db,string grant,Context context,ManagedMcp server,Call call,string revision)
@@ -76,8 +79,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
             if(pending.Count>=32 || pending.Values.Count(item=>item.Window==context.Window.Id)>=4)
                 throw new WorkbenchError("待确认的插件调用达到上限，请先处理已有卡片",WorkbenchFailure.Conflict);
             var fields=PluginToolPolicy.Fields(context.Plugin,context.Window,server,call.Tool,call.Arguments,targetDigest,approval.Expiry);
-            id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作","批准后工作台执行一次。",
-                ConfirmLabel:"确认并执行",RejectLabel:"拒绝",Fields:fields));
+            bool remember=PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool);
+            id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作",
+                remember ? "可仅允许本次，或允许当前项目的此 Agent 持续调用该查询工具（参数可变）。" : "批准后工作台执行一次。",
+                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields){CanRemember=remember});
             pending.Add(id,approval);
             events.Changed();
         }
@@ -89,7 +94,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         lock(vault.LaunchGate) pending.Remove(id);
     }
 
-    internal async Task<UserConfirmationResult> ExecuteApproved(UserConfirmation card)
+    internal async Task<UserConfirmationResult> ExecuteApproved(UserConfirmation card,bool remember=false)
     {
         Pending approval;
         lock(vault.LaunchGate)
@@ -102,10 +107,22 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         var call=approval.Call;
         var result=await Invoke(approval.Grant,call.Plugin,call.Server,call,approval,CancellationToken.None);
         bool failed=(bool?)result["isError"]==true;
+        if (remember && !failed)
+        {
+            lock(vault.LaunchGate)
+            {
+                using var db=new WorkbenchStore(startup.Root);
+                var context=Resolve(db,approval.Grant,call.Plugin);
+                var server=Server(db,context,call.Server);
+                if (!PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool) || Revision(context,server)!=approval.Revision)
+                    throw new WorkbenchError("查询已完成，配置已变化，未保存长期授权",WorkbenchFailure.Conflict);
+                db.RememberTool(context.Project,context.Window.Id,call.Plugin,call.Server,call.Tool,Scope(context,server,call.Tool));
+            }
+        }
         string output=result.ToJsonString(new JsonSerializerOptions{Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
         if(output.Length>4000)
-            output=JsonSerializer.Serialize(new {isError=failed,notice="结果已返回，内容超过群聊回执上限"});
-        return new(failed?"插件报告调用失败，请按返回信息核对":"插件调用已返回",failed?1:0,output);
+            output="结果已返回，内容超过群聊回执上限";
+        return new(failed?"插件报告调用失败，请按返回信息核对":remember?"插件调用已返回，已记住此工具授权":"插件调用已返回",failed?1:0,output);
     }
 
     private async Task<JsonObject> Invoke(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct)
@@ -182,6 +199,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
             using var db=new WorkbenchStore(startup.Root);
             var context=Resolve(db,grant,pluginId);
             var server=Server(db,context,name);
+            if (call!=null && PluginToolPolicy.CanRemember(context.Plugin,name,call.Tool))
+                PluginToolPolicy.VerifyRememberedServer(server);
+            if (expected?.GrantId is string granted && db.GrantedTool(Scope(context,server,call!.Tool))!=granted)
+                throw new WorkbenchError("长期授权已撤销，请重新发起",WorkbenchFailure.Forbidden);
             if(expected!=null && (Revision(context,server)!=expected.Revision ||
                 expected.Expiry!=default && (expected.Expiry<=DateTimeOffset.UtcNow ||
                     expected.Window!=context.Window.Id || expected.Topic!=context.Window.TopicId ||
@@ -193,9 +214,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         }
     }
 
-    private static Context Resolve(WorkbenchStore db,string grant,string id)
+    private static Context Resolve(WorkbenchStore db,string grant,string id) => Resolve(db,db.Caller(grant),id);
+
+    private static Context Resolve(WorkbenchStore db,AgentWindow window,string id)
     {
-        var window=db.Caller(grant);
         SecretVault.CheckWindow(db,window);
         string project=db.RegisteredProject(db.LogicalProject(window.Project));
         var plugin=db.FindPlugin(id) ?? throw new WorkbenchError("找不到插件",WorkbenchFailure.NotFound);
@@ -216,13 +238,45 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         return PluginProjection.Server(db,context.Plugin,context.Binding,mcp);
     }
 
-    private static string Revision(Context context,ManagedMcp server)
+    internal WorkbenchStore.ToolGrant[] Grants(SecretPage? page)
+    {
+        vault.RequirePage(page);
+        lock(vault.LaunchGate)
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            return db.ToolGrants().Where(item=>{
+                try
+                {
+                    var context=Resolve(db,db.Window(item.WindowId),item.PluginId);
+                    return PluginToolPolicy.CanRemember(context.Plugin,item.Server,item.Tool) &&
+                        Scope(context,Server(db,context,item.Server),item.Tool)==item.ScopeHash;
+                }
+                catch (WorkbenchError) { return false; } // Disabled, unbound or missing prerequisite.
+            }).ToArray();
+        }
+    }
+
+    internal void Forget(SecretPage? page,string id)
+    {
+        vault.RequirePage(page);
+        lock(vault.LaunchGate)
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            db.ForgetTool(WorkbenchInput.Id(id));
+        }
+    }
+
+    private static string Scope(Context context,ManagedMcp server,string tool) =>
+        WorkbenchStore.Hash(JsonSerializer.Serialize(new {context.Window.Id,plugin=context.Plugin.Manifest.Id,
+            server.Name,tool,revision=Revision(context,server,true)}));
+
+    private static string Revision(Context context,ManagedMcp server,bool persistent=false)
     {
         var secrets=server.Env.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Where(pair=>SecretReference.IsReference(pair.Value))
             .Select(pair=>SecretVault.Effective(context.Secrets,context.Project,SecretReference.Parse(pair.Value!).Alias))
             .Select(secret=>new {secret!.Id,secret.Revision,secret.Kind});
         return JsonSerializer.Serialize(new {context.Window.Project,logicalProject=context.Project,
-            context.Window.TopicId,context.Window.Session,context.Window.Approval,
+            context.Window.TopicId,session=persistent?null:context.Window.Session,context.Window.Approval,
             context.Plugin.Package,context.Plugin.Sha256,context.Binding,secrets});
     }
 

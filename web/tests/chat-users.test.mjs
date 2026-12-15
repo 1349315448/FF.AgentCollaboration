@@ -182,6 +182,21 @@ test("formatTraceSummary and resolveTraceSummary keep hidden or cold list update
     const cold = resolveTraceSummary({ available: true, live: false, thoughtMs: 800, toolCount: 2, hasAnswer: true }, cachedLive);
     assert.equal(cold.available, true);
     assert.equal(cold.live, false);
+    assert.equal(cold.running, false);
+    assert.equal(cold.latestLine, null);
+    const liveRunning = {
+      available: true, live: true, running: true,
+      startedAtUtc: "2026-12-15T01:00:00.000Z",
+      latestLine: "命令 · 进行中", latestKind: "tool", toolCount: 2
+    };
+    assert.equal(formatTraceSummary(liveRunning, Date.parse("2026-12-15T01:00:12.500Z")), "思考中 12s · 工具 2 次");
+    assert.equal(formatTraceSummary(liveRunning, Date.parse("2026-12-15T01:01:05.000Z")), "思考中 1m05s · 工具 2 次");
+    const finished = resolveTraceSummary(
+      { available: true, live: true, running: false, thoughtMs: 3400, toolCount: 2, hasAnswer: true },
+      { summary: liveRunning }
+    );
+    assert.equal(finished.running, false);
+    assert.equal(finished.latestLine, null);
   } finally {
     await server.close();
   }
@@ -206,6 +221,42 @@ test("splitFollowupPrefix, canCancelPost, and isAllCancelled handle nested follo
     assert.equal(isAllCancelled({ receipts: [{ delivery: "cancelled" }] }), true);
     assert.equal(isAllCancelled({ receipts: [{ delivery: "cancelled" }, { delivery: "delivered" }] }), false);
     assert.equal(isAllCancelled({ receipts: [] }), false);
+  } finally {
+    await server.close();
+  }
+});
+
+test("canDispatchPost, formatFullDateTime, recentRecipientKeys, and groupRecentConversations support 3-column chat and send guard", async () => {
+  const server = await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {canDispatchPost, formatFullDateTime, recentRecipientKeys, groupRecentConversations} =
+      await server.ssrLoadModule("/src/components/chat/chatModel.ts");
+    const valid = { id: "p1", topic: "t1", source: "workbench-user", kind: "post", canForward: true, receipts: [] };
+    assert.equal(canDispatchPost(valid, "t1"), true);
+    assert.equal(canDispatchPost(valid, "t2"), false);
+    assert.equal(canDispatchPost({ ...valid, source: "agent" }, "t1"), false);
+    assert.equal(canDispatchPost({ ...valid, kind: "system" }, "t1"), false);
+    assert.equal(canDispatchPost({ ...valid, canForward: false }, "t1"), false);
+    assert.equal(canDispatchPost({ ...valid, receipts: [{ id: "r1", target: "a1", delivery: "delivered" }] }, "t1"), false);
+
+    assert.match(formatFullDateTime("2026-12-15T01:02:03.000Z"), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    assert.equal(formatFullDateTime("invalid"), "");
+
+    const posts = [
+      { id: "m1", topic: "t1", source: "workbench-user", sender: "工作台用户", text: "第一问", createdAt: "2026-12-15T01:00:00Z", attachments: [], receipts: [{ id: "r1", target: "a1", delivery: "delivered" }] },
+      { id: "m2", topic: "t1", source: "agent", sender: "开发", text: "回复一", replyTo: "m1", createdAt: "2026-12-15T01:01:00Z", attachments: [], receipts: [] },
+      { id: "m3", topic: "t1", source: "workbench-user", sender: "工作台用户", text: "已撤回", createdAt: "2026-12-15T01:02:00Z", attachments: [], receipts: [{ id: "r2", target: "a2", delivery: "cancelled" }] },
+      { id: "m4", topic: "t1", source: "workbench-user", sender: "工作台用户", text: "第二问", createdAt: "2026-12-15T01:03:00Z", attachments: [], receipts: [{ id: "r3", target: "a2", delivery: "delivered" }, { id: "r4", target: "a3", delivery: "delivered" }] },
+      { id: "m5", topic: "t1", source: "workbench-user", sender: "工作台用户", text: "第三问", createdAt: "2026-12-15T01:04:00Z", attachments: [], receipts: [{ id: "r5", target: "a4", delivery: "delivered" }] },
+    ];
+    assert.deepEqual(recentRecipientKeys(posts, 3), ["a4", "a2", "a3"]);
+    const groups = groupRecentConversations(posts);
+    assert.equal(groups.length, 3);
+    assert.equal(groups[0].rootId, "m5");
+    assert.equal(groups[2].rootId, "m1");
+    assert.equal(groups[2].count, 2);
+    assert.equal(groups[2].focusId, "m2");
   } finally {
     await server.close();
   }

@@ -48,11 +48,11 @@ var traces=New("Application.ChatTraceService",startup,New("Application.Workbench
 using var db=(IDisposable)New("Infrastructure.Storage.WorkbenchStore",root,false,null);
 long rev=0;
 var json=JsonSerializerOptions.Web;
-void Push(int turn,string[] receipts,bool done=false,bool hide=false,bool replay=false,string answer="normal")
+void Push(int turn,string[] receipts,bool done=false,bool hide=false,bool replay=false,string answer="normal",string status="failed")
 {
     var data=new { revision=++rev,firstId=1,reset=false,entries=new[]{new {id=turn,kind="turn",inProgress=!done,
         startedAtUtc=replay?(DateTimeOffset?)null:DateTimeOffset.UtcNow,thought="live thought token=hidden123",thoughtMs=50,answer,
-        tools=new[]{new {id="1",name="read",category="read",status="failed",input="INPUT_PRIVATE",output="OUTPUT_PRIVATE"}}}},
+        tools=new[]{new {id="1",name="read",category="read",status,input="INPUT_PRIVATE",output="OUTPUT_PRIVATE"}}}},
         origins=new Dictionary<int,object>{{turn,new {ids=receipts,@private=hide}}}};
     var batch=JsonSerializer.Deserialize(JsonSerializer.Serialize(data,json),T("Domain.PlatformTranscriptBatch"),json);
     Check((bool)Call(traces,"Apply",window,terminal,batch)!,"apply");
@@ -60,10 +60,27 @@ void Push(int turn,string[] receipts,bool done=false,bool hide=false,bool replay
 JsonNode Detail()=>JsonSerializer.SerializeToNode(Call(traces,"Detail",db,topic,post,ids[0]),json)!;
 Push(1,[ids[0]]);
 var live=Detail();
+JsonNode ListTrace(bool preview)
+{
+    var history=Call(db,"ChatHistory",topic,null,null,true)!;
+    Call(traces,"Enrich",db,topic,history,preview);
+    return JsonSerializer.SerializeToNode(history,json)!.AsArray().Single(p=>p!["id"]!.ToString()==post)!["receipts"]![0]!["trace"]!;
+}
+bool Omitted(JsonNode summary)=>!summary.AsObject().ContainsKey("latestLine") && !summary.AsObject().ContainsKey("latestKind");
+Check(Omitted(ListTrace(false)) && (string?)ListTrace(true)["latestLine"]=="normal","list preview guard");
+Check((bool)live["summary"]!["running"]! && live["summary"]!["startedAtUtc"]!=null &&
+    (string?)live["summary"]!["latestKind"]=="answer" && (string?)live["summary"]!["latestLine"]=="normal","answer preview");
 Check((bool)live["summary"]!["live"]! && (int)live["summary"]!["failedTools"]! ==1 &&
     live["thought"]!.ToString().Contains("live thought") && !live.ToString().Contains("hidden123") &&
     !live.ToString().Contains("PRIVATE"),"safe live projection");
+Push(1,[ids[0]],answer:"");
+Check((string?)Detail()["summary"]!["latestKind"]=="thought" && !Detail().ToString().Contains("hidden123"),"masked preview");
+Push(1,[ids[0]],answer:"first\n"+new string('中',118)+"😀 trailing");
+Check(Detail()["summary"]!["latestLine"]!.ToString()==new string('中',118)+"…","single line and surrogate boundary");
+Push(1,[ids[0]],status:"running");
+Check((string?)Detail()["summary"]!["latestLine"]=="正在读取文件" && !Detail().ToString().Contains("PRIVATE"),"tool preview");
 Push(1,[ids[0],ids[1]],true,answer:"token=hidden123\n"+new string('中',24000));
+Check(!(bool)Detail()["summary"]!["running"]! && Omitted(Detail()["summary"]!),"completed omits preview keys");
 Check((bool)Detail()["summary"]!["sharedTurn"]!,"shared turn");
 Push(2,[ids[2]]);
 Push(2,[ids[2]],true,true,answer:"PRIVATE_ANSWER");

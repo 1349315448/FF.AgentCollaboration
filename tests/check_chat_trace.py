@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory(prefix="ff-trace-") as tmp:
         subprocess.run(["dotnet",case/"bin/Debug/net10.0/trace.dll",dll,root,w,topic,pairs[0][1],grant,*ids],check=True,timeout=40)
         rows=api(path)
         summaries={r["id"]:r.get("trace") for msg in rows for r in msg["receipts"]}
+        assert all(not {"latestLine","latestKind"}.intersection(s) for s in summaries.values() if s)
         assert summaries[ids[0]]["sharedTurn"] and summaries[ids[1]]["hasAnswer"] and not summaries[ids[3]]
         assert "live thought" not in str(rows) and "batch answer" not in str(rows)
         def trace(i):return path+"/"+pairs[i][1]+"/receipts/"+ids[i]+"/trace"
@@ -47,9 +48,14 @@ with tempfile.TemporaryDirectory(prefix="ff-trace-") as tmp:
         with build_opener(ProxyHandler({})).open(base+"/api/events?page="+view["X-FF-View"],timeout=8) as stream:
             stream.readline()
             item=api(trace(0),**view)
+            assert "latestLine" not in item["summary"] and "latestKind" not in item["summary"]
             assert not item["summary"]["live"] and item["truncated"] and len(item["answer"].encode())<=65536
             assert not item.get("thought") and not item["tools"] and item["toolCounts"]=={"read":1}
             assert api(trace(2),**view)["reason"]=="mixed_scope"
+            for index in (2,4,5):
+                summary=api(trace(index),**view)["summary"]
+                assert not summary.get("running") and not summary.get("startedAtUtc")
+                assert "latestLine" not in summary and "latestKind" not in summary
             assert api(trace(4),**view)["reason"]=="expired"
             assert api(trace(5),**view)["reason"]=="mixed_scope"
             assert api(trace(7),**view)["answer"]==api(trace(8),**view)["answer"]=="batch answer"

@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState
 import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
 import { ChatActivity } from "./ChatActivity";
-import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
+import { ChatRecentNav } from "./ChatRecentNav";
+import { fullControlWorkbench, pageId, remoteWorkbench } from "../../services/workbenchPage";
 import { flushSync } from "react-dom";
 import { chatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
@@ -13,7 +14,7 @@ import { replaceText } from "./chatDraft";
 const ScheduleDialog = lazy(() => import("./ScheduleDialog").then(m => ({ default: m.ScheduleDialog })));
 import { TopicActions } from "../layout/TopicActions";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
-import { chatArrivals, chatTargets, groupLinks, mergePosts, position, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
+import { chatArrivals, chatTargets, groupLinks, mergePosts, position, recentRecipientKeys, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
 import { agentActivity } from "../workspace/agentSupervision";
 import { animateWorkstationArrivals } from "../workspace/workstationFx";
 import "../../styles/chat.css";
@@ -31,6 +32,8 @@ export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplica
 
 function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
   const [collapsed,setCollapsed]=useState(false);
+  const [recentCollapsed,setRecentCollapsed]=useState(false);
+  const [recentDrawer,setRecentDrawer]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const {snapshot,rosters,selectedTopicId,switchingTopic,workspaceMode} = useWorkbench();
   const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
@@ -46,8 +49,9 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   const pendingArrivals=useRef<ChatArrival[]>([]);
   const displayedRef=useRef<ChatPost[]>([]);
   const route="/topics/"+topic.id+"/chat";
+  const viewHeaders=()=>pageId ? {"X-FF-View":pageId} : undefined;
   const sync=useCallback(async(signal?:AbortSignal)=>{
-    const data = await request<ChatPost[]>(route,{signal});
+    const data = await request<ChatPost[]>(route,{headers:viewHeaders(),signal});
     const earliest=data.at(-1);
     const older=data.length===40 && earliest ? displayedRef.current.filter(post=>position(post)<position(earliest)):[];
     const refresh=older.filter(post=>post.confirmation?.status==="pending" || post.confirmation?.status==="running" ||
@@ -56,7 +60,7 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
        ["queued","received","working","replying","need_info"].includes(r.work??"")))).map(post=>post.id);
     const batches:Promise<ChatPost[]>[]=[];
     for(let offset=0;offset<refresh.length;offset+=40)
-      batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{signal}));
+      batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{headers:viewHeaders(),signal}));
     const changed=new Map((await Promise.all(batches)).flat().map(post=>[post.id,post]));
     if(signal?.aborted) return;
     if(known.current){
@@ -175,7 +179,7 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
     if(loading||!displayed[0])return;
     setLoading(true);
     try {
-      const data=await request<ChatPost[]>(route+"?before="+encodeURIComponent(position(displayed[0])));
+      const data=await request<ChatPost[]>(route+"?before="+encodeURIComponent(position(displayed[0])),{headers:viewHeaders()});
       if(list.current) restoreTop.current={height:list.current.scrollHeight,top:list.current.scrollTop};
       setHistory(old=>[...old,...data]);setMore(data.length===40);
     } catch(e){setNotice((e as Error).message);}
@@ -204,12 +208,26 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   const active=topic.status==="active";
   const mobile=useMobileViewport();
   const chatMode=visible && (workspaceMode==="chat" || mobile);
+  const recentKeys=useMemo(()=>recentRecipientKeys(displayed,3),[displayed]);
   useLayoutEffect(()=>{
-    if(!chatMode)setDrawer(false);
+    if(!chatMode){setDrawer(false);setRecentDrawer(false);}
   },[chatMode]);
-  return <><section id="group-chat" aria-label="小组群聊">
+  function jumpToPost(postId:string) {
+    const el=list.current?.querySelector('[data-message="'+CSS.escape(postId)+'"]');
+    if (!el) return;
+    el.scrollIntoView({block:"center",behavior:"smooth"});
+    el.classList.remove("chat-message--pulse");
+    void (el as HTMLElement).offsetWidth;
+    el.classList.add("chat-message--pulse");
+  }
+  return <>{chatMode && !mobile && <ChatRecentNav posts={displayed} collapsed={recentCollapsed} drawer={recentDrawer} close={()=>setRecentDrawer(false)} onSelect={jumpToPost}/>}
+  <section id="group-chat" aria-label="小组群聊">
     <header className="chat-header">
       <div className="chat-header-title" data-activity={topic.activity}>
+        {chatMode && !mobile && <>
+          <button type="button" className="activity-toggle recent-wide" aria-expanded={!recentCollapsed} onClick={()=>setRecentCollapsed(!recentCollapsed)}>最近对话</button>
+          <button type="button" className="activity-toggle recent-small" aria-expanded={recentDrawer} onClick={()=>setRecentDrawer(true)}>最近对话</button>
+        </>}
         <span className="nav-dot" aria-hidden="true"/>
         <strong id="chat-anchor" title={topic.project+" / "+topic.name}>群聊</strong>
         <small>{onlineCount}/{totalCount} 在线</small>
@@ -251,11 +269,11 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       onScroll={()=>{const el=list.current;if(!el)return;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;if(atBottom.current)setUnread(0);}}/>
     {unread>0&&<button type="button" className="chat-jump button compact" onClick={bottom}>{unread} 条新消息 ↓</button>}
     <p className="chat-notice" role="status" hidden={!notice}>{notice}<button type="button" className="text-button" onClick={()=>setNotice("")}>知道了</button></p>
-    <ChatComposer topic={topic} targets={targets} archived={topic.status!=="active"}
+    <ChatComposer topic={topic} targets={targets} recentKeys={recentKeys} archived={topic.status!=="active"}
       switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
       update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
   </section>
-  {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} collapsed={collapsed} drawer={drawer}
+  {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} presence={presence} collapsed={collapsed} drawer={drawer}
     close={()=>setDrawer(false)} canSend={active&&!switchingTopic&&topic.id===selectedTopicId}
     notice={setNotice}/>}
   </>;

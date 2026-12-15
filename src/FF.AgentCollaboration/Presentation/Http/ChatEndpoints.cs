@@ -60,20 +60,28 @@ internal static class ChatEndpoints
             return Results.File(ProjectFileBrowser.OpenVerified(path),"application/octet-stream",
                 name.StartsWith($"{index:00}-",StringComparison.Ordinal) ? name[3..] : name);
         });
-        chat.MapGet("", (string id,string? before,string? refresh,HttpContext http,Workbench host) =>
+        chat.MapGet("", (string id,string? before,string? refresh,HttpContext http,Workbench host,WorkbenchEvents events) =>
         {
             using var db = new WorkbenchStore(startup.Root);
             var topic=WorkbenchInput.Id(id);
             bool local=WorkbenchAccess.IsLoopback(http);
             var posts=db.ChatHistory(topic,before,refresh?.Split(','),local);
             if (local && !http.Request.Headers.ContainsKey("X-FF-Window-Grant"))
-                host.PlatformTerminals.Traces.Enrich(db,topic,posts);
+                host.PlatformTerminals.Traces.Enrich(db,topic,posts,ActiveChatPage(http,events));
             return posts;
         });
+        static bool ActiveChatPage(HttpContext http,WorkbenchEvents events) =>
+            !http.Request.Headers.ContainsKey("X-FF-Window-Grant") && SecretEndpoints.Page(http) is { } page &&
+            events.ActivePage(page.Id,page.Device);
+        chat.MapPost("/{postId}/dispatch",(string id,string postId,ChatDispatchInput input,HttpContext http,WorkbenchEvents events)=>{
+            if (!ActiveChatPage(http,events)) return Results.StatusCode(403);
+            using var db=new WorkbenchStore(startup.Root);
+            db.DispatchUserChat(WorkbenchInput.Id(id),WorkbenchInput.Id(postId),input);
+            return Results.Ok(new {id=postId});
+        }).RequireFullControlPage();
         chat.MapPost("/{postId}/cancel",(string id,string postId,HttpContext http,WorkbenchEvents events)=>
         {
-            if (http.Request.Headers.ContainsKey("X-FF-Window-Grant") || SecretEndpoints.Page(http) is not { } page ||
-                !events.ActivePage(page.Id,page.Device)) return Results.StatusCode(403);
+            if (!ActiveChatPage(http,events)) return Results.StatusCode(403);
             using var db=new WorkbenchStore(startup.Root);
             var result=db.CancelUserChat(WorkbenchInput.Id(id),WorkbenchInput.Id(postId));
             return Results.Json(result,statusCode:result.Error==null?200:409);
@@ -116,7 +124,7 @@ internal static class ChatEndpoints
             db.ConfigureChatLinks(WorkbenchInput.Id(id),input);
             return Results.NoContent();
         });
-        chat.MapPost("", async (string id,HttpRequest request,CancellationToken ct) =>
+        chat.MapPost("", async (string id,HttpRequest request,WorkbenchEvents events,CancellationToken ct) =>
         {
             var bodySize = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodySize is { IsReadOnly:false }) bodySize.MaxRequestBodySize = WorkbenchStore.TemporaryChatLimit + 1024 * 1024;
@@ -141,7 +149,10 @@ internal static class ChatEndpoints
                 }
                 else input = await request.ReadFromJsonAsync<ChatInput>(ct);
                 using var db = new WorkbenchStore(startup.Root);
-                var post = db.PostUserChat(topic,input ?? throw new WorkbenchError("请填写消息"),uploads.ToArray());
+                if (input==null) throw new WorkbenchError("请填写消息");
+                bool reuse=input.ReuseFrom!=null || input.AttachmentKeys is {Length:>0};
+                if (reuse && !ActiveChatPage(request.HttpContext,events)) return Results.StatusCode(403);
+                var post = reuse ? db.ReuseChatAttachments(topic,input,uploads) : db.PostUserChat(topic,input,uploads.ToArray());
                 return Results.Ok(new { id = post });
             }
             catch (JsonException) { return Results.BadRequest(new { error = "聊天消息格式无效" }); }

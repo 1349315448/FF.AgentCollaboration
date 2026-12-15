@@ -32,6 +32,8 @@ FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --s
 
 MCP 用 `collab_call` 执行同名下划线命令。传入 `arguments` 对象。返回 `awaiting_user` 时等原确认卡回执。工作台在批准后执行一次。执行中断要先核对实际结果。CNG 签署继续使用 `release_sign`。
 
+已核实的只读查询可由用户选择「仅允许本次」或「始终允许此工具」。后者只适用于当前项目、当前 Agent 和指定工具。如需取消，点击「设置 → 插件管理 → 长期工具授权 → 撤销」。换插件包、密钥或绑定后需重新确认。不要代替用户选择或提交授权。
+
 ## 制作插件 ZIP
 
 - 根目录放 `ff-plugin.json`，填写 `id`、`name`、`version`、`requiredSecrets`、`requiredEnv`、`skills` 与 `mcps`。密钥类型是文本或文件。推荐零外部依赖的 stdio MCP 和中文 Skill。

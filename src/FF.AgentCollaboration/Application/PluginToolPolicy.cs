@@ -10,6 +10,24 @@ namespace FF.AgentCollaboration.Application;
 
 internal static class PluginToolPolicy
 {
+    // Only reviewed query routes of this exact archive. Never trust a name or a plugin's self-declared hint.
+    internal static bool CanRemember(ManagedPlugin plugin,string server,string tool) =>
+        plugin.Manifest.Id=="lx-tools" && server=="lx-tools" &&
+        plugin.Sha256.Equals("AE4F139168F4BFA2D07F084929BEA6DE8DD213D8BAE22ECA41199811ABF21C6E",StringComparison.OrdinalIgnoreCase) &&
+        tool is "categories" or "category" or "diffusion" or "pending" or "context" or "audit-summary"
+            or "members" or "member" or "buy-audits" or "buy-trace" or "transfers" or "me";
+
+    internal static void VerifyRememberedServer(ManagedMcp server)
+    {
+        if (server.Command=="node" && server.Args is [var path,"mcp"] && Path.GetFileName(path)=="lx-tools.mjs")
+        {
+            using var script=ProjectFileBrowser.OpenVerified(path);
+            if (Convert.ToHexString(SHA256.HashData(script))=="8BBFBD7068458E64C866E767CB423488A07996DD22A6A9149929F5C9DC333128")
+                return;
+        }
+        throw new WorkbenchError("插件程序已变化，请重新安装并核对权限",WorkbenchFailure.Conflict);
+    }
+
     // Recognize the shipped 1.0.1 archives before and after the gateway Skill change. A user ZIP can
     // reuse an ID or a tool name, but that does not give it the built-in tool's permission policy.
     private static bool Release(ManagedPlugin plugin) => plugin.Manifest.Id=="ff-workbench-release" &&

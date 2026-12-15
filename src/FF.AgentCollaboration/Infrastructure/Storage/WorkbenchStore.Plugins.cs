@@ -9,7 +9,35 @@ internal sealed partial class WorkbenchStore
         CREATE TABLE IF NOT EXISTS managed_plugins(
             id TEXT PRIMARY KEY, revision TEXT NOT NULL, manifest TEXT NOT NULL,
             package TEXT NOT NULL, sha256 TEXT NOT NULL, bindings TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS plugin_tool_grants(
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, window_id TEXT NOT NULL,
+            plugin TEXT NOT NULL, server TEXT NOT NULL, tool TEXT NOT NULL, scope_hash TEXT NOT NULL,
+            UNIQUE(project,window_id,plugin,server,tool));
+        CREATE TRIGGER IF NOT EXISTS forget_plugin_tools AFTER DELETE ON managed_plugins
+            BEGIN DELETE FROM plugin_tool_grants WHERE plugin=OLD.id; END;
+        CREATE TRIGGER IF NOT EXISTS forget_window_tools AFTER UPDATE OF access ON secret_permissions WHEN NEW.access=0
+            BEGIN DELETE FROM plugin_tool_grants WHERE window_id=NEW.window_id; END;
         """);
+
+    internal sealed record ToolGrant(string Id,string Project,string WindowId,string WindowName,string PluginId,
+        string Server,string Tool,[property:System.Text.Json.Serialization.JsonIgnore] string ScopeHash);
+
+    internal ToolGrant[] ToolGrants() => Read("""
+        SELECT g.id,g.project,g.window_id,w.name,g.plugin,g.server,g.tool,g.scope_hash
+        FROM plugin_tool_grants g JOIN windows w ON w.id=g.window_id WHERE w.closed=0 ORDER BY g.rowid
+        """,r=>new ToolGrant(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),
+            r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7))).ToArray();
+
+    internal string? GrantedTool(string hash) => Read("SELECT id FROM plugin_tool_grants WHERE scope_hash=$p0",
+        r=>r.GetString(0),hash).SingleOrDefault();
+
+    internal void RememberTool(string project,string window,string plugin,string server,string tool,string hash) =>
+        Exec("""
+            INSERT INTO plugin_tool_grants VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)
+            ON CONFLICT(project,window_id,plugin,server,tool) DO UPDATE SET id=excluded.id,scope_hash=excluded.scope_hash
+            """,Guid.NewGuid().ToString("N"),project,window,plugin,server,tool,hash);
+
+    internal void ForgetTool(string id) => Exec("DELETE FROM plugin_tool_grants WHERE id=$p0",id);
 
     private const string PluginColumns="revision,manifest,package,sha256,bindings";
 

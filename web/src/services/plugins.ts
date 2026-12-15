@@ -19,6 +19,10 @@ export interface PluginSummary {
   bindings:{binding:PluginBinding; status:PluginStatus}[];
 }
 export interface PluginCatalog { plugins:PluginSummary[]; projects:string[]; secrets:SecretMetadata[] }
+export interface PluginToolGrant {
+  id:string; project:string; windowId:string; windowName:string;
+  pluginId:string; server:string; tool:string;
+}
 export interface PluginPreview {previewId:string; sha256:string; manifest:PluginManifest; upgrade:boolean; skillNames:string[]; catalog:PluginSummary}
 interface PluginChange {plugin:PluginSummary; issues:string[]}
 
@@ -44,6 +48,10 @@ export const requestPluginSecret=(id:string,revision:string,topic:string,project
   });
 export const uninstallPlugin=(id:string,revision:string,deleteData:boolean)=>
   request<{issues:string[]}>("/plugins/"+id+"?"+new URLSearchParams({revision,deleteData:String(deleteData)}),{method:"DELETE"});
+export const pluginToolGrants=(signal?:AbortSignal)=>
+  request<PluginToolGrant[]>("/plugins/tool-grants",{headers:viewHeaders(),signal});
+export const revokePluginToolGrant=(id:string)=>
+  request<void>("/plugins/tool-grants/"+encodeURIComponent(id),{method:"DELETE",headers:viewHeaders()});
 
 export async function exportPlugin(id:string) {
   const response=await fetch("/api/plugins/"+id+"/export",{headers:viewHeaders()});

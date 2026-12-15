@@ -22,6 +22,8 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetWindowId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmation? Plugin = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanRemember { get; init; }
     // 旧签名卡不必迁移。显示项始终取自实际用于签名的参数。
     internal UserConfirmationRequest WithDisplayFields()
     {
@@ -56,7 +58,7 @@ internal sealed record UserConfirmationResult(string Summary, int? ExitCode = nu
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScheduleCreated? Schedule = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmationResult? Plugin = null);
 
-internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null)
+internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null,bool Remember=false)
 {
     internal ConfirmationChoice? Resolve(UserConfirmationRequest request)
     {

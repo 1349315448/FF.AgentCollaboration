@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from threading import Barrier
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 import sqlite3
 import json
 import sys
@@ -50,6 +50,48 @@ def check(dll, case):
             assert db.execute("SELECT state,acknowledged,wake_requested FROM inbox WHERE id=?", (rid,)).fetchone() == ("cancelled",1,0)
             assert cancel(post)["cancelledCount"] == 0
             cancel(send()[0], 409)
+            raw = b"saved-image-bytes"
+            body = (b'--chat\r\nContent-Disposition: form-data; name="message"\r\n\r\n{"text":"original","targets":[]}\r\n'
+                    b'--chat\r\nContent-Disposition: form-data; name="files"; filename="image.png"\r\n'
+                    b'Content-Type: image/png\r\n\r\n'+raw+b'\r\n--chat--\r\n')
+            with build_opener(ProxyHandler({})).open(Request(base+"/api/"+route,body,
+                    {"Content-Type":"multipart/form-data; boundary=chat"})) as response:
+                original=json.load(response)["id"]
+            dispatch=f"{route}/{original}/dispatch"
+            req=dict(requestId=new_id(),targets=[a,a])
+            api(dispatch,req,403)
+            api(dispatch,dict(req,targets=[]),400,**view)
+            api(f"topics/{other}/chat/{original}/dispatch",req,404,**view)
+            assert api(dispatch,req,**view)==api(dispatch,req,**view)=={"id":original}
+            api(dispatch,dict(req,requestId=new_id()),409,**view)
+            assert db.execute("SELECT count(*) FROM chat_post WHERE body='original'").fetchone()==(1,)
+            files,=db.execute("SELECT files FROM inbox JOIN chat_delivery d ON d.id=inbox.id WHERE d.post=?",(original,)).fetchone()
+            assert Path(json.loads(files)[0]).read_bytes()==raw
+            edit=dict(reuseFrom=original,attachmentKeys=["0"],targets=[b],text="edited",requestId=new_id())
+            api(route,edit,403,**view)
+            assert cancel(original)["cancelledCount"]==1
+            api(route,edit,403)
+            assert "先移除" in api(route,dict(edit,attachmentKeys=["3"]),409,**view)["error"]
+            edited=api(route,edit,**view)["id"]
+            assert edited!=original and api(route,edit,**view)["id"]==edited
+            edited_file=json.loads(db.execute("SELECT files FROM chat_post WHERE id=?",(edited,)).fetchone()[0])[0]
+            assert Path(edited_file).read_bytes()==raw
+            db.execute("INSERT INTO settings VALUES(?, '1')",("chat_temp."+original,))
+            db.commit()
+            assert "先移除" in api(route,dict(edit,requestId=new_id()),409,**view)["error"]
+            follow=dict(replyTo=edited,text="more",targets=[a])
+            api(f"topics/{other}/chat",follow,403)
+            follow_id=api(route,follow)["id"]
+            assert db.execute("SELECT reply_to FROM chat_post WHERE id=?",(follow_id,)).fetchone()==(edited,)
+            race=send()[0]
+            barrier=Barrier(2)
+            def dispatch_once(target):
+                barrier.wait()
+                return http(base,f"/api/{route}/{race}/dispatch",dict(requestId=new_id(),targets=[target]),**view)[0]
+            with ThreadPoolExecutor(2) as pool:
+                assert sorted(pool.map(dispatch_once,[a,b]))==[200,409]
+            assert db.execute("SELECT count(*) FROM chat_delivery WHERE post=?",(race,)).fetchone()==(1,)
+            print("PASS dispatch identity, concurrent dispatch, full reply ID, attachment reuse and scope")
             post, _ = send(a)
             db.execute("UPDATE chat_post SET source=? WHERE id=?", (b,post))
             db.commit()
@@ -70,6 +112,7 @@ def check(dll, case):
             db.commit()
             result = cancel(post)
             assert result["cancelledCount"] == 1 and result["skipped"][0]["id"] == first
+            api(route,dict(edit,reuseFrom=post,requestId=new_id()),403,**view)
             print(json.dumps(result,ensure_ascii=False))
             assert [r["delivery"] for r in result["receipts"]] == ["delivered","cancelled"]
             assert cancel(post,409)["error"] == "对方已接收，无法撤回"

@@ -9,6 +9,11 @@ import type { SecretKind,SecretMetadata } from "../../services/secrets";
 export interface ReceiptTraceSummary {
   available: boolean;
   live?: boolean;
+  running?: boolean;
+  startedAtUtc?: string | null;
+  completedAtUtc?: string | null;
+  latestLine?: string | null;
+  latestKind?: "thought" | "tool" | "answer" | null;
   sharedTurn?: boolean;
   thoughtMs?: number;
   toolCount?: number;
@@ -36,9 +41,9 @@ export interface UpdateAuthorization { id:string; name:string; status:string; ac
 export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
 export interface UserConfirmation {
   id:string; name:string; status:"pending"|"running"|"completed"|"failed"|"rejected"; canDecide:boolean;
-  request:{kind:"approval"|"release_sign"|"local_command"|"secret_create"|"schedule_create"|"plugin_install"|"plugin_uninstall"|"plugin_grant";
+  request:{kind:"approval"|"release_sign"|"local_command"|"secret_create"|"schedule_create"|"plugin_install"|"plugin_uninstall"|"plugin_grant"|"plugin_call";
     title:string; summary:string; confirmLabel:string; rejectLabel:string;
-    details?:string; command?:string; workingDirectory?:string; riskNote?:string;
+    details?:string; command?:string; workingDirectory?:string; riskNote?:string; canRemember?:boolean;
     secretName?:string; secretScope?:"project"|"global"; secretKind?:SecretKind;
     fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[];
     plugin?:{commands?:{name:string;command:string;args:string[]}[];missingSecrets?:string[];missingEnv?:string[]}};
@@ -117,6 +122,71 @@ export function canCancelPost(post:Pick<ChatPost,"confirmation"|"application"|"a
 export function isAllCancelled(post:Pick<ChatPost,"receipts">) {
   return post.receipts.length>0 && post.receipts.every(r=>r.delivery==="cancelled");
 }
+export function canDispatchPost(post:Pick<ChatPost,"topic"|"source"|"kind"|"canForward"|"receipts">, topic:string) {
+  return post.topic===topic && post.source==="workbench-user" && post.kind==="post" && !!post.canForward && post.receipts.length===0;
+}
+export function formatFullDateTime(iso:string) {
+  const date=new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad=(n:number)=>String(n).padStart(2,"0");
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+export function recentRecipientKeys(posts:ChatPost[], limit=3) {
+  const keys:string[]=[];
+  const seen=new Set<string>();
+  for (let i=posts.length-1; i>=0 && keys.length<limit; i--) {
+    const post=posts[i];
+    if (post.source!=="workbench-user") continue;
+    for (const receipt of post.receipts) {
+      if (!receipt.target || seen.has(receipt.target)) continue;
+      seen.add(receipt.target);
+      keys.push(receipt.target);
+      if (keys.length>=limit) break;
+    }
+  }
+  return keys;
+}
+export interface RecentConversation {
+  rootId:string; focusId:string; title:string; count:number; lastAt:string;
+}
+export function groupRecentConversations(posts:ChatPost[]): RecentConversation[] {
+  const byId=new Map<string,ChatPost>();
+  const byReceipt=new Map<string,ChatPost>();
+  for (const post of posts) {
+    byId.set(post.id,post);
+    for (const r of post.receipts) byReceipt.set(r.id,post);
+  }
+  const rootOf=(post:ChatPost)=>{
+    let cur:ChatPost|undefined=post;
+    const visited=new Set<string>([post.id]);
+    while (cur?.replyTo) {
+      const parent:ChatPost|undefined=byId.get(cur.replyTo) ?? byReceipt.get(cur.replyTo);
+      if (!parent || visited.has(parent.id)) break;
+      visited.add(parent.id);
+      cur=parent;
+    }
+    return cur ?? post;
+  };
+  const groups=new Map<string,RecentConversation>();
+  for (const post of posts) {
+    if (post.source==="workbench-system" || post.application || isAllCancelled(post)) continue;
+    const root=rootOf(post);
+    const withdrawn=isAllCancelled(root);
+    const cleanRoot=withdrawn ? "已撤回的消息" : splitFollowupPrefix(root.text).body.replace(/\s+/g," ").trim();
+    const title=(cleanRoot || (root.attachments.length ? `[${root.attachments.length} 个附件]` : root.sender)).slice(0,42);
+    const existing=groups.get(root.id);
+    if (!existing) {
+      groups.set(root.id,{rootId:root.id,focusId:post.id,title,count:1,lastAt:post.createdAt});
+    } else {
+      existing.count+=1;
+      if (post.createdAt>=existing.lastAt) {
+        existing.lastAt=post.createdAt;
+        existing.focusId=post.id;
+      }
+    }
+  }
+  return [...groups.values()].sort((a,b)=>b.lastAt.localeCompare(a.lastAt));
+}
 export function shortMessageId(id?:string) {
   const value = id?.trim() ?? "";
   return value ? value.slice(0, 8) : "";
@@ -145,10 +215,21 @@ export function isReplyToUser(post:Pick<ChatPost,"kind">, mine:boolean, system:b
   if (recipients.some(name=>name==="工作台用户" || name==="我")) return true;
   return destination==="我" || destination.split("、").includes("我");
 }
-export function formatTraceSummary(trace:ReceiptTraceSummary) {
+export function formatLiveElapsed(trace:ReceiptTraceSummary, nowMs=Date.now()) {
+  if (!trace.running || !trace.startedAtUtc) return "";
+  const start=Date.parse(trace.startedAtUtc);
+  if (!Number.isFinite(start)) return "";
+  const sec=Math.max(0, Math.floor((nowMs-start)/1000));
+  if (sec<60) return `${sec}s`;
+  return `${Math.floor(sec/60)}m${String(sec%60).padStart(2,"0")}s`;
+}
+export function formatTraceSummary(trace:ReceiptTraceSummary, nowMs?:number) {
   if (!trace.available) return "终端详情已隐藏或不可用";
   const parts:string[]=[];
-  if (trace.thoughtMs && trace.thoughtMs>0) {
+  const liveElapsed=trace.running ? formatLiveElapsed(trace, nowMs) : "";
+  if (liveElapsed) {
+    parts.push(`思考中 ${liveElapsed}`);
+  } else if (trace.thoughtMs && trace.thoughtMs>0) {
     parts.push(trace.thoughtMs<1000 ? `思考 ${trace.thoughtMs}ms` : `思考 ${(trace.thoughtMs/1000).toFixed(1).replace(/\.0$/,"")}s`);
   }
   if (trace.toolCount && trace.toolCount>0) {
@@ -156,17 +237,22 @@ export function formatTraceSummary(trace:ReceiptTraceSummary) {
     parts.push(`工具 ${trace.toolCount} 次${fail}`);
   }
   if (trace.hasAnswer) parts.push("含终端回复");
-  return parts.length ? parts.join(" · ") : "终端过程";
+  return parts.length ? parts.join(" · ") : (trace.running ? "思考中" : "终端过程");
 }
 export function resolveTraceSummary(initial:ReceiptTraceSummary, detail?:ReceiptTraceDetail|null): ReceiptTraceSummary {
-  if (!initial.available) return { ...initial, available: false, live: false };
-  if (detail?.summary && !detail.summary.available) return { ...initial, ...detail.summary, available: false, live: false };
+  if (!initial.available) return { ...initial, available: false, live: false, running: false, latestLine: null, latestKind: null };
+  if (detail?.summary && !detail.summary.available) return { ...initial, ...detail.summary, available: false, live: false, running: false, latestLine: null, latestKind: null };
   if (!detail?.summary) return initial;
+  const live = initial.live === false ? false : (detail.summary.live ?? initial.live);
+  const running = !live || initial.running === false ? false : (detail.summary.running ?? initial.running);
   return {
-    ...detail.summary,
     ...initial,
+    ...detail.summary,
     available: initial.available && detail.summary.available,
-    live: initial.live === false ? false : detail.summary.live ?? initial.live
+    live,
+    running,
+    latestLine: running ? (detail.summary.latestLine ?? initial.latestLine ?? null) : null,
+    latestKind: running ? (detail.summary.latestKind ?? initial.latestKind ?? null) : null
   };
 }
 export function mergePosts(older:ChatPost[], latest:ChatPost[]) {

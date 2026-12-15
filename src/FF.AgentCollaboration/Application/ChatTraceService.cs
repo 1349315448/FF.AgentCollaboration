@@ -79,16 +79,36 @@ internal sealed class ChatTraceService(WorkbenchStartup startup,WorkbenchEvents 
             origin.Ids.Contains(row.Receipt) ? turn : null;
     }
 
-    private static ChatTraceSummary Summary(TraceRow row,PlatformTranscriptEntry? turn)
+    private static ChatTraceSummary Summary(TraceRow row,PlatformTranscriptEntry? turn,bool preview=true)
     {
         if (row.Hidden || turn==null && !row.Complete) return new(false,false,row.Shared,0,0,0,false);
         if (turn==null) return new(true,false,row.Shared,row.Snapshot.ThoughtMs,row.Snapshot.Counts.Values.Sum(),
             row.Snapshot.Failed,row.HasAnswer);
+        var (line,kind)=preview?Latest(turn):(null,null);
         return new(true,true,row.Shared,Math.Max(0,turn.ThoughtMs),turn.Tools?.Length??0,
-            turn.Tools?.Count(t=>t.Status=="failed")??0,!string.IsNullOrWhiteSpace(turn.Answer));
+            turn.Tools?.Count(t=>t.Status=="failed")??0,!string.IsNullOrWhiteSpace(turn.Answer),
+            turn.InProgress,turn.StartedAtUtc?.ToUniversalTime(),line,kind,turn.CompletedAtUtc?.ToUniversalTime());
     }
 
-    internal void Enrich(WorkbenchStore db,string topic,ChatPost[] posts)
+    private static (string? Line,string? Kind) Latest(PlatformTranscriptEntry turn)
+    {
+        if (!turn.InProgress) return (null,null);
+        if (turn.Tools?.LastOrDefault(t=>t.Status=="running") is { } tool)
+            return (tool.Category switch {
+                "read"=>"正在读取文件","write"=>"正在修改文件","command"=>"正在执行命令",
+                "collab"=>"正在协作",_=>"正在调用工具"
+            },"tool");
+        bool thinking=turn.ThoughtAfterAnswer || string.IsNullOrWhiteSpace(turn.Answer);
+        // Mask before splitting: multiline credentials must never be truncated into an unrecognizable fragment.
+        var text=Clean(thinking?turn.Thought:turn.Answer);
+        if (string.IsNullOrWhiteSpace(text)) return (null,null);
+        var last=text.TrimEnd();
+        var line=last[(last.LastIndexOfAny(['\n','\u2028','\u2029'])+1)..].Trim().Replace('\t',' ');
+        if (line.Length>120) line=line[..(char.IsHighSurrogate(line[118])?118:119)]+"…";
+        return (line,thinking?"thought":"answer");
+    }
+
+    internal void Enrich(WorkbenchStore db,string topic,ChatPost[] posts,bool preview)
     {
         var ids=posts.SelectMany(p=>p.Receipts).Select(r=>r.Id).Distinct().ToArray();
         if (ids.Length==0) return;
@@ -98,7 +118,7 @@ internal sealed class ChatTraceService(WorkbenchStartup startup,WorkbenchEvents 
             {
                 var r=post.Receipts[i];
                 if (rows.TryGetValue(r.Id,out var row) && row.Post==post.Id && row.Window==r.Target)
-                    post.Receipts[i]=r with {Trace=Summary(row,Live(row))};
+                    post.Receipts[i]=r with {Trace=Summary(row,Live(row),preview)};
             }
     }
 

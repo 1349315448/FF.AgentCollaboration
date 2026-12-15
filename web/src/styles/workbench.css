@@ -943,6 +943,9 @@ textarea { resize: vertical; min-height: 64px; }
 .secret-kind-badge[data-kind="file"] { color:var(--accent-text); border-color:color-mix(in srgb,var(--accent) 35%,var(--line)); }
 .secret-file-field { overflow-wrap:anywhere; }
 .secret-file-field input { width:100%; }
+.secret-input-wrap { display:flex; align-items:center; gap:4px; min-width:0; }
+.secret-input-wrap input { flex:1 1 auto; min-width:0; }
+.secret-eye-toggle { flex:none; }
 @media (pointer:coarse) {
   .secret-file-field input { font-size:max(1rem,1em); min-height:48px; }
 }

@@ -3,8 +3,8 @@ import { useWorkbench, type Agent, type Topic } from "../../store/workbenchStore
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { projectKey } from "../../services/navigation";
 import {
-  configurePlugin, exportPlugin, installPlugin, pluginCatalog, previewPlugin, requestPluginSecret, uninstallPlugin,
-  type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary,
+  configurePlugin, exportPlugin, installPlugin, pluginCatalog, pluginToolGrants, previewPlugin, requestPluginSecret, revokePluginToolGrant, uninstallPlugin,
+  type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary, type PluginToolGrant,
 } from "../../services/plugins";
 import "./plugins.css";
 
@@ -22,6 +22,8 @@ export function PluginSettings() {
   const topic=snapshot?.topics.find(t=>t.id===selectedTopicId && t.status==="active");
   const project=topic?.project;
   const [catalog,setCatalog]=useState<PluginCatalog>();
+  const [grants,setGrants]=useState<PluginToolGrant[]>();
+  const [grantsError,setGrantsError]=useState("");
   const [editor,setEditor]=useState<EditorState>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -33,9 +35,13 @@ export function PluginSettings() {
     if(!fullControlWorkbench) return;
     const controller=new AbortController();
     setError("");
+    setGrantsError("");
     void pluginCatalog(project,controller.signal).then(data=>{
       if(!controller.signal.aborted) setCatalog(data);
     },failure=>{if(!controller.signal.aborted) setError(failure.message);});
+    void pluginToolGrants(controller.signal).then(rows=>{
+      if(!controller.signal.aborted) setGrants(rows);
+    },failure=>{if(!controller.signal.aborted) setGrantsError(failure.message);});
     return ()=>controller.abort();
   },[project,refresh]);
 
@@ -106,6 +112,35 @@ export function PluginSettings() {
         })}</ul>}
       </article>;
     })}
+    {catalog && <section className="plugin-grants" aria-label="长期工具授权">
+      <header className="plugin-grants-head">
+        <h4>长期工具授权</h4>
+        <p className="plugin-subtitle">仅对核实过的只读工具开放「始终允许此工具」，按项目、窗口与工具生效（参数可变），可随时撤销。</p>
+      </header>
+      {grantsError && <p role="alert" className="form-error">{grantsError}</p>}
+      {!grants && !grantsError && <p role="status" className="plugin-status-note">正在读取长期授权…</p>}
+      {grants?.length===0 && <p className="plugin-grants-empty">暂无长期授权的工具</p>}
+      {!!grants?.length && <ul className="plugin-grants-list">
+        {grants.map(grant=><li key={grant.id} className="plugin-grant-row">
+          <div className="plugin-grant-main">
+            <div className="plugin-title-group">
+              <strong>{grant.tool}</strong>
+              <code className="plugin-version">{grant.server}</code>
+              <span className="plugin-badge">{grant.pluginId}</span>
+            </div>
+            <small className="plugin-grant-scope" title={grant.project}>
+              {grant.windowName || grant.windowId} · {shortProject(grant.project)}
+            </small>
+          </div>
+          <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy}
+            onClick={()=>void run(async ()=>{
+              await revokePluginToolGrant(grant.id);
+              setGrants(current=>current?.filter(item=>item.id!==grant.id));
+              setNote(`已撤销 ${grant.windowName || grant.windowId} 对 ${grant.tool} 的长期授权`);
+            })}>撤销</button>
+        </li>)}
+      </ul>}
+    </section>}
     {editor && catalog && <PluginDialog editor={editor} catalog={catalog} topic={topic}
       agents={snapshot?.windows.map(view=>view.agent)??[]} dismiss={()=>setEditor(undefined)}
       changed={issues=>{

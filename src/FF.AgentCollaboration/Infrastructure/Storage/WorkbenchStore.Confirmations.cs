@@ -78,6 +78,8 @@ internal sealed partial class WorkbenchStore
         Atomic(() =>
         {
             var card=ClaimConfirmationCore(topic,id);
+            if (decision.Remember && (card.Request.Kind!="plugin_call" || !card.Request.CanRemember || decision.Decision!="confirm"))
+                throw new WorkbenchError("当前操作不支持长期授权",WorkbenchFailure.Forbidden);
             if (card.Request.Kind=="secret_create")
                 throw new WorkbenchError("请在创建密钥卡片中填写密钥");
             if (card.Request.Kind=="schedule_create")

@@ -3,6 +3,7 @@ import { request } from "../../services/api";
 import { copyText } from "../../services/clipboard";
 import { LazyMarkdownBody } from "../inspector/LazyMarkdownBody";
 import { SecretFileField } from "../common/SecretFileField";
+import { SecretValueInput } from "../common/SecretValueInput";
 import { secretFileSize,secretUpload } from "../../services/secrets";
 import { scheduleTime } from "../../services/schedules";
 import { confirmationStatus, type UserConfirmation } from "./chatModel";
@@ -21,21 +22,23 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
   const [card,setCard]=useState(confirmation);
   const [busy,setBusy]=useState(false);
   const [file,setFile]=useState<File|null>(null);
+  const [showSecret,setShowSecret]=useState(false);
   const secretInput=useRef<HTMLInputElement>(null);
-  useEffect(()=>setCard(confirmation),[confirmation]);
+  useEffect(()=>{setCard(confirmation);if(confirmation.status!=="pending") setShowSecret(false);},[confirmation]);
   const {request:action,result}=card;
   const secretCard=action.kind==="secret_create";
   const scheduleCard=action.kind==="schedule_create";
   const pluginCard=action.kind.startsWith("plugin_");
+  const rememberPluginCall=action.kind==="plugin_call" && action.canRemember===true;
   const pluginCommands=action.plugin?.commands;
   const pluginReadiness=result?.plugin ?? action.plugin;
   const fileCard=action.secretKind==="file";
   const route=`/topics/${topic}/confirmations/${card.id}`;
-  async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string) {
+  async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string,remember?:boolean) {
     setBusy(true);
     try {
       setCard(await request<UserConfirmation>(route+"/decide",{
-        method:"POST",body:{decision,choiceId}
+        method:"POST",body:{decision,choiceId,...(remember?{remember:true}:{})}
       }));
     } catch (error) { notice((error as Error).message); }
     finally { setBusy(false); }
@@ -49,7 +52,7 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
           decision==="save"&&fileCard?file:null)
       }));
     } catch(error) {notice((error as Error).message);}
-    finally {if(field) {field.value="";field.setCustomValidity("");}setFile(null);setBusy(false);}
+    finally {if(field) {field.value="";field.setCustomValidity("");}setFile(null);setShowSecret(false);setBusy(false);}
   }
   const working=card.status==="running" || busy;
   return <section className="chat-confirmation" aria-label={action.title} aria-busy={working}>
@@ -99,19 +102,25 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
       event.preventDefault();void decideSecret("save");
     }}>
       {fileCard ? <SecretFileField input={secretInput} file={file} update={setFile} required disabled={working}/> :
-        <label className="ui-field">文本密钥<input type="password" name="value" ref={secretInput} autoComplete="new-password"
-          required maxLength={16384} disabled={working}/></label>}
+        <SecretValueInput inputRef={secretInput} required disabled={working} revealed={showSecret} onRevealedChange={setShowSecret}
+          placeholder="输入密钥内容（仅显示本次输入）"/>}
       <div className="chat-confirmation-actions">
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decideSecret("reject")}>{action.rejectLabel}</button>
         <button className="ui-button ui-button--primary ui-button--compact" disabled={working}>{action.confirmLabel}</button>
       </div>
-    </form> : <div className="chat-confirmation-actions">
+    </form> : <>
+      {rememberPluginCall && <p className="chat-confirmation-hint">「始终允许此工具」仅限本项目、本窗口的此工具，后续调用参数可变；可随时在「设置 → 插件管理」撤销。</p>}
+      <div className="chat-confirmation-actions">
       {action.choices?.length ? action.choices.map(choice=><button key={choice.id} type="button"
         className={`ui-button ui-button--compact ui-button--${choice.style==="default" || !choice.style ? "ghost" : choice.style}`}
-        disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : <>
+        disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : rememberPluginCall ? <>
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>拒绝</button>
+        <button type="button" className="ui-button ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>仅允许本次</button>
+        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm",undefined,true)}>始终允许此工具</button>
+      </> : <>
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>
       </>}
-    </div> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":scheduleCard||pluginCard?"请在本机或已绑定的远程工作台确认":"请在本机工作台确认"}</p>)}
+    </div></> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":scheduleCard||pluginCard?"请在本机或已绑定的远程工作台确认":"请在本机工作台确认"}</p>)}
   </section>;
 }
