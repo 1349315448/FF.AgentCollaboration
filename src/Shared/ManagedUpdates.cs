@@ -10,9 +10,13 @@ using Microsoft.Extensions.Hosting;
 namespace FF.AgentCollaboration.Updates;
 
 internal sealed record UpdateAsset(string Product,string Rid,string Url,string Sha256);
-internal sealed record UpdateRelease(string Version,string Notes,UpdateAsset[] Assets);
+internal sealed record UpdateRelease(string Version,string Notes,UpdateAsset[] Assets,string? Purpose=null);
 internal sealed record SignedUpdate(string Payload,string Signature);
 internal sealed record UpdateRequest(string Action,string? Version,string? Mode,string[]? Tasks);
+internal sealed record LocalUpdate(string Version,UpdateAsset Asset,Stream Stream):IDisposable
+{
+    public void Dispose()=>Stream.Dispose();
+}
 internal sealed record UpdateProgress(string Phase,string? Error=null,long DownloadedBytes=0,long? TotalBytes=null);
 internal sealed record UpdateStatus(string Current,string? Available,string? Notes,bool Managed,bool Configured,UpdateProgress Progress,UpdateResult? Last);
 internal sealed class UpdateFailure(string message) : Exception(message);
@@ -20,7 +24,7 @@ internal sealed class UpdateFailure(string message) : Exception(message);
 // 发布清单由本机配置的公钥验证，下载内容以清单中的 SHA-256 校验。
 internal sealed class ManagedUpdates(string product,string version,IConfiguration config,IHostApplicationLifetime lifetime)
 {
-    private const long ArchiveLimit=512L*1024*1024;
+    internal const long ArchiveLimit=512L*1024*1024;
     private const long FilesLimit=2L*1024*1024*1024;
     private const int ManifestLimit=256*1024;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
@@ -53,21 +57,21 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         { return status with {Progress=new("check_failed","无法读取或验证发布清单")}; }
     }
 
-    internal string Schedule(UpdateRequest request,Func<bool> idle,Action<string,string[]> bind,Action<string,string>? reportFailure=null)
+    internal string Schedule(UpdateRequest request,Func<bool> idle,Action<string,string[]> bind,Action<string,string>? reportFailure=null,LocalUpdate? local=null)
     {
         if(UpdateSupervisor.Root is not { } root) throw new UpdateFailure("请使用支持更新的启动器打开服务");
         if(request.Action is not ("apply" or "restart") || request.Mode is not (null or "idle" or "now") ||
             request.Tasks is {Length:>100}) throw new UpdateFailure("更新请求无效");
-        if(request.Action=="apply" && (!Configured || !Newer(request.Version)))
+        if(request.Action=="apply" && ((local==null?!Configured:local.Version!=request.Version) || !Newer(request.Version)))
             throw new UpdateFailure("没有已验证的更新版本");
         string id=Guid.NewGuid().ToString("N");
         lock(gate)
         {
             if(active!=null || File.Exists(Path.Combine(root,"pending.json")))
                 throw new UpdateFailure("已有更新或重启正在执行");
-            progress=new("downloading");
+            progress=new(local==null?"downloading":"verifying");
             var operation=active=CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStopping);
-            _=Task.Run(()=>Apply(root,id,request,idle,bind,operation,reportFailure));
+            _=Task.Run(()=>Apply(root,id,request,idle,bind,operation,reportFailure,local));
         }
         return id;
     }
@@ -83,7 +87,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
     }
 
     private async Task Apply(string root,string id,UpdateRequest request,Func<bool> idle,Action<string,string[]> bind,
-        CancellationTokenSource operation,Action<string,string>? reportFailure)
+        CancellationTokenSource operation,Action<string,string>? reportFailure,LocalUpdate? local)
     {
         var ct=operation.Token;
         string? candidate=null;
@@ -91,11 +95,16 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         {
             if(request.Action=="apply")
             {
-                var (release,asset)=await Latest(ct);
-                if(asset==null || release.Version!=request.Version || !Newer(release.Version))
-                    throw new UpdateFailure("可安装版本已变化，请重新检查");
+                var asset=local?.Asset;
+                if(asset==null)
+                {
+                    var latest=await Latest(ct);
+                    if(latest.Asset==null || latest.Release.Version!=request.Version || !Newer(latest.Release.Version))
+                        throw new UpdateFailure("可安装版本已变化，请重新检查");
+                    asset=latest.Asset;
+                }
                 candidate=id;
-                await Install(root,id,asset,ct);
+                await Install(root,id,asset,ct,local?.Stream);
             }
             if(request.Mode=="idle")
             {
@@ -122,7 +131,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
             progress=new("failed",error is UpdateFailure?error.Message:"更新准备失败，当前程序可继续使用");
             reportFailure?.Invoke(id,"failed");
         }
-        finally { lock(gate) { active=null; operation.Dispose(); } }
+        finally { local?.Dispose(); lock(gate) { active=null; operation.Dispose(); } }
     }
 
     private async Task<(UpdateRelease Release,UpdateAsset? Asset)> Latest(CancellationToken ct)
@@ -135,40 +144,53 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         await using var body=await response.Content.ReadAsStreamAsync(ct);
         using var content=new MemoryStream();
         await CopyBounded(body,content,ManifestLimit,ct);
-        var signed=JsonSerializer.Deserialize<SignedUpdate>(content.ToArray(),Json) ?? throw new UpdateFailure("缺少发布签名");
+        return await VerifyManifest(content.ToArray(),null,ct);
+    }
+
+    internal async Task<(UpdateRelease Release,UpdateAsset? Asset)> VerifyManifest(byte[] content,string? purpose,CancellationToken ct)
+    {
+        if(KeyPath is not { } keyPath || !File.Exists(keyPath))throw new UpdateFailure("请先配置发布公钥");
+        var signed=JsonSerializer.Deserialize<SignedUpdate>(content,Json) ?? throw new UpdateFailure("缺少发布签名");
         var payload=Convert.FromBase64String(signed.Payload);
         using var key=ECDsa.Create();
-        key.ImportFromPem(await File.ReadAllTextAsync(KeyPath!,ct));
+        key.ImportFromPem(await File.ReadAllTextAsync(keyPath,ct));
         if(!key.VerifyData(payload,Convert.FromBase64String(signed.Signature),HashAlgorithmName.SHA256,DSASignatureFormat.Rfc3279DerSequence))
             throw new UpdateFailure("发布签名校验失败");
         var release=JsonSerializer.Deserialize<UpdateRelease>(payload,Json) ?? throw new UpdateFailure("发布格式无效");
         if(!System.Version.TryParse(release.Version,out _) || release.Assets==null)throw new UpdateFailure("发布版本无效");
+        if(release.Purpose!=purpose)throw new UpdateFailure("更新签名用途不匹配");
         string rid=RuntimeInformation.RuntimeIdentifier;
         var assets=release.Assets.Where(asset=>asset.Product==product && asset.Rid==rid).ToArray();
         if(assets.Length>1)throw new UpdateFailure("发布清单包含重复架构");
         return (release,assets.SingleOrDefault());
     }
 
-    private bool Newer(string? next) => System.Version.TryParse(next,out var candidate) &&
+    internal bool Newer(string? next) => System.Version.TryParse(next,out var candidate) &&
         System.Version.TryParse(version,out var current) && candidate>current;
 
     private static Uri? Https(string? url) => Uri.TryCreate(url,UriKind.Absolute,out var uri) &&
         uri.Scheme==Uri.UriSchemeHttps && uri.UserInfo.Length==0 && uri.Fragment.Length==0 ? uri:null;
 
-    private async Task Install(string root,string id,UpdateAsset asset,CancellationToken ct)
+    private async Task Install(string root,string id,UpdateAsset asset,CancellationToken ct,Stream? local)
     {
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(10));
         ct=deadline.Token;
-        var url=Https(asset.Url)??throw new UpdateFailure("发布包地址无效");
         var expected=Convert.FromHexString(asset.Sha256);
         if(expected.Length!=32)throw new UpdateFailure("发布包校验值无效");
         string staging=Path.Combine(root,id+".staging");
         string archive=Path.Combine(root,id+".package");
         try
         {
-            using(var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct))
+            if(local!=null)
             {
+                await using var output=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                await CopyBounded(local,output,ArchiveLimit,ct);
+            }
+            else
+            {
+                var url=Https(asset.Url)??throw new UpdateFailure("发布包地址无效");
+                using var response=await Http.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,ct);
                 response.EnsureSuccessStatusCode();
                 long? total=response.Content.Headers.ContentLength;
                 if(total>ArchiveLimit)throw new UpdateFailure("更新包超过大小限制");
@@ -254,7 +276,7 @@ internal sealed class ManagedUpdates(string product,string version,IConfiguratio
         return path;
     }
 
-    private static async Task<long> CopyBounded(Stream input,Stream output,long max,CancellationToken ct,Action<long>? report=null)
+    internal static async Task<long> CopyBounded(Stream input,Stream output,long max,CancellationToken ct,Action<long>? report=null)
     {
         var buffer=new byte[64*1024];
         long total=0;

@@ -21,6 +21,8 @@ FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --s
 
 ## 每次发布
 
+制作支持本地更新的工作台包时，在第 1 步后先按仓库 docs/updates.md 运行 scripts/offline-update.mjs，依次 prepare、离线清单签署、embed、verify。第 2 步必须对嵌入签名后的五包执行，在线清单单独签署。
+
 1. 获得本次构建和发布授权后，将五平台包放进同一个固定发布目录，默认 `output/`。重复发布覆盖 `FF.AgentCollaboration-win-x64.zip` 和 `FF.AgentCollaboration-<rid>.tar.gz`。tar.gz 的运行时为 `linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。固定目录随版本复用，历史版本在 GitHub Releases 留档。
 2. 调用 `prepare_release_manifest`，传 `version`、中文 `notes` 和可选的固定 `directory`。它计算五包 SHA-256 并覆盖同一份 `release-input.json`。可传 `cleanOldArchives: true` 清理该目录内名称明确、版本更旧的工作台压缩包。遇到载荷更新，旧签名清单会清理以便重新签署。相同输入的签名可复用。
 3. 把工具返回的 `payloadPath`、`expectedSha256` 和版本填入 `request_user_confirmation(kind: "release_sign")`。等用户实际通过签署卡片，再调用 `verify_signed_manifest`。签署使用现有本机 CNG 卡片流程，私钥由用户环境保管。

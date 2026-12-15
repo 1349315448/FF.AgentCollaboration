@@ -82,12 +82,15 @@ internal sealed class ChatTraceService(WorkbenchStartup startup,WorkbenchEvents 
     private static ChatTraceSummary Summary(TraceRow row,PlatformTranscriptEntry? turn,bool preview=true)
     {
         if (row.Hidden || turn==null && !row.Complete) return new(false,false,row.Shared,0,0,0,false);
+        // 同一轮的多条回执共用展示标识，不暴露终端代次。
+        string? key=row.Shared ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes(FormattableString.Invariant($"{row.Window}:{row.Generation}:{row.Turn}"))).AsSpan(0,16)) : null;
         if (turn==null) return new(true,false,row.Shared,row.Snapshot.ThoughtMs,row.Snapshot.Counts.Values.Sum(),
-            row.Snapshot.Failed,row.HasAnswer);
+            row.Snapshot.Failed,row.HasAnswer,TurnKey:key);
         var (line,kind)=preview?Latest(turn):(null,null);
         return new(true,true,row.Shared,Math.Max(0,turn.ThoughtMs),turn.Tools?.Length??0,
             turn.Tools?.Count(t=>t.Status=="failed")??0,!string.IsNullOrWhiteSpace(turn.Answer),
-            turn.InProgress,turn.StartedAtUtc?.ToUniversalTime(),line,kind,turn.CompletedAtUtc?.ToUniversalTime());
+            turn.InProgress,turn.StartedAtUtc?.ToUniversalTime(),line,kind,turn.CompletedAtUtc?.ToUniversalTime(),key);
     }
 
     private static (string? Line,string? Kind) Latest(PlatformTranscriptEntry turn)

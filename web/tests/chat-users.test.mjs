@@ -261,3 +261,28 @@ test("canDispatchPost, formatFullDateTime, recentRecipientKeys, and groupRecentC
     await server.close();
   }
 });
+
+test("only the latest bound receipt displays each shared turn", async () => {
+  const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},
+    optimizeDeps:{noDiscovery:true},logLevel:"error"});
+  try {
+    const {traceOwners,chatOverview}=await server.ssrLoadModule("/src/components/chat/chatOverview.ts");
+    const a={target:"one",name:"A",delivery:"delivered",work:"working",trace:{available:true,running:true,turnKey:"round"}};
+    const post=(id,...receipts)=>({id,text:id,receipts,attachments:[]});
+    const first=post("first",{...a,id:"1"});
+    const next=post("next",{...a,id:"2",trace:null,work:"queued",delivery:"pending"});
+    assert.deepEqual([...traceOwners([first,next])],["1"]);
+    const later=post("later",{...a,id:"3"},{...a,id:"4",target:"two",name:"B"},
+      {id:"5",target:"three",name:"C",delivery:"attachment_failed"});
+    assert.deepEqual([...traceOwners([first,next,later])],["3","4"]);
+    const presence=new Map([["one",{activity:"working"}],["two",{activity:"offline"}]]);
+    assert.deepEqual(chatOverview([first,next,later],new Map()).liveTasks.map(t=>t.meta),["A、B"]);
+    const {pending,liveTasks}=chatOverview([first,next,later],presence);
+    assert.deepEqual(pending.map(p=>p.label),["C · 附件投递失败"]);
+    assert.deepEqual(liveTasks.map(p=>p.post.id),["later"]);
+    const other=post("other",{...a,id:"6",trace:{available:true,turnKey:"different",running:false}});
+    assert.equal(traceOwners([first,other]).size,2);
+    assert.equal(chatOverview([other],presence).liveTasks.length,0);
+    assert.equal(chatOverview([first,next],new Map([["one",{activity:"offline"}]])).pending.length,0);
+  } finally { await server.close(); }
+});

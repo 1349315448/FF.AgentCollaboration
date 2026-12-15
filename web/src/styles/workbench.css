@@ -1083,6 +1083,8 @@ dialog.mention-picker {
 .new-agent-tabs {display:flex;gap:4px;padding:6px 12px;border-bottom:1px solid var(--line);}.new-agent-tabs button {border:0;border-radius:4px;background:transparent;padding:4px 10px;color:var(--muted);}.new-agent-tabs button[aria-selected=true] {background:var(--raised);color:var(--text);}
 .platform-version { display:inline-flex; align-items:center; gap:4px; }
 .platform-version svg { color:var(--accent-text); }
+.local-update {display:grid;justify-items:start;gap:6px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.local-update small {color:var(--muted)}
 .platform-update-dialog { width:min(92vw,620px); }
 .platform-update-notes { white-space:pre-wrap; overflow-wrap:anywhere; max-height:170px; overflow:auto; }
 .platform-download-progress {display:grid;gap:5px}

@@ -11,6 +11,7 @@ import { canWithdrawGroupApplication,collaborationDecisionLabel,endGroupCollabor
 import { canCancelPost, canDispatchPost, deliveryLabel, isAllCancelled, isReplyToUser, shortMessageId, splitFollowupPrefix, workLabels, type Attachment, type ChatCancelResponse, type ChatPost, type ChatPresence, type ChatTarget, type UpdateAuthorization } from "./chatModel";
 import { findChatTextMarks } from "./ChatMarkedText";
 import { ChatRichText } from "../common/DataReport";
+import { traceOwners } from "./chatOverview";
 import { ChatReceiptTraces } from "./ChatReceiptTrace";
 import { UserConfirmationCard } from "./UserConfirmationCard";
 
@@ -151,6 +152,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
   const [cancellingIds,setCancellingIds]=useState<Set<string>>(()=>new Set());
+  const owners=traceOwners(posts);
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map<string,string>();
   for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
@@ -314,7 +316,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
               }}>转发</button>}
             </div>}
           </div>}
-          <ChatReceiptTraces topic={topic} postId={post.id} receipts={post.receipts}/>
+          <ChatReceiptTraces topic={topic} postId={post.id} receipts={post.receipts.filter(r=>owners.has(r.id))} multipleTargets={post.receipts.length>1}/>
           </>}
         </div>
       </article>;

@@ -15,6 +15,7 @@ export interface ReceiptTraceSummary {
   latestLine?: string | null;
   latestKind?: "thought" | "tool" | "answer" | null;
   sharedTurn?: boolean;
+  turnKey?: string;
   thoughtMs?: number;
   toolCount?: number;
   failedTools?: number;

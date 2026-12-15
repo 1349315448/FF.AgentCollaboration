@@ -196,3 +196,7 @@ live 表示内存可读，running 表示仍在执行。活跃页面通过 X-FF-V
 - 平台终端确认收件后，按完整回执 ID 关联窗口、终端代次与轮次。合批和追加共享一轮。历史回放不绑定，混入私聊、跨话题或归属不明时隐藏详情。
 - 只有本机与全控 Portal 的群聊 HTTP 页面按页批查回执摘要。查看详情时另发 `GET /api/topics/{topicId}/chat/{postId}/receipts/{receiptId}/trace`，带当前活跃页面的 `X-FF-View`。联邦、转发、邮件和 Agent 历史不附加轨迹。
 - `ChatTraceService` 仅在绑定变更与轮次结束时写库并通知话题。在线同代次的内存记录可展示脱敏过程和工具步骤。持久化仅保留耗时、分类统计、失败数和最多 64 KiB 的脱敏终稿。清理聊天记录时，最后一条回执引用消失才回收快照。
+
+## 工作台本地更新
+
+LocalUpdateEndpoints 只接受本机活跃页面，按页面绑定一次性预览，五分钟失效。OfflineArchive 从 ZIP 注释或 gzip 扩展字段还原原包，使用安装目录受信公钥校验 ff-offline-v1 清单，匹配产品、架构、版本与 SHA-256。预览持有排他临时文件，用户确认后交 ManagedUpdates 复核摘要并走既有安装、重启和 UpdateSupervisor 回滚流程。在线清单另签整包，两种签名不能混用。更新后的首页禁用缓存，避免引用旧脚本。

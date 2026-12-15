@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
 import { ChatActivity } from "./ChatActivity";
@@ -32,7 +32,6 @@ export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplica
 
 function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
   const [collapsed,setCollapsed]=useState(false);
-  const [recentCollapsed,setRecentCollapsed]=useState(false);
   const [recentDrawer,setRecentDrawer]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const {snapshot,rosters,selectedTopicId,switchingTopic,workspaceMode} = useWorkbench();
@@ -212,6 +211,12 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   useLayoutEffect(()=>{
     if(!chatMode){setDrawer(false);setRecentDrawer(false);}
   },[chatMode]);
+  useEffect(()=>{
+    if(!recentDrawer)return;
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape")setRecentDrawer(false);};
+    window.addEventListener("keydown",escape);
+    return ()=>window.removeEventListener("keydown",escape);
+  },[recentDrawer]);
   function jumpToPost(postId:string) {
     const el=list.current?.querySelector('[data-message="'+CSS.escape(postId)+'"]');
     if (!el) return;
@@ -220,14 +225,12 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
     void (el as HTMLElement).offsetWidth;
     el.classList.add("chat-message--pulse");
   }
-  return <>{chatMode && !mobile && <ChatRecentNav posts={displayed} collapsed={recentCollapsed} drawer={recentDrawer} close={()=>setRecentDrawer(false)} onSelect={jumpToPost}/>}
+  return <>{chatMode && !mobile && recentDrawer && <ChatRecentNav posts={displayed} close={()=>setRecentDrawer(false)} onSelect={jumpToPost}/>}
   <section id="group-chat" aria-label="小组群聊">
     <header className="chat-header">
       <div className="chat-header-title" data-activity={topic.activity}>
-        {chatMode && !mobile && <>
-          <button type="button" className="activity-toggle recent-wide" aria-expanded={!recentCollapsed} onClick={()=>setRecentCollapsed(!recentCollapsed)}>最近对话</button>
-          <button type="button" className="activity-toggle recent-small" aria-expanded={recentDrawer} onClick={()=>setRecentDrawer(true)}>最近对话</button>
-        </>}
+        {chatMode && !mobile && <button type="button" className="activity-toggle" aria-expanded={recentDrawer}
+          onClick={()=>{setDrawer(false);setRecentDrawer(true);}}>最近对话</button>}
         <span className="nav-dot" aria-hidden="true"/>
         <strong id="chat-anchor" title={topic.project+" / "+topic.name}>群聊</strong>
         <small>{onlineCount}/{totalCount} 在线</small>
@@ -245,8 +248,8 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
         </button>
         <TopicActions topic={topic}/>
         {chatMode && <>
-          <button className="activity-toggle activity-wide" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>群动态</button>
-          <button className="activity-toggle activity-small" aria-expanded={drawer} onClick={()=>setDrawer(true)}>群动态</button>
+          <button className="activity-toggle activity-wide" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>群概览</button>
+          <button className="activity-toggle activity-small" aria-expanded={drawer} onClick={()=>{setRecentDrawer(false);setDrawer(true);}}>群概览</button>
         </>}
       </div>
     </header>

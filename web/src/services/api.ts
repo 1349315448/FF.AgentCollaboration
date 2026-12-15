@@ -38,6 +38,9 @@ export async function request<T = unknown>(path: string, { method = "GET", body,
       headers.set("Content-Type",type);
       options.body=await encoded.arrayBuffer();
     } else options.body = body;
+  } else if (!direct && body instanceof Blob) {
+    headers.set("Content-Type","application/octet-stream");
+    options.body=body;
   } else if (!direct && body != null) {
     headers.set("Content-Type", "application/json");
     options.body = JSON.stringify(body);

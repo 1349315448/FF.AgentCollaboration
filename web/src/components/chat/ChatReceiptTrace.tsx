@@ -170,17 +170,13 @@ function TraceCard({topic, postId, receipt, multi}:{topic:string; postId:string;
         {!liveLine && isRunning && <span className="chat-trace-dot" aria-hidden="true"/>}
         <span aria-hidden="true">{open?"▾":"▸"}</span>
         {multi && <strong className="chat-trace-agent">@{receipt.name}</strong>}
-        <span>{formatTraceSummary(summary, isRunning ? now : undefined)}</span>
-        {summary.sharedTurn && <span className="chat-trace-pill">同轮共享</span>}
-        {summary.available && (isRunning
-          ? <span className="chat-trace-pill" data-running="true">进行中</span>
-          : summary.live && <span className="chat-trace-pill" data-live="true">在线</span>)}
+        <span>{isRunning || open || !summary.available ? formatTraceSummary(summary, isRunning ? now : undefined) : "查看处理过程"}</span>
       </span>
     </button>
     {open && <div className="ui-artifact chat-trace-panel">
       <div className="chat-trace-bar">
         <span className="chat-trace-meta">
-          {!summary.available ? "终端详情不可用" : isRunning ? "终端实时运行中" : summary.live ? "终端在线实时视图" : "已完成历史快照"}
+          {!summary.available ? "终端详情不可用" : isRunning ? "终端实时运行中" : "已结束"}
           {summary.sharedTurn ? " · 合并/追加共用本轮结果" : ""}
         </span>
         <div className="chat-trace-bar-actions">
@@ -219,11 +215,16 @@ function TraceCard({topic, postId, receipt, multi}:{topic:string; postId:string;
   </div>;
 }
 
-export function ChatReceiptTraces({topic, postId, receipts}:{topic:string; postId:string; receipts:Receipt[]}) {
-  const traced=receipts.filter(receipt=>receipt.trace!=null);
-  if (!traced.length) return null;
-  const multi=traced.length>1;
+export function ChatReceiptTraces({topic, postId, receipts, multipleTargets}:{
+  topic:string; postId:string; receipts:Receipt[]; multipleTargets:boolean;
+}) {
+  if (!receipts.length) return null;
+  const cards=receipts.map(receipt=><TraceCard key={receipt.id} topic={topic} postId={postId} receipt={receipt} multi={multipleTargets}/>);
+  const running=receipts.filter(r=>r.trace?.running).length;
   return <div className="chat-traces" aria-label="关联终端记录">
-    {traced.map(receipt=><TraceCard key={receipt.id} topic={topic} postId={postId} receipt={receipt} multi={multi}/>)}
+    {receipts.length===1 ? cards : <details className="chat-progress-group">
+      <summary>{running ? running+" 人处理中 · 查看进度" : "查看处理过程（"+receipts.length+" 人）"}</summary>
+      {cards}
+    </details>}
   </div>;
 }

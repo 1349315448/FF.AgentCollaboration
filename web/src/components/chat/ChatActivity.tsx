@@ -4,9 +4,8 @@ import { engineLogoSvg } from "../../services/engineLogos";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { supervisionByActivity, supervisionStatus } from "../workspace/agentSupervision";
-import { isAllCancelled, splitFollowupPrefix, type ChatPost, type ChatPresence, type ChatTarget } from "./chatModel";
-
-type Entry = { post:ChatPost; label:string; meta:string };
+import type { ChatPost, ChatPresence, ChatTarget } from "./chatModel";
+import { chatOverview, type OverviewEntry } from "./chatOverview";
 
 function memberInitial(name:string) {
   const clean=name.replace(/^@/,"").trim();
@@ -21,34 +20,11 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
   const members=rosters.get(topic.id)?.members??[];
   const people=targets.filter(t=>t.kind==="agent" && t.groupId===topic.id+"/members")
     .sort((a,b)=>Number(b.key===topic.leaderWindowId)-Number(a.key===topic.leaderWindowId));
-  const pending:Entry[]=[], liveTasks:Entry[]=[], offlineFollowup:Entry[]=[], files:Entry[]=[];
-
-  for(const post of [...posts].reverse()){
-    if (isAllCancelled(post)) continue;
-    if(post.confirmation?.status==="pending") pending.push({post,label:post.confirmation.request.title,meta:post.sender});
-    for(const auth of post.authorizations??[])
-      if(auth.status==="pending") pending.push({post,label:auth.name,meta:"待授权"});
-    const cleanText=splitFollowupPrefix(post.text).body.replace(/\s+/g," ").trim() || post.sender;
-    const activeReceipts=post.receipts.filter(r=>!r.acknowledged && r.delivery!=="cancelled");
-    const workingNames=activeReceipts.filter(r=>{
-      const act=presence.get(r.target)?.activity;
-      return (r.work==="working" || r.work==="replying") && act!=="offline" && act!=="finished";
-    }).map(r=>r.name);
-    if (workingNames.length) {
-      liveTasks.push({post,label:cleanText,meta:workingNames.join("、")});
-    }
-    const followNames=activeReceipts.filter(r=>{
-      const act=presence.get(r.target)?.activity;
-      const offline=act==="offline" || act==="finished";
-      const unfinished=r.work!=="completed" && r.work!=="replied";
-      return unfinished && (offline || r.delivery==="pending" || r.delivery==="offered" || r.delivery==="delivery_uncertain" || !!r.stalledReason);
-    }).map(r=>r.name);
-    if (followNames.length && !workingNames.length) {
-      offlineFollowup.push({post,label:cleanText,meta:followNames.join("、")});
-    }
-    for(const file of post.attachments)
-      if(files.length<5) files.push({post,label:file.name,meta:post.sender});
-  }
+  const online=people.filter(person=>{
+    const member=members.find(w=>w.agent.id===person.key);
+    return member ? member.agent.online : person.activity && !["offline","finished"].includes(person.activity);
+  }).length;
+  const {pending,liveTasks,files}=chatOverview(posts,presence);
 
   useEffect(()=>{
     if(!drawer)return;
@@ -57,10 +33,10 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
     return ()=>window.removeEventListener("keydown",escape);
   },[drawer,close]);
 
-  function section(title:string,entries:Entry[],isFiles=false){
+  function section(title:string,entries:OverviewEntry[],isFiles=false){
     if(!entries.length)return null;
     return <section><h3>{title} <small>{entries.length}</small></h3>
-      {entries.map(({post,label,meta},index)=><button key={post.id+":"+index} title={label} onClick={()=>{
+      {entries.map(({post,label,meta},index)=><button key={post.id+":"+index} title={label+" · "+meta} onClick={()=>{
         close();
         document.querySelector('#group-chat [data-message="'+CSS.escape(post.id)+'"]')?.scrollIntoView({block:"center"});
       }}>
@@ -71,14 +47,11 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
   }
 
   return <>
-    {drawer && <button className="activity-shade" aria-label="收起群动态" onClick={close}/>}
-    <aside className="chat-activity" aria-label="群动态" data-collapsed={collapsed} data-drawer={drawer}>
-      <header>群动态<button className="activity-small" onClick={close} aria-label="关闭群动态">×</button></header>
-      {section("待处理",pending)}
-      {section("实时进行中",liveTasks)}
-      {section("离线待跟进",offlineFollowup)}
-      {section("文件",files,true)}
-      {people.length>0 && <section><h3>成员 <small>{people.length}</small></h3>
+    {drawer && <button className="activity-shade" aria-label="收起群概览" onClick={close}/>}
+    <aside className="chat-activity" aria-label="群概览" data-collapsed={collapsed} data-drawer={drawer}>
+      <header>群概览<button className="activity-small" onClick={close} aria-label="关闭群概览">×</button></header>
+      {people.length>0 && <details className="overview-members">
+        <summary>成员 · {online}/{people.length} 在线</summary>
         {people.map(person=>{
           const view=members.find(w=>w.agent.id===person.key);
           const {supervision,status}=view ? supervisionStatus(view,snapshot) :
@@ -98,8 +71,11 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
             <small className="chat-activity-state" data-status={supervision}>{status}</small>
           </button>;
         })}
-      </section>}
-      {!people.length && !pending.length && !liveTasks.length && !offlineFollowup.length && !files.length && <p>暂无群动态</p>}
+      </details>}
+      {section("需要你处理",pending)}
+      {section("正在处理",liveTasks)}
+      {!pending.length && !liveTasks.length && <p className="overview-empty">暂无待办或进行中的任务</p>}
+      {section("最近文件",files,true)}
     </aside>
   </>;
 }
