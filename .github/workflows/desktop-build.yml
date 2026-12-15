@@ -1,4 +1,4 @@
-name: Desktop M0
+name: Desktop M1
 on:
   workflow_dispatch:
 
@@ -12,6 +12,7 @@ jobs:
       matrix:
         include:
           - { os: windows-2022, rid: win-x64, bundle: nsis, pattern: "nsis/*.exe" }
+          - { os: windows-11-arm, rid: win-arm64, bundle: nsis, pattern: "nsis/*.exe" }
           - { os: macos-15, rid: osx-arm64, bundle: dmg, pattern: "dmg/*.dmg" }
           - { os: ubuntu-24.04, rid: linux-x64, bundle: deb, pattern: "deb/*.deb" }
     runs-on: ${{ matrix.os }}
@@ -41,8 +42,14 @@ jobs:
           npm --prefix web run build
       - name: Stage the managed workbench
         run: dotnet publish src/FF.AgentCollaboration/FF.AgentCollaboration.csproj -c Release -r ${{ matrix.rid }} --self-contained true -o desktop/src-tauri/host
+      - name: Check desktop host and Codex contracts
+        if: matrix.rid == 'win-x64'
+        run: |
+          python tests/check_desktop_m1.py desktop/src-tauri/host/FF.AgentCollaboration.dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/check_platform_drivers.py desktop/src-tauri/host/FF.AgentCollaboration.dll --mcp-ask
       - name: Probe WebView2
-        if: runner.os == 'Windows'
+        if: matrix.rid == 'win-x64'
         run: |
           dotnet build desktop/checks/windows/Probe.csproj -c Release
           python desktop/checks/windows/run.py desktop/src-tauri/host/FF.AgentCollaboration.exe dotnet desktop/checks/windows/bin/Release/net10.0-windows/Probe.dll
@@ -63,7 +70,7 @@ jobs:
         run: npm run build -- --bundles ${{ matrix.bundle }}
       - uses: actions/upload-artifact@v4
         with:
-          name: ff-desktop-m0-${{ matrix.rid }}
+          name: ff-desktop-m1-${{ matrix.rid }}
           path: desktop/src-tauri/target/release/bundle/${{ matrix.pattern }}
           if-no-files-found: error
           retention-days: 7

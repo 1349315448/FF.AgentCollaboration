@@ -92,6 +92,7 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
         {
             watch.Pending=key;
             watch.Since=clock.GetTimestamp();
+            DesktopNotices.Raise(DesktopNotice.Approval);
         }
         if (watch.Notified.Contains(key) || clock.GetElapsedTime(watch.Since)<ApprovalGrace || events.HasUnlockedPage) return;
 
@@ -152,6 +153,7 @@ internal sealed class AgentInterruptMonitor(WorkbenchStartup startup,WorkbenchEv
             using var db=new WorkbenchStore(startup.Root);
             if (db.RecordInterrupt(window,reason,summary,run,startedAt,reference,recovery) is not { } alert) return;
             events.Changed();
+            DesktopNotices.Raise(DesktopNotice.Interrupted);
             notices.QueueBlocked(alert.Topic,alert.Post,alert.Notice);
         }
         catch (Exception error) when (error is SqliteException or WorkbenchError or IOException)

@@ -56,6 +56,8 @@ internal static class AgentCommandEndpoints
                 return Respond(activePull ? DeliveryInbox.Describe(state,caller.Id,body) : new(body));
             }
             var reply=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);
+            if (DesktopNotices.CompletesTask(name,input))
+                DesktopNotices.Raise(DesktopNotice.Completed);
             if (name == CollaborationTools.RequestUserConfirmation && (string?)JsonNode.Parse(reply.Body)?["id"] is string card)
                 notifications.QueueConfirmation(caller.TopicId,card,(string)input["title"]!);
             return Respond(reply,DeliveryInbox.IsTextCommand(name));

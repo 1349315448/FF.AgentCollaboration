@@ -21,8 +21,11 @@ internal sealed class NotificationService(WorkbenchStartup startup,WorkbenchEven
 {
     private readonly Channel<(string Topic,OfflineNotice Notice)> cards=Channel.CreateBounded<(string,OfflineNotice)>(32);
 
-    internal void QueueConfirmation(string topic, string id, string title) =>
+    internal void QueueConfirmation(string topic, string id, string title)
+    {
+        DesktopNotices.Raise(DesktopNotice.Approval);
         cards.Writer.TryWrite((topic,new("confirmation_card","工作台有待确认事项",title,id)));
+    }
 
     internal bool QueueBlocked(string topic,string id,string summary,string title="工作台 Agent 异常停工") =>
         cards.Writer.TryWrite((topic,new("blocked",title,summary,id)));
@@ -34,6 +37,7 @@ internal sealed class NotificationService(WorkbenchStartup startup,WorkbenchEven
         string title = WorkbenchInput.Text(notice.Title,"邮件主题",120).ReplaceLineEndings(" ");
         string summary = WorkbenchInput.Text(notice.Summary,"邮件摘要",1000);
         string? dedupeKey = notice.DedupeKey == null ? null : WorkbenchInput.Text(notice.DedupeKey,"通知去重键",120);
+        if (notice.Kind=="task_completed") DesktopNotices.Raise(DesktopNotice.Completed);
         var send=channel.Prepare();
         if (send==null) return new(false,"not_configured");
         if (events.HasUnlockedPage) return new(false,"ui_active");

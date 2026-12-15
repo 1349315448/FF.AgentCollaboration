@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FF 工作台</title>
+<style>
+  :root {
+    color-scheme: dark light;
+    --bg: #111318;
+    --card: #1c202a;
+    --border: rgba(255, 255, 255, .08);
+    --text: #ededf0;
+    --muted: #9898a2;
+    --accent: #58a6ff;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fa;
+      --card: #ffffff;
+      --border: rgba(15, 23, 42, .08);
+      --text: #181b20;
+      --muted: #64748b;
+      --accent: #2563eb;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    height: 100%; margin: 0;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.5 "Inter", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  main {
+    min-height: 100%; display: grid; place-items: center; padding: 24px;
+  }
+  .splash {
+    display: flex; flex-direction: column; align-items: center; gap: 14px;
+    padding: 32px 40px; border-radius: 14px;
+    background: var(--card); border: 1px solid var(--border);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .14);
+    text-align: center;
+  }
+  .mark { width: 52px; height: 52px; display: block; }
+  .status {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-size: 15px; font-weight: 600; letter-spacing: .01em;
+  }
+  .spinner {
+    width: 16px; height: 16px; border-radius: 50%;
+    border: 2px solid var(--border); border-top-color: var(--accent);
+    animation: spin .8s linear infinite; flex: none;
+  }
+  .hint { margin: 0; font-size: 12px; color: var(--muted); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<main>
+  <section class="splash" role="status" aria-live="polite">
+    <svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="#13232e"/>
+      <path d="M5 24V12c0-3 1-5 4-6l16-4-4 5-10 3c-1 .4-2 1-2 3v6z" fill="#bcecff"/>
+      <path d="M13 29V17c0-3 1-5 4-6l11-3-4 5-6 2c-1 .4-2 1-2 3v7z" fill="#50c1f1"/>
+    </svg>
+    <div class="status"><span class="spinner" aria-hidden="true"></span><span>正在启动本机工作台…</span></div>
+    <p class="hint">首次启动会初始化工作台宿主，请稍候</p>
+  </section>
+</main>
+</body>
+</html>
