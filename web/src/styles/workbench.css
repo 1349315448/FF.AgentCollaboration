@@ -896,6 +896,14 @@ textarea { resize: vertical; min-height: 64px; }
 .settings-nav button { text-align:left; min-height:32px; padding-inline:8px; }
 .settings-nav button[aria-pressed=true] { color:var(--text); background:var(--selected); border-radius:var(--radius-medium); font-weight:600; }
 .settings-layout .settings-scroll { padding:0 20px 15px; }
+.panel-loading {
+  display:flex; align-items:center; justify-content:center; gap:9px;
+  min-height:min(240px,40vh); padding:16px; color:var(--muted);
+  font-size:var(--font-control); overflow-wrap:anywhere;
+}
+.settings-scroll>.panel-loading,.settings-scroll>div:has(>.panel-loading) {height:100%}
+.settings-scroll>div>.panel-loading {height:100%}
+.workspace-layout>.panel-loading {min-height:0}
 #settings-feedback { display:block; flex:none; padding:7px 14px; margin:0; border-top:1px solid var(--line); }
 #settings-feedback:empty { display:none; }
 #save-paths { margin-top:8px; }
@@ -1077,7 +1085,9 @@ dialog.mention-picker {
 }
 .remove-project-btn { margin-inline-start: auto; flex: none; }
 #engine-login-dialog { width:min(760px, 94vw); }
-#engine-login-terminal { height:clamp(180px, 52vh, 540px); padding:8px; background:var(--terminal); }
+#engine-login-terminal { height:clamp(180px, 52vh, 540px); padding:8px; overflow:hidden; background:var(--terminal); }
+#engine-login-terminal .xterm { height:100% }
+:is(#engine-login-terminal,.terminal-viewport) .xterm { letter-spacing:normal; word-spacing:normal; font-variant-ligatures:none }
 #engine-login-status { margin-right:auto; color:var(--muted); }
 
 .new-agent-tabs {display:flex;gap:4px;padding:6px 12px;border-bottom:1px solid var(--line);}.new-agent-tabs button {border:0;border-radius:4px;background:transparent;padding:4px 10px;color:var(--muted);}.new-agent-tabs button[aria-selected=true] {background:var(--raised);color:var(--text);}

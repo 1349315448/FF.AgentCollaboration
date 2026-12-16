@@ -2,6 +2,7 @@ import { openWorkbenchSocket } from "../services/workbenchPage";
 import { accountReady, checkAccount, checkDshCredentials, engineNames, saveDshCredentials } from "../services/engines";
 import { byId, feedback } from "./dom.js";
 import { subscribeTheme, terminalTheme } from "../services/theme";
+import { terminalFont } from "../services/terminalFont";
 
 export { accountReady, checkAccount };
 
@@ -104,7 +105,7 @@ export function openEngineLogin(engine, project) {
   status.textContent = "请在终端完成登录";
   verify.disabled = false;
   dialog.showModal();
-  const term = new Terminal({fontSize:13, cursorBlink:true, scrollback:500, theme:terminalTheme()});
+  const term = new Terminal({...terminalFont, cursorBlink:true, scrollback:500, theme:terminalTheme()});
   const unsubscribeTheme = subscribeTheme(() => { term.options.theme = terminalTheme(); });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -120,6 +121,9 @@ export function openEngineLogin(engine, project) {
   term.onData(data => send(new TextEncoder().encode(data)));
   let confirmed = false;
   const controller = new AbortController();
+  document.fonts?.ready.then(() => {
+    if (!controller.signal.aborted && dialog.open) resize();
+  });
   async function verifyAccount() {
     if (!dialog.open || verify.disabled) return;
     verify.disabled = true;

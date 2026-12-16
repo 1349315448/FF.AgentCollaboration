@@ -124,6 +124,9 @@ function makePane(agent) {
   });
   pane.observer.observe(viewport);
   pane.observer.observe(actions);
+  document.fonts?.ready.then(() => {
+    if (panes.get(agent.id) === pane && viewport.isConnected) fitPane(pane);
+  });
   term.onData(text => {
     text = text.replace(replayReports, "");
     if (text) sendBytes(pane, bytes.encode(text));

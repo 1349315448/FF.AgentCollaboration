@@ -204,8 +204,6 @@ internal static class EngineExecutable
         string cli = engine switch { "qoder" => "qodercli", "antigravity" => "agy", MiniMaxEngine.Id => MiniMaxEngine.Command, _ => engine };
         string? path = HostCommand.OnUnixPath(cli);
         if (path != null) return path;
-        string local = Path.Combine(home, ".local", "bin", cli);
-        if (HostCommand.IsUnixExecutable(local)) return local;
         string bundled = Path.Combine(home, ".minimax-code", "bin", cli);
         return engine == MiniMaxEngine.Id && HostCommand.IsUnixExecutable(bundled) ? bundled : null;
     }

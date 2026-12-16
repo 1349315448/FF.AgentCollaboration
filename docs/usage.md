@@ -195,6 +195,8 @@ CLI 显示的上下文用量达到 80% 时，Agent 可在个人知识库保存�
 
 在「工作台配置 → CLI 引擎」查看本机版本和更新方式。按提示关闭占用该引擎的终端，再点「更新」或打开「更新指南」。TRAE 和 ZCode 提供安装指南，ZCode 需选择带交互终端的独立 CLI。自行构建时可通过 `FF_ZCODE_EXE` 指向入口。
 
+Linux 和 macOS 从桌面启动时，工作台优先使用进程继承的 PATH，再查找常用用户目录、Homebrew、nvm、fnm、Volta、asdf 和 mise。安装完成后点「重新检测」。自定义安装位置不在这些目录时，请从能运行 node、npm 和目标 CLI 的终端启动工作台。
+
 CodeBuddy 需要 Node.js 18.20.8 或更高版本。选择 TRAE 中国版 CLI 2.0 时，工作台会提示账号限制；可在安装前核对自己的账号资格。[TRAE CLI 2.0 官方说明](https://docs.trae.cn/cli_about-trae-code-cli-2)
 
 OpenCode 支持 1.1.34 及之后的 1.x 和 2.4.2 及之后的 2.x，可在当前项目新建和恢复会话。Cursor CLI 需支持 `--plugin-dir`，历史会话在原生终端用 `/resume` 选择。两个引擎均可从新建 Agent 窗口打开官方安装指南，模型额度可在对应的服务商账号查看。[OpenCode CLI](https://opencode.ai/docs/cli/) · [Cursor CLI 参数](https://cursor.com/docs/cli/reference/parameters) · [Cursor 斜杠指令](https://cursor.com/docs/cli/reference/slash-commands)

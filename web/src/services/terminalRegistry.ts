@@ -4,6 +4,7 @@ import { createElement } from "react";
 import type { PanePresentation } from "../components/workspace/panePresentation";
 import { AgentPane } from "../components/workspace/AgentPane";
 import { subscribeTheme, terminalTheme } from "./theme";
+import { terminalFont } from "./terminalFont";
 
 interface TerminalHandle { dispose(): void; open(element: HTMLElement): void; loadAddon(addon: FitHandle): void; options: { cursorBlink: boolean; theme: Record<string, string> } }
 interface FitHandle { fit(): void }
@@ -30,8 +31,7 @@ export function mountTerminal(container: HTMLElement) {
   const host = { root, element, slot: container };
   renderPane(host);
   const term = new Terminal({
-    fontFamily: '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
-    fontSize: 13, cursorBlink: true, scrollback: 4000, minimumContrastRatio: 4.5,
+    ...terminalFont, cursorBlink: true, scrollback: 4000, minimumContrastRatio: 4.5,
     theme: terminalTheme(),
     windowsPty: { backend: "conpty" }
   });

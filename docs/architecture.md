@@ -28,6 +28,7 @@
 
 ### 1.3 跨平台与跨端边界
 
+- Unix 的环境检查与引擎探测复用 UnixCommandPath。按继承顺序查找绝对路径，再检查常用安装位置。每次重新探测，不执行用户 shell 启动脚本。HostCommand.Resolve 和 Unix PTY 都给子进程补齐搜索路径，不修改宿主全局环境。
 - **跨 OS（Windows / macOS / Linux）**：伪终端通过 `ITerminalProcess` 隔离（Windows ConPTY + JobObject，macOS/Linux Go `FF.AgentCollaboration.Pty` 边车）；命令/路径解析统一走 `HostCommand` / `ProjectFolders`；本地凭据加密统一走 `IDataProtectionProvider`；发布布局统一走 `Shared/PluginLayout.cs`。
 - **跨终端（本机浏览器 / 远程电脑 / 远程手机 PWA / 局域网端）**：后端中间件与前端页面上下文统一派生会话能力（本机独占、全权工作台、配对受限端），业务路由与 UI **只检查能力语义，不散写 `location.hostname === "127.0.0.1"` 或拼装多个 Header 判断**。
 

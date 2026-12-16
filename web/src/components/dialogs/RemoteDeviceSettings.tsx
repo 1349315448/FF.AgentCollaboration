@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
+import { PanelLoading } from "../common/PanelLoading";
 import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
 
 interface Device { id:string; name:string; kind:string; online:boolean; lastActive:string|null; transport:string }
@@ -7,7 +8,8 @@ interface PairKey { format:string; portal:string; code:string; expiresAt:string 
 interface Privacy { configured:boolean; locked:boolean; remote:boolean; others:number }
 
 export function RemoteDeviceSettings() {
-  const [devices,setDevices]=useState<Device[]|null>(null),[code,setCode]=useState(""),[configured,setConfigured]=useState(false);
+  const [devices,setDevices]=useState<Device[]|null>(null),[code,setCode]=useState(""),[configured,setConfigured]=useState<boolean>();
+  const [privacyFailed,setPrivacyFailed]=useState(false);
   const [listFailed,setListFailed]=useState(false);
   const deviceRequest=useRef<AbortController|null>(null);
   const [key,setKey]=useState<PairKey|null>(null),[qr,setQr]=useState(""),[notice,setNotice]=useState("");
@@ -33,7 +35,9 @@ export function RemoteDeviceSettings() {
   useEffect(()=>{
     const privacyRequest=new AbortController();
     refresh();
-    void request<Privacy>("/access/privacy",{signal:privacyRequest.signal}).then(value=>setConfigured(value.configured)).catch(()=>{});
+    if(fullControlWorkbench) void request<Privacy>("/access/privacy",{signal:privacyRequest.signal}).then(value=>{
+      if(!privacyRequest.signal.aborted) setConfigured(value.configured);
+    },()=>{if(!privacyRequest.signal.aborted) setPrivacyFailed(true);});
     const update=()=>refresh();
     window.addEventListener("ff:state-changed",update);
     return ()=>{
@@ -82,9 +86,12 @@ export function RemoteDeviceSettings() {
     await request(`/access/devices/${device.id}?revoke=${permanent}`,{method:"DELETE"});
     setRevoke(null);refresh(true);
   }
+  if(devices===null && !listFailed) return <PanelLoading label="正在加载设备列表…"/>;
+  if(fullControlWorkbench && configured===undefined && !privacyFailed) return <PanelLoading/>;
   return <section className="remote-device-settings">
     <h3>远程与设备管理</h3>
-    {fullControlWorkbench && <>
+    {privacyFailed && <p role="alert">无法读取锁屏设置，请重新打开此页。</p>}
+    {fullControlWorkbench && !privacyFailed && <>
       {!remoteWorkbench && <form onSubmit={event=>{event.preventDefault();void perform(async()=>{
         await request("/access/privacy/code",{method:"PUT",body:{code}});
         setCode("");setConfigured(true);setNotice("锁屏码已保存");
@@ -106,10 +113,10 @@ export function RemoteDeviceSettings() {
         <button type="button" className="ui-button" onClick={exportKey}>导出 .ffkey</button>
       </div>}
     </>}
-    {devices===null && (listFailed ? <div className="remote-device-controls">
+    {devices===null && listFailed && <div className="remote-device-controls">
       <small role="alert">设备列表加载失败。</small>
       <button type="button" className="ui-button" onClick={()=>{setListFailed(false);refresh(true);}}>重试</button>
-    </div> : <small role="status"><span className="save-progress" aria-busy="true" aria-hidden="true"/>正在加载设备列表…</small>)}
+    </div>}
     {devices?.length===0 && <small>尚未绑定远程设备。</small>}
     {devices?.map(device=><div className="remote-device-row" key={device.id}>
       <div className="remote-device-title">

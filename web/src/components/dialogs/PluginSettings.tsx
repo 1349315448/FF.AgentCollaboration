@@ -7,6 +7,7 @@ import {
   type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary, type PluginToolGrant,
 } from "../../services/plugins";
 import "./plugins.css";
+import { PanelLoading } from "../common/PanelLoading";
 
 type EditorState = {plugin:PluginSummary; preview?:PluginPreview; remove?:boolean};
 const emptyBinding=(projectPath:string|null):PluginBinding=>({
@@ -53,6 +54,7 @@ export function PluginSettings() {
   }
 
   if(!fullControlWorkbench) return <p>请在本机或已绑定的远程工作台管理插件。</p>;
+  if(!catalog) return <PanelLoading error={error} retry={()=>{setRefresh(n=>n+1);}}/>;
   return <section className="plugin-settings">
     <header className="plugin-heading">
       <div>

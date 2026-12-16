@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PanelLoading } from "../common/PanelLoading";
 import { request } from "../../services/api";
 
 interface Preset { id:string; label:string; host:string; port:number; security:string }
@@ -13,6 +14,8 @@ export function EmailReminderSettings() {
   const [hasPassword,setHasPassword] = useState(false);
   const [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false);
+  const [loaded,setLoaded] = useState(false);
+  const [attempt,retry] = useState(0);
   function apply(data:Settings) {
     setConfiguration(data.settings ?? empty);
     setPresets(data.presets);
@@ -21,11 +24,16 @@ export function EmailReminderSettings() {
   }
   useEffect(()=>{
     const controller=new AbortController();
-    request<Settings>("/email",{signal:controller.signal}).then(apply,error=>{
+    request<Settings>("/email",{signal:controller.signal}).then(data=>{
+      if(controller.signal.aborted) return;
+      apply(data);
+      setLoaded(true);
+    },error=>{
       if(!controller.signal.aborted) setNotice(error.message);
     });
     return ()=>controller.abort();
-  },[]);
+  },[attempt]);
+  if(!loaded) return <PanelLoading error={notice} retry={()=>{setNotice("");retry(n=>n+1);}}/>;
   async function save() {
     setBusy(true);setNotice("");
     try {

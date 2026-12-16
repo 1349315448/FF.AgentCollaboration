@@ -1,4 +1,5 @@
 import { lazy, Suspense, useSyncExternalStore } from "react";
+import { PanelLoading } from "../common/PanelLoading";
 import { NodePreferences } from "../federation/Federation";
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
@@ -21,7 +22,7 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
   const officeStyle = useOfficeStyle();
   return (
   <div className="settings-scroll" data-resource={category==="mcps"||category==="skills"}>
-    <Suspense fallback={null}>
+    <Suspense fallback={<PanelLoading/>}>
     <div id="settings-section-general" hidden={category!=="general"}>
       <section>
         <h3>外观</h3>

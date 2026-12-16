@@ -5,10 +5,12 @@ import { secretCatalog, secretFileSize, secretUpload, type SecretKind, type Secr
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { SecretFileField } from "../common/SecretFileField";
 import { SecretValueInput } from "../common/SecretValueInput";
+import { PanelLoading } from "../common/PanelLoading";
 
 export function SecretSettings() {
   const [catalog,setCatalog]=useState<{secrets:SecretMetadata[];projects:string[]}>();
   const [error,setError]=useState("");
+  const [attempt,retry]=useState(0);
   const [editing,setEditing]=useState<SecretMetadata|null>();
   const [scope,setScope]=useState<"global"|"project">("global");
   const [kind,setKind]=useState<SecretKind>("text");
@@ -23,7 +25,7 @@ export function SecretSettings() {
       if(!controller.signal.aborted) setError(error.message);
     });
     return ()=>controller.abort();
-  },[]);
+  },[attempt]);
 
   function edit(secret:SecretMetadata|null) {
     setError("");setScope(secret?.scope??"global");setKind(secret?.kind??"text");setFile(null);setShowValue(false);setEditing(secret);
@@ -70,6 +72,7 @@ export function SecretSettings() {
   }
 
   if(!fullControlWorkbench) return <p>请在本机或已绑定的远程工作台管理密钥。</p>;
+  if(!catalog) return <PanelLoading error={error} retry={()=>{setError("");retry(n=>n+1);}}/>;
   const projectPaths=new Set(catalog?.projects??[]);
   for(const secret of catalog?.secrets??[]) if(secret.projectPath) projectPaths.add(secret.projectPath);
   const shortName=(path:string)=>path.split(/[\\/]/).filter(Boolean).at(-1)??path;
