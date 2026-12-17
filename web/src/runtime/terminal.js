@@ -32,9 +32,10 @@ function fitPane(pane) {
   if (isLayoutAnimating()) { pane.pendingFit = true; return; }
   const width = Math.min(pane.element.clientWidth, document.documentElement.clientWidth);
   if (width < 240) return;
-  const keepBottom = pane.view?.effectiveTerminalMode === "platform" && atTerminalBottom(pane.term);
+  const keepBottom = pane.scrollOnFit || (pane.view?.effectiveTerminalMode === "platform" && atTerminalBottom(pane.term));
   pane.fit.fit();
   if (keepBottom) pane.term.scrollToBottom();
+  pane.scrollOnFit = false;
   if (!pane.view?.agent.online || pane.socket?.readyState !== WebSocket.OPEN) return;
   const { cols, rows } = pane.term;
   const size = cols + "x" + rows;

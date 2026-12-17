@@ -4,7 +4,7 @@ import { confirmAction } from "../services/feedback";
 import { movePane, panes } from "../services/terminalRegistry";
 import { layout, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
 import { fitPane } from "./terminal.js";
-import { terminalTileLimit, terminalTiles, workspacePreferences } from "./workspaceModes.js";
+import { restoredWorkstation, terminalTileLimit, terminalTiles, workspacePreferences } from "./workspaceModes.js";
 
 const layoutKey = "lx.agent.workbench.layout";
 const narrow = matchMedia("(width < 900px)");
@@ -22,14 +22,14 @@ function readLayout(topic) {
     ...workspacePreferences({...saved,openedIds:opened}),
     activeWindowId: (saved?.workspaceMode === "code" ? saved.codeActiveWindowId : null) ?? saved?.activeWindowId ?? saved?.primaryWindowId ?? null,
     openedIds: [...new Set(opened)].filter(id => ids.includes(id)).slice(0, terminalTileLimit),
-    focusedWindowId: null, workstationFocusedId:null,
+    focusedWindowId: null, workstationFocusedId:restoredWorkstation(saved, ids),
     chatRatio: Number.isFinite(saved?.chatRatio) ? Math.min(.55,Math.max(.27,saved.chatRatio)) : .38
   };
 }
 
 function saveLayout() {
   if (!selectedTopicId) return;
-  const { focusedWindowId, workstationFocusedId, ...preferences } = layout;
+  const { focusedWindowId, ...preferences } = layout;
   try { localStorage.setItem(layoutKey + "." + selectedTopicId, JSON.stringify(preferences)); }
   catch { /* 浏览器禁用存储不会影响当前终端。 */ }
 }
@@ -250,7 +250,10 @@ function layoutPanes(moving = null) {
   if (!ids.includes(layout.workstationFocusedId)) {
     const wasFocused=layout.workstationFocusedId!==null;
     layout.workstationFocusedId = null;
-    if (wasFocused) publishFrame();
+    if (wasFocused) {
+      saveLayout();
+      publishFrame();
+    }
   }
   if (opened.length !== layout.openedIds.length || layout.activeWindowId && !ids.includes(layout.activeWindowId)) {
     layout.openedIds = opened;
@@ -303,7 +306,9 @@ function layoutPanes(moving = null) {
     const collapsed = folded.includes(id);
     const target = collapsed ? tray : id === left ? leftPanes : rightPanes;
     const refit = el.parentElement !== target || el.hidden || el.dataset.collapsed !== String(collapsed);
-    movePane(pane, target);
+    const entering = !collapsed && (el.hidden || el.dataset.collapsed !== "false" ||
+      (id === left && pane.slot !== leftPanes));
+    movePane(pane, target, entering);
     el.hidden = false;
     el.style.order = tiles.visible.indexOf(id);
     el.dataset.collapsed = String(collapsed);

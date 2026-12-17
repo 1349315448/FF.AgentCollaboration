@@ -1,5 +1,15 @@
 # 消息与交付
 
+## 引用项目技能
+
+群聊或平台终端输入框输入 `/`，选中项目技能再写要求。收到 `【项目技能：.agents/review-ui】` 后按原键读取。
+
+```json
+{"command":"read_project_skill","args":{"key":".agents/review-ui"}}
+```
+
+CLI 可用 `FF.AgentCollaboration agent read-project-skill --key .agents/review-ui`。每个引用读一次。只读当前项目中本引擎可用的技能。文件已删除、权限不符或无法读取时，请用户重选。不要回显技能全文或把它转发给外部成员。
+
 ## 找收件人
 
 - 同组用 `@名称`。发件身份由当前窗口凭据决定。只在用户授权范围内操作。

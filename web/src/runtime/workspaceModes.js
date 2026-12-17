@@ -21,6 +21,12 @@ export function activeTerminal(ids, layout) {
   return [layout.focusedWindowId, layout.activeWindowId].find(id=>ids.includes(id)) ?? ids[0];
 }
 
+// The last active terminal can still be set after an explicit return to the office.
+export function restoredWorkstation(saved, ids) {
+  const id = saved?.workstationFocusedId;
+  return saved?.workspaceMode === "workstation" && ids.includes(id) ? id : null;
+}
+
 export const terminalTileLimit = 9;
 
 export function terminalTiles(opened, width, height, active) {

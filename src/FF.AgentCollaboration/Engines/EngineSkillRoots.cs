@@ -45,7 +45,7 @@ internal static class EngineSkillRoots
         _=>Project(t.Engine,t.Project)
     };
 
-    internal static (NativeSkill[] Native,List<string> Issues) Inventory(string? project)
+    internal static (NativeSkill[] Native,List<string> Issues) Inventory(string? project,bool projectOnly=false)
     {
         var seen=new Dictionary<string,HashSet<string>>(OperatingSystem.IsWindows()?StringComparer.OrdinalIgnoreCase:StringComparer.Ordinal);
         var protectedSkills=new HashSet<string>(seen.Comparer);
@@ -74,23 +74,26 @@ internal static class EngineSkillRoots
             catch(Exception error) when(error is IOException or UnauthorizedAccessException or WorkbenchError)
             {issues.Add(engine+" · 未能完整读取 "+root);}
         }
-        foreach(var engine in EngineNames.All)
+        if (!projectOnly)
         {
-            try {
-                string user=User(engine,project);
-                Scan(user,engine,isolatedUser:engine=="zcode");
-                if(engine=="codex") Scan(Path.Combine(user,".system"),engine,readOnly:true);
-            } catch(WorkbenchError e){issues.Add(engine+" · "+e.Message);}
-            if(project!=null) Scan(Project(engine,project),engine);
+            foreach(var engine in EngineNames.All)
+            {
+                try {
+                    string user=User(engine,project);
+                    Scan(user,engine,isolatedUser:engine=="zcode");
+                    if(engine=="codex") Scan(Path.Combine(user,".system"),engine,readOnly:true);
+                } catch(WorkbenchError e){issues.Add(engine+" · "+e.Message);}
+            }
+            foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor"}) Scan(Path.Combine(Home,".agents","skills"),engine,isolatedUser:engine=="zcode");
+            Scan(Path.Combine(Environment.GetEnvironmentVariable("DSH_AGENTS_HOME") ?? Path.Combine(Home,".agents"),"skills"),"dsh");
         }
-        foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor"}) Scan(Path.Combine(Home,".agents","skills"),engine,isolatedUser:engine=="zcode");
-        Scan(Path.Combine(Environment.GetEnvironmentVariable("DSH_AGENTS_HOME") ?? Path.Combine(Home,".agents"),"skills"),"dsh");
         if(project!=null)
         {
+            foreach(var engine in EngineNames.All) Scan(Project(engine,project),engine);
             Scan(Project("claude",project),"copilot");
             foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor","dsh"}) Scan(Path.Combine(project,".agents","skills"),engine);
             var ancestors=new List<string>();
-            for(var d=new DirectoryInfo(project);d!=null;d=d.Parent)
+            for(var d=projectOnly?null:new DirectoryInfo(project);d!=null;d=d.Parent)
             {
                 if(!ProjectFolders.Same(d.FullName,project)) ancestors.Add(d.FullName);
                 if(!Path.Exists(Path.Combine(d.FullName,".git"))) continue;

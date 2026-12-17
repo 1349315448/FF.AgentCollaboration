@@ -17,6 +17,8 @@
 | **Application（业务应用）** | `Application/` | 按业务子域组织的用例服务：窗口生命周期、投递与回执、跨 Agent 协作与确认、联邦协作、访问控制/锁屏/远程设备、离线通知编排 | 底层帧编解码、原生 SQL、Win32/POSIX 细节、HTTP Header 拼装 |
 | **Presentation（接入层）** | `Presentation/{Http,Mcp,Cli}/` | 薄路由、参数反序列化、声明式访问权限 Filter、MCP stdio 与 CLI 参数解析，调用 `Application` 返回结果 | 写跨表 SQL、手写分散权限 `if`、吞异常 |
 
+**项目技能引用。** 全控页面按需请求 `GET /api/topics/{id}/project-skills`。宿主用小组确定项目，复用 `EngineSkillRoots` 的项目目录扫描并合并已启用的项目托管技能，只返回可选项元数据。群聊与平台窗格共享选择器。信封只携带引用及读取提示。Agent 从 `collab_call` 或 CLI 调用 `read_project_skill` 时，`ProjectSkills` 以窗口凭据重新限定项目与引擎，按目录键精确匹配。原生文件走受保护读取，托管项从技能包取主文档。输入键不拼入磁盘路径。
+
 ### 1.2 前端四层架构（`web/src/`）
 
 | 层级 | 目录 | 职责与边界 |

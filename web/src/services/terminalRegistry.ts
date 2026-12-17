@@ -10,6 +10,8 @@ interface TerminalHandle { dispose(): void; open(element: HTMLElement): void; lo
 interface FitHandle { fit(): void }
 interface PaneHost {
   root: Root; element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation;
+  revealId?: number;
+  scrollOnFit?: boolean;
 }
 interface PaneRuntime extends PaneHost {
   term: TerminalHandle; observer: ResizeObserver;
@@ -43,11 +45,16 @@ export function mountTerminal(container: HTMLElement) {
 }
 
 function renderPane(host: PaneHost) {
-  const { element, slot, presentation } = host;
-  flushSync(() => host.root.render(createElement(AgentPane, {element, slot, presentation})));
+  const { element, slot, presentation, revealId } = host;
+  flushSync(() => host.root.render(createElement(AgentPane, {element, slot, presentation, revealId})));
 }
-export function movePane(host: PaneHost, slot: HTMLElement) {
-  if (host.slot === slot) return;
+export function movePane(host: PaneHost, slot: HTMLElement, entering: boolean) {
+  if (host.slot === slot && !entering) return;
+  // A project switch may only hide the element, leaving its slot and both renderers mounted.
+  if (entering) {
+    host.revealId = (host.revealId ?? 0) + 1;
+    host.scrollOnFit = true;
+  }
   host.slot = slot;
   renderPane(host);
 }

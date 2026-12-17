@@ -8,6 +8,8 @@ import { type ChatTarget } from "./chatModel";
 import { ChatMarkedText } from "./ChatMarkedText";
 import { EmojiPicker, MemberPicker } from "./ComposerPicker";
 import { applyInput, emptyDraft, mentionText, replaceText, type BeforeEdit, type ChatDraft, type Marker, type ReusedAttachment } from "./chatDraft";
+import { skillMarks } from "./projectSkillQuery";
+import { useProjectSkills } from "./ProjectSkillPicker";
 import { useMobileViewport } from "../../services/mobileViewport";
 
 export { emptyDraft, type ChatDraft } from "./chatDraft";
@@ -53,6 +55,11 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   const pickerMarker=mode==="@"||mode==="#"?mode:null;
   const match = mentionQuery(draft.text,cursor);
   const recipients = [...new Map(draft.mentions.filter(mention=>mention.marker==="@").map(({target})=>[target.key,target])).values()];
+  const skills=useProjectSkills({topic,field:input,mobile,recipients:recipients.map(row=>row.key),
+    disabled:disabled || busy || !!pendingForward || !!pendingDispatch,
+    insert:(value,start,end)=>write(replaceText(draft,start,end,value),start+value.length),
+    closeOthers:()=>{setMode(null);setSheet(false);},error:setError});
+  const projectMarks=skillMarks(draft.text);
   const human = recipients.find(choice=>choice.kind==="human");
   const search=match?.marker===pickerMarker?match.term.toLocaleLowerCase():"";
   const listed=new Set<string>();
@@ -88,6 +95,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   });
 
   function write(value:ChatDraft,position:number) {
+    skills.close();
     caret.current=position;
     edit.current=null;
     setCursor(position);setMode(null);setSheet(false);setError("");
@@ -246,6 +254,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     edit.current=null;
     const text=field.value, position=field.selectionStart;
     const next=applyInput(draft,text,position,previous);
+    skills.change(field);
     update(next);setCursor(position);setActive(0);setSheet(false);
     const query=mentionQuery(text,position);
     setMode(query && !next.mentions.some(mention=>position>mention.start && position<=mention.start+mentionText(mention).length)?query.marker:null);
@@ -305,6 +314,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   async function send(event?:FormEvent, allowGroupOnly=false) {
     event?.preventDefault();
     if (disabled || submitting.current || !canSendChat(topic.id)) return;
+    skills.close();
     if (pendingDispatch) {
       if (!recipients.length) {
         setError("请先 @ 选择要补投的收件人。");
@@ -394,6 +404,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     }
     submitting.current=true;setBusy(true);setError("");
     try {
+      if (projectMarks.length) await skills.validate(draft.text);
       if (temporary && !await confirmAction("附件超过 200 MiB。使用临时传输，文件在上传完成后 24 小时有效。继续发送？", {confirmLabel:"发送"})) return;
       if (!input.current?.isConnected || !canSendChat(topic.id)) return;
       if (!draft.requestId) update({...draft,requestId});
@@ -406,6 +417,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     if (event.nativeEvent.isComposing || event.keyCode===229) return;
     if (event.key==="Enter" && !canSendChat(topic.id)) {event.preventDefault();return;}
     if (event.key==="Enter" && event.shiftKey) return;
+    if (skills.onKey(event)) return;
     if (mode && event.key==="Escape") {event.preventDefault();setMode(null);return;}
     if (pickerMarker && matches.length && ["ArrowDown","ArrowUp","Enter","Tab"].includes(event.key)) {
       event.preventDefault();
@@ -478,20 +490,21 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       <button type="button" className="text-button" aria-label="取消转发" disabled={busy} onClick={()=>{setPendingForward(null);setMode(null);setSheet(false);}}>×</button>
     </div>}
     <div className="chat-compose-box">
-      <div className="chat-editor" data-highlight={draft.mentions.length>0&&!composing}>
+      <div className="chat-editor" data-highlight={(draft.mentions.length>0||projectMarks.length>0)&&!composing}>
         <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
-          <ChatMarkedText text={draft.text} marks={draft.mentions.map(mention=>({start:mention.start,text:mentionText(mention)}))}/>
+          <ChatMarkedText text={draft.text} marks={[...projectMarks,...draft.mentions.map(mention=>({start:mention.start,text:mentionText(mention)}))]}/>
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
         <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
-        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):"@ 选收件人 · # 引用成员"} value={draft.text}
-        aria-expanded={!!pickerMarker} aria-controls={pickerMarker?"chat-recipients":undefined}
+        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):"@ 选收件人 · # 引用成员 · / 项目技能"} value={draft.text}
+        aria-expanded={!!pickerMarker || skills.open} aria-controls={skills.open?skills.id:pickerMarker?"chat-recipients":undefined}
         onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
         onCompositionEnd={()=>setComposing(false)}
         onScroll={event=>{if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}
-        onChange={event=>changeText(event.currentTarget)} onSelect={event=>setCursor(event.currentTarget.selectionStart)}
+        onChange={event=>changeText(event.currentTarget)} onSelect={event=>{skills.selectionChanged(event.currentTarget);setCursor(event.currentTarget.selectionStart);}}
           onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
       </div>
+      {skills.panel}
       {pickerMarker && <MemberPicker key={pickerMarker+search} id="chat-recipients" marker={pickerMarker}
         choices={matches} active={active} setActive={setActive} choose={member=>choose(member,pickerMarker)}
         presentation={mobile ? sheet ? "sheet" : "keyboard" : "inline"} anchor={input}
@@ -508,6 +521,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
         <button type="button" className="text-button" title="引用用户或 Agent（只写入正文）" aria-label="引用成员" disabled={disabled || busy}
           aria-expanded={pickerMarker==="#"}
           onClick={()=>openMembers("#")}>#</button>
+        {!pendingForward && !pendingDispatch && skills.button}
         <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
         <button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
           title="回车发送 · Shift+回车换行">{busy?"发送中…":pendingDispatch?"补投":pendingForward?"转发":"发送"}</button>

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { skillMarks } from "./projectSkillQuery";
 
 export interface TextMark { start:number; text:string; href?:string }
 
@@ -50,7 +51,7 @@ export function ChatMarkedText({text,marks}:{text:string; marks:TextMark[]}) {
 export function findChatTextMarks(text:string, addresses:string[], references:string[]):TextMark[] {
   const ordered=(names:string[])=>[...new Set(names)].sort((a,b)=>b.length-a.length);
   const at=ordered(addresses), hash=ordered(references);
-  const links:TextMark[]=[];
+  const links:TextMark[]=skillMarks(text);
   for(const match of text.matchAll(/https?:\/\/[^\s<>"'«»“”，。！？；、（）【】\x60]+/gi)){
     let value=match[0].replace(/[.,!;:]+$/,"");
     for(const [open,close] of [["(",")"],["[","]"]]){

@@ -6,8 +6,8 @@ import { TerminalMount } from "./TerminalMount";
 import { PaneComposer } from "./PaneComposer";
 import { PaneToolbar } from "./PaneToolbar";
 
-interface Props { element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation }
-export function AgentPane({element, slot, presentation}: Props) {
+interface Props { element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation; revealId?: number }
+export function AgentPane({element, slot, presentation, revealId}: Props) {
   const [preferTerminal,setPreferTerminal]=useState(false);
   const platform=!!presentation?.platform;
   const conversation=platform && !preferTerminal;
@@ -23,7 +23,7 @@ export function AgentPane({element, slot, presentation}: Props) {
       <PaneViewContext.Provider value={platform?{conversation,showTerminal,showConversation:()=>setPreferTerminal(false)}:undefined}>
       <PaneHeader />
       <InboxBanner />
-      <TerminalMount />
+      <TerminalMount revealId={revealId} />
       <div className="pane-input-panel">
         <PaneComposer />
         <PaneToolbar />

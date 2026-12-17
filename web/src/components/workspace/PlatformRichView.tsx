@@ -190,7 +190,7 @@ function EngineError({title,text}:{title:string;text?:string}) {
   return <div className="platform-turn-error" role="status"><strong>{title}</strong><div>{text}</div></div>;
 }
 
-export function PlatformRichView({id,project,active,booting=false}:{id:string;project:string;active:boolean;booting?:boolean}) {
+export function PlatformRichView({id,project,active,booting=false,revealId}:{id:string;project:string;active:boolean;booting?:boolean;revealId?:number}) {
   const region=useRef<HTMLDivElement>(null);
   const scroller=useRef<HTMLDivElement>(null);
   const contents=useRef<HTMLDivElement>(null);
@@ -236,7 +236,16 @@ export function PlatformRichView({id,project,active,booting=false}:{id:string;pr
     node.scrollTop=node.scrollHeight;
     lastScrollTop.current=node.scrollTop;
   };
-  useLayoutEffect(followEnd,[entries,active,visible]);
+  // Re-entering a pane starts at the latest turn. Stream updates and tab visibility
+  // changes alone must never pull a reader away from history.
+  useLayoutEffect(()=>{
+    if (!active) return;
+    following.current=true;
+    lastScrollTop.current=0;
+    setAway(false);
+    followEnd();
+  },[active,revealId]);
+  useLayoutEffect(followEnd,[entries,visible]);
   useEffect(()=>{
     if (!contents.current || !scroller.current) return;
     const observer=new ResizeObserver(followEnd);

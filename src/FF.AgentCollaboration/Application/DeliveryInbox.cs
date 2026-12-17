@@ -13,7 +13,7 @@ internal static class DeliveryInbox
     internal const string HintHeader = "X-FF-Pending-Inbox";
 
     internal static bool IsTextCommand(string command) => command is CollaborationTools.ReadSkill or CollaborationTools.ReadKnowledgeSkill
-        or CollaborationTools.ReadTeamSkill or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadDocument;
+        or CollaborationTools.ReadTeamSkill or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadProjectSkill or CollaborationTools.ReadDocument;
 
     internal static AgentReply Describe(WorkbenchStore state,string window,string body,bool plainText=false)
     {

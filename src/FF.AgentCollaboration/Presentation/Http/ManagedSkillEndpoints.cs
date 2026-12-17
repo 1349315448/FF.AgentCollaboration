@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FF.AgentCollaboration.Application;
 using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Infrastructure.Storage;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
@@ -14,6 +15,10 @@ internal static class ManagedSkillEndpoints
     internal static void Map(WebApplication app,WorkbenchStartup startup)
     {
         var group=app.MapGroup("/api/managed-skills");
+        app.MapGet("/api/topics/{id}/project-skills",(string id)=>{
+            using var db=new WorkbenchStore(startup.Root);
+            return ProjectSkills.List(db,db.Topic(WorkbenchInput.Id(id)).Project);
+        }).RequireFullControlPage();
         ManagedSkills Manager()=>new(startup.Root);
         group.MapGet("",(string? project)=>Manager().Catalog(project));
         group.MapGet("/platform/{name}",(string name,string? topic)=>CollaborationSkill.ReadPlatform(name,topic));

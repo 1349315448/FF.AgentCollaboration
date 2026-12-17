@@ -179,6 +179,7 @@ internal static class AgentOperations
                 topic=new {type="string",@enum=CollaborationSkill.Topics(PlatformSkill.Collaboration).Select(item=>item.Id).ToArray()}
             },additionalProperties=false}
         },
+        Mcp.Tool(CollaborationTools.ReadProjectSkill, "Read a referenced project SKILL.md for this window. Pass the exact key from 【项目技能：key】.", "key"),
         Mcp.Tool(CollaborationTools.ReadKnowledgeSkill, "Read the ff-acp-knowledge skill for finding and preserving knowledge and requesting clarification."),
         Mcp.Tool(CollaborationTools.ReadTeamSkill, "Read this window's current leader or member guide for team assignments, shared and personal records, and leadership handover."),
         new
@@ -383,6 +384,8 @@ internal static class AgentOperations
                 return JsonSerializer.Serialize(new {status});
             case CollaborationTools.ReadSkill:
                 return CollaborationSkill.Read((string?)input["topic"]);
+            case CollaborationTools.ReadProjectSkill:
+                return ProjectSkills.Read(state,caller,WorkbenchInput.Text((string?)input["key"],"项目技能",160));
             case CollaborationTools.ReadTeamSkill:
                 return CollaborationSkill.ReadTeam(caller.IsLeader);
             case CollaborationTools.ReadDevelopmentSkill:
