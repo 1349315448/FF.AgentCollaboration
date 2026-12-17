@@ -304,14 +304,17 @@ internal static class AgentOperations
             case CollaborationTools.RequestUserConfirmation:
                 var confirmation = input.Deserialize<UserConfirmationRequest>(KnowledgeJson)
                     ?? throw new WorkbenchError("缺少确认卡片参数");
+                // Kind-specific builders reconstruct the card. Preserve the same validated warning for all of them.
+                var riskNote = string.IsNullOrWhiteSpace(confirmation.RiskNote)
+                    ? null : WorkbenchInput.Text(confirmation.RiskNote,"风险说明",1000);
                 return JsonSerializer.Serialize(new
                 {
-                    id = state.RequestUserConfirmation(grant,(window,project,confirmationId)=>confirmation.Kind switch {
+                    id = state.RequestUserConfirmation(grant,(window,project,confirmationId)=>(confirmation.Kind switch {
                         "secret_create" => SecretVault.SecretCard(state,window,confirmation),
                         "schedule_create" => TaskSchedulerService.Card(state,window,confirmation),
                         "plugin_install" or "plugin_uninstall" or "plugin_grant" => PluginService.Card(state,window,confirmation,confirmationId),
                         _ => ConfirmationExecution.Validate(confirmation,project)
-                    }),
+                    }) with { RiskNote = riskNote }),
                     status = "pending"
                 });
             case CollaborationTools.ListSecrets:

@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 import json
+import os
+import subprocess
 import sqlite3
 import sys
 import tempfile
@@ -64,6 +66,20 @@ def verify(dll,archive,root):
             plugin=api("plugins/install",dict(previewId=preview["previewId"],binding=binding))["plugin"]
             grants="plugins/tool-grants"
             status(http(base,"/api/"+grants),403)
+            if "--ui" in sys.argv:
+                reads=[call(k)["confirmationId"] for k in ["a","b"]]
+                writes=[call(k,tool="category_create")["confirmationId"] for k in ["x","y"]]
+                subprocess.run(["node",Path(__file__).with_name("check_confirmation_batches.cjs"),base,topic,"grants"],
+                               check=True,timeout=120)
+                view,refreshed=page(base)
+                stack.enter_context(refreshed)
+                states=[db.execute("select status from user_confirmations where id=?",(c,)).fetchone()[0] for c in reads+writes]
+                assert states==["completed","completed","rejected","rejected"],states
+                record,=api(grants)
+                assert record["tool"]=="categories" and record["windowId"]==first
+                assert "confirmationId" not in call("new-keyword")
+                api(grants+"/"+record["id"],method="DELETE",code=204)
+                print("PASS persistent read grant from drawer, write requests rejected, no auto-grant on writes")
             write=call(tool="category_create")["confirmationId"]
             confirm(write,code=403)
             assert api(grants)==[]
@@ -96,4 +112,7 @@ def verify(dll,archive,root):
 
 if __name__=="__main__":
     with tempfile.TemporaryDirectory(prefix="ff-grants-") as tmp:
+        for key in list(os.environ):
+            if key.startswith("FF_"): del os.environ[key]
+        os.environ["LOCALAPPDATA"]=str(Path(tmp)/"local")
         verify(Path(sys.argv[1]).resolve(),Path(sys.argv[2]).read_bytes(),Path(tmp).resolve())

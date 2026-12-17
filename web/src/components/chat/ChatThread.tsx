@@ -13,6 +13,8 @@ import { findChatTextMarks } from "./ChatMarkedText";
 import { ChatRichText } from "../common/DataReport";
 import { traceOwners } from "./chatOverview";
 import { ChatReceiptTraces } from "./ChatReceiptTrace";
+import { ConfirmationBatch } from "./ConfirmationBatch";
+import { useConfirmationBatches } from "./useConfirmationBatches";
 import { UserConfirmationCard } from "./UserConfirmationCard";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
@@ -143,8 +145,8 @@ function UpdateApproval({approval,notice}:{approval:UpdateAuthorization;notice:(
   </div>;
 }
 
-export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
-  topic:string; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean; canReply:boolean;
+export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, canReply, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
+  topic:string; visible:boolean; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean; canReply:boolean;
   applications:Map<string,string>; agentApplications:Map<string,string>; groupApplications:Map<string,GroupCollaborationView>; members:Set<string>;
   groupPresence?:Record<string,string>;
   presence:Map<string,ChatPresence>;
@@ -152,6 +154,7 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
   const [cancellingIds,setCancellingIds]=useState<Set<string>>(()=>new Set());
+  const batch=useConfirmationBatches(topic,posts,visible,notice);
   const owners=traceOwners(posts);
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map<string,string>();
@@ -204,7 +207,10 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
     {hasOlder&&<button className="chat-history text-button" type="button" onClick={loadOlder} disabled={busy}>查看更早消息</button>}
     {!posts.length&&busy&&<div className="chat-sync-empty" role="status" aria-live="polite"><span className="chat-sync-spinner" aria-hidden="true"/>正在同步群消息…</div>}
     {!posts.length&&!busy&&<p className="chat-empty">可以发消息，也可以 @ 组员分派任务。</p>}
-    {posts.map(post=>{
+    {batch.drawer}
+    {batch.current.map(post=>{
+      const groupCards=post.confirmation && batch.groups.get(post.confirmation.id);
+      if(groupCards && groupCards[0].id!==post.confirmation?.id) return null;
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
       const system=!!post.application || post.source==="workbench-system" || ["audit","blocked","permission"].includes(post.kind??"");
       const quickReply=canReply && !mine && !system && sendable.get(post.source);
@@ -266,7 +272,11 @@ export function ChatThread({topic, posts, busy, loadOlder, hasOlder, canReply, a
             <ApplicationActions id={post.application} group={group} presence={groupPresence?.[post.application]}
               status={post.kind==="group-application"?group?.status:applications.get(post.application)} notice={notice}/>)}
           {post.authorizations?.map(approval=><UpdateApproval key={approval.id} approval={approval} notice={notice}/>)}
-          {post.confirmation && <UserConfirmationCard topic={topic} confirmation={post.confirmation} notice={notice}/>}
+          {groupCards ? <ConfirmationBatch {...batch.props} cards={groupCards}/> :
+            post.confirmation && <>
+              {batch.props.issue?.id===post.confirmation.id&&<p className="confirmation-error" role="alert">{batch.props.issue.message}</p>}
+              <UserConfirmationCard topic={topic} confirmation={post.confirmation} notice={notice} locked={batch.props.busy}/>
+            </>}
           {post.attachments.length>0&&<div className="chat-attachments">{post.attachments.map(file=>{
             const route=attachmentRoute(topic,post.id,file.key);
             const expired=file.expiresAt!=null && file.expiresAt*1000<=Date.now();

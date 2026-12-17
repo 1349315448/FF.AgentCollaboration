@@ -99,9 +99,10 @@ def verify(executable, case, check_lan=False):
                 chat=api(route+"/chat")
                 assert next(post for post in chat if post["id"]==ident)["confirmation"]["status"]==expected
 
-        approve=card("approval",details="**待确认**")
+        approve=card("approval",details="**待确认**",riskNote="须逐条复核")
         chat=api(route+"/chat")
-        assert next(post for post in chat if post["id"]==approve)["confirmation"]["status"]=="pending"
+        warning=next(post for post in chat if post["id"]==approve)["confirmation"]
+        assert warning["status"]=="pending" and warning["request"]["riskNote"]=="须逐条复核"
         decide(approve,"confirm",403,headers={})
         decide(approve,"confirm",403,headers={**view,"X-FF-Window-Grant":"sender"})
         expect_decision(approve,"confirm","completed")
@@ -161,6 +162,7 @@ def verify(executable, case, check_lan=False):
         assert notified(decision_card,"completed")["choiceId"]==result["result"]["choiceId"]
         for invalid in (
             {"kind":"approval","choices":[choices[0],choices[0]]},
+            {"kind":"approval","riskNote":"超"*1001},
             {"kind":"approval","fields":[{"label":"bad","value":{}}]},
             {"kind":"local_command","command":"echo test","choices":choices},
         ):

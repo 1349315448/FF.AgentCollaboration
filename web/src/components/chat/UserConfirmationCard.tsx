@@ -16,7 +16,26 @@ function LinkText({text}:{text:string}) {
     : <Fragment key={index}>{part}</Fragment>)}</>;
 }
 
-export function UserConfirmationCard({topic, confirmation, notice}:{
+export function pluginOperation(card:UserConfirmation) {
+  if(card.request.kind!=="plugin_call") return;
+  const field=(key:string)=>card.request.fields?.find(f=>f.label===key)?.value;
+  const tool=field("工具");
+  if(!tool) return;
+  try {
+    const args=JSON.parse(field("参数")??"");
+    if(!args || typeof args!=="object" || Array.isArray(args)) return;
+    return {tool,hash:field("插件 SHA-256"),alias:args.alias,file:args.file};
+  } catch { return; }
+}
+
+export function scriptPath(card:UserConfirmation) {
+  const op=pluginOperation(card);
+  if(!card.project || !op || !/^database-tools \/ (preview|execute)_script$/.test(op.tool)) return;
+  if(typeof op.file==="string" && /^[\p{L}\p{Nd}_-][\p{L}\p{Nd}_ .-]{0,120}\.sql$/iu.test(op.file))
+    return ".project-knowledge/db-scripts/"+op.file;
+}
+
+export function UserConfirmationCard({topic, confirmation, notice, locked=false,reviewOnly=false}:{ locked?:boolean;reviewOnly?:boolean;
   topic:string; confirmation:UserConfirmation; notice:(message:string)=>void;
 }) {
   const [card,setCard]=useState(confirmation);
@@ -54,7 +73,8 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     } catch(error) {notice((error as Error).message);}
     finally {if(field) {field.value="";field.setCustomValidity("");}setFile(null);setShowSecret(false);setBusy(false);}
   }
-  const working=card.status==="running" || busy;
+  const script=scriptPath(card);
+  const working=locked || card.status==="running" || busy;
   return <section className="chat-confirmation" aria-label={action.title} aria-busy={working}>
     <div className="chat-confirmation-heading">
       <strong>{action.title}</strong>
@@ -63,12 +83,17 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     <p><LinkText text={action.summary}/></p>
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
+    {script && <button type="button" className="text-button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",
+      {detail:{project:card.project,path:script}}))}>查看 SQL · {script.split("/").at(-1)}</button>}
     {action.details && !scheduleCard && <LazyMarkdownBody content={action.details}/>}
     {!!action.fields?.length && <dl>
-      {action.fields.map((field,index)=><Fragment key={index}>
+      {action.fields.filter(f=>action.kind!=="plugin_call" || !["插件 SHA-256","工作目录"].includes(f.label)).map((field,index)=><Fragment key={index}>
         <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : <LinkText text={field.value}/>}</dd>
       </Fragment>)}
     </dl>}
+    {action.kind==="plugin_call" && <details><summary>工作目录与插件校验</summary>
+      {action.fields?.filter(f=>["插件 SHA-256","工作目录"].includes(f.label)).map(f=><p key={f.label}>{f.label} · {f.value}</p>)}
+    </details>}
     {!!pluginCommands?.length && <details className="chat-plugin-commands" open>
       <summary>MCP 命令与参数</summary>
       {pluginCommands.map(({name,command,args})=><div key={name}>
@@ -98,7 +123,7 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
       {!!pluginReadiness.missingSecrets?.length && <><dt>待补密钥</dt><dd>{pluginReadiness.missingSecrets.join("、")}</dd></>}
       {!!pluginReadiness.missingEnv?.length && <><dt>待补环境</dt><dd>{pluginReadiness.missingEnv.join("、")}</dd></>}
     </dl>}
-    {card.status==="pending" && (card.canDecide ? secretCard ? <form className="secret-form" autoComplete="off" onSubmit={event=>{
+    {!reviewOnly && card.status==="pending" && (card.canDecide ? secretCard ? <form className="secret-form" autoComplete="off" onSubmit={event=>{
       event.preventDefault();void decideSecret("save");
     }}>
       {fileCard ? <SecretFileField input={secretInput} file={file} update={setFile} required disabled={working}/> :

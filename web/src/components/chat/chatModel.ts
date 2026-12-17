@@ -41,10 +41,11 @@ export interface Attachment { name:string; key:string; project?:string; path?:st
 export interface UpdateAuthorization { id:string; name:string; status:string; action:"apply"|"restart"; version:string; mode:"now"|"idle"; remembered?:boolean }
 export interface ConfirmationChoice { id:string; label:string; style?:"default"|"primary"|"secondary"|"danger" }
 export interface UserConfirmation {
+  topic?:string; requester?:string; project?:string;
   id:string; name:string; status:"pending"|"running"|"completed"|"failed"|"rejected"; canDecide:boolean;
   request:{kind:"approval"|"release_sign"|"local_command"|"secret_create"|"schedule_create"|"plugin_install"|"plugin_uninstall"|"plugin_grant"|"plugin_call";
     title:string; summary:string; confirmLabel:string; rejectLabel:string;
-    details?:string; command?:string; workingDirectory?:string; riskNote?:string; canRemember?:boolean;
+    details?:string; command?:string; workingDirectory?:string; riskNote?:string; canRemember?:boolean; pluginId?:string;
     secretName?:string; secretScope?:"project"|"global"; secretKind?:SecretKind;
     fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[];
     plugin?:{commands?:{name:string;command:string;args:string[]}[];missingSecrets?:string[];missingEnv?:string[]}};

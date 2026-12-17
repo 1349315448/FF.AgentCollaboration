@@ -40,3 +40,9 @@ MCP 用 `collab_call` 执行同名下划线命令。传入 `arguments` 对象。
 - 包内路径用 `${pluginDir}`。持久数据用 `${pluginDataDir}`，升级保留，导出时不包含。
 - 环境变量使用 `${env:NAME}`。`${secret:NAME}` 和 `${secretFile:NAME}` 用于托管 MCP 的环境变量，严禁硬编码密值和本机绝对路径。
 - ZIP 最大 16 MiB，解压最大 32 MiB，最多 500 条目。路径须在包内。禁止符号链接和 Windows 保留设备名。
+
+## DatabaseTools
+
+查目录和列结构时，分页结果取 items，再传 offset=nextOffset 续查。单列长文本用 limit=1 和 textOffset=textPage.nextOffset 续读。到末页停止。只查获准的非敏感列。查询和预览分开勾选，执行脚本始终独立确认。
+
+只对用户指定的非生产连接使用 ff-database-tools。通过 list_plugin_tools 读取当前工具定义。用 test_connection 核对实际服务器和库，拒绝接收明文连接串。脚本须在项目 .project-knowledge/db-scripts 下。先 preview_script，提示用户用卡片「查看 SQL」核对文件，再原样传 execution 给 execute_script。确认只对该次请求有效。禁止代批、自动重试或把生产库绑定到插件。

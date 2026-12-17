@@ -76,13 +76,13 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
             pair.Value.TargetDigest==targetDigest && JsonNode.DeepEquals(pair.Value.Call.Arguments,call.Arguments)).Key;
         if(id==null)
         {
-            if(pending.Count>=32 || pending.Values.Count(item=>item.Window==context.Window.Id)>=4)
-                throw new WorkbenchError("待确认的插件调用达到上限，请先处理已有卡片",WorkbenchFailure.Conflict);
+            if(pending.Count>=32 || pending.Values.Count(item=>item.Window==context.Window.Id)>=16)
+                throw new WorkbenchError("插件待审批已满（每窗口 16 项，工作台共 32 项）。请等待用户处理已有卡片后再发，勿连续重试。",WorkbenchFailure.Conflict);
             var fields=PluginToolPolicy.Fields(context.Plugin,context.Window,server,call.Tool,call.Arguments,targetDigest,approval.Expiry);
             bool remember=PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool);
             id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作",
                 remember ? "可仅允许本次，或允许当前项目的此 Agent 持续调用该查询工具（参数可变）。" : "批准后工作台执行一次。",
-                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields){CanRemember=remember});
+                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields,PluginId:call.Plugin){CanRemember=remember});
             pending.Add(id,approval);
             events.Changed();
         }

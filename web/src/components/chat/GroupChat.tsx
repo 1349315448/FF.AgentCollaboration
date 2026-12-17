@@ -264,7 +264,7 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
     {syncError && !syncing && <div className="chat-sync-bar" role="alert">
       {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true)}>重新同步</button>
     </div>}
-    <ChatThread topic={topic.id} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
+    <ChatThread topic={topic.id} visible={visible} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
       canReply={active&&!switchingTopic&&topic.id===selectedTopicId}
       loadOlder={()=>void loadOlder()} applications={applications} agentApplications={agentApplications}
       groupApplications={groupApplications} groupPresence={snapshot?.federation?.presence}
