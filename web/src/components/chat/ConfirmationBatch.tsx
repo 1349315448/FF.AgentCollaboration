@@ -1,11 +1,11 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { ChatPost, UserConfirmation } from "./chatModel";
-import { pluginOperation, UserConfirmationCard } from "./UserConfirmationCard";
+import { UserConfirmationCard } from "./UserConfirmationCard";
 
 function needsReview(c:UserConfirmation) {
   const {kind,riskNote}=c.request;
   return !!riskNote?.trim() || ["plugin_uninstall","local_command","release_sign"].includes(kind) ||
-    (kind==="plugin_call" && /(?:^|[\s_-])(?:delete|drop|remove|uninstall|publish|clean|deploy|destroy|revoke|truncate|reset|apply_signaling_update)(?:[\s_-]|$)/i.test(pluginOperation(c)?.tool??""));
+    (kind==="plugin_call" && c.request.operation?.review===true);
 }
 
 export function confirmationGroups(posts:ChatPost[]) {
@@ -13,16 +13,12 @@ export function confirmationGroups(posts:ChatPost[]) {
   for(const {confirmation:c} of posts) {
     if(!c?.canDecide || c.status!=="pending" || c.request.choices?.length || c.request.kind==="secret_create" ||
        !c.topic || !c.requester || !c.project) continue;
-    const op=pluginOperation(c);
-    if(c.request.kind==="plugin_call") {
-      // Fail closed for old or incomplete cards. Script writes always get a dedicated decision.
-      if(!op?.hash || op.tool.endsWith(" / execute_script")) continue;
-      if(op.tool.startsWith("database-tools / ") && op.tool!=="database-tools / list_connections" &&
-        (typeof op.alias!=="string" || !op.alias)) continue;
-    }
-    const readOnly=c.request.kind==="plugin_call" && c.request.canRemember===true;
-    const key=JSON.stringify([c.topic,c.project,c.requester,c.request.kind,needsReview(c),readOnly,
-      op && c.request.pluginId,op?.hash,readOnly?null:op?.tool,op?.alias]);
+    const {kind,operation,pluginId,canRemember}=c.request;
+    // 缺少宿主分组信息的旧卡和单独确认的工具都不可合批。
+    if(kind==="plugin_call" && (!pluginId || !operation?.batchKey || !operation.tool ||
+        typeof operation.review!=="boolean")) continue;
+    const key=JSON.stringify([c.topic,c.project,c.requester,kind,needsReview(c),canRemember===true,
+      kind==="plugin_call"?pluginId:null,operation?.batchKey]);
     const group=buckets.get(key)??[];
     group.push(c);
     buckets.set(key,group);
@@ -78,8 +74,7 @@ const labels:Record<UserConfirmation["request"]["kind"],string>={
 
 function summary(c:UserConfirmation) {
   const a=c.request;
-  const field=(label:string)=>a.fields?.find(f=>f.label===label)?.value;
-  return a.kind==="plugin_call"?[field("工具"),field("参数")].join(" · ")
+  return a.kind==="plugin_call"?[a.operation?.tool,a.fields?.find(f=>f.role==="arguments")?.value].join(" · ")
     :[a.title,a.command||a.summary].join(" · ");
 }
 

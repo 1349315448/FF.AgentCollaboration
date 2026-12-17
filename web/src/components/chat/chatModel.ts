@@ -47,7 +47,8 @@ export interface UserConfirmation {
     title:string; summary:string; confirmLabel:string; rejectLabel:string;
     details?:string; command?:string; workingDirectory?:string; riskNote?:string; canRemember?:boolean; pluginId?:string;
     secretName?:string; secretScope?:"project"|"global"; secretKind?:SecretKind;
-    fields?:{label:string;value:string;code?:boolean}[]; choices?:ConfirmationChoice[];
+    operation?:{tool:string;batchKey?:string|null;review:boolean;projectFile?:string|null};
+    fields?:{label:string;value:string;code?:boolean;role?:string}[]; choices?:ConfirmationChoice[];
     plugin?:{commands?:{name:string;command:string;args:string[]}[];missingSecrets?:string[];missingEnv?:string[]}};
   result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string; secret?:SecretMetadata;
     schedule?:{id:string;name:string;target:string;kind:string;nextRunUtc?:number};

@@ -76,8 +76,8 @@ internal sealed partial class PluginService : IDisposable
             string previewId=NewId();
             Expire();
             if(previews.Count>=8) throw new WorkbenchError("插件预览过多，请稍后重试",WorkbenchFailure.Conflict);
+            var initial=prior==null?[DefaultBinding]:Retained(prior,package.Manifest);
             previews.Add(previewId,new(page!.Value,DateTimeOffset.UtcNow.AddMinutes(5),archive,id,digest,prior?.Revision));
-            var initial=prior==null?[DefaultBinding]:Retained(db,prior,package.Manifest);
             return new
             {
                 previewId,sha256=digest,manifest=package.Manifest,skillNames=package.Skills.Select(s=>s.Name).ToArray(),
@@ -202,7 +202,7 @@ internal sealed partial class PluginService : IDisposable
 
     private static ManagedPlugin PrepareInstall(WorkbenchStore db,PluginPackage package,string digest,ManagedPlugin? prior,PluginBinding? requested)
     {
-        var bindings=prior==null?[]:Retained(db,prior,package.Manifest);
+        var bindings=prior==null?[]:Retained(prior,package.Manifest);
         if(requested!=null) bindings=ReplaceBinding(bindings,ValidateBinding(db,package.Manifest,requested,prior?.Bindings));
         CheckMcpNames(db,package.Manifest);
         return new(package.Manifest,NewId(),NewId(),digest,bindings);
@@ -260,7 +260,7 @@ internal sealed partial class PluginService : IDisposable
         if(binding==null || binding.Scope is not ("global" or "project") || binding.Secrets==null || binding.Environment==null)
             throw new WorkbenchError("插件配置缺少作用域或绑定");
         string? project=binding.Scope=="project"?db.RegisteredProject(binding.ProjectPath??""):null;
-        if(manifest.DynamicConnections && project==null) throw new WorkbenchError("请在项目内配置 DatabaseTools 连接");
+        if(manifest.Profiles!=null && project==null) throw new WorkbenchError("请在项目内添加配置");
         if(binding.Secrets.Count>32 || binding.Secrets.Any(p=>
             !manifest.RequiredSecrets!.Any(item=>item.Name==p.Key) || SecretReference.Name(p.Value)!=p.Value) ||
             binding.Environment.Count>32 || binding.Environment.Any(p=>!manifest.RequiredEnv!.Any(item=>item.Name==p.Key) ||
@@ -276,20 +276,27 @@ internal sealed partial class PluginService : IDisposable
                 throw new WorkbenchError("不能授权作用域之外的窗口",WorkbenchFailure.Forbidden);
         }
         var saved=previous?.FirstOrDefault(b=>b.Scope=="project" && ProjectFolders.Same(b.ProjectPath,project));
-        var connections=DatabaseConnections.Validate(db,manifest,project,binding.DatabaseConnections,allowed,saved?.DatabaseConnections);
-        return binding with {ProjectPath=project,AllowedWindows=allowed,McpRevision=NewId(),DatabaseConnections=connections};
+        var profiles=PluginProfiles.Validate(db,manifest,project,binding.Profiles,allowed,saved?.Profiles);
+        return binding with {ProjectPath=project,AllowedWindows=allowed,McpRevision=NewId(),Profiles=profiles};
     }
 
-    private static PluginBinding[] Retained(WorkbenchStore db,ManagedPlugin prior,PluginManifest next)
+    private static PluginBinding[] Retained(ManagedPlugin prior,PluginManifest next)
     {
-        if(next.DynamicConnections && !prior.Manifest.DynamicConnections)
-            return DatabaseConnections.Upgrade(db,prior);
+        if(next.Profiles!=null && prior.Manifest.Profiles==null) return [];
+        foreach(var row in prior.Bindings.SelectMany(b=>b.Profiles??[]))
+        {
+            if(next.Profiles==null || prior.Manifest.Profiles==null ||
+                row.Values.Keys.Any(key=>!next.Profiles.Fields.Any(f=>f.Name==key &&
+                    prior.Manifest.Profiles.Fields.Any(old=>old.Name==key && old.Type==f.Type && old.SecretKind==f.SecretKind &&
+                        (old.Public || !f.Public)))))
+                throw new WorkbenchError("新插件与已有配置的字段或公开范围不兼容，请先检查配置");
+            PluginProfiles.ValidateValues(next.Profiles,row);
+        }
         return prior.Bindings.Select(binding=>RetainBindings(binding,next)).ToArray();
     }
 
     private static PluginBinding RetainBindings(PluginBinding binding,PluginManifest next) => binding with
     {
-        DatabaseConnections=next.DynamicConnections?binding.DatabaseConnections:null,
         Secrets=binding.Secrets.Where(p=>next.RequiredSecrets!.Any(s=>s.Name==p.Key)).ToDictionary(),
         Environment=binding.Environment.Where(p=>next.RequiredEnv!.Any(e=>e.Name==p.Key)).ToDictionary()
     };

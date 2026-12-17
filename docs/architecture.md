@@ -160,7 +160,11 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 `PluginService` 管理项目绑定和页面授权。`PluginToolGateway` 依窗口身份计算 `PluginProjection`，调用 `Protocols/StdioMcpClient`，通过 `SecretMcpLaunches` 注入密钥和清理进程。高风险调用复用群聊确认卡和一次性领取，执行快照只留在本次宿主内存。重启后原卡需重新发起。项目绑定变化只回收受影响项目的调用，升级或卸载回收该插件的全部调用。全局启用是项目默认值，项目可单独停用。插件 Skill 仍通过 `ManagedSkill` 发布到适用的已登记项目。
 
-### 文本、文件密钥与受信 MCP
+### 变量配置与受信 MCP
+
+`managed_secrets.plain` 默认 0。既有文本密钥和群聊创建的文本密钥保持加密密钥类型。明文变量也加密落库，区别在于活跃全控页的 `GET /api/secrets` 用独立 `plainValues` 按 ID 返回明文变量值。元数据、卡片回执和 Agent 接口都不带值。
+
+仅本机或已解锁全控远程页面能用 `POST /api/secrets/{id}/reveal` 临时查看加密文本。宿主核对活跃 `X-FF-View` 和设备，校验 `code`，再复核页面、类型及传入的 `revision`。复用 `PrivacyLock` 的锁屏码和限频。未设置时拒绝，连续 5 次错误后等待 30 秒。响应禁止缓存。弹窗在关闭、切页或 30 秒后清空，丢弃迟到的响应。MCP 和 CLI 不提供此操作。
 
 `Domain/ManagedSecret.cs` 定义带类型的密钥元数据。`WorkbenchStore.Secrets.cs` 以可空列保存文件名、类型和字节数，旧文本记录直接兼容。`Application/SecretVault.cs` 使用分离的 Data Protection purpose。文件上传通过限长 multipart 请求流读入内存，应用在加密后擦除自己的明文缓冲，框架表单磁盘缓冲不参与。页面读写均校验当前页面和设备。Agent 按窗口权限查询元数据或发起卡片，卡片保存将申请者校验、密文和元数据回执放在同一事务。
 
@@ -178,17 +182,17 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 ### 群聊批量确认
 
-前端只合并已加载、可决定的 pending 卡。ConfirmationBatch 按话题、项目、发起窗口、类型和风险分组。插件调用另核对插件 ID、包摘要、canRemember，未核实的操作按工具拆分。数据库工具按连接别名隔离，execute_script 始终单卡。密钥与选择题不合并。
+前端只合并已加载、可决定的 pending 卡。ConfirmationBatch 按话题、项目、发起窗口、类型和风险分组。插件调用由宿主下发 `operation.batchKey`，隔离包、服务、授权版本、配置、风险和长期授权资格。未核实的工具按工具名拆分。缺少分组键或要求独立确认时单卡处理。项目文件入口使用宿主校验的 `projectFile`，前端无需解析中文字段或推断文件类型。密钥与选择题不合并。
 
 群聊与右侧复核抽屉共享同一份选择。按话题在当前标签页的 sessionStorage 仅记录确认 ID 与勾选状态，卡片结束后移除。首项办结、刷新或重新排序不改变余项选择。提交时固定 ID 顺序，复用单卡 decide 接口和逐项回执。宿主逐次校验页面权限、pending 状态和工具快照。失败即停，不对多项承诺原子回滚。插件网关每窗口最多 16 项，工作台合计 32 项。重复请求沿用原卡。
 
-### DatabaseTools 项目连接
+### 插件多套配置
 
-标准 DatabaseTools 包以 `dynamicConnections` 声明动态配置。项目的 `PluginBinding.databaseConnections` 仅保存别名、驱动、密钥 ID 和允许窗口。绑定和撤权沿用插件的配置版本与启动锁。凭据由密钥管理器负责。导出 ZIP 不携带项目配置。
+`PluginProfileSchema` 校验插件清单中可选的 `profiles`。每个插件只绑定一个 stdio 服务。项目通过 `managed_plugins.bindings` 保存 `PluginBinding.profiles`，每套包含别名、字段值和授权窗口。密钥字段仅存 ID。导出 ZIP 不含配置。升级只沿用符合声明的通用配置。旧版数据库专用连接不迁移，升级后由用户重新配置并授权。
 
-`PluginToolGateway` 校验项目、插件窗口、密钥访问权限。应用层 `DatabaseConnections` 再按窗口筛选。动态 `list_connections` 只读元数据，工具发现不注入凭据。其他调用在申请和执行时复核同一别名。宿主只向本次 stdio 子进程注入对应密钥，调用后回收。原密钥被删除或被同名项目密钥遮蔽时停止使用该连接。
+`PluginToolGateway` 先核对项目、窗口和插件权限。`PluginProfiles.List` 只返回该窗口获权的别名、可用性和公开枚举，不启动进程。工具发现不注入任何一套配置。实际调用在申请和启动时都验证别名、窗口授权交集、字段类型、密钥 ID 与版本。密钥被删除或被同名项目项遮蔽时，仅该项不可用。保存其他配置时允许原样保留失效项，禁止扩大其授权。
 
-脚本预览票据绑定项目、窗口、授权代次、插件包、配置版本和密钥版本。撤销窗口密钥权限会更新 `plugin_access_epochs`，重新授权也不能沿用旧审批或票据。脚本仍逐次确认。
+`PluginProfiles.Select` 只构造所选配置的环境，密钥仍交给 `SecretMcpLaunches` 在进程启动时解析。`FF_PROFILE_SCOPE` 绑定项目、窗口、授权代次、插件、配置与密钥版本，插件据此限制预览票据。改绑或撤权后旧卡与旧票据失效。多套配置不开放长期授权。示例见 [插件手册](plugins.md#多套配置)。
 
 ### 插件工具长期授权
 

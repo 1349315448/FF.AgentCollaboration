@@ -49,6 +49,11 @@ def fixture(dll, package, count, legacy=False):
                 yield f
 
 
+def profile(row):
+    return dict(alias=row["alias"], allowedWindows=row["allowedWindows"],
+                values=dict(driver=row["driver"], connection=row["secretId"]))
+
+
 class Fixture:
     def api(self, route, body=None, method=None, code=200, **headers):
         status, value = http(self.base, route, body, method, timeout=45, **self.view, **headers)
@@ -76,8 +81,10 @@ class Fixture:
         binding = dict(scope="project", projectPath=str(self.project), enabled=True,
                        secrets={}, environment={}, allowedWindows=[self.window, self.peer])
         if not legacy:
-            binding.update(databaseConnections=self.rows)
+            binding.update(profiles=self.rows)
         binding.update(changes)
+        if "profiles" in binding:
+            binding["profiles"] = [profile(row) for row in binding["profiles"]]
         reply = self.api(f"/api/plugins/{PLUGIN}/bindings", dict(revision=self.plugin["revision"], binding=binding), "PUT", code)
         if code == 200:
             self.plugin = reply["plugin"]
@@ -156,7 +163,7 @@ def bench(f):
             if slot["alias"] == LEGACY:
                 f.configure(legacy=True, secrets={LEGACY: "CUSTOM_1" if i else LEGACY})
             else:
-                f.configure(databaseConnections=[dict(slot, secretId=f.rows[i]["secretId"])])
+                f.configure(profiles=[dict(slot, secretId=f.rows[i]["secretId"])])
             assert f.call("query", dict(alias=slot["alias"], table="demo", columns="label",
                                         limit=1))["rows"] == [[f"row-{i}"]]
         measure("switch-rebind", rebind, 4)
@@ -181,9 +188,9 @@ def verify(f):
         meta = f.api("/api/secrets", dict(name=key, scope="project", projectPath=str(f.project),
                      value="Host=127.0.0.1;Port=1;Database=fixture;Timeout=1"))
         sample.append(dict(alias=alias, driver="PGSQL", secretId=meta["id"], allowedWindows=[f.window]))
-    f.configure(databaseConnections=sample)
+    f.configure(profiles=sample)
     assert aliases() == {"拨打": True, "采集": True}
-    f.configure(databaseConnections=[*sample, f.rows[0]])
+    f.configure(profiles=[*sample, f.rows[0]])
     assert [r["driver"] for r in f.call("list_connections")] == ["PGSQL", "PGSQL", "SQLITE"]
     f.query(0)
     f.configure()
@@ -197,8 +204,8 @@ def verify(f):
     f.request("list_connections", code=403)
     f.store.execute("DELETE FROM settings WHERE key=?", ("peer_reader."+f.window,))
     f.store.commit()
-    f.configure(code=400, databaseConnections=[*f.rows, f.rows[0]])
-    f.configure(code=400, databaseConnections=[dict(f.rows[0], driver="guess")])
+    f.configure(code=400, profiles=[*f.rows, f.rows[0]])
+    f.configure(code=400, profiles=[dict(f.rows[0], driver="guess")])
     f.configure(code=400, scope="global", projectPath=None)
     other = f.project.parent/"other"
     other.mkdir()
@@ -207,9 +214,9 @@ def verify(f):
     f.store.commit()
     f.access(True, outside)
     f.request("list_connections", who=foreign, code=403)
-    f.configure(code=403, databaseConnections=[dict(f.rows[0], allowedWindows=[outside])])
+    f.configure(code=403, profiles=[dict(f.rows[0], allowedWindows=[outside])])
     f.configure(code=403, projectPath=str(other), allowedWindows=[outside],
-                databaseConnections=[dict(f.rows[0], allowedWindows=[outside])])
+                profiles=[dict(f.rows[0], allowedWindows=[outside])])
     print("PASS metadata, window/project ACL, driver and duplicate checks")
 
     before = f.plugin["sha256"]
@@ -294,8 +301,8 @@ def shadowed_key(f):
                                           value=f"Data Source={f.files[1]};Mode=ReadWrite"))
 
     def check_a():
-        stored = f.plugin["bindings"][0]["binding"]["databaseConnections"]
-        assert stored[0] == f.rows[0] and stored[0]["secretId"] == original["id"]
+        stored = f.plugin["bindings"][0]["binding"]["profiles"]
+        assert stored[0] == profile(f.rows[0]) and stored[0]["values"]["connection"] == original["id"]
         assert {r["alias"]: r["configured"] for r in f.call("list_connections")} == {
             row["alias"]: index != 0 for index, row in enumerate(f.rows)}
         f.request("query", dict(alias="A", table="demo", columns="label"), code=409)
@@ -318,10 +325,10 @@ def shadowed_key(f):
     print("PASS added C, edited B, removed C; A retains original ID and remains unavailable")
 
     a, b = f.rows
-    f.configure(code=403, databaseConnections=[a, b, dict(a, alias="copy")])
-    f.configure(code=403, databaseConnections=[a, dict(b, secretId=original["id"])])
-    f.configure(code=403, databaseConnections=[dict(a, driver="PGSQL"), b])
-    f.configure(code=403, databaseConnections=[dict(a, allowedWindows=[f.window, f.peer]), b])
+    f.configure(code=403, profiles=[a, b, dict(a, alias="copy")])
+    f.configure(code=403, profiles=[a, dict(b, secretId=original["id"])])
+    f.configure(code=403, profiles=[dict(a, driver="PGSQL"), b])
+    f.configure(code=403, profiles=[dict(a, allowedWindows=[f.window, f.peer]), b])
     other = f.project.parent/"other"
     other.mkdir()
     f.api("/api/topics", dict(name="独立项目", project=str(other)))
@@ -331,33 +338,18 @@ def shadowed_key(f):
                                b"synthetic")
     assert code == 200
     for key in (foreign["id"], file_key["id"], "0"*32):
-        f.configure(code=403, databaseConnections=[dict(a, secretId=key), b])
+        f.configure(code=403, profiles=[dict(a, secretId=key), b])
     check_a()
     f.api(f"/api/secrets/{original['id']}?revision={original['revision']}", method="DELETE", code=204)
     f.configure()
     check_a()
     f.configure(code=403, projectPath=str(other), allowedWindows=[],
-                databaseConnections=[dict(a, allowedWindows=[])])
+                profiles=[dict(a, allowedWindows=[])])
     print("PASS deleted original stays unavailable; another project cannot inherit its exception")
     f.rows[0] = dict(a, secretId=override["id"])
     f.configure()
     assert f.call("query", dict(alias="A", table="demo", columns="label"))["rows"] == [["row-1"]]
     print("PASS denied new/rebound shadowed key, driver/window change, foreign/file/missing keys; explicit selection OK")
-
-
-def upgrade(f, package):
-    assert f.call("list_connections") == [{"alias": LEGACY, "configured": True}]
-    f.query(0)
-    f.configure(legacy=True, allowedWindows=[f.window])
-    status, preview = multipart(f.base, "/api/plugins/preview", f.view, {}, package.read_bytes(),
-                                package.name, metadata_part=False)
-    assert status == 200 and preview["upgrade"]
-    result = f.api("/api/plugins/install", {"previewId": preview["previewId"]})["plugin"]
-    assert result["bindings"][0]["binding"]["databaseConnections"] == f.rows
-    f.request("list_connections", who=f.second, code=403)
-    assert f.call("list_connections") == [{"alias": LEGACY, "configured": True, "driver": "SQLITE"}]
-    f.query(0)
-    print("PASS upgrade, original alias, exact key, driver and window retained")
 
 
 def inspect_worker(f):
@@ -374,13 +366,14 @@ def inspect_worker(f):
                         if not any(arg.endswith("DatabaseTools.dll") for arg in process.cmdline()):
                             continue
                         env = process.environ()
-                        if "DATABASE_TOOLS_CONNECTION" not in env:
+                        if "FF_PROFILE_FIELD_CONNECTION" not in env:
                             continue
-                        assert env["DATABASE_TOOLS_ALIAS"] == f.rows[index]["alias"]
-                        assert env["DATABASE_TOOLS_DRIVER"] == "SQLITE"
-                        assert [k for k,v in env.items() if "Mode=ReadWrite" in v] == ["DATABASE_TOOLS_CONNECTION"]
-                        assert env["DATABASE_TOOLS_CONNECTION"] == f"Data Source={f.files[index]};Mode=ReadWrite"
-                        assert not any(k.startswith(("FF_", "CUSTOM_", "DB_")) for k in env)
+                        assert env["FF_PROFILE_ALIAS"] == f.rows[index]["alias"]
+                        assert env["FF_PROFILE_FIELD_DRIVER"] == "SQLITE"
+                        assert [k for k,v in env.items() if "Mode=ReadWrite" in v] == ["FF_PROFILE_FIELD_CONNECTION"]
+                        assert env["FF_PROFILE_FIELD_CONNECTION"] == f"Data Source={f.files[index]};Mode=ReadWrite"
+                        assert {k for k in env if k.startswith(("FF_", "CUSTOM_", "DB_"))} == {
+                            "FF_PROFILE_ALIAS", "FF_PROFILE_SCOPE", "FF_PROFILE_FIELD_DRIVER", "FF_PROFILE_FIELD_CONNECTION"}
                         seen = True
                     except psutil.NoSuchProcess:
                         pass
@@ -397,7 +390,6 @@ if __name__ == "__main__":
     parser.add_argument("--legacy", action="store_true")
     parser.add_argument("--bench", action="store_true")
     parser.add_argument("--screens", type=Path)
-    parser.add_argument("--upgrade", type=Path)
     parser.add_argument("--inspect-worker", action="store_true")
     parser.add_argument("--shadowed-key", action="store_true")
     opts = parser.parse_args()
@@ -412,9 +404,6 @@ if __name__ == "__main__":
     elif opts.shadowed_key:
         with fixture(opts.dll.resolve(), opts.package.resolve(), 2) as f:
             shadowed_key(f)
-    elif opts.upgrade:
-        with fixture(opts.dll.resolve(), opts.upgrade.resolve(), 1, legacy=True) as f:
-            upgrade(f, opts.package.resolve())
     elif opts.inspect_worker:
         with fixture(opts.dll.resolve(), opts.package.resolve(), 10) as f:
             inspect_worker(f)

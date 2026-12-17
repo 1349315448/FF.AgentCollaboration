@@ -920,6 +920,11 @@ textarea { resize: vertical; min-height: 64px; }
 #settings-dialog .dialog-head, .health-title, .health-row { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .settings-content section:not(.mcp-manager) { border-top:1px solid var(--line); margin-top:12px; }
 .settings-content h3 { font-size:12.5px; margin:10px 0; }
+.secret-reveal { width:min(420px,calc(100vw - 32px)); max-height:85dvh; padding:20px; color:var(--text); background:var(--surface); border:1px solid var(--line); border-radius:12px; }
+.secret-reveal::backdrop { background:#0007; }
+.secret-reveal h3,.secret-reveal pre,.plain-variable { white-space:pre-wrap; overflow-wrap:anywhere; min-width:0; margin:0; }
+.secret-reveal pre,.plain-variable { max-height:30dvh; overflow:auto; padding:8px; border-radius:6px; border:1px solid var(--line); }
+.secret-reveal .secret-actions { justify-content:flex-end; }
 .secret-settings,.secret-form,.secret-permissions { display:grid; min-width:0; gap:10px; }
 .secret-permissions > button { justify-self:start; }
 .secret-permissions { border:1px solid var(--line); border-radius:var(--radius-small); padding:10px; background:var(--surface); }

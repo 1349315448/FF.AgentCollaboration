@@ -168,10 +168,10 @@ async function verify(){
       const mobile=await open(width,height);
       assert.equal((await meta(mobile.page,view,"/api/secrets")).status(),403);
       await mobile.page.locator(".mobile-navigation").getByRole("button",{name:"设置"}).click();
-      await mobile.page.getByRole("button",{name:/密钥管理/}).click();
+      await mobile.page.getByRole("button",{name:/变量配置/}).click();
       await mobile.page.locator(".secret-settings").getByText("CARD_TEST",{exact:true}).waitFor();
       assert.ok(await mobile.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      await mobile.page.screenshot({path:path.join(shots,`${width}x${height}-密钥管理.png`)});
+      await mobile.page.screenshot({path:path.join(shots,`${width}x${height}-变量配置.png`)});
       await mobile.page.close();
     }
     assert.deepEqual(errors,[]);

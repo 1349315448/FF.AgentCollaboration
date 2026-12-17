@@ -54,8 +54,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         {
             using var db=new WorkbenchStore(startup.Root);
             var context=Resolve(db,grant,pluginId);
-            if(context.Plugin.Manifest.DynamicConnections && call.Server=="database-tools" && call.Tool=="list_connections")
-                return DatabaseConnections.List(context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments);
+            if(context.Plugin.Manifest.Profiles is {} schema && call.Server==context.Plugin.Manifest.Mcps!.Single().Name &&
+                call.Tool==schema.ListTool)
+                return Mask(PluginProfiles.List(schema,context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments),
+                    new SecretResponseMask([],[]));
             var server=Server(db,context,call.Server,call);
             revision=Revision(context,server);
             if(PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool))
@@ -82,9 +84,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
                 throw new WorkbenchError("插件待审批已满（每窗口 16 项，工作台共 32 项）。请等待用户处理已有卡片后再发，勿连续重试。",WorkbenchFailure.Conflict);
             var fields=PluginToolPolicy.Fields(context.Plugin,context.Window,server,call.Tool,call.Arguments,targetDigest,approval.Expiry);
             bool remember=PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool);
+            var operation=PluginToolPolicy.Operation(context.Plugin,context.Window,server,call.Tool,call.Arguments,revision,remember);
             id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作",
                 remember ? "可仅允许本次，或允许当前项目的此 Agent 持续调用该查询工具（参数可变）。" : "批准后工作台执行一次。",
-                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields,PluginId:call.Plugin){CanRemember=remember});
+                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields,PluginId:call.Plugin){CanRemember=remember,Operation=operation});
             pending.Add(id,approval);
             events.Changed();
         }
@@ -157,6 +160,9 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
                     foreach(var tool in catalog)
                         entries.Add(new JsonObject{["server"]=name,["name"]=tool!["name"]!.DeepClone(),
                             ["description"]=tool["description"]?.DeepClone(),["inputSchema"]=tool["inputSchema"]!.DeepClone()});
+                    if(opened.ListTool is {} listTool && !entries.Any(t=>t!["name"]!.GetValue<string>()==listTool))
+                        entries.Add(new JsonObject {["server"]=name,["name"]=listTool,["description"]="列出当前窗口获权的配置别名",
+                            ["inputSchema"]=new JsonObject {["type"]="object",["additionalProperties"]=false}});
                     return Mask(new(){["tools"]=entries},process.Mask);
                 }
 
@@ -193,7 +199,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         finally { capacity.Release(); }
     }
 
-    private (SecretMcpLaunches.PluginProcess Process,IDisposable? Activity) Open(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct)
+    private (SecretMcpLaunches.PluginProcess Process,IDisposable? Activity,string? ListTool) Open(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct)
     {
         lock(vault.LaunchGate)
         {
@@ -212,7 +218,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
                 throw new WorkbenchError("插件、权限、密钥或目标已变更，请重新发起",WorkbenchFailure.Conflict);
             var process=launches.OpenPlugin(db,context.Window,grant,context.Project,server);
             var activity=call==null ? null : events.WindowActivity.BeginPlugin(context.Window.Id,WorkbenchStore.Hash(grant));
-            return (process,activity);
+            return (process,activity,context.Plugin.Manifest.Profiles?.ListTool);
         }
     }
 
@@ -226,7 +232,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         var binding=PluginProjection.Binding(plugin,project);
         if(!PluginProjection.Allows(binding,window))
             throw new WorkbenchError("当前窗口未获该插件授权",WorkbenchFailure.Forbidden);
-        if(plugin.Manifest.DynamicConnections || plugin.Manifest.Mcps!.Any(server=>server.UsesVault))
+        if(plugin.Manifest.Profiles?.UsesVault==true || plugin.Manifest.Mcps!.Any(server=>server.UsesVault))
             SecretVault.RequireAgent(db,window,access:true);
         var secrets=db.Secrets();
         if(!PluginProjection.Status(plugin.Manifest,binding!,secrets,project).Ready)
@@ -239,8 +245,8 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         var mcp=context.Plugin.Manifest.Mcps!.SingleOrDefault(item=>item.Name==name)
             ?? throw new WorkbenchError("找不到该插件服务",WorkbenchFailure.NotFound);
         var server=PluginProjection.Server(db,context.Plugin,context.Binding,mcp);
-        return context.Plugin.Manifest.DynamicConnections && call!=null
-            ? DatabaseConnections.Select(db,server,context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments)
+        return context.Plugin.Manifest.Profiles is {} schema && call!=null
+            ? PluginProfiles.Select(db,schema,server,context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments)
             : server;
     }
 
@@ -283,8 +289,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
             .Select(secret=>new {secret!.Id,secret.Revision,secret.Kind});
         var revision=JsonSerializer.Serialize(new {context.Window.Project,logicalProject=context.Project,
             context.Window.TopicId,session=persistent?null:context.Window.Session,context.Window.Approval,
-            context.Plugin.Package,context.Plugin.Sha256,context.Binding,secrets});
-        return context.Plugin.Manifest.DynamicConnections ? revision+server.Env.GetValueOrDefault("DATABASE_TOOLS_SCOPE") : revision;
+            context.Plugin.Package,context.Plugin.Sha256,Binding=context.Binding with {Profiles=null},secrets});
+        // 单套配置的摘要已包含绑定代次和密钥版本，不将其他配置内容复制到待批记录中。
+        return context.Plugin.Manifest.Profiles!=null
+            ? WorkbenchStore.Hash(revision+server.Env.GetValueOrDefault(PluginProfiles.ScopeVariable)) : revision;
     }
 
     private static JsonObject Mask(JsonObject value,SecretResponseMask mask)

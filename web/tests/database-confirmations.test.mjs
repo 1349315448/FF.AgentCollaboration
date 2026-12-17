@@ -8,21 +8,20 @@ test("SQL preview and scoped confirmation batches",async()=>{
   const server=await createServer({configFile:false,server:{middlewareMode:true,ws:false},optimizeDeps:{noDiscovery:true},logLevel:"error"});
   try {
     const {confirmationGroups,ConfirmationBatch,reconcileSelection}=await server.ssrLoadModule("/src/components/chat/ConfirmationBatch.tsx");
-    const {scriptPath}=await server.ssrLoadModule("/src/components/chat/UserConfirmationCard.tsx");
+    const {projectPreview}=await server.ssrLoadModule("/src/components/chat/UserConfirmationCard.tsx");
     const {highlightCode}=await server.ssrLoadModule("/src/services/codeHighlight.ts");
     const html=highlightCode("SELECT 1, '<script>' FROM demo -- note","SQL");
     for(const token of ["keyword","number","string","comment"]) assert.match(html,new RegExp("hljs-"+token));
     assert.doesNotMatch(html,/<script>/);
     const a={id:"1",topic:"t",project:"project",name:"test",requester:"a",status:"pending",canDecide:true,
-      request:{kind:"plugin_call",title:"插件",summary:"确认一次",fields:[{label:"工具",value:"database-tools / execute_script"},{label:"参数",value:JSON.stringify({file:"测试.sql"})}]}};
-    assert.equal(scriptPath(a),".project-knowledge/db-scripts/测试.sql");
-    assert.equal(scriptPath({...a,request:{...a.request,fields:[a.request.fields[0],{label:"参数",value:JSON.stringify({file:"../private.sql"})}]}}),undefined);
+      request:{kind:"plugin_call",title:"插件",summary:"确认一次",operation:{tool:"server / execute",projectFile:"scripts/测试.sql"}}};
+    assert.equal(projectPreview(a),"scripts/测试.sql");
+    assert.equal(projectPreview({...a,request:{...a.request,operation:{projectFile:"../private.sql"}}}),undefined);
     const cs=[a,...[{}, {requester:"b"},{topic:"x"},{project:"b"},{canDecide:false},{status:"completed"},
       {request:{kind:"secret_create"}},{request:{kind:"approval",choices:[{}]}}].map((c,i)=>({...a,id:String(i+2),...c}))];
     assert.equal(confirmationGroups(cs.map(confirmation=>({confirmation}))).size,0);
     const plugin=(id,tool="query",alias="DB_SQLITE_TEST",hash="a")=>({confirmation:{...a,id,request:{...a.request,
-      fields:[{label:"工具",value:"database-tools / "+tool},{label:"插件 SHA-256",value:hash},
-        {label:"参数",value:JSON.stringify({alias,file:"test.sql"})}]}}});
+      pluginId:"test",operation:{tool,review:false,batchKey:tool==="execute_script"?null:[tool,alias,hash].join("/")}}}});
     const posts=[plugin("1"),plugin("2"),plugin("3"),plugin("4","preview_script"),plugin("5","execute_script"),
       plugin("6","execute_script"),plugin("7","query","DB_SQLITE_OTHER"),plugin("8","query","DB_SQLITE_TEST","b")];
     const groups=confirmationGroups(posts);
@@ -65,7 +64,7 @@ test("batch separates verified readers, plugin identities and risk, and never pr
     const {confirmationGroups,ConfirmationBatch,reconcileSelection}=await server.ssrLoadModule("/src/components/chat/ConfirmationBatch.tsx");
     const card=(id,canRemember,pluginId="foo",riskNote="",tool="list")=>({confirmation:{
       id,project:"p",topic:"t",requester:"w",canDecide:true,status:"pending",
-      request:{kind:"plugin_call",pluginId,canRemember,riskNote,fields:[
+      request:{kind:"plugin_call",pluginId,canRemember,riskNote,operation:{tool,review:tool==="row_delete",batchKey:canRemember?"reader":tool},fields:[
         {label:"工具",value:"server / "+tool},{label:"插件 SHA-256",value:"hash"},{label:"参数",value:"{}"}]}
     }});
     const posts=[card("a",true),card("b",true,"foo","","search"),card("c",false),card("d",false),

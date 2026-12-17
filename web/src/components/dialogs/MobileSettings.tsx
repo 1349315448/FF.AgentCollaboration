@@ -6,7 +6,7 @@ import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 
 export const settingsLabels = {
   general:"常规与外观", devices:"远程与设备", email:"邮件提醒", engines:"CLI 引擎",
-  plugins:"插件管理", mcps:"MCP 管理", skills:"Skills 管理", secrets:"密钥管理", connection:"协作连接", shortcuts:"快捷键",
+  plugins:"插件管理", mcps:"MCP 管理", skills:"Skills 管理", secrets:"变量配置", connection:"协作连接", shortcuts:"快捷键",
 };
 export type SettingsCategory = keyof typeof settingsLabels;
 
@@ -16,7 +16,7 @@ const groups: { title: string; categories: SettingsCategory[] }[] = [
 ];
 const descriptions: Record<SettingsCategory,string> = {
   general:"主题、工作区风格与缓存", devices:"配对与锁屏", email:"邮箱与离线通知",
-  engines:"版本与运行环境", plugins:"导入、启用与绑定", mcps:"管理工具服务", skills:"管理工作规范", secrets:"全局与项目密钥",
+  engines:"版本与运行环境", plugins:"导入、启用与绑定", mcps:"管理工具服务", skills:"管理工作规范", secrets:"明文变量、加密密钥与文件",
   connection:"联邦节点、信令与局域网", shortcuts:"提及 Agent",
 };
 

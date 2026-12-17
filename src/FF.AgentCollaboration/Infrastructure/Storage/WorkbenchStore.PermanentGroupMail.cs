@@ -68,10 +68,13 @@ internal sealed partial class WorkbenchStore
             """,r=>(Count:r.GetInt64(0),Bytes:r.GetInt64(1))).Single();
         var files=new List<GroupFileRef>();
         long size=0;
-        foreach(string path in paths.Distinct(ProjectFolders.Comparer))
-        {
+        // 整批先验名，避免后一个附件被拒后，前面的文件已写入发件目录。
+        var attachments=paths.Distinct(ProjectFolders.Comparer).Select(path=>{
             string originalName=Path.GetFileName(path);
-            string name=SafePeerName(ChatUploadPath(post,path)?originalName[3..]:originalName);
+            return (path,name:SafePeerName(ChatUploadPath(post,path)?originalName[3..]:originalName, outgoing:true));
+        }).ToArray();
+        foreach(var (path,name) in attachments)
+        {
             using var stream=ProjectFileBrowser.OpenVerified(path);
             size+=stream.Length;
             if (size>(temporary?TemporaryChatLimit:ChatUploadLimit) || size+queued.Bytes>2L*TemporaryChatLimit || files.Count+queued.Count>=250)

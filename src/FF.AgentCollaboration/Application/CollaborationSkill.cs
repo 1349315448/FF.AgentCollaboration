@@ -15,7 +15,7 @@ internal static class CollaborationSkill
         [PlatformSkill.Collaboration]=[
             new("messaging","消息与交付"),
             new("cards-and-workflows","确认卡与流程"),
-            new("secrets","密钥管理"),
+            new("secrets","变量配置"),
             new("schedules","定时任务"),
             new("plugins","插件管理"),
             new("workbench-guide","工作台操作"),

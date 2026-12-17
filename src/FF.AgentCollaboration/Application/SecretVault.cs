@@ -32,8 +32,37 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
     internal object Catalog(SecretPage? page)
     {
         RequirePage(page);
-        using var db=new WorkbenchStore(startup.Root);
-        return new {secrets=db.Secrets(),projects=db.ProjectList().Paths};
+        lock(LaunchGate)
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            var secrets=db.Secrets();
+            // 明文值只在页面目录单独投影，元数据同时用于 Agent、插件和卡片，不能带值。
+            var plainValues=new Dictionary<string,string>();
+            if(secrets.Any(s=>s.Plain))
+            {
+                var ciphertexts=db.PlainVariableCiphertexts();
+                foreach(var item in secrets.Where(s=>s.Plain && s.Kind=="text"))
+                    if(ciphertexts.TryGetValue(item.Id,out var bytes))
+                        plainValues.Add(item.Id,ReadValue(item,bytes,null));
+            }
+            RequirePage(page);
+            return new {secrets,plainValues,projects=db.ProjectList().Paths};
+        }
+    }
+
+    internal object Reveal(SecretPage? page,PrivacyLock privacy,string id,string? code,string? revision)
+    {
+        RequirePage(page);
+        privacy.RequireCode(code);
+        lock(LaunchGate)
+        {
+            RequirePage(page);
+            using var db=new WorkbenchStore(startup.Root);
+            var secret=db.Secrets().SingleOrDefault(s=>s.Id==id) ?? throw new WorkbenchError("密钥已删除",WorkbenchFailure.NotFound);
+            if(secret.Kind!="text" || secret.Plain) throw new WorkbenchError("只能临时查看加密文本密钥");
+            if(revision!=null && secret.Revision!=revision) throw new WorkbenchError("密钥已变更，请刷新后重试",WorkbenchFailure.Conflict);
+            return new {value=ReadValue(secret,db.SecretCiphertext(secret.Id),null)};
+        }
     }
 
     internal SecretMetadata Create(SecretPage? page,SecretWrite input,SecretFileUpload? file=null)
@@ -43,7 +72,7 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
             RequirePage(page);
             using var db=new WorkbenchStore(startup.Root);
             var secret=Create(db,input.Name,input.Scope,input.ProjectPath,input.Description,input.Value,
-                SecretReference.Kind(input.Kind??(file==null?"text":"file")),file);
+                SecretReference.Kind(input.Kind??(file==null?"text":"file")),file,input.Plain==true);
             Notify(secret);
             return secret;
         }
@@ -56,7 +85,7 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
             RequirePage(page);
             using var db=new WorkbenchStore(startup.Root);
             var prior=db.Secrets().SingleOrDefault(s=>s.Id==id) ?? throw new WorkbenchError("密钥已删除",WorkbenchFailure.NotFound);
-            if(input.Kind!=null && SecretReference.Kind(input.Kind)!=prior.Kind)
+            if(input.Kind!=null && SecretReference.Kind(input.Kind)!=prior.Kind || input.Plain!=null && input.Plain!=prior.Plain)
                 throw new WorkbenchError("密钥类型不能修改");
             var next=prior with {Description=Description(input.Description),Revision=Revision()};
             var ciphertext=ProtectValue(ref next,input.Value,file,required:false);
@@ -201,14 +230,19 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
         var secret=Effective(db.Secrets(),project,binding.Alias)
             ?? throw new WorkbenchError("缺少工具所需的密钥",WorkbenchFailure.NotFound);
         if(secret.Kind!=binding.Kind) throw new WorkbenchError("工具引用与密钥类型不匹配");
+        return ReadValue(secret,db.SecretCiphertext(secret.Id),writeFile);
+    }
+
+    private string ReadValue(SecretMetadata secret,byte[] ciphertext,Func<string,byte[],string>? writeFile)
+    {
         bool file=secret.Kind=="file";
         byte[]? decoded=null;
         try
         {
-            decoded=(file?fileProtector:protector).Unprotect(db.SecretCiphertext(secret.Id));
+            decoded=(file?fileProtector:protector).Unprotect(ciphertext);
             if(file)
             {
-                if(secret.FileName==null || decoded.Length<1 || decoded.Length>SecretReference.FileLimit || decoded.Length!=secret.ByteSize)
+                if(writeFile==null || secret.FileName==null || decoded.Length<1 || decoded.Length>SecretReference.FileLimit || decoded.Length!=secret.ByteSize)
                     throw new WorkbenchError("文件密钥的元数据无效");
                 return writeFile(SecretFileName(secret.FileName),decoded);
             }
@@ -219,10 +253,11 @@ internal sealed class SecretVault(WorkbenchStartup startup,WorkbenchEvents event
     }
 
     private SecretMetadata Create(WorkbenchStore db,string? name,string? scope,string? project,string? description,string? value,
-        string kind,SecretFileUpload? file)
+        string kind,SecretFileUpload? file,bool plain=false)
     {
+        if(plain && kind!="text") throw new WorkbenchError("文件不能设为明文变量");
         string? path=Scope(scope)=="project" ? db.RegisteredProject(project??"") : null;
-        var secret=new SecretMetadata(Revision(),SecretReference.Name(name),path,Description(description),Revision(),kind);
+        var secret=new SecretMetadata(Revision(),SecretReference.Name(name),path,Description(description),Revision(),kind,Plain:plain);
         byte[] ciphertext=ProtectValue(ref secret,value,file,required:true)!;
         db.AddSecret(secret,ciphertext);
         return secret;

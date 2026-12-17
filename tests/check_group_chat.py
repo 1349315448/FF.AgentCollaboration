@@ -446,7 +446,59 @@ def check_peers(exe, case):
         print("PASS approved external Agent can be addressed by a user without a leader; Agent revoke, group scope, peer pause and reply routing enforced")
 
 
-def check_permanent(exe, case):
+ATTACHMENT_FORMATS = [
+    "DOCX doc rtf odt ods odp wps et dps xls xlsx ppt pptx csv tsv pdf md txt log",
+    "jpg jpeg png bmp gif webp heic heif avif tif tiff mp3 wav m4a aac ogg flac opus amr",
+    "mp4 webm mov mkv avi m4v mpeg mpg zip gz tar tgz rar 7z bz2 xz json yaml yml xml",
+]
+
+
+def check_attachment_formats(right, b, left_target, left, a, posts, wait_post, requester, i):
+    """User upload via multipart and cross-device download, with synthetic file bytes."""
+    group=ATTACHMENT_FORMATS[i]
+    from urllib.error import HTTPError
+
+    def send(text, attachments):
+        boundary = "ff-" + uuid.uuid4().hex
+        chunks = [f'--{boundary}\r\nContent-Disposition: form-data; name="message"\r\n\r\n'.encode(),
+                  json.dumps({"text":text,"targets":[left_target]}).encode()]
+        for name, content in attachments.items():
+            chunks += [f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="{name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode(), content]
+        chunks.append(f"\r\n--{boundary}--\r\n".encode())
+        req=Request(right+f"/api/topics/{b}/chat",data=b"".join(chunks),
+                    headers={"Content-Type":"multipart/form-data; boundary="+boundary})
+        try:
+            with urlopen(req,timeout=30) as r:
+                return r.status,json.load(r)
+        except HTTPError as error:
+            return error.code,json.load(error)
+
+    text=f"常用附件{i}"
+    sample={f"岗位说明书{j}.{suffix}":f"测试附件 {suffix} {i}".encode() for j,suffix in enumerate(group.split())}
+    status,response=send(text,sample)
+    assert status==200,(status,response)
+    inbound=wait_post(left,a,text)
+    expected={name.lower():content for name,content in sample.items()}
+    assert len(inbound["attachments"])==len(expected),inbound["attachments"]
+    for j,item in enumerate(inbound["attachments"]):
+        with urlopen(left+f"/api/topics/{a}/chat/{inbound['id']}/attachments/{j}",timeout=10) as download:
+            assert download.read()==expected.pop(item["name"])
+    assert not expected
+    print("PASS",len(sample),"files round-trip",group,flush=True)
+
+    if i != 0:
+        return
+    outbox=requester/"db"/"federation-outbox"
+    for bad in ("岗位.docx.exe","命令.cmd","脚本.ps1","宏.docm","宏.xlsm","宏.pptm","页面.html","无扩展名"):
+        before=set(outbox.glob("*"))
+        status,error=send("禁止投递",{"正常.docx":b"ok",bad:b"denied"})
+        assert status==415 and bad in error["error"] and "不支持" in error["error"],(status,error)
+        assert not (set(outbox.glob("*"))-before)
+    assert all(p["text"]!="禁止投递" for p in posts(right,b)+posts(left,a))
+    print("PASS unsupported file named in Chinese, no partial post or staged file")
+
+
+def check_permanent(exe, case, attachment_batch=None):
     provider, requester = case / "provider", case / "requester"
     provider.mkdir()
     requester.mkdir()
@@ -529,9 +581,12 @@ def check_permanent(exe, case):
 
         left_target=key(right,"甲组组员")
         right_target=key(left,"乙组组员")
+        if attachment_batch is not None:
+            check_attachment_formats(right,b,left_target,left,a,posts,wait_post,requester,attachment_batch)
+            return
         assert not any(p["name"]=="甲组未选" for p in links(right)[0]["recipients"])
         handbook=mcp(exe,provider/"db",a_leader_key,"read_team_skill")
-        assert "小组合作" in handbook["content"][0]["text"]
+        assert not handbook.get("isError") and "permanentGroup" in handbook["content"][0]["text"]
         assert http(right,f"/api/topics/{unsupported}/chat",{"text":"无关组越权","targets":[left_target]})[0]>=400
         with closing(sqlite3.connect(requester/"db"/"workbench.sqlite")) as db:
             own_node=db.execute("SELECT value FROM settings WHERE key='node_id'").fetchone()[0]
@@ -712,7 +767,13 @@ if __name__=="__main__":
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ff-group-chat-",dir=folder) as temp:
         exe=Path(sys.argv[1]).resolve()
-        if "--share-migration" in sys.argv:
+        if "--attachment-formats" in sys.argv:
+            # Use a fresh pair per batch. A peer is limited to 20 uploaded files per minute.
+            for batch in range(len(ATTACHMENT_FORMATS)):
+                case = Path(temp)/str(batch)
+                case.mkdir()
+                check_permanent(exe,case,batch)
+        elif "--share-migration" in sys.argv:
             old=Path(sys.argv[sys.argv.index("--share-migration")+1]).resolve()
             check_share_migration(exe,old,Path(temp))
         else:

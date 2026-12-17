@@ -29,9 +29,9 @@ async function check() {
       } else {
         if(width<600) await button(mobile,"设置").click();
         else await page.locator("#open-settings").click();
-        await page.getByRole("button",{name:/密钥管理/}).click();
+        await page.getByRole("button",{name:/变量配置/}).click();
         const vault=page.locator(".secret-settings:visible");
-        await button(vault,"新增密钥").click();
+        await button(vault,"新增变量").click();
         const form=vault.locator("form");
         await form.getByLabel("名称",{exact:true}).fill("PICK_"+width);
         await form.getByRole("radio",{name:"文件"}).check();

@@ -117,7 +117,7 @@ my-plugin.zip
 
 - **包限额**：上传 `.zip` ≤ 16 MiB，解压总大小 ≤ 32 MiB，条目数 ≤ 500，`ff-plugin.json` ≤ 256 KiB；
 - **路径安全**：禁止 `..` 路径穿越、绝对路径、符号链接/Windows 重解析点、大小写冲突重复路径及 Windows 保留设备名（`CON`、`NUL`、`COM1`、`CONIN$` 等）；
-- **单一认证建议**：插件凭据统一走工作台密钥管理器，避免同时混用系统隐式登录态造成换机行为不一致；在 `requiredSecrets[].description` 写清获取链接与步骤，让群聊补密钥卡片做到“30 秒傻瓜式录入”；
+- **单一认证建议**：插件凭据统一走工作台「变量配置」，避免同时混用系统隐式登录态造成换机行为不一致；在 `requiredSecrets[].description` 写清获取链接与步骤，让群聊补密钥卡片做到“30 秒傻瓜式录入”；
 - **黑盒实现**：插件内部语言、存储（SQLite/JSON/外部 API）不限，只需遵循 stdio MCP 协议并遵守目录与安全边界。
 
 ---
@@ -157,15 +157,41 @@ my-plugin.zip
 3. **未来重可视化插件扩展预留**
    - 清单预留 `ui` 扩展位；后续涉及视频剪辑、美术画图等重界面场景时，可在现有底座上平滑叠加工作区平铺 Tab（与「工位模式 / 多窗口」同级，左侧保留群聊、右侧全幅沙箱视图）及插件受控本地 HTTP 反代，存量插件无需改造。
 
+## 多套配置
+
+同一插件要切换服务器、账号或数据库时，在 `ff-plugin.json` 声明一组 `profiles`。每项目最多 64 套，绑定一个 stdio MCP。完整例子见 [双服务器清单](../plugins/profiles-demo/ff-plugin.json) 和 [示例服务](../plugins/profiles-demo/server.mjs)。将这两个文件直接放到 ZIP 根目录即可导入。示例只检查配置，不联网。
+
+```json
+{
+  "profiles": {
+    "label": "服务器",
+    "argument": "profile",
+    "listTool": "list_servers",
+    "fields": [
+      {"name":"address","label":"地址","type":"text","required":true},
+      {"name":"region","label":"区域","type":"select","options":["北区","南区"],"public":true},
+      {"name":"tls","label":"启用 HTTPS","type":"boolean"},
+      {"name":"token","label":"令牌","type":"secret","secretKind":"text","required":true}
+    ]
+  }
+}
+```
+
+- `argument` 是调用时选择别名的参数。它与字段名都以 ASCII 字母开头，后接字母、数字或下划线，最长 32 位。字段名忽略大小写去重，保留 `alias` 和 `configured`。标题和别名最长 64 字。每套 1–16 个字段，单值最长 1024 字，枚举最多 32 项。仅枚举能声明 `public: true`。
+- 普通字段不填密码或模板。`secretKind` 选 `text` 或 `file`。密钥由用户选择，不按名称自动绑定。此模式不用 `requiredSecrets`。静态 MCP 环境变量仅允许 `PLUGIN_` 前缀及大写字母、数字、下划线。
+- 工具发现时不传所选配置。宿主处理 `list_servers`，参数为 `{}`，只列获权的 `alias`、`configured` 和公开枚举。调用 `describe_server` 时传 `{"profile":"北站"}`。进程只收到这一套的 `FF_PROFILE_ALIAS`、`FF_PROFILE_SCOPE` 和 `FF_PROFILE_FIELD_字段名大写`，如 `FF_PROFILE_FIELD_REGION`。布尔值为 `true` 或 `false`，缺省可选字段不注入。
+- 预览票据应绑定 `FF_PROFILE_SCOPE`，执行时核对它和文件摘要。要单独确认或提供文件入口，在 `profiles.tools` 加入 `{"tool":"inspect_plan","single":true,"fileArgument":"file","directory":"plans","extension":".md"}`。参数 `{"profile":"北站","file":"plan.md"}` 对应当前项目的 `plans/plan.md`。只允许项目内有效相对路径。
+- 在「设置 → 插件管理 → 配置」为项目和每套配置分别选窗口。只有共同勾选的窗口可用。实际调用逐次确认，不提供长期授权。换绑、改密钥、撤权后重新申请。导出 ZIP 不带用户配置。
+
 ## DatabaseTools 测试库插件
 
 运行工作台的机器需有 .NET 10 Runtime。只为测试或内部库分配最小权限账号。不要提供生产密钥。插件不能根据库名识别生产环境。
 
-1. 在支持动态连接的工作台导入一次 DatabaseTools 1.1.0。旧版静态 ZIP 仍按原配置运行。升级到动态版时，旧包中已绑定的标准槽位按项目保留原别名、驱动与已有窗口范围。缺失的槽位请手动补充。
-2. 在「设置 → 密钥管理」把每条完整连接串分别保存为文本密钥。SQLite 要指定已存在文件的绝对路径。到「插件管理 → DatabaseTools → 配置」选项目、启用并授权 MCP 窗口。点「新增连接」，填别名，选 PGSQL、MSSQL、MYSQL 或 SQLITE，选一条密钥并勾选可用 Agent，保存配置。Agent 设置里还需开启「允许访问密钥管理器」。每项目最多 64 条，后续增删改无需重装。
-3. 用 list_connections 列本窗口获权别名。动态版只返回 alias、driver、configured，不连接数据库。密钥失效时仅该行显示 configured=false。test_connection 核对实际目标。list_databases 仅列名。list_tables、describe_table 查看结构。query 传 alias、table、columns 和可选 limit，列名逗号分隔。默认 20 行，最多 100 行，命令超时 15 秒。不要查询凭据列。结果超过卡片上限请减少列和行。
+1. 先升级到支持 `profiles` 的工作台，再导入 DatabaseTools 1.2.0。开发自测可运行 `python plugins/database-tools/package.py`，默认生成 `output/plugins/ff-database-tools-1.2.0-win-x64.zip`。旧版数据库专用连接不自动迁移，请重新选择密钥和授权窗口。
+2. 在「设置 → 变量配置」把每条完整连接串分别保存为加密密钥。SQLite 要指定已存在文件的绝对路径。到「插件管理 → DatabaseTools → 配置」选项目、启用并授权 MCP 窗口。点「新增配置」，填别名，选 PGSQL、MSSQL、MYSQL 或 SQLITE，选一条密钥并勾选可用 Agent，保存配置。Agent 设置里还需开启「允许访问变量配置」。每项目最多 64 条，后续增删改无需重装。
+3. 用 list_connections 列本窗口获权别名。宿主只返回 alias、driver、configured，不连接数据库。密钥失效时仅该行显示 configured=false。test_connection 核对实际目标。list_databases 仅列名。list_tables、describe_table 查看结构。query 传 alias、table、columns 和可选 limit，列名逗号分隔。默认 20 行，最多 100 行，命令超时 15 秒。不要查询凭据列。结果超过卡片上限请减少列和行。
 4. 同库变更合在项目 `.project-knowledge/db-scripts/` 下的一个 UTF-8 SQL 文件，最多 64 KiB、30 条简单语句。支持基础 CREATE TABLE、INSERT、UPDATE、DELETE 及简单列比较，禁止注释、动态 SQL、函数、切库和任意 SQL 参数。SQL Server 支持独立行 GO。MySQL 建表可能隐式提交。
-5. preview_script 传 alias 和 file（文件名）。在卡片点击「查看 SQL」核对全文、实际服务器、库和摘要。execute_script 传原样 execution，10 分钟内一次有效。文件改动需重新预览。用户拒绝或结果不明时不要自动重试。
+5. preview_script 传 alias 和 file（文件名）。在卡片点击「查看文件」核对全文、实际服务器、库和摘要。execute_script 传原样 execution，10 分钟内一次有效。文件改动需重新预览。用户拒绝或结果不明时不要自动重试。
 
 推荐密钥名用「数据库类型_数据库名_自定义标签」，例如 `PGSQL_DIAL_LAN`、`PGSQL_COLLECT_LAN`、`MSSQL_FLOWER_TEST`、`MYSQL_ORDERS_TEST`、`SQLITE_DEMO_LOCAL`。标签可区分环境、用途或机房。旧名或自定义名也能用，限 1–64 位字母、数字、下划线和短横线。驱动由用户选择。删除密钥后即使同名重建，也要重新选择。保存项目配置、修改密钥、撤权后均应重新预览脚本。
 

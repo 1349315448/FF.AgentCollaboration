@@ -26,7 +26,7 @@ internal sealed partial class WorkbenchStore
         foreach (string relative in paths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             string path = browser.Resolve(relative);
-            string name = SafePeerName(Path.GetFileName(path));
+            string name = SafePeerName(Path.GetFileName(path), outgoing:true);
             using var file = ProjectFileBrowser.OpenVerified(path);
             if (file.Length > PeerAttachmentLimit(name) || (total += file.Length) > 20L * 1024 * 1024)
                 throw new WorkbenchError("单次发送的附件总量不得超过 20 MiB，Markdown 仍限 1 MiB");

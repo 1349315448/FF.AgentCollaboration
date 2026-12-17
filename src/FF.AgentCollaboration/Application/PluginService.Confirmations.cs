@@ -71,7 +71,7 @@ internal sealed partial class PluginService
                 Fields:[new("插件",$"{manifest.Name} · {manifest.Version}"),
                     new("操作",previous==null?"安装到平台":$"覆盖 {previous.Manifest.Version}，保留配置和数据"),
                     new("SHA-256",digest,true),new("Skills",Names(package.Skills.Select(skill=>skill.Name))),
-                    new("所需密钥",manifest.DynamicConnections?"按项目为每条数据库连接指定文本密钥":Names(manifest.RequiredSecrets!.Select(item=>item.Name))),
+                    new("所需密钥",manifest.Profiles is {} schema ? Names(schema.Fields.Where(f=>f.Type=="secret").Select(f=>f.Label+"（每套配置）")) :Names(manifest.RequiredSecrets!.Select(item=>item.Name))),
                     new("环境项",Names(manifest.RequiredEnv!.Select(item=>item.Name)))],
                 Plugin:new(manifest.Id,previous?.Revision,digest,commands));
         }
@@ -249,7 +249,7 @@ internal sealed partial class PluginService
         return !Path.IsPathRooted(relative) && relative.Split(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar)[0] is not ("." or "..");
     }
 
-    private static bool NeedsSecretAccess(PluginManifest manifest) => manifest.DynamicConnections || manifest.Mcps!.Any(mcp=>mcp.UsesVault);
+    private static bool NeedsSecretAccess(PluginManifest manifest) => manifest.Profiles?.UsesVault==true || manifest.Mcps!.Any(mcp=>mcp.UsesVault);
     private static string[] MissingAliases(PluginReadiness status,PluginBinding binding) =>
         status.MissingSecrets.Select(name=>PluginProjection.Alias(binding,name)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     private static string Names(IEnumerable<string> names) => string.Join("、",names) is {Length:>0} label ? label : "无";

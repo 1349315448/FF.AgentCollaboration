@@ -2,7 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace FF.AgentCollaboration.Domain;
 
-internal sealed record ConfirmationField(string Label, string Value, bool? Code = null);
+internal sealed record ConfirmationField(string Label, string Value, bool? Code = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Role=null);
+internal sealed record PluginOperation(string Tool,string? BatchKey,bool Review,string? ProjectFile);
 internal sealed record ConfirmationChoice(string Id, string Label, string? Style = null);
 
 internal sealed record UserConfirmationRequest(string? Kind, string? Title, string? Summary,
@@ -24,6 +26,8 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CanRemember { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PluginOperation? Operation { get; init; }
     // 旧签名卡不必迁移。显示项始终取自实际用于签名的参数。
     internal UserConfirmationRequest WithDisplayFields()
     {

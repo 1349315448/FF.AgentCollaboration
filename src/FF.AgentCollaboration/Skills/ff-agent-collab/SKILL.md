@@ -33,7 +33,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 ## 用户确认与离线邮件
 
-- 决策、签名、本机执行、密钥、定时任务和插件操作用 `request_user_confirmation`。卡片写清目标和影响。用户确认后再推进。登录由用户在厂商页面完成。凭据由用户在密钥管理或卡片中提交。
+- 决策、签名、本机执行、密钥、定时任务和插件操作用 `request_user_confirmation`。卡片写清目标和影响。用户确认后再推进。登录由用户在厂商页面完成。凭据由用户在「设置 → 变量配置」或卡片中提交。
 - 先在原话题通知用户，再考虑 `notify_user_email`。仅用于等决策 `decision_needed`、确认卡 `confirmation_card`、交付整项任务 `task_completed` 和需用户排除阻塞 `blocked`。
 - 内部派单、审核、测试往来和普通进度禁止发邮件。`not_configured`、`ui_active` 和 `cooldown` 无需重试。
 

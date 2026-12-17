@@ -10,21 +10,26 @@ internal sealed partial class WorkbenchStore
         CREATE TABLE IF NOT EXISTS managed_secrets(
             id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, project TEXT NOT NULL,
             description TEXT, revision TEXT NOT NULL, ciphertext BLOB NOT NULL, kind TEXT NOT NULL DEFAULT 'text',
-            file_name TEXT, content_type TEXT, byte_size INTEGER,
+            file_name TEXT, content_type TEXT, byte_size INTEGER, plain INTEGER NOT NULL DEFAULT 0,
             UNIQUE(project,name));
         CREATE TABLE IF NOT EXISTS secret_permissions(
             window_id TEXT PRIMARY KEY, manage INTEGER NOT NULL, access INTEGER NOT NULL);
         """);
         var columns=Read("PRAGMA table_info(managed_secrets)",row=>row.GetString(1));
+        if(!columns.Contains("plain")) Exec("ALTER TABLE managed_secrets ADD COLUMN plain INTEGER NOT NULL DEFAULT 0");
         if(!columns.Contains("file_name")) Exec("ALTER TABLE managed_secrets ADD COLUMN file_name TEXT");
         if(!columns.Contains("content_type")) Exec("ALTER TABLE managed_secrets ADD COLUMN content_type TEXT");
         if(!columns.Contains("byte_size")) Exec("ALTER TABLE managed_secrets ADD COLUMN byte_size INTEGER");
     }
 
-    private const string SecretColumns = "id,name,project,description,revision,kind,file_name,content_type,byte_size";
+    private const string SecretColumns = "id,name,project,description,revision,kind,file_name,content_type,byte_size,plain";
     internal List<SecretMetadata> Secrets() => Read($"SELECT {SecretColumns} FROM managed_secrets ORDER BY project,name", row =>
         new SecretMetadata(row.GetString(0),row.GetString(1),row.GetString(2) is { Length:>0 } project ? project : null,
-            Optional(row,3),row.GetString(4),row.GetString(5),Optional(row,6),Optional(row,7),row.IsDBNull(8)?null:row.GetInt64(8)));
+            Optional(row,3),row.GetString(4),row.GetString(5),Optional(row,6),Optional(row,7),row.IsDBNull(8)?null:row.GetInt64(8),row.GetBoolean(9)));
+
+    internal Dictionary<string,byte[]> PlainVariableCiphertexts() =>
+        Read("SELECT id,ciphertext FROM managed_secrets WHERE plain=1 AND kind='text'",
+            row => (Id:row.GetString(0),Value:(byte[])row.GetValue(1))).ToDictionary(pair=>pair.Id,pair=>pair.Value);
 
     internal byte[] SecretCiphertext(string id) => Read("SELECT ciphertext FROM managed_secrets WHERE id=$p0",
         row => (byte[])row.GetValue(0),id).SingleOrDefault()
@@ -33,10 +38,10 @@ internal sealed partial class WorkbenchStore
     internal void AddSecret(SecretMetadata secret, byte[] ciphertext)
     {
         if (Exec("""
-            INSERT INTO managed_secrets(id,name,project,description,revision,ciphertext,kind,file_name,content_type,byte_size)
-            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9) ON CONFLICT(project,name) DO NOTHING
+            INSERT INTO managed_secrets(id,name,project,description,revision,ciphertext,kind,file_name,content_type,byte_size,plain)
+            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10) ON CONFLICT(project,name) DO NOTHING
             """,secret.Id,secret.Name,secret.ProjectPath??"",secret.Description,secret.Revision,ciphertext,secret.Kind,
-            secret.FileName,secret.ContentType,secret.ByteSize)==0)
+            secret.FileName,secret.ContentType,secret.ByteSize,secret.Plain)==0)
             throw new WorkbenchError("此范围已有同名密钥",WorkbenchFailure.Conflict);
     }
 

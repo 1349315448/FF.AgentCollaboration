@@ -1,0 +1,19 @@
+{
+  "id": "ff-profiles-demo",
+  "name": "双服务器配置示例",
+  "version": "1.0.0",
+  "description": "本地演示切换服务器配置。只显示选中的非敏感信息，不访问网络。",
+  "profiles": {
+    "label": "服务器",
+    "argument": "profile",
+    "listTool": "list_servers",
+    "fields": [
+      {"name":"address","type":"text","label":"服务器地址","required":true,"hint":"例如 alpha.example.test，请勿填写凭据"},
+      {"name":"region","type":"select","label":"区域","options":["北区","南区"],"required":true,"public":true},
+      {"name":"tls","type":"boolean","label":"使用 HTTPS","required":true},
+      {"name":"token","type":"secret","label":"访问令牌","secretKind":"text","required":true}
+    ],
+    "tools": [{"tool":"inspect_plan","fileArgument":"file","directory":"plans","extension":".md","single":true}]
+  },
+  "mcps": [{"name":"servers","transport":"stdio","command":"node","args":["${pluginDir}/server.mjs"],"env":{}}]
+}

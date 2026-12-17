@@ -21,13 +21,13 @@ const button = (scope,name) => scope.getByRole("button",{name,exact:true});
       const panel = page.locator(".plugin-settings:visible");
       const dialog = page.locator(".plugin-dialog[open]");
       await button(panel,"配置").click();
-      const rows = dialog.locator(".db-connection");
-      await dialog.getByText("新增连接").waitFor();
+      const rows = dialog.locator(".plugin-profile");
+      await dialog.getByText("新增配置").waitFor();
       assert.equal(await rows.count(),width<600 ? 3 : 2);
       assert.match(await rows.first().innerText(),/DB_SQLITE_TEST/);
-      await button(dialog,"新增连接").click();
+      await button(dialog,"新增配置").click();
       const row = rows.last();
-      await row.getByLabel("连接别名").fill(width<600 ? "临时连接" : "库_2");
+      await row.getByLabel("配置别名").fill(width<600 ? "临时连接" : "库_2");
       await row.getByLabel("连接串密钥").selectOption({label:"CUSTOM_2 · 本项目"});
       await row.getByLabel("数据库测试").check();
       for(const [driver,sample] of Object.entries({PGSQL:"PGSQL_DIAL_LAN、PGSQL_COLLECT_LAN",
@@ -39,7 +39,7 @@ const button = (scope,name) => scope.getByRole("button",{name,exact:true});
         assert(await dialog.evaluate(el=>[el,el.querySelector(".plugin-dialog-content")].every(x=>x.scrollWidth<=x.clientWidth+1)));
         await page.screenshot({path:path.join(output,width+"-"+driver+".png")});
       }
-      if(width<600) await button(row,"移除连接").click();
+      if(width<600) await button(row,"移除配置").click();
       assert.equal(await rows.count(),3);
       const response = page.waitForResponse(r=>r.url().endsWith("/bindings") && r.request().method()==="PUT");
       await button(dialog,"保存配置").click();

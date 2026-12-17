@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FF.AgentCollaboration.Domain;
+using FF.AgentCollaboration.Infrastructure.Storage;
 using FF.AgentCollaboration.Infrastructure.Files;
 using FF.AgentCollaboration.Shared;
 
@@ -12,7 +13,7 @@ internal static class PluginToolPolicy
 {
     // Only reviewed query routes of this exact archive. Never trust a name or a plugin's self-declared hint.
     internal static bool CanRemember(ManagedPlugin plugin,string server,string tool) =>
-        plugin.Manifest.Id=="lx-tools" && server=="lx-tools" &&
+        plugin.Manifest.Profiles==null && plugin.Manifest.Id=="lx-tools" && server=="lx-tools" &&
         plugin.Sha256.Equals("AE4F139168F4BFA2D07F084929BEA6DE8DD213D8BAE22ECA41199811ABF21C6E",StringComparison.OrdinalIgnoreCase) &&
         tool is "categories" or "category" or "diffusion" or "pending" or "context" or "audit-summary"
             or "members" or "member" or "buy-audits" or "buy-trace" or "transfers" or "me";
@@ -83,21 +84,50 @@ internal static class PluginToolPolicy
         catch(IOException) { throw new WorkbenchError("请先生成并验证已签署的发布清单"); }
     }
 
+    internal static PluginOperation Operation(ManagedPlugin plugin,AgentWindow window,ManagedMcp server,
+        string tool,JsonObject arguments,string revision,bool remember)
+    {
+        var rule=plugin.Manifest.Profiles?.Tools?.FirstOrDefault(r=>r.Tool==tool);
+        bool single=rule?.Single==true || System.Text.RegularExpressions.Regex.IsMatch(tool,
+            @"(?:^|[._-])(?:execute|run|apply)[._-](?:script|batch|command)(?:$|[._-])",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        bool review=System.Text.RegularExpressions.Regex.IsMatch(tool,
+            @"(?:^|[\s._-])(?:delete|drop|remove|uninstall|publish|clean|deploy|destroy|revoke|truncate|reset|apply_signaling_update)(?:[\s._-]|$)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        string? file=null;
+        if(rule?.FileArgument is {} key)
+        {
+            if(arguments[key] is not JsonValue input || !input.TryGetValue<string>(out var relative) ||
+                rule.Extension!=null && !relative.EndsWith(rule.Extension,StringComparison.OrdinalIgnoreCase))
+                throw new WorkbenchError("请指定有效的项目预览文件");
+            file=PluginManifest.PortablePath(rule.Directory==null?relative:rule.Directory+"/"+relative);
+            var target=new ProjectFileBrowser(window.Project).Resolve(file);
+            using var verified=ProjectFileBrowser.OpenVerified(target);
+        }
+        string? batch=single?null:WorkbenchStore.Hash(JsonSerializer.Serialize(new {
+            plugin.Manifest.Id,plugin.Sha256,server.Name,tool=remember?null:tool,revision,review,remember
+        }));
+        return new(server.Name+" / "+tool,batch,review,file);
+    }
+
     internal static ConfirmationField[] Fields(ManagedPlugin plugin,AgentWindow window,ManagedMcp server,string tool,
         JsonObject arguments,string? digest,DateTimeOffset expiry)
     {
         var fields=new List<ConfirmationField>{
             new("窗口","@"+window.Name),new("插件",$"{plugin.Manifest.Name} · {plugin.Manifest.Version}"),
-            new("工具",server.Name+" / "+tool),new("工作目录",window.Project,true),new("插件 SHA-256",plugin.Sha256,true)
+            new("工具",server.Name+" / "+tool),new("工作目录",window.Project,true,"audit"),new("插件 SHA-256",plugin.Sha256,true,"audit")
         };
-        if(plugin.Manifest.DynamicConnections && server.Env.TryGetValue("DATABASE_TOOLS_DRIVER",out string? driver))
-            fields.Add(new("数据库类型",driver!));
+        if(plugin.Manifest.Profiles is {} schema)
+        {
+            fields.Add(new(schema.Label,server.Env[PluginProfiles.AliasVariable]!));
+            foreach(var field in schema.Fields.Where(f=>f.Public))
+                if(server.Env.TryGetValue(field.Variable,out var value)) fields.Add(new(field.Label,value!));
+        }
         foreach(string key in new[]{"RELEASE_REPO","SIGNALING_BASE_URL"})
             if(server.Env.TryGetValue(key,out var value) && !string.IsNullOrWhiteSpace(value) && !SecretReference.IsReference(value))
                 fields.Add(new(key=="RELEASE_REPO"?"发布仓库":"信令服务器",DiagnosticText.EngineMessage(value),true));
         string display=arguments.ToJsonString(new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
         if(display.Length>4000) throw new WorkbenchError("待确认参数过长，请缩短后重新申请");
-        fields.Add(new("参数",DiagnosticText.EngineMessage(display),true));
+        fields.Add(new("参数",DiagnosticText.EngineMessage(display),true,"arguments"));
         if(digest!=null) fields.Add(new("已签清单 SHA-256",digest,true));
         fields.Add(new("有效期",expiry.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")));
         return [..fields];
