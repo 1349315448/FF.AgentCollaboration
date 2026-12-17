@@ -182,6 +182,14 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 群聊与右侧复核抽屉共享同一份选择。按话题在当前标签页的 sessionStorage 仅记录确认 ID 与勾选状态，卡片结束后移除。首项办结、刷新或重新排序不改变余项选择。提交时固定 ID 顺序，复用单卡 decide 接口和逐项回执。宿主逐次校验页面权限、pending 状态和工具快照。失败即停，不对多项承诺原子回滚。插件网关每窗口最多 16 项，工作台合计 32 项。重复请求沿用原卡。
 
+### DatabaseTools 项目连接
+
+标准 DatabaseTools 包以 `dynamicConnections` 声明动态配置。项目的 `PluginBinding.databaseConnections` 仅保存别名、驱动、密钥 ID 和允许窗口。绑定和撤权沿用插件的配置版本与启动锁。凭据由密钥管理器负责。导出 ZIP 不携带项目配置。
+
+`PluginToolGateway` 校验项目、插件窗口、密钥访问权限。应用层 `DatabaseConnections` 再按窗口筛选。动态 `list_connections` 只读元数据，工具发现不注入凭据。其他调用在申请和执行时复核同一别名。宿主只向本次 stdio 子进程注入对应密钥，调用后回收。原密钥被删除或被同名项目密钥遮蔽时停止使用该连接。
+
+脚本预览票据绑定项目、窗口、授权代次、插件包、配置版本和密钥版本。撤销窗口密钥权限会更新 `plugin_access_epochs`，重新授权也不能沿用旧审批或票据。脚本仍逐次确认。
+
 ### 插件工具长期授权
 
 插件调用仍先校验当前窗口、插件绑定和密钥权限。仅由宿主核过的只读工具返回 canRemember。确认卡提交 remember=true 且执行成功后才保存授权。授权按项目、话题、窗口、插件包、绑定、密钥版本、服务和工具隔离，允许查询参数变化。每次启动工具前复核授权、脚本及配置，撤权、重新绑定、密钥变更或升级后不能沿用。未知插件和写入工具不能通过提交 remember 绕过审批。GET /api/plugins/tool-grants 与 DELETE /api/plugins/tool-grants/{id} 仅允许活跃全控页面，列表不返回摘要指纹、凭据或参数。

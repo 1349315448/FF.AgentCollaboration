@@ -156,3 +156,19 @@ my-plugin.zip
    - 执行途中出现明确报错或终端意外退出时，工作台在群聊发布系统告警，并按通知配置发送离线邮件。
 3. **未来重可视化插件扩展预留**
    - 清单预留 `ui` 扩展位；后续涉及视频剪辑、美术画图等重界面场景时，可在现有底座上平滑叠加工作区平铺 Tab（与「工位模式 / 多窗口」同级，左侧保留群聊、右侧全幅沙箱视图）及插件受控本地 HTTP 反代，存量插件无需改造。
+
+## DatabaseTools 测试库插件
+
+运行工作台的机器需有 .NET 10 Runtime。只为测试或内部库分配最小权限账号。不要提供生产密钥。插件不能根据库名识别生产环境。
+
+1. 在支持动态连接的工作台导入一次 DatabaseTools 1.1.0。旧版静态 ZIP 仍按原配置运行。升级到动态版时，旧包中已绑定的标准槽位按项目保留原别名、驱动与已有窗口范围。缺失的槽位请手动补充。
+2. 在「设置 → 密钥管理」把每条完整连接串分别保存为文本密钥。SQLite 要指定已存在文件的绝对路径。到「插件管理 → DatabaseTools → 配置」选项目、启用并授权 MCP 窗口。点「新增连接」，填别名，选 PGSQL、MSSQL、MYSQL 或 SQLITE，选一条密钥并勾选可用 Agent，保存配置。Agent 设置里还需开启「允许访问密钥管理器」。每项目最多 64 条，后续增删改无需重装。
+3. 用 list_connections 列本窗口获权别名。动态版只返回 alias、driver、configured，不连接数据库。密钥失效时仅该行显示 configured=false。test_connection 核对实际目标。list_databases 仅列名。list_tables、describe_table 查看结构。query 传 alias、table、columns 和可选 limit，列名逗号分隔。默认 20 行，最多 100 行，命令超时 15 秒。不要查询凭据列。结果超过卡片上限请减少列和行。
+4. 同库变更合在项目 `.project-knowledge/db-scripts/` 下的一个 UTF-8 SQL 文件，最多 64 KiB、30 条简单语句。支持基础 CREATE TABLE、INSERT、UPDATE、DELETE 及简单列比较，禁止注释、动态 SQL、函数、切库和任意 SQL 参数。SQL Server 支持独立行 GO。MySQL 建表可能隐式提交。
+5. preview_script 传 alias 和 file（文件名）。在卡片点击「查看 SQL」核对全文、实际服务器、库和摘要。execute_script 传原样 execution，10 分钟内一次有效。文件改动需重新预览。用户拒绝或结果不明时不要自动重试。
+
+推荐密钥名用「数据库类型_数据库名_自定义标签」，例如 `PGSQL_DIAL_LAN`、`PGSQL_COLLECT_LAN`、`MSSQL_FLOWER_TEST`、`MYSQL_ORDERS_TEST`、`SQLITE_DEMO_LOCAL`。标签可区分环境、用途或机房。旧名或自定义名也能用，限 1–64 位字母、数字、下划线和短横线。驱动由用户选择。删除密钥后即使同名重建，也要重新选择。保存项目配置、修改密钥、撤权后均应重新预览脚本。
+
+目录和表结构较大时，list_databases、list_tables、describe_table 返回 items、offset、total、nextOffset。下次把 nextOffset 传给 offset，直到 nextOffset 为空。可指定 pageSize（1 至 100），工作台会按回执长度再缩小每页。小结果未指定分页时仍返回数组。单列长文本查询用 limit=1，按 textPage.nextOffset 传 textOffset 续读。只在行和内容稳定时拼接。工具不会自动隐藏普通业务字段，请通过数据库权限和视图控制可读范围。
+
+同一项目、话题和申请窗口的同类查询按连接别名分组。点「抽屉复核」查看参数。不同插件、只读授权与普通调用分开，DatabaseTools 查询仍须确认。预览和执行分开，每个 execute_script 都单独核对。批量处理出错即停，已完成的项不回滚。

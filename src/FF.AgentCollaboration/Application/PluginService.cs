@@ -77,7 +77,7 @@ internal sealed partial class PluginService : IDisposable
             Expire();
             if(previews.Count>=8) throw new WorkbenchError("插件预览过多，请稍后重试",WorkbenchFailure.Conflict);
             previews.Add(previewId,new(page!.Value,DateTimeOffset.UtcNow.AddMinutes(5),archive,id,digest,prior?.Revision));
-            var initial=prior?.Bindings??[DefaultBinding];
+            var initial=prior==null?[DefaultBinding]:Retained(db,prior,package.Manifest);
             return new
             {
                 previewId,sha256=digest,manifest=package.Manifest,skillNames=package.Skills.Select(s=>s.Name).ToArray(),
@@ -123,7 +123,7 @@ internal sealed partial class PluginService : IDisposable
             using var db=new WorkbenchStore(startup.Root);
             var prior=Find(db,id);
             CheckRevision(prior,edit.Revision);
-            var binding=ValidateBinding(db,prior.Manifest,edit.Binding);
+            var binding=ValidateBinding(db,prior.Manifest,edit.Binding,prior.Bindings);
             var plugin=prior with {Revision=NewId(),Bindings=ReplaceBinding(prior.Bindings,binding)};
             var skills=InstalledSkills(db,id);
             db.ChangePlugin(()=>Save(db,plugin,prior,skills));
@@ -202,8 +202,8 @@ internal sealed partial class PluginService : IDisposable
 
     private static ManagedPlugin PrepareInstall(WorkbenchStore db,PluginPackage package,string digest,ManagedPlugin? prior,PluginBinding? requested)
     {
-        var bindings=(prior?.Bindings??[]).Select(binding=>RetainBindings(binding,package.Manifest)).ToArray();
-        if(requested!=null) bindings=ReplaceBinding(bindings,ValidateBinding(db,package.Manifest,requested));
+        var bindings=prior==null?[]:Retained(db,prior,package.Manifest);
+        if(requested!=null) bindings=ReplaceBinding(bindings,ValidateBinding(db,package.Manifest,requested,prior?.Bindings));
         CheckMcpNames(db,package.Manifest);
         return new(package.Manifest,NewId(),NewId(),digest,bindings);
     }
@@ -255,11 +255,12 @@ internal sealed partial class PluginService : IDisposable
         }).ToArray()
     };
 
-    private static PluginBinding ValidateBinding(WorkbenchStore db,PluginManifest manifest,PluginBinding binding)
+    private static PluginBinding ValidateBinding(WorkbenchStore db,PluginManifest manifest,PluginBinding binding,PluginBinding[]? previous)
     {
         if(binding==null || binding.Scope is not ("global" or "project") || binding.Secrets==null || binding.Environment==null)
             throw new WorkbenchError("插件配置缺少作用域或绑定");
         string? project=binding.Scope=="project"?db.RegisteredProject(binding.ProjectPath??""):null;
+        if(manifest.DynamicConnections && project==null) throw new WorkbenchError("请在项目内配置 DatabaseTools 连接");
         if(binding.Secrets.Count>32 || binding.Secrets.Any(p=>
             !manifest.RequiredSecrets!.Any(item=>item.Name==p.Key) || SecretReference.Name(p.Value)!=p.Value) ||
             binding.Environment.Count>32 || binding.Environment.Any(p=>!manifest.RequiredEnv!.Any(item=>item.Name==p.Key) ||
@@ -274,11 +275,21 @@ internal sealed partial class PluginService : IDisposable
             if(project!=null && !ProjectFolders.Same(db.LogicalProject(window.Project),project))
                 throw new WorkbenchError("不能授权作用域之外的窗口",WorkbenchFailure.Forbidden);
         }
-        return binding with {ProjectPath=project,AllowedWindows=allowed,McpRevision=NewId()};
+        var saved=previous?.FirstOrDefault(b=>b.Scope=="project" && ProjectFolders.Same(b.ProjectPath,project));
+        var connections=DatabaseConnections.Validate(db,manifest,project,binding.DatabaseConnections,allowed,saved?.DatabaseConnections);
+        return binding with {ProjectPath=project,AllowedWindows=allowed,McpRevision=NewId(),DatabaseConnections=connections};
+    }
+
+    private static PluginBinding[] Retained(WorkbenchStore db,ManagedPlugin prior,PluginManifest next)
+    {
+        if(next.DynamicConnections && !prior.Manifest.DynamicConnections)
+            return DatabaseConnections.Upgrade(db,prior);
+        return prior.Bindings.Select(binding=>RetainBindings(binding,next)).ToArray();
     }
 
     private static PluginBinding RetainBindings(PluginBinding binding,PluginManifest next) => binding with
     {
+        DatabaseConnections=next.DynamicConnections?binding.DatabaseConnections:null,
         Secrets=binding.Secrets.Where(p=>next.RequiredSecrets!.Any(s=>s.Name==p.Key)).ToDictionary(),
         Environment=binding.Environment.Where(p=>next.RequiredEnv!.Any(e=>e.Name==p.Key)).ToDictionary()
     };

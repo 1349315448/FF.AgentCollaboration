@@ -43,6 +43,8 @@ MCP 用 `collab_call` 执行同名下划线命令。传入 `arguments` 对象。
 
 ## DatabaseTools
 
+动态版先用 `call_plugin_tool` 传 `{"pluginId":"ff-database-tools","server":"database-tools","tool":"list_connections","arguments":{}}`。仅列当前项目和窗口授权的连接，不探库。按用户指定的 alias 调用。configured=false 时请用户到「设置 → 插件管理 → DatabaseTools → 配置」重新绑定文本密钥。新增连接无需重装。不要按密钥名猜驱动，不索要连接串。换绑、撤权、修改配置或密钥后须重新预览脚本。
+
 查目录和列结构时，分页结果取 items，再传 offset=nextOffset 续查。单列长文本用 limit=1 和 textOffset=textPage.nextOffset 续读。到末页停止。只查获准的非敏感列。查询和预览分开勾选，执行脚本始终独立确认。
 
 只对用户指定的非生产连接使用 ff-database-tools。通过 list_plugin_tools 读取当前工具定义。用 test_connection 核对实际服务器和库，拒绝接收明文连接串。脚本须在项目 .project-knowledge/db-scripts 下。先 preview_script，提示用户用卡片「查看 SQL」核对文件，再原样传 execution 给 execute_script。确认只对该次请求有效。禁止代批、自动重试或把生产库绑定到插件。

@@ -6,9 +6,11 @@ using FF.AgentCollaboration.Shared;
 namespace FF.AgentCollaboration.Domain;
 
 internal sealed record ManagedPlugin(PluginManifest Manifest,string Revision,string Package,string Sha256,PluginBinding[] Bindings);
+internal sealed record DatabaseConnection(string Alias,string Driver,string SecretId,string[] AllowedWindows);
 internal sealed record PluginBinding(string Scope,string? ProjectPath,bool Enabled,
     Dictionary<string,string> Secrets,Dictionary<string,string> Environment,string[]? AllowedWindows,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? McpRevision=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? McpRevision=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DatabaseConnection[]? DatabaseConnections=null);
 internal sealed record PluginEdit(string? Revision,PluginBinding Binding);
 internal sealed record PluginInstall(string PreviewId,PluginBinding? Binding);
 internal sealed record PluginSecretRequest(string Topic,string? ProjectPath,string Name,string Revision);
@@ -17,7 +19,8 @@ internal sealed record PluginEnvironment(string Name,string? Description,string?
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Optional=false);
 internal sealed record PluginSkill(string Path);
 internal sealed record PluginManifest(string Id,string Name,string Version,string? Description,
-    PluginSecret[]? RequiredSecrets,PluginEnvironment[]? RequiredEnv,PluginSkill[]? Skills,ManagedMcp[]? Mcps,JsonElement? Ui)
+    PluginSecret[]? RequiredSecrets,PluginEnvironment[]? RequiredEnv,PluginSkill[]? Skills,ManagedMcp[]? Mcps,JsonElement? Ui,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool DynamicConnections=false)
 {
     internal static string ValidateId(string? id) =>
         id!=null && Regex.IsMatch(id,@"\A[a-z0-9][a-z0-9_-]{1,63}\z") && !WindowsFileNames.IsDeviceName(id) ? id : throw new WorkbenchError("插件 ID 无效");
@@ -59,6 +62,10 @@ internal sealed record PluginManifest(string Id,string Name,string Version,strin
             }
             validatedMcps.Add(validated);
         }
+        if(DynamicConnections && (Id!="ff-database-tools" || secrets.Length!=0 || env.Length!=0 ||
+           validatedMcps is not [{Name:"database-tools",Command:"dotnet",Args:["${pluginDir}/DatabaseTools.dll"]} server] ||
+           server.Env.Count!=1 || server.Env.GetValueOrDefault("DATABASE_TICKETS")!="${pluginDataDir}/tickets"))
+            throw new WorkbenchError("动态连接只支持标准 DatabaseTools 服务，不能附加其他密钥和环境项");
         return this with {Name=name,Version=version,RequiredSecrets=secrets,RequiredEnv=env,Skills=skills,Mcps=validatedMcps.ToArray()};
 
         void ValidateTemplate(string value,bool environment)

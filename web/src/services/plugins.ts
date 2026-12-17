@@ -3,13 +3,18 @@ import type { SecretKind, SecretMetadata } from "./secrets";
 import { pageId } from "./workbenchPage";
 
 export interface PluginManifest {
+  dynamicConnections?:boolean;
   id:string; name:string; version:string; description?:string;
   requiredSecrets: {name:string; kind:SecretKind; description?:string}[];
   requiredEnv: {name:string; description?:string; defaultValue?:string; optional?:boolean}[];
   skills: {path:string}[];
   mcps: {name:string; command:string; args:string[]; env:Record<string,string>}[];
 }
+export interface DatabaseConnection {
+  alias:string; driver:"PGSQL"|"MSSQL"|"MYSQL"|"SQLITE"; secretId:string; allowedWindows:string[];
+}
 export interface PluginBinding {
+  databaseConnections?:DatabaseConnection[];
   scope:"global"|"project"; projectPath:string|null; enabled:boolean;
   secrets:Record<string,string>; environment:Record<string,string>; allowedWindows:string[]|null;
 }

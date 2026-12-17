@@ -90,6 +90,8 @@ internal static class PluginToolPolicy
             new("窗口","@"+window.Name),new("插件",$"{plugin.Manifest.Name} · {plugin.Manifest.Version}"),
             new("工具",server.Name+" / "+tool),new("工作目录",window.Project,true),new("插件 SHA-256",plugin.Sha256,true)
         };
+        if(plugin.Manifest.DynamicConnections && server.Env.TryGetValue("DATABASE_TOOLS_DRIVER",out string? driver))
+            fields.Add(new("数据库类型",driver!));
         foreach(string key in new[]{"RELEASE_REPO","SIGNALING_BASE_URL"})
             if(server.Env.TryGetValue(key,out var value) && !string.IsNullOrWhiteSpace(value) && !SecretReference.IsReference(value))
                 fields.Add(new(key=="RELEASE_REPO"?"发布仓库":"信令服务器",DiagnosticText.EngineMessage(value),true));

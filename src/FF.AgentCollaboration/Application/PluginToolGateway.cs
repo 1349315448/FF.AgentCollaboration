@@ -54,7 +54,9 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         {
             using var db=new WorkbenchStore(startup.Root);
             var context=Resolve(db,grant,pluginId);
-            var server=Server(db,context,call.Server);
+            if(context.Plugin.Manifest.DynamicConnections && call.Server=="database-tools" && call.Tool=="list_connections")
+                return DatabaseConnections.List(context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments);
+            var server=Server(db,context,call.Server,call);
             revision=Revision(context,server);
             if(PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool))
                 allowed=db.GrantedTool(Scope(context,server,call.Tool));
@@ -113,7 +115,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
             {
                 using var db=new WorkbenchStore(startup.Root);
                 var context=Resolve(db,approval.Grant,call.Plugin);
-                var server=Server(db,context,call.Server);
+                var server=Server(db,context,call.Server,call);
                 if (!PluginToolPolicy.CanRemember(context.Plugin,call.Server,call.Tool) || Revision(context,server)!=approval.Revision)
                     throw new WorkbenchError("查询已完成，配置已变化，未保存长期授权",WorkbenchFailure.Conflict);
                 db.RememberTool(context.Project,context.Window.Id,call.Plugin,call.Server,call.Tool,Scope(context,server,call.Tool));
@@ -198,7 +200,7 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
             ct.ThrowIfCancellationRequested();
             using var db=new WorkbenchStore(startup.Root);
             var context=Resolve(db,grant,pluginId);
-            var server=Server(db,context,name);
+            var server=Server(db,context,name,call);
             if (call!=null && PluginToolPolicy.CanRemember(context.Plugin,name,call.Tool))
                 PluginToolPolicy.VerifyRememberedServer(server);
             if (expected?.GrantId is string granted && db.GrantedTool(Scope(context,server,call!.Tool))!=granted)
@@ -224,18 +226,22 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         var binding=PluginProjection.Binding(plugin,project);
         if(!PluginProjection.Allows(binding,window))
             throw new WorkbenchError("当前窗口未获该插件授权",WorkbenchFailure.Forbidden);
-        if(plugin.Manifest.Mcps!.Any(server=>server.UsesVault)) SecretVault.RequireAgent(db,window,access:true);
+        if(plugin.Manifest.DynamicConnections || plugin.Manifest.Mcps!.Any(server=>server.UsesVault))
+            SecretVault.RequireAgent(db,window,access:true);
         var secrets=db.Secrets();
         if(!PluginProjection.Status(plugin.Manifest,binding!,secrets,project).Ready)
             throw new WorkbenchError("插件待补全密钥或环境配置",WorkbenchFailure.Conflict);
         return new(window,project,plugin,binding!,secrets);
     }
 
-    private static ManagedMcp Server(WorkbenchStore db,Context context,string name)
+    private static ManagedMcp Server(WorkbenchStore db,Context context,string name,Call? call=null)
     {
         var mcp=context.Plugin.Manifest.Mcps!.SingleOrDefault(item=>item.Name==name)
             ?? throw new WorkbenchError("找不到该插件服务",WorkbenchFailure.NotFound);
-        return PluginProjection.Server(db,context.Plugin,context.Binding,mcp);
+        var server=PluginProjection.Server(db,context.Plugin,context.Binding,mcp);
+        return context.Plugin.Manifest.DynamicConnections && call!=null
+            ? DatabaseConnections.Select(db,server,context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments)
+            : server;
     }
 
     internal WorkbenchStore.ToolGrant[] Grants(SecretPage? page)
@@ -275,9 +281,10 @@ internal sealed class PluginToolGateway(WorkbenchStartup startup,WorkbenchEvents
         var secrets=server.Env.OrderBy(pair=>pair.Key,StringComparer.Ordinal).Where(pair=>SecretReference.IsReference(pair.Value))
             .Select(pair=>SecretVault.Effective(context.Secrets,context.Project,SecretReference.Parse(pair.Value!).Alias))
             .Select(secret=>new {secret!.Id,secret.Revision,secret.Kind});
-        return JsonSerializer.Serialize(new {context.Window.Project,logicalProject=context.Project,
+        var revision=JsonSerializer.Serialize(new {context.Window.Project,logicalProject=context.Project,
             context.Window.TopicId,session=persistent?null:context.Window.Session,context.Window.Approval,
             context.Plugin.Package,context.Plugin.Sha256,context.Binding,secrets});
+        return context.Plugin.Manifest.DynamicConnections ? revision+server.Env.GetValueOrDefault("DATABASE_TOOLS_SCOPE") : revision;
     }
 
     private static JsonObject Mask(JsonObject value,SecretResponseMask mask)

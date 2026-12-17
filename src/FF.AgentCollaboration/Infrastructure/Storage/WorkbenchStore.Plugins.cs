@@ -17,7 +17,15 @@ internal sealed partial class WorkbenchStore
             BEGIN DELETE FROM plugin_tool_grants WHERE plugin=OLD.id; END;
         CREATE TRIGGER IF NOT EXISTS forget_window_tools AFTER UPDATE OF access ON secret_permissions WHEN NEW.access=0
             BEGIN DELETE FROM plugin_tool_grants WHERE window_id=NEW.window_id; END;
+        CREATE TABLE IF NOT EXISTS plugin_access_epochs(window_id TEXT PRIMARY KEY, revision TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS revoke_plugin_previews AFTER UPDATE OF access ON secret_permissions
+            WHEN OLD.access=1 AND NEW.access=0 BEGIN
+                INSERT OR REPLACE INTO plugin_access_epochs VALUES(NEW.window_id,hex(randomblob(16)));
+            END;
         """);
+
+    internal string? SecretAccessRevision(string id) => Read(
+        "SELECT revision FROM plugin_access_epochs WHERE window_id=$p0",row=>row.GetString(0),id).SingleOrDefault();
 
     internal sealed record ToolGrant(string Id,string Project,string WindowId,string WindowName,string PluginId,
         string Server,string Tool,[property:System.Text.Json.Serialization.JsonIgnore] string ScopeHash);

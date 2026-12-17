@@ -8,6 +8,7 @@ import {
 } from "../../services/plugins";
 import "./plugins.css";
 import { PanelLoading } from "../common/PanelLoading";
+import { DatabaseConnections } from "./DatabaseConnections";
 
 type EditorState = {plugin:PluginSummary; preview?:PluginPreview; remove?:boolean};
 const emptyBinding=(projectPath:string|null):PluginBinding=>({
@@ -200,7 +201,11 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
   function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async ()=>{
-      const clean={...binding,allowedWindows:ids?.filter(id=>localAgents.some(agent=>agent.id===id))??null,secrets:Object.fromEntries(Object.entries(binding.secrets).filter(([key])=>
+      const validWindow=(id:string)=>localAgents.some(agent=>agent.id===id);
+      const clean={...binding,allowedWindows:ids?.filter(validWindow)??null,
+        databaseConnections:manifest.dynamicConnections?binding.databaseConnections?.map(row=>({
+          ...row,allowedWindows:row.allowedWindows.filter(id=>validWindow(id) && (ids===null || ids.includes(id))),
+        })):undefined,secrets:Object.fromEntries(Object.entries(binding.secrets).filter(([key])=>
         manifest.requiredSecrets.some(item=>item.name===key))),environment:Object.fromEntries(Object.entries(binding.environment)
         .filter(([key])=>manifest.requiredEnv.some(item=>item.name===key)))};
       const result=remove ? await uninstallPlugin(manifest.id,revision,deleteData) : preview ?
@@ -225,6 +230,7 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
           {preview && <section>
             <p>{manifest.version}{manifest.description && " · "+manifest.description}</p>
             {preview.upgrade && <p>覆盖升级会保留插件数据和其他作用域配置。</p>}
+            {manifest.dynamicConnections && <p>按项目添加连接。调用时仅向插件提供所选连接的完整连接串。</p>}
             <small className="plugin-digest" title={preview.sha256}>SHA-256 {preview.sha256}</small>
             {!!manifest.skills.length && <p>Skills · {preview.skillNames.join("、")}</p>}
             {!enableOnInstall && !!manifest.requiredSecrets.length && <p>所需密钥 · {manifest.requiredSecrets.map(item=>
@@ -248,7 +254,7 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
           <label className="ui-field">{preview?"启用项目":"项目配置"}
             <select autoFocus={!preview} value={binding.projectPath??""} onChange={event=>selectScope(event.target.value||null)}>
               {catalog.projects.map(project=><option key={project} value={project}>{projectLabel(project)}</option>)}
-              {!preview && <option value="">全局配置（可选）</option>}
+              {!preview && !manifest.dynamicConnections && <option value="">全局配置（可选）</option>}
             </select>
           </label>
           {!preview && <label className="plugin-check"><input type="checkbox" checked={binding.enabled}
@@ -311,6 +317,11 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
             </div>}
             {ids?.length===0 && <small>当前未授权 MCP 使用窗口。</small>}
           </fieldset>}
+          {manifest.dynamicConnections && binding.projectPath && <DatabaseConnections key={binding.projectPath}
+            rows={binding.databaseConnections??[]}
+            agents={localAgents.filter(agent=>ids===null || ids.includes(agent.id))}
+            secrets={options.filter(item=>item.kind==="text" && effectiveSecret(item.name)?.id===item.id)}
+            change={databaseConnections=>setBinding({...binding,databaseConnections})}/>}
           </>}
         </>}
         {error && <p className="form-error" role="alert">{error}</p>}
