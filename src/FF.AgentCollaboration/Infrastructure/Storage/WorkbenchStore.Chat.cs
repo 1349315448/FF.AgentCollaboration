@@ -191,7 +191,8 @@ internal sealed partial class WorkbenchStore
                 if (input.Temporary && uploads.Length>0)
                     SetSetting("chat_temp."+post,(forwarded?.ExpiresAt??reusedExpiry??DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds())
                         .ToString(System.Globalization.CultureInfo.InvariantCulture));
-                DispatchRecipients(topic,post,source,input,targets,body,attachments,uploaded,created);
+                var deliveryBody=input.AnswerChoice ? AnswerQuestion(topicId,input,targets,body) : body;
+                DispatchRecipients(topic,post,source,input,targets,deliveryBody,attachments,uploaded,created);
             });
             retained=duplicate==null;
             return duplicate??post;

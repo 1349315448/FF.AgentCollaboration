@@ -44,7 +44,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     postId:string;summary:string;textOnly:boolean;
   }|null>(null);
   const [replyTarget,setReplyTarget] = useState<{
-    id:string;sender:string;summary:string;
+    id:string;sender:string;summary:string;questionTarget?:string;
   }|null>(null);
   const [needRecipient,setNeedRecipient] = useState(false);
   const [reedit,setReedit] = useState<{
@@ -164,8 +164,8 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       else input.current?.focus();
     }
     function onReply(event:Event) {
-      const {topic:owner,keys,postId,sender,summary}=(event as CustomEvent<{
-        topic:string;keys:string[];postId:string;sender:string;summary:string;
+      const {topic:owner,keys,postId,sender,summary,answerChoice}=(event as CustomEvent<{
+        topic:string;keys:string[];postId:string;sender:string;summary:string;answerChoice?:boolean;
       }>).detail;
       if (owner!==topic.id || !canSendChat(owner)) return;
       const target=targets.find(item=>keys.includes(item.key)&&!item.referenceOnly);
@@ -180,7 +180,9 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       setPendingForward(null);
       setPendingDispatch(null);
       setNeedRecipient(false);
-      setReplyTarget({id:postId,sender,summary});
+      setReplyTarget({id:postId,sender,summary,questionTarget:answerChoice?target.key:undefined});
+      setError("");
+      if (draft.requestId) update({...draft,requestId:undefined});
       if (recipients.some(item=>item.key===target.key)) {input.current?.focus();return;}
       choose(target,"@",false);
     }
@@ -378,6 +380,15 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     if (pickerMarker==="@" && match?.marker==="@" && matches.length) {
       setError("请选择要 @ 的收件人。");input.current?.focus();return;
     }
+    if (replyTarget?.questionTarget) {
+      if (recipients.length!==1 || recipients[0].key!==replyTarget.questionTarget) {
+        setError("自定义回复仅限原提问人，请保留该收件人或取消引用。");input.current?.focus();return;
+      }
+      const mention=draft.mentions.find(m=>m.marker==="@");
+      if (!mention || draft.text.trim()===mentionText(mention)) {
+        setError("请填写自定义回复内容。");input.current?.focus();return;
+      }
+    }
     if (!allowGroupOnly && !recipients.length) {
       setNeedRecipient(true);
       setActive(0);setMode("@");setSheet(mobile);
@@ -393,6 +404,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),
       humanPeer:human?.key,
       ...(followup ? {replyTo:followup.id} : replyTarget ? {replyTo:replyTarget.id} : {}),
+      ...(replyTarget?.questionTarget ? {answerChoice:true} : {}),
       ...(draft.reuseFrom && reused.length ? {reuseFrom:draft.reuseFrom, attachmentKeys:reused.map(a=>a.key)} : {})
     };
     let body:typeof payload | FormData = payload;
@@ -476,7 +488,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       <button type="button" className="text-button" aria-label="取消补选收件人" disabled={busy} onClick={()=>{setPendingDispatch(null);setMode(null);setSheet(false);}}>×</button>
     </div>}
     {replyTarget && <div className="chat-followup-bar" role="status">
-      <span title={`回复 ${replyTarget.sender}：${replyTarget.summary}`}>回复 {replyTarget.sender} #{replyTarget.id.slice(0,8)}：{replyTarget.summary}</span>
+      <span title={`回复 ${replyTarget.sender}：${replyTarget.summary}`}>{replyTarget.questionTarget?"自定义回复":"回复"} {replyTarget.sender} #{replyTarget.id.slice(0,8)}：{replyTarget.summary}</span>
       <button type="button" className="text-button" aria-label="取消引用回复" disabled={busy} onClick={()=>setReplyTarget(null)}>×</button>
     </div>}
     {followup && <div className="chat-followup-bar" role="status">
@@ -496,7 +508,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
         <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
-        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):"@ 选收件人 · # 引用成员 · / 项目技能"} value={draft.text}
+        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):"@ 选收件人 · # 引用成员 · / 引用技能"} value={draft.text}
         aria-expanded={!!pickerMarker || skills.open} aria-controls={skills.open?skills.id:pickerMarker?"chat-recipients":undefined}
         onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
         onCompositionEnd={()=>setComposing(false)}

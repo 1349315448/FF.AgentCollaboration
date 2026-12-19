@@ -50,7 +50,7 @@ export interface UserConfirmation {
     operation?:{tool:string;batchKey?:string|null;review:boolean;projectFile?:string|null};
     fields?:{label:string;value:string;code?:boolean;role?:string}[]; choices?:ConfirmationChoice[];
     plugin?:{commands?:{name:string;command:string;args:string[]}[];missingSecrets?:string[];missingEnv?:string[]}};
-  result?:{summary:string; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string; secret?:SecretMetadata;
+  result?:{summary:string; resolution?:"replied"|"closed"; exitCode?:number; output?:string; manifestPath?:string; manifestSha256?:string; choiceId?:string; secret?:SecretMetadata;
     schedule?:{id:string;name:string;target:string;kind:string;nextRunUtc?:number};
     plugin?:{ready?:boolean;missingSecrets?:string[];missingEnv?:string[]}};
 }
@@ -61,8 +61,11 @@ export interface ChatPost {
   confirmation?:UserConfirmation;
   canForward?:boolean; forwardedFrom?:string;
 }
+export function isOpenQuestion(card?:UserConfirmation) {
+  return card?.status==="pending" && card.canDecide && card.request.kind==="approval" && !!card.request.choices?.length;
+}
 export const confirmationStatus = (card:UserConfirmation) => ({
-  pending: "待确认", running: "执行中…", rejected: "已拒绝", failed: "执行失败",
+  pending: "待确认", running: "执行中…", rejected: card.result?.resolution==="replied" ? "已回复" : card.result?.resolution==="closed" ? "已关闭" : "已拒绝", failed: "执行失败",
   completed: card.result?.choiceId ? "已选择" : card.request.kind==="release_sign" ? "已签名" : card.request.kind==="approval" ? "已确认" : card.request.kind==="secret_create" ? "已保存" : "执行完成"
 })[card.status];
 export type ChatFlight = ChatPost & {finalResult?:boolean};

@@ -70,6 +70,7 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
             BreakAnswer();
             if (thoughtStarted==0) thoughtStarted=Stopwatch.GetTimestamp();
             trace.Thought.Append(text);
+            errorNotice=null;
             Transcript?.Thought(text);
             if (history) return;
             if (Mode=="off") { SetStatus("working"); return; }
@@ -93,6 +94,7 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
             BreakAnswer();
             EndThinking();
             id??="tool-"+trace.Tools.Count;
+            errorNotice=null;
             Transcript?.Tool(id,name,status,kind,server,rawInput,input,output,safe);
             if (!trace.Tools.TryGetValue(id,out var tool))
             {
@@ -126,11 +128,15 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
         lock (outputLock)
         {
             trace.Approvals.Add(description);
+            errorNotice=null;
             Transcript?.Approval("自动允许 · "+description);
         }
     }
 
-    internal void Approval(string description) { lock (outputLock) Transcript?.Approval(description); }
+    internal void Approval(string description)
+    {
+        lock (outputLock) { errorNotice=null; Transcript?.Approval(description); }
+    }
     internal void Input(PlatformTurnInput input) { lock (outputLock) Transcript?.Input(input); }
     internal void Marker(string kind,string text) { lock (outputLock) Transcript?.Marker(kind,text); }
     internal long TranscriptTurn { get { lock (outputLock) return Transcript?.TurnId??0; } }
@@ -143,6 +149,7 @@ internal sealed class PlatformTurnDisplay(object outputLock,Action? statusChange
         if (text.Length==0) return;
         lock (outputLock)
         {
+            errorNotice=null;
             Transcript?.Answer(text);
             if (!answering)
             {

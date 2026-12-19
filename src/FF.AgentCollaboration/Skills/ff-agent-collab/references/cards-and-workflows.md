@@ -28,6 +28,7 @@
 - `fields: [{label, value, code?}]` 可展示最多 12 项。`code: true` 用代码样式。
 - `approval` 可传 2 至 6 个 `choices: [{id, label, style?}]`。ID 必须唯一。样式可用 `default`、`primary`、`secondary`、`danger`。
 - 用户选择后返回 `result.choiceId`。省略 `choices` 时沿用确认与拒绝。按钮文案可通过 `confirmLabel`、`rejectLabel` 设置。
+- 用户点「自定义回复」并发送后，你只会收到一条引用原问题的群聊消息。用户从群概览关闭问题时，你会收到 `status: "rejected"`、`result.resolution: "closed"` 的回执。两种情况均无 `choiceId`，不要当作授权或自动重发原卡。
 
 ```json
 {"kind":"approval","title":"验证范围","summary":"请选择回归范围","choices":[{"id":"smoke","label":"基础"},{"id":"full","label":"完整"}]}

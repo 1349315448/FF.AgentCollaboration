@@ -179,7 +179,7 @@ internal static class AgentOperations
                 topic=new {type="string",@enum=CollaborationSkill.Topics(PlatformSkill.Collaboration).Select(item=>item.Id).ToArray()}
             },additionalProperties=false}
         },
-        Mcp.Tool(CollaborationTools.ReadProjectSkill, "Read a referenced project SKILL.md for this window. Pass the exact key from 【项目技能：key】.", "key"),
+        Mcp.Tool(CollaborationTools.ReadProjectSkill, "Read a project or built-in SKILL.md for this window. Pass the exact key from 【项目技能：key】, including its source prefix.", "key"),
         Mcp.Tool(CollaborationTools.ReadKnowledgeSkill, "Read the ff-acp-knowledge skill for finding and preserving knowledge and requesting clarification."),
         Mcp.Tool(CollaborationTools.ReadTeamSkill, "Read this window's current leader or member guide for team assignments, shared and personal records, and leadership handover."),
         new

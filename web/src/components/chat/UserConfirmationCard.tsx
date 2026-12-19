@@ -6,14 +6,19 @@ import { SecretFileField } from "../common/SecretFileField";
 import { SecretValueInput } from "../common/SecretValueInput";
 import { secretFileSize,secretUpload } from "../../services/secrets";
 import { scheduleTime } from "../../services/schedules";
+import { findWebLinks } from "../../services/webLinks";
 import { confirmationStatus, type UserConfirmation } from "./chatModel";
 
-const urlPattern=/(https?:\/\/[^\s<>"'`）)。，、；！？]+)/g;
 function LinkText({text}:{text:string}) {
-  const parts=text.split(urlPattern);
-  return <>{parts.map((part,index)=>/^https?:\/\//.test(part)
-    ? <a key={index} href={part} target="_blank" rel="noopener noreferrer">{part}</a>
-    : <Fragment key={index}>{part}</Fragment>)}</>;
+  // Always show the actual destination on an approval, even for a labelled link.
+  let end=0;
+  const parts=findWebLinks(text).map(link=>{
+    const before=text.slice(end,link.start);
+    end=link.start+link.text.length;
+    return <Fragment key={link.start}>{before}{link.label && link.label+" "}
+      <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}</a></Fragment>;
+  });
+  return <>{parts}{text.slice(end)}</>;
 }
 
 export function projectPreview(card:UserConfirmation) {
@@ -23,7 +28,7 @@ export function projectPreview(card:UserConfirmation) {
   return path;
 }
 
-export function UserConfirmationCard({topic, confirmation, notice, locked=false,reviewOnly=false}:{ locked?:boolean;reviewOnly?:boolean;
+export function UserConfirmationCard({topic, confirmation, notice, onCustomReply, locked=false,reviewOnly=false}:{ onCustomReply?:()=>void;locked?:boolean;reviewOnly?:boolean;
   topic:string; confirmation:UserConfirmation; notice:(message:string)=>void;
 }) {
   const [card,setCard]=useState(confirmation);
@@ -124,6 +129,8 @@ export function UserConfirmationCard({topic, confirmation, notice, locked=false,
     </form> : <>
       {rememberPluginCall && <p className="chat-confirmation-hint">「始终允许此工具」仅限本项目、本窗口的此工具，后续调用参数可变；可随时在「设置 → 插件管理」撤销。</p>}
       <div className="chat-confirmation-actions">
+      {action.choices?.length && onCustomReply ? <button type="button" className="ui-button ui-button--ghost ui-button--compact"
+          disabled={working} onClick={onCustomReply}>自定义回复</button> : null}
       {action.choices?.length ? action.choices.map(choice=><button key={choice.id} type="button"
         className={`ui-button ui-button--compact ui-button--${choice.style==="default" || !choice.style ? "ghost" : choice.style}`}
         disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : rememberPluginCall ? <>

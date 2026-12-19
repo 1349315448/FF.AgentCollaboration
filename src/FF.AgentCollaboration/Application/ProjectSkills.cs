@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Engines;
 using FF.AgentCollaboration.Infrastructure.Files;
@@ -8,7 +9,10 @@ namespace FF.AgentCollaboration.Application;
 
 internal static class ProjectSkills
 {
-    internal sealed record Choice(string Key,string Name,string Origin,string[] Engines);
+    internal sealed record Choice(string Key,string Name,string Origin,string[] Engines,
+        [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Title=null);
+    private static readonly Choice[] BuiltIns=PlatformSkill.All
+        .Select(skill=>new Choice("platform/"+skill.Name,skill.Name,"平台内置",[],skill.Title)).ToArray();
     private sealed record Entry(Choice Choice,string? Directory=null,string? ManagedId=null);
 
     // Only the server's inventory supplies file paths. A message reference is a lookup key.
@@ -30,12 +34,18 @@ internal static class ProjectSkills
 
     internal static Choice[] List(WorkbenchStore db,string project) =>
         Inventory(db,project).Select(item=>item.Choice).OrderBy(item=>item.Name,StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item=>item.Origin,StringComparer.Ordinal).ToArray();
+            .ThenBy(item=>item.Origin,StringComparer.Ordinal).Concat(BuiltIns).ToArray();
 
     internal static string Read(WorkbenchStore db,AgentWindow caller,string key)
     {
         if (db.DedicatedReader(caller.Id))
             throw new WorkbenchError("专用审阅窗口不能读取项目技能",WorkbenchFailure.Forbidden);
+        if (key.StartsWith("platform/",StringComparison.Ordinal))
+        {
+            var skill=BuiltIns.FirstOrDefault(item=>item.Key==key)
+                ?? throw new WorkbenchError("未找到该平台技能，请重新选择",WorkbenchFailure.NotFound);
+            return CollaborationSkill.ReadPlatform(skill.Name,null).Content;
+        }
         var project=db.LogicalProject(caller.Project);
         var entry=Inventory(db,project).FirstOrDefault(item=>item.Choice.Key==key &&
             (item.Choice.Engines.Length==0 || item.Choice.Engines.Contains(caller.Engine)));

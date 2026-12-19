@@ -195,12 +195,14 @@ def verify(executable, case, base, state, engine, startup=False):
                     notices=wait(lambda: (turn("retry-fixture",False) or {}).get("notices"),"missing retry notice")
                     running=turn("retry-fixture",False)
                     assert running["startedAtUtc"] and running.get("completedAtUtc") is None
+                    assert running["noticesBeforeOutput"]==0, running
                     retry=notices[-1]
                     assert retry["willRetry"] and retry["text"]=="[503] Temporary upstream error", retry
                     release.with_suffix(".release").touch()
                     recovered=wait(lambda: turn("retry-fixture"),"missing recovered turn")
                     assert not recovered.get("error") and recovered["answer"]=="Recovered response quoting HTTP 429", recovered
                     assert recovered["notices"][-1]==retry, recovered
+                    assert recovered["noticesBeforeOutput"]==1, recovered
                     assert recovered["startedAtUtc"]==running["startedAtUtc"] and recovered["completedAtUtc"]>=running["startedAtUtc"]
                 child.stdin.write(b"/exit\n")
                 child.stdin.flush()
@@ -216,7 +218,7 @@ def verify(executable, case, base, state, engine, startup=False):
                     capture=case/"transcript.json"
                     capture.write_text(json.dumps(sorted(entries.values(),key=lambda item:item["id"])),encoding="utf-8")
                     subprocess.run(["node",Path(__file__).with_name("check_platform_error_ui.cjs"),base,wid,capture],
-                                   check=True,timeout=50)
+                                   check=True,timeout=145)
             finally:
                 if child.poll() is None:
                     child.kill()

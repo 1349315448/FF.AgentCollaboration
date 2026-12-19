@@ -639,6 +639,7 @@ button:disabled { cursor: default; opacity: .42; }
 .platform-step-detail pre { background:var(--terminal); color:var(--text); margin:0; padding:6px; font-size:var(--font-caption); white-space:pre-wrap; overflow-wrap:anywhere; max-height:9em; overflow:auto; }
 
 .platform-turn-error { padding:6px 10px; background:var(--raised); border-inline-start:2px solid var(--danger); border-radius:var(--radius-small); }
+.platform-turn-error[data-history] { color:var(--muted); border-inline-start-color:var(--line); }
 .platform-turn-error > div { white-space:pre-wrap; overflow-wrap:anywhere; }
 .platform-answer.markdown-preview { padding:3px 0; overflow:visible; font-size:14px; }
 .platform-answer-progress { display:flex; align-items:center; gap:6px; color:var(--muted); font-size:var(--font-caption); }

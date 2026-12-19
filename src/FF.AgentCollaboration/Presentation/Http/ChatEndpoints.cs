@@ -151,7 +151,8 @@ internal static class ChatEndpoints
                 using var db = new WorkbenchStore(startup.Root);
                 if (input==null) throw new WorkbenchError("请填写消息");
                 bool reuse=input.ReuseFrom!=null || input.AttachmentKeys is {Length:>0};
-                if (reuse && !ActiveChatPage(request.HttpContext,events)) return Results.StatusCode(403);
+                if (input.AnswerChoice && !WorkbenchAccess.IsLoopback(request.HttpContext)) return Results.StatusCode(403);
+                if ((reuse || input.AnswerChoice) && !ActiveChatPage(request.HttpContext,events)) return Results.StatusCode(403);
                 var post = reuse ? db.ReuseChatAttachments(topic,input,uploads) : db.PostUserChat(topic,input,uploads.ToArray());
                 return Results.Ok(new { id = post });
             }

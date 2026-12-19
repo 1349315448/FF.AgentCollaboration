@@ -40,7 +40,7 @@ def check(exe, shots):
             db.commit()
             assert http(base, "/api/project", dict(path=str(other)), "PUT")[0] == 200
             other_topic = http(base, "/api/topics", dict(name="外部",project=str(other)))[1]["id"]
-            _, foreign = agent(db, other_topic, other, "其他")
+            foreign_win, foreign = agent(db, other_topic, other, "其他")
             db.commit()
             assert http(base, "/api/project", dict(path=str(project)), "PUT")[0] == 200
             view, events = page(base)
@@ -53,6 +53,13 @@ def check(exe, shots):
                     assert code == 200, (code,result)
                 code, rows = http(base, route, **view)
                 assert code == 200, (code,rows)
+                platform = http(base, "/api/managed-skills", **view)[1]["platform"]
+                builtins = [row for row in rows if row["key"].startswith("platform/")]
+                assert {r["name"]:r["title"] for r in builtins} == {r["name"]:r["title"] for r in platform}, builtins
+                assert len(builtins)==len(platform) and any(r["name"]=="ff-code-review" for r in builtins)
+                assert all(r["key"]=="platform/"+r["name"] and r["origin"]=="平台内置" and r["engines"]==[]
+                           and set(r)=={"key","name","origin","engines","title"} for r in builtins)
+                rows=[r for r in rows if r not in builtins]
                 assert {r["key"] for r in rows} == {".agents/shared",".codex/shared",".claude/restricted","project/managed"}, rows
                 assert all(set(r) == {"key","name","origin","engines"} for r in rows)
                 print("PASS scoped catalog, same names, no global, parent, disabled, full path or body", flush=True)
@@ -62,17 +69,30 @@ def check(exe, shots):
                 for key, body in ((".agents/shared","native-A"),(".codex/shared","codex-A"),("project/managed","managed-body")):
                     answer = read(key)
                     assert body in answer["content"][0]["text"], answer
-                for key in ("../shared",".agents/../foreign",".claude/restricted","project/hidden",str(native)):
+                builtin="platform/ff-code-review"
+                body=http(base,"/api/managed-skills/platform/ff-code-review",**view)[1]["content"]
+                assert "最小改动" in body and "反例" in body
+                assert read(builtin)["content"][0]["text"]==body
+                assert "ff-agent-collab" in read("platform/ff-agent-collab")["content"][0]["text"]
+                native_review=skill(project / ".agents/skills/ff-code-review","same-name-local")
+                assert "same-name-local" in read(".agents/ff-code-review")["content"][0]["text"]
+                assert read(builtin)["content"][0]["text"]==body
+                native_review.unlink()
+                print(f"PASS {len(builtins)} built-ins, exact read, same-name project isolation",flush=True)
+                for key in ("platform/../ff-code-review","platform/ff-team-leader","platform/missing","platform/FF-CODE-REVIEW","../shared",".agents/../foreign",".claude/restricted","project/hidden",str(native)):
                     assert read(key).get("isError"), key
                 assert read(".agents/shared",foreign).get("isError")
+                db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?, '1')", ("peer_reader."+foreign_win,))
+                db.commit()
+                assert read(builtin,foreign).get("isError")
                 request={"jsonrpc":"2.0","id":17,"method":"tools/call","params":{
-                  "name":"collab_call","arguments":{"command":"read_project_skill","args":{"key":".agents/shared"}}}}
+                  "name":"collab_call","arguments":{"command":"read_project_skill","args":{"key":builtin}}}}
                 entry = ["dotnet",exe] if exe.suffix==".dll" else [exe]
                 call=subprocess.run([*entry,"workbench-mcp",state,"--notify-port",str(urlsplit(base).port)],
                   input=json.dumps(request)+"\n",capture_output=True,encoding="utf8",env=dict(os.environ,FF_P0_WINDOW_GRANT=grant),
                   timeout=45,check=True)
                 result=json.loads(call.stdout)
-                assert result["id"]==17 and "native-A" in result["result"]["content"][0]["text"], result
+                assert result["id"]==17 and result["result"]["content"][0]["text"]==body, result
                 print("PASS CLI + MCP exact source, engine, project and traversal checks", flush=True)
             if shots:
                 shots.mkdir(exist_ok=True, parents=True)

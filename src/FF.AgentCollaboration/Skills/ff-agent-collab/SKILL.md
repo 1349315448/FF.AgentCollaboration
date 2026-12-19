@@ -8,7 +8,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 优先使用 `ff_collab` MCP。发信、报告状态、收件分别用 `send_to_agent`、`report_task_status`、`receive_message`。其他操作用 `collab_call`，用 `collab_help` 查参数。MCP 不可用时，改用 `FF.AgentCollaboration agent`。
 
-收到 `【项目技能：来源/名称】` 时，用 `collab_call` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
+收到 `【项目技能：来源/名称】` 时，用 `collab_call` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。平台内置技能同样按完整键读取，如 `platform/ff-code-review`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
 
 **群聊自包含**。回复 @工作台用户 时，假设用户不看终端。把结论、建议和需要选择的方案完整写进群聊。终端详情仅作补充。
 

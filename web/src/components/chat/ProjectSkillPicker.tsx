@@ -63,8 +63,11 @@ export function useProjectSkills({topic,field,recipients,mobile,disabled,insert,
     if (next) setActive(0);
   }
   const matches=open && !unavailable && catalog ? matchingSkills(catalog,engines,query?.term??"") : [];
-  const choices=matches.map(item=>({key:item.key,name:"/"+item.name,kind:"agent" as const,
-    groupName:"项目技能",detail:item.origin}));
+  const choices=matches.map(item=>{
+    const builtin=item.key.startsWith("platform/");
+    return {key:item.key,name:"/"+item.name,kind:"agent" as const,
+      groupId:builtin?"platform":"project",groupName:builtin?item.origin:"项目技能",detail:item.title??item.origin};
+  });
   function choose(key:string) {
     const input=field.current;
     if (!query || !input || !open) return;
@@ -102,7 +105,7 @@ export function useProjectSkills({topic,field,recipients,mobile,disabled,insert,
     if (query && !query.sheet && (node.selectionStart!==query.end || node.selectionEnd!==query.end)) setQuery(null);
   }
   return {open,id,change,onKey,validate,selectionChanged,close:()=>setQuery(null),
-    button:<button type="button" className="text-button" ref={button} aria-label="引用项目技能" title="引用项目技能 (/)"
+    button:<button type="button" className="text-button" ref={button} aria-label="引用技能" title="引用技能 (/)"
       aria-expanded={open} disabled={disabled} onMouseDown={e=>e.preventDefault()} onClick={()=>{
         const node=field.current;
         if (!node || open) {setQuery(null);return;}
@@ -112,8 +115,8 @@ export function useProjectSkills({topic,field,recipients,mobile,disabled,insert,
         setQuery({...(current??{start:node.selectionStart,end:node.selectionEnd,term:""}),sheet:mobile});
         if (mobile) node.blur(); else node.focus({preventScroll:true});
       }}>/</button>,
-    panel:open && query && <MemberPicker id={id} title="项目技能" marker="/" anchor={field} choices={choices}
-      empty={unavailable || failure || (!catalog?"正在加载项目技能…":!catalog.length?"此项目暂无技能":query.term?"没有匹配的技能":"所选成员没有共同可用的技能")}
+    panel:open && query && <MemberPicker id={id} title="选择技能" marker="/" anchor={field} choices={choices}
+      empty={unavailable || failure || (!catalog?"正在加载技能…":!catalog.length?"暂无可用技能":query.term?"没有匹配的技能":"所选成员没有共同可用的技能")}
       presentation={mobile?query.sheet?"sheet":"keyboard":"inline"} active={active} setActive={setActive}
       choose={row=>choose(row.key)} close={()=>setQuery(null)} hideKeyboard={()=>{field.current?.blur();setQuery({...query,sheet:true});}}/>
   };

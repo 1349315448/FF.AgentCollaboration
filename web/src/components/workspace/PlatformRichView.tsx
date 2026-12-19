@@ -11,6 +11,7 @@ interface Entry {
   thought?:string; thoughtTail?:string; thoughtMs:number; tools?:ToolStep[]; approvals?:string[]; answer?:string; inProgress:boolean; error?:string;
   thoughtAfterAnswer?:boolean;
   notices?: {text:string; willRetry:boolean}[];
+  noticesBeforeOutput?:number;
   startedAtUtc?:string; completedAtUtc?:string;
 }
 interface TranscriptBatch {revision:number; firstId:number; reset:boolean; entries:Entry[]}
@@ -169,25 +170,29 @@ const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:E
   if (entry.kind==="error") return <EngineError title="引擎错误" text={entry.text}/>;
   if (entry.kind!=="turn") return <div className={`platform-transcript-${entry.kind}`}>{entry.text}</div>;
   const notices=entry.notices??[];
+  const history=entry.noticesBeforeOutput??0;
+  const messages=notices.map((notice,index)=>notice.text===entry.error ? null : <EngineError key={index}
+    historical={index<history}
+    title={notice.willRetry ? (index>=history && entry.inProgress && index===notices.length-1 ? "引擎正在重试" : "引擎重试提示") : "引擎错误"}
+    text={notice.text}/>);
   const liveSteps=entry.inProgress && Boolean(!entry.answer || entry.thoughtAfterAnswer || entry.tools?.some(tool=>tool.status==="running"));
   const timing=entry.startedAtUtc ? {startedAtUtc:entry.startedAtUtc,completedAtUtc:entry.completedAtUtc,inProgress:entry.inProgress} : undefined;
   return <article className="platform-turn">
     {entry.input ? <Input input={entry.input} timing={timing}/> : timing && <div className="platform-turn-time-row"><TurnTiming {...timing}/></div>}
     {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
+    {messages.slice(0,history)}
     <Steps entry={entry} live={liveSteps}/>
     {entry.answer && <div className="platform-answer markdown-preview"><LazyMarkdownBody content={entry.answer} project={project}/></div>}
     {entry.inProgress && !liveSteps && <div className="platform-answer-progress" role="status">
       <span className="platform-status-spin" aria-hidden="true"/>继续处理中…
     </div>}
-    {notices.map((notice,index)=>notice.text===entry.error ? null : <EngineError key={index}
-      title={notice.willRetry ? (entry.inProgress && index===notices.length-1 ? "引擎正在重试" : "引擎重试提示") : "引擎错误"}
-      text={notice.text}/>)}
+    {messages.slice(history)}
     {entry.error && <EngineError title="本轮未完成" text={entry.error}/>}
   </article>;
 });
 
-function EngineError({title,text}:{title:string;text?:string}) {
-  return <div className="platform-turn-error" role="status"><strong>{title}</strong><div>{text}</div></div>;
+function EngineError({title,text,historical}:{title:string;text?:string;historical?:boolean}) {
+  return <div className="platform-turn-error" data-history={historical||undefined} role={historical?undefined:"status"}><strong>{title}</strong><div>{text}</div></div>;
 }
 
 export function PlatformRichView({id,project,active,booting=false,revealId}:{id:string;project:string;active:boolean;booting?:boolean;revealId?:number}) {

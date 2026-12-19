@@ -41,3 +41,15 @@ test("only skills shared by all recipient engines are offered",()=>{
   assert.equal(matchingSkills(list,["claude","codex"],"").length,1);
   assert.equal(matchingSkills(list,["codex"],"项目")[0].key,"project/shared");
 });
+
+test("built-in skills are searchable by identifier and Chinese title for multiple engines",()=>{
+  const key="platform/ff-code-review";
+  const builtin={key,name:"ff-code-review",title:"代码审核",origin:"平台内置",engines:[]};
+  const local={key:".agents/ff-code-review",name:builtin.name,origin:".agents",engines:["codex"]};
+  const list=[local,builtin];
+  assert.equal(matchingSkills(list,["codex","claude"],"审核")[0]?.key,key);
+  assert.equal(matchingSkills(list,["codex"],"ff-").length,2);
+  assert.equal(matchingSkills(list,["claude"],"平台内置")[0]?.key,key);
+  assert.equal(skillMarks("【项目技能："+key+"】")[0]?.key,key);
+  assert.equal(query("/ff-code-review").term,"ff-code-review");
+});

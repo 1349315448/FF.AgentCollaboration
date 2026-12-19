@@ -3,6 +3,7 @@ import remarkGfm from "remark-gfm";
 import { isValidElement, memo, useMemo, useRef, useState, type ReactNode } from "react";
 import { highlightCode } from "../../services/codeHighlight";
 import { projectMarkdownLink } from "../../services/projectMarkdownLink";
+import { webHref } from "../../services/webLinks";
 import { copyText } from "../../services/clipboard";
 import { toast } from "../../services/feedback";
 import { DataChart } from "../common/DataReport";
@@ -54,8 +55,9 @@ export const MarkdownBody=memo(function MarkdownBody({content,onTaskRecords,proj
       a:({href,children})=>{
         if (href==="records/" && onTaskRecords)
           return <a href="#topic-task-records" onClick={event=>{event.preventDefault();onTaskRecords();}}>{children}</a>;
-        if (href && /^https?:\/\//i.test(href))
-          return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        const external=href && webHref(href);
+        if (external)
+          return <a href={external} target="_blank" rel="noopener noreferrer" title={external}>{children}</a>;
         const file=href && project ? projectMarkdownLink(href,project) : undefined;
         return file ? <button className="platform-file-link" type="button" title={file.path}
           onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",{detail:{project,path:file.path,line:file.line}}))}>

@@ -17,5 +17,5 @@ export function skillMarks(text:string) {
 export function matchingSkills(rows:ProjectSkill[], engines:string[], term:string) {
   const search=term.trim().toLowerCase();
   return rows.filter(row=>(!row.engines.length || engines.every(engine=>row.engines.includes(engine))) &&
-    (row.name+" "+row.origin).toLowerCase().includes(search));
+    [row.name,row.origin,row.title].join(" ").toLowerCase().includes(search));
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isOpenQuestion } from "./chatModel";
 import { activityLabels, chatReads, navigation, openChatRecipient } from "../../services/navigation";
 import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
@@ -213,7 +214,9 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       if(groupCards && groupCards[0].id!==post.confirmation?.id) return null;
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
       const system=!!post.application || post.source==="workbench-system" || ["audit","blocked","permission"].includes(post.kind??"");
-      const quickReply=canReply && !mine && !system && sendable.get(post.source);
+      const canAddress=canReply && !mine && !system && sendable.get(post.source);
+      const question=isOpenQuestion(post.confirmation);
+      const quickReply=!question && canAddress;
       const followupKeys=canReply && mine && !system && !post.confirmation
         ? [...new Set(post.receipts.map(r=>r.target).filter(key=>sendable.has(key)))]
         : [];
@@ -237,6 +240,15 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       const revocable=canReply && canCancelPost(post,mine,system);
       const dispatchable=canReply && canDispatchPost(post,topic);
       const withdrawn=isAllCancelled(post);
+      function beginReply(answerChoice=false) {
+        const raw=displayText.replace(/\s+/g," ").trim();
+        const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
+        const handled=!window.dispatchEvent(new CustomEvent("ff:chat-reply",{cancelable:true,detail:{
+          topic,keys:[post.source],postId:post.id,sender:senderName,summary,answerChoice
+        }}));
+        if (!handled && answerChoice) notice("提问人当前不可联系，问题仍待确认。");
+        else if (!handled) void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"));
+      }
       return <article className="chat-message" key={post.id} data-message={post.id} data-mine={mine} data-to-me={toMe} data-system={system} data-withdrawn={withdrawn||undefined}>
         <div className="chat-message-body">
           <header>{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
@@ -275,7 +287,8 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
           {groupCards ? <ConfirmationBatch {...batch.props} cards={groupCards}/> :
             post.confirmation && <>
               {batch.props.issue?.id===post.confirmation.id&&<p className="confirmation-error" role="alert">{batch.props.issue.message}</p>}
-              <UserConfirmationCard topic={topic} confirmation={post.confirmation} notice={notice} locked={batch.props.busy}/>
+              <UserConfirmationCard topic={topic} confirmation={post.confirmation} notice={notice} locked={batch.props.busy}
+                onCustomReply={question && canAddress ? ()=>beginReply(true) : undefined}/>
             </>}
           {post.attachments.length>0&&<div className="chat-attachments">{post.attachments.map(file=>{
             const route=attachmentRoute(topic,post.id,file.key);
@@ -297,14 +310,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
             <Receipts post={post} presence={presence}/>
             {(quickReply||followupKeys.length>0||revocable||dispatchable||canReply&&post.canForward)&&<div className="chat-message-links">
               {quickReply&&<button type="button" className="text-button chat-quick-reply" aria-label={"回复给 "+quickReply}
-                onClick={()=>{
-                  const raw=displayText.replace(/\s+/g," ").trim();
-                  const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
-                  const handled=!window.dispatchEvent(new CustomEvent("ff:chat-reply",{cancelable:true,detail:{
-                    topic,keys:[post.source],postId:post.id,sender:senderName,summary
-                  }}));
-                  if (!handled) void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"));
-                }}>回复</button>}
+                onClick={()=>beginReply()}>回复</button>}
               {revocable&&<button type="button" className="text-button chat-quick-reply chat-cancel-btn" disabled={cancellingIds.has(post.id)}
                 onClick={()=>void withdrawPost(post)}>{cancellingIds.has(post.id)?"撤回中…":"撤回"}</button>}
               {dispatchable&&<button type="button" className="text-button chat-quick-reply" onClick={()=>{

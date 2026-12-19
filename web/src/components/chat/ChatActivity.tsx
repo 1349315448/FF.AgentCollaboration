@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { request } from "../../services/api";
 import { openChatRecipient } from "../../services/navigation";
 import { engineLogoSvg } from "../../services/engineLogos";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { supervisionByActivity, supervisionStatus } from "../workspace/agentSupervision";
-import type { ChatPost, ChatPresence, ChatTarget } from "./chatModel";
+import { isOpenQuestion, type ChatPost, type ChatPresence, type ChatTarget } from "./chatModel";
 import { chatOverview, type OverviewEntry } from "./chatOverview";
 
 function memberInitial(name:string) {
@@ -33,16 +34,30 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
     return ()=>window.removeEventListener("keydown",escape);
   },[drawer,close]);
 
+  const [closing,setClosing]=useState<string>();
+  async function closeQuestion(id:string) {
+    setClosing(id);
+    try {
+      await request("/topics/"+topic.id+"/confirmations/"+id+"/decide",{method:"POST",body:{decision:"close"}});
+    } catch(error) { notice((error as Error).message); }
+    finally { setClosing(undefined); }
+  }
+
   function section(title:string,entries:OverviewEntry[],isFiles=false){
     if(!entries.length)return null;
     return <section><h3>{title} <small>{entries.length}</small></h3>
-      {entries.map(({post,label,meta},index)=><button key={post.id+":"+index} title={label+" · "+meta} onClick={()=>{
+      {entries.map(({post,label,meta},index)=><div key={post.id+":"+index} className="chat-overview-row">
+      <button type="button" title={label+" · "+meta} onClick={()=>{
         close();
         document.querySelector('#group-chat [data-message="'+CSS.escape(post.id)+'"]')?.scrollIntoView({block:"center"});
       }}>
         {isFiles && <span className="chat-activity-file-icon" aria-hidden="true"><WorkspaceIcon name="docs"/></span>}
         <span>{label}</span><small>{meta}</small>
-      </button>)}
+      </button>
+      {entries===pending && canSend && isOpenQuestion(post.confirmation) && <button type="button"
+        className="chat-close-question" aria-label={"关闭问题："+label} title="关闭问题并通知提问人，不选择任何选项"
+        disabled={!!closing} onClick={()=>void closeQuestion(post.id)}>{closing===post.id?"…":"×"}</button>}
+      </div>)}
     </section>;
   }
 

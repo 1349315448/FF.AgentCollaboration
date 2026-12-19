@@ -337,6 +337,45 @@ try {
             next_state(events)
             mcp_card=next(post["confirmation"] for post in api(route+"/chat") if post["id"]==mcp_id)
             assert mcp_card["request"]["fields"][0]==fields[0] and len(mcp_card["request"]["choices"])==2,mcp_card
+        with build_opener(ProxyHandler({})).open(base+"/api/events?page="+view["X-FF-View"],timeout=10) as connected:
+            next_state(connected)
+            question=card("approval",choices=choices)
+            payload=dict(text="@sender 请改用第三种方式",requestId=new_id(),targets=[agents["sender"]],
+                         replyTo=question,answerChoice=True)
+            api(route+"/chat",payload,403)
+            api(route+"/chat",dict(payload,targets=[agents["receiver"]]),403,**view)
+            api(route+"/chat",dict(payload,targets=list(agents.values())),400,**view)
+            api(route+"/chat",dict(payload,text="@sender "),400,**view)
+            simple=card("approval")
+            decide(simple,"close",400)
+            api(route+"/chat",dict(payload,replyTo=simple),400,**view)
+            assert db.execute("select status from user_confirmations where id=?",(simple,)).fetchone()[0]=="pending"
+            reply=api(route+"/chat",payload,**view)["id"]
+            assert api(route+"/chat",payload,**view)["id"]==reply
+            decide(question,"close",409)
+            api(route+"/chat",dict(payload,requestId=new_id()),409,**view)
+            post=db.execute("select id,body from chat_post where reply_to=?",(question,)).fetchall()
+            assert post==[(reply,payload["text"])],post
+            row=db.execute("select status,result from user_confirmations where id=?",(question,)).fetchone()
+            assert row[0]=="rejected" and json.loads(row[1])["Resolution"]=="replied",row
+            msgs=db.execute("select id,text from inbox where target=? and instr(text,?)>0",(agents["sender"],question)).fetchall()
+            assert len(msgs)==1 and payload["text"] in msgs[0][1],msgs
+            assert question in receive("sender",msgs[0][0],"required")["text"]
+            dismissed=card("approval",choices=choices)
+            decide(dismissed,"close",403,{})
+            close=decide(dismissed,"close")
+            assert close["status"]=="rejected" and close["result"]["resolution"]=="closed"
+            assert notified(dismissed,"rejected")["resolution"]=="closed"
+            decide(dismissed,"close",409)
+            contested=card("approval",choices=choices)
+            attempts=[(route+"/chat",dict(payload,requestId=new_id(),replyTo=contested)),
+                (f"{route}/confirmations/{contested}/decide",{"decision":"choose","choiceId":"skip"}),
+                (f"{route}/confirmations/{contested}/decide",{"decision":"close"})]
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                outcomes=list(pool.map(lambda pair:http(base,"/api/"+pair[0],pair[1],**view)[0],attempts))
+            assert sorted(outcomes)==[200,409,409],outcomes
+            assert db.execute("select count(*) from inbox where target=? and instr(text,?)>0",(agents["sender"],contested)).fetchone()[0]==1
+        print("PASS custom answer, exact quote, one delivery, idempotency, close, permission and three-way race")
         print("PASS generic fields, old signing details, MCP/CLI options, invalid decisions, atomic choice and native result")
         print("PASS MCP cards require a bound host and valid grant, SSE reflects commits, native exit status is preserved")
         print("PASS envelope policies, confirmation permissions, CAS, local execution/redaction, signing path/digest, and automatic result")

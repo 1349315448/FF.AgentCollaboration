@@ -15,6 +15,15 @@ internal sealed class UserConfirmations(WorkbenchStartup startup, WorkbenchEvent
 
     internal async Task<UserConfirmation> Decide(string topic,string id,UserConfirmationDecision decision,SecretPage? page)
     {
+        if (decision.Decision=="close")
+        {
+            RequireActivePage(events,page);
+            if (decision.ChoiceId!=null || decision.Remember) throw new WorkbenchError("关闭问题不能同时选择或授权");
+            using var store=new WorkbenchStore(startup.Root);
+            var closed=store.CloseQuestion(WorkbenchInput.Id(topic),WorkbenchInput.Id(id));
+            events.Wake();
+            return closed;
+        }
         if (decision.ChoiceId==null && decision.Decision is not ("confirm" or "reject"))
             throw new WorkbenchError("请选择确认或拒绝");
         using var db=new WorkbenchStore(startup.Root);

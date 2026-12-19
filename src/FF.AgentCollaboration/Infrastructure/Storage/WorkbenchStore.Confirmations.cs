@@ -72,6 +72,37 @@ internal sealed partial class WorkbenchStore
         Read($"SELECT {ConfirmationColumns} FROM user_confirmations WHERE topic=$p0 AND id IN (SELECT value FROM json_each($p1))",
             ReadConfirmation, topic, JsonSerializer.Serialize(posts)).ToDictionary(card => card.Id);
 
+    private UserConfirmation ClaimQuestion(string topic,string id)
+    {
+        var card=ClaimConfirmationCore(topic,id);
+        if (card.Request.Kind!="approval" || card.Request.Choices is not {Length:>0})
+            throw new WorkbenchError("仅带选项的提问支持自定义回复或关闭");
+        return card;
+    }
+
+    internal UserConfirmation CloseQuestion(string topic,string id)
+    {
+        UserConfirmation closed=default!;
+        Atomic(()=>closed=FinishConfirmationCore(ClaimQuestion(topic,id),"rejected",
+            new("用户已关闭问题，未选择任何选项",Resolution:"closed")));
+        return closed;
+    }
+
+    // Called inside PostUserChat's transaction. The linked chat message is the only delivery.
+    private string AnswerQuestion(string topic,ChatInput input,string[] targets,string body)
+    {
+        if (input.ReplyTo==null || targets.Length!=1 || input.HumanPeer!=null)
+            throw new WorkbenchError("请引用原问题且仅回复提问人");
+        var card=ClaimQuestion(topic,WorkbenchInput.Id(input.ReplyTo));
+        if (targets[0]!=card.Requester || Window(card.Requester).TopicId!=topic)
+            throw new WorkbenchError("自定义回复仅限原提问人",WorkbenchFailure.Forbidden);
+        if (string.IsNullOrWhiteSpace(input.Text) || body.Trim()=="@"+card.Name)
+            throw new WorkbenchError("请填写自定义回复内容");
+        // Keep older readers fail-closed: a free-form reply never grants approval.
+        FinishConfirmationCore(card,"rejected",new("用户已自定义回复，未选择任何选项",Resolution:"replied"));
+        return $"【自定义回复 · 原问题 {card.Id} · {card.Request.Title}】\n{body}";
+    }
+
     internal UserConfirmation ClaimConfirmation(string topic, string id,UserConfirmationDecision decision)
     {
         UserConfirmation claimed=default!;
@@ -131,6 +162,7 @@ internal sealed partial class WorkbenchStore
             if (Exec("UPDATE user_confirmations SET status=$p1,result=$p2 WHERE id=$p0 AND status='running'",
                 card.Id, status, JsonSerializer.Serialize(result)) != 1)
                 throw new WorkbenchError("确认卡片已处理", WorkbenchFailure.Conflict);
+            if (result.Resolution=="replied") return card with {Status=status,Result=result};
             var summary = JsonSerializer.Serialize(new { confirmationId = card.Id, kind = card.Request.Kind, status, result },
                 new JsonSerializerOptions(JsonSerializerDefaults.Web));
             Exec("""

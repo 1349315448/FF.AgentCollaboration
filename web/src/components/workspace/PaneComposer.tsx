@@ -327,7 +327,7 @@ export function PaneComposer() {
           <ChatMarkedText text={text} marks={marks}/>
           {text.endsWith("\n")&&"\u200b"}
         </div>
-        <textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"+(platformView?" · / 项目技能":"")}
+        <textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"+(platformView?" · / 引用技能":"")}
         aria-expanded={memberOpen || skills.open} aria-controls={skills.open?skills.id:memberOpen?"pane-members-"+pane.id:undefined}
         onCompositionStart={()=>setComposing(true)}
         onCompositionEnd={()=>setComposing(false)}
