@@ -18,7 +18,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 - `MSG_BATCH` 用 `batch: true` 领取。按顺序读完，再用各自编号上报和回信。接单报 `working`。缺少信息时用 `need_info`。无回信要求的任务用 `completed` 结案。其余发关联的最终回信。
 - `WORKBENCH_GUIDE` 是领单时的技能和历史入口。读对应技能；有历史线索时用 `kb_read` 查证并核对当前代码。交办可在正文开头写 `【开发】`、`【审核】`、`【发布】` 或专题标签。
 - `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
-- `REPLY_POLICY: result_only` 只回最终结果。开始工作上报状态。旧 `autoReturnHint` 派单默认用此档。
+- `REPLY_POLICY: result_only` 只回最终结果。开始工作仅用 `report_task_status` 上报状态，**严禁**向派单 Agent 发「收到 / 已接手 / 进行中 / 已发确认卡」等纯过程消息唤醒对方浪费 token；发给用户的确认卡直接等用户核准，仅在产出最终结果或遇到真实阻塞需派单人介入时再回信。旧 `autoReturnHint` 派单默认用此档。
 - `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 确认。完成时用 `finalReply: true`。两次都关联原来信。明确提问直接答复。
 - 用 `GROUP_REPLY` 或 `RETURN_HINT` 里的地址回信。`replyTo` 填原 MSG_ID。本机用户是 `@工作台用户`，跨端沿用 `@reply-…`。
 - 专用审阅窗口只处理获准来信。遇到 `EXTERNAL_COLLAB_POLICY: READ_ONLY` 时仅审阅和回信，禁止写文件、提交或推送。
