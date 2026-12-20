@@ -159,7 +159,7 @@ def run(exe, root, shots):
             assert operation(requests[0])["review"] is False
             for i in [1,0]:
                 card=decide(requests[i])
-                assert card["status"]=="completed" and not card["request"].get("canRemember")
+                assert card["status"]=="completed" and card["request"].get("canRemember")
                 result=json.loads(json.loads(card["result"]["output"])["content"][0]["text"])
                 assert result["alias"]==rows[i]["alias"] and result["https"]==(not i)
             assert ledger.read_text()=="111"
@@ -189,6 +189,41 @@ def run(exe, root, shots):
             assert plugin["bindings"][0]["binding"]["profiles"] == rows
             assert ledger.read_text()=="111"
             print("PASS compatible upgrade retains IDs and windows, 8 rejected upgrades leave preview capacity available")
+            ops="/api/plugins/"+ident+"/operations"
+            def discover(profile="Beta"):
+                return api(ops+"/discover",dict(project=str(project),profile=profile))
+            def update(data,enabled,allow=None,profile="Beta",expected=204):
+                changes=[] if allow is None else [dict(server="servers",tool="describe_server",allow=allow)]
+                api(ops,dict(project=str(project),profile=profile,enabled=enabled,version=data["version"],changes=changes),"PUT",expected)
+            first=discover()
+            assert len(first["windows"])==2 and len(first["tools"])==2 and not any(t["selected"] for t in first["tools"])
+            queued=call("describe_server",dict(profile="Beta"))
+            update(first,True,True)
+            update(first,True,True,expected=409)
+            assert call("describe_server",dict(profile="Beta"))==queued
+            assert decide(queued)["status"]=="completed"
+            assert "content" in call("describe_server",dict(profile="Beta"),other)
+            assert "content" in call("describe_server",dict(profile="Beta"))
+            alpha=call("describe_server",dict(profile="Alpha"))
+            assert alpha["status"]=="awaiting_user"
+            assert api(f"/api/topics/{topic}/confirmations/{alpha['confirmationId']}/decide",
+                dict(decision="confirm",remember=True))["status"]=="completed"
+            assert len(api("/api/plugins/tool-grants"))==3
+            update(discover(),False)
+            for alias in ["Alpha","Beta"]:
+                card=call("describe_server",dict(profile=alias))
+                assert card["status"]=="awaiting_user" and not decide(card)["request"].get("canRemember")
+            assert all(not g["enabled"] for g in api("/api/plugins/tool-grants"))
+            update(discover("Alpha"),True,profile="Alpha")
+            assert "content" in call("describe_server",dict(profile="Beta"))
+            assert "content" in call("describe_server",dict(profile="Alpha"))
+            update(discover(),True,False)
+            assert len(api("/api/plugins/tool-grants"))==1
+            stale=discover()
+            save(rows)
+            update(stale,True,True,expected=409)
+            assert not api("/api/plugins/tool-grants")
+            print("PASS project policies, independent profiles, master pause/restore, stale edit, pending dedup and revoke")
             if shots:
                 api("/api/access/privacy/code", {"code":"24681357"}, "PUT", 204)
                 subprocess.run(["node",str(Path(__file__).with_suffix(".cjs")),base,str(shots)],check=True,timeout=190)

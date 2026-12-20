@@ -181,7 +181,7 @@ my-plugin.zip
 - 普通字段不填密码或模板。`secretKind` 选 `text` 或 `file`。密钥由用户选择，不按名称自动绑定。此模式不用 `requiredSecrets`。静态 MCP 环境变量仅允许 `PLUGIN_` 前缀及大写字母、数字、下划线。
 - 工具发现时不传所选配置。宿主处理 `list_servers`，参数为 `{}`，只列获权的 `alias`、`configured` 和公开枚举。调用 `describe_server` 时传 `{"profile":"北站"}`。进程只收到这一套的 `FF_PROFILE_ALIAS`、`FF_PROFILE_SCOPE` 和 `FF_PROFILE_FIELD_字段名大写`，如 `FF_PROFILE_FIELD_REGION`。布尔值为 `true` 或 `false`，缺省可选字段不注入。
 - 预览票据应绑定 `FF_PROFILE_SCOPE`，执行时核对它和文件摘要。要单独确认或提供文件入口，在 `profiles.tools` 加入 `{"tool":"inspect_plan","single":true,"fileArgument":"file","directory":"plans","extension":".md"}`。参数 `{"profile":"北站","file":"plan.md"}` 对应当前项目的 `plans/plan.md`。只允许项目内有效相对路径。
-- 在「设置 → 插件管理 → 配置」为项目和每套配置分别选窗口。只有共同勾选的窗口可用。实际调用逐次确认，不提供长期授权。换绑、改密钥、撤权后重新申请。导出 ZIP 不带用户配置。
+- 在「设置 → 插件管理 → 配置」为项目和每套配置分别选窗口。只有共同勾选的窗口可用。操作授权按配置隔离。换绑、改密钥、撤权后重新申请。导出 ZIP 不带用户配置。
 
 ## DatabaseTools 测试库插件
 
@@ -197,4 +197,10 @@ my-plugin.zip
 
 目录和表结构较大时，list_databases、list_tables、describe_table 返回 items、offset、total、nextOffset。下次把 nextOffset 传给 offset，直到 nextOffset 为空。可指定 pageSize（1 至 100），工作台会按回执长度再缩小每页。小结果未指定分页时仍返回数组。单列长文本查询用 limit=1，按 textPage.nextOffset 传 textOffset 续读。只在行和内容稳定时拼接。工具不会自动隐藏普通业务字段，请通过数据库权限和视图控制可读范围。
 
-同一项目、话题和申请窗口的同类查询按连接别名分组。点「抽屉复核」查看参数。不同插件、只读授权与普通调用分开，DatabaseTools 查询仍须确认。预览和执行分开，每个 execute_script 都单独核对。批量处理出错即停，已完成的项不回滚。
+同一项目、话题和申请窗口的同类查询按连接别名分组。点「抽屉复核」查看参数。不同操作分开。仅在收到 awaiting_user 时等原卡回执。预览和执行分开，需要确认的 execute_script 单独出卡。批量处理出错即停，已完成的项不回滚。
+
+## 操作授权
+
+打开「设置 → 插件管理 → 操作授权」。选择配置，搜索操作，逐项选择「每次询问」或「始终允许」。批量按钮只改当前筛选项。保存前核对项目、配置、操作与窗口。未改的单窗授权不会扩大。关闭「启用始终允许」会暂停本项目该插件所有配置的长期授权，重新开启只恢复仍有效的选择。待确认卡不会自动执行。
+
+新增操作默认每次询问。授权后参数可以变化，同一个工具可能兼有预览和实际写入、删除或发布能力。风险提示不决定是否询问。插件自己的预检、签署与业务授权仍生效。引擎审批另行设置。卡片上的「始终允许」仅对发起窗口、当前项目和配置的该操作生效，执行成功后保存。在「设置 → 插件管理 → 长期工具授权」可按窗口撤销。

@@ -7,6 +7,7 @@ import {
   type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary, type PluginToolGrant,
 } from "../../services/plugins";
 import "./plugins.css";
+import { PluginOperations } from "./PluginOperations";
 import { PanelLoading } from "../common/PanelLoading";
 import { PluginProfiles } from "./PluginProfiles";
 
@@ -113,12 +114,14 @@ export function PluginSettings() {
             <small>{binding.enabled?"启用":"停用"}{binding.enabled&&!entryStatus.ready?` · 待补全 ${missing.join("、")}`:""}</small>
           </li>;
         })}</ul>}
+        {!!manifest.mcps.length && <PluginOperations key={[plugin.revision,project,grants?.map(g=>g.id)].join(":")}
+          plugin={plugin} project={project} saved={()=>{setNote("操作授权已保存");setRefresh(n=>n+1);}}/>}
       </article>;
     })}
     {catalog && <section className="plugin-grants" aria-label="长期工具授权">
       <header className="plugin-grants-head">
         <h4>长期工具授权</h4>
-        <p className="plugin-subtitle">仅对核实过的只读工具开放「始终允许此工具」，按项目、窗口与工具生效（参数可变），可随时撤销。</p>
+        <p className="plugin-subtitle">按窗口查看或撤销。修改项目策略请展开插件的「操作授权」。</p>
       </header>
       {grantsError && <p role="alert" className="form-error">{grantsError}</p>}
       {!grants && !grantsError && <p role="status" className="plugin-status-note">正在读取长期授权…</p>}
@@ -132,7 +135,7 @@ export function PluginSettings() {
               <span className="plugin-badge">{grant.pluginId}</span>
             </div>
             <small className="plugin-grant-scope" title={grant.project}>
-              {grant.windowName || grant.windowId} · {shortProject(grant.project)}
+              {grant.windowName || grant.windowId} · {shortProject(grant.project)} · {grant.profile||"默认配置"} · {grant.enabled?"始终允许":"总开关已关"}
             </small>
           </div>
           <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy}

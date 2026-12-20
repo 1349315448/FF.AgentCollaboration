@@ -96,7 +96,7 @@ export function ConfirmationBatch({topic,cards,anchors,notice,busy,decide,select
     aria-label={close?"抽屉复核":"批量确认"} aria-busy={busy}>
     <header>
       <div className="chat-confirmation-heading">
-        <strong>{first.name} · {remember?"已核实只读":labels[first.request.kind]} · 已选 {items.length}/{cards.length} 项</strong>
+        <strong>{first.name} · {labels[first.request.kind]} · 已选 {items.length}/{cards.length} 项</strong>
         {close ? <button type="button" className="text-button" onClick={close}>关闭复核</button> :
           <button type="button" className="text-button" onClick={()=>review?.(cards)}>抽屉复核</button>}
       </div>
@@ -126,14 +126,14 @@ export function ConfirmationBatch({topic,cards,anchors,notice,busy,decide,select
     </div>
     <footer>
       {close&&issue&&cards.some(c=>issue.remaining.includes(c.id))&&<p className="confirmation-error" role="alert">{issue.message}</p>}
-      {remember&&<p className="chat-confirmation-hint">始终允许仅限本项目、本窗口的所选只读工具，参数可变。逐项成功后生效，可在「设置 → 插件管理 → 长期工具授权」撤销。</p>}
+      {remember&&<p className="chat-confirmation-hint">始终允许仅限本项目、本窗口和当前配置的所选操作。后续参数可变，含实际写入或删除。逐项成功后生效，可在插件管理中撤销。</p>}
       <div className="chat-confirmation-actions">
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={disabled}
           onClick={()=>decide(items,"reject")}>批量拒绝</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={disabled}
           onClick={()=>decide(items,"confirm")}>{remember?"仅允许本次选中":"确认选中"} {items.length} 项</button>
         {remember&&<button type="button" className="ui-button ui-button--compact" disabled={disabled}
-          onClick={()=>decide(items,"confirm",true)}>允许并始终允许所选只读工具</button>}
+          onClick={()=>decide(items,"confirm",true)}>始终允许所选操作</button>}
       </div>
     </footer>
   </section>;

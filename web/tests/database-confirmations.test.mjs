@@ -74,7 +74,7 @@ test("batch separates verified readers, plugin identities and risk, and never pr
     const selection=reconcileSelection(new Map(),posts,groups);
     assert.deepEqual([...selection],[["a",true],["b",true],["c",true],["d",true],["f",false],["g",false],["h",false],["i",false]]);
     const render=id=>renderToStaticMarkup(createElement(ConfirmationBatch,{cards:groups.get(id),anchors:new Map(),selection}));
-    assert.match(render("a"),/允许并始终允许所选只读工具/);
+    assert.match(render("a"),/始终允许所选操作/);
     assert.doesNotMatch(render("c"),/始终允许/);
     assert.match(render("h"),/确认选中 0 项/);
   } finally {await server.close();}

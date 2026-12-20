@@ -157,6 +157,15 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
   const [cancellingIds,setCancellingIds]=useState<Set<string>>(()=>new Set());
   const batch=useConfirmationBatches(topic,posts,visible,notice);
   const owners=traceOwners(posts);
+  const pendingByWindow=new Map<string,string[]>();
+  for (const p of batch.current) {
+    const card=p.confirmation;
+    if(card?.status==="pending" && card.requester) {
+      const ids=pendingByWindow.get(card.requester)??[];
+      ids.push(batch.groups.get(card.id)?.[0]?.id??p.id);
+      pendingByWindow.set(card.requester,ids);
+    }
+  }
   const quoted=new Map(posts.map(post=>[post.id,post]));
   const names=new Map<string,string>();
   for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
@@ -332,7 +341,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
               }}>转发</button>}
             </div>}
           </div>}
-          <ChatReceiptTraces topic={topic} postId={post.id} receipts={post.receipts.filter(r=>owners.has(r.id))} multipleTargets={post.receipts.length>1}/>
+          <ChatReceiptTraces pending={pendingByWindow} topic={topic} postId={post.id} receipts={post.receipts.filter(r=>owners.has(r.id))} multipleTargets={post.receipts.length>1}/>
           </>}
         </div>
       </article>;

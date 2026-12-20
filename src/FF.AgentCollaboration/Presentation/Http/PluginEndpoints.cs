@@ -14,6 +14,15 @@ internal static class PluginEndpoints
     internal static void Map(WebApplication app)
     {
         var group=app.MapGroup("/api/plugins");
+        group.MapPost("/{id}/operations/discover",async (HttpContext http,string id,PluginToolGateway.SettingsInput input,PluginToolGateway gateway)=>{
+            if(http.Request.Headers.ContainsKey("X-FF-Window-Grant")) return Results.StatusCode(403);
+            return Results.Ok(await gateway.Discover(SecretEndpoints.Page(http),id,input,http.RequestAborted));
+        }).RequireFullControlPage();
+        group.MapPut("/{id}/operations",(HttpContext http,string id,PluginToolGateway.SettingsInput input,PluginToolGateway gateway)=>{
+            if(http.Request.Headers.ContainsKey("X-FF-Window-Grant")) return Results.StatusCode(403);
+            gateway.SaveOperations(SecretEndpoints.Page(http),id,input);
+            return Results.NoContent();
+        }).RequireFullControlPage();
         group.MapGet("/tool-grants",(HttpContext http,PluginToolGateway gateway)=>{
             if (http.Request.Headers.ContainsKey("X-FF-Window-Grant")) return Results.StatusCode(403);
             return Results.Ok(gateway.Grants(SecretEndpoints.Page(http)));

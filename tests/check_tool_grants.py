@@ -81,7 +81,7 @@ def verify(dll,archive,root):
                 api(grants+"/"+record["id"],method="DELETE",code=204)
                 print("PASS persistent read grant from drawer, write requests rejected, no auto-grant on writes")
             write=call(tool="category_create")["confirmationId"]
-            confirm(write,code=403)
+            assert api(f"topics/{topic}/confirmations/{write}/decide",dict(decision="reject"))["status"]=="rejected"
             assert api(grants)==[]
             once=confirm(call()["confirmationId"],False)
             assert once["request"]["canRemember"] and once["status"]=="completed",once.get("result",{}).get("summary")

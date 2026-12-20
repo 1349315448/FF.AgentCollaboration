@@ -576,3 +576,10 @@
   .confirmation-batch:not(.confirmation-review) .confirmation-list {max-height:45vh}
   .confirmation-line {min-height:42px}
 }
+
+.chat-progress-line {display:flex;gap:5px;align-items:center;min-width:0;max-width:100%}
+.chat-progress-line .chat-trace-toggle {white-space:nowrap;overflow:hidden;flex-wrap:nowrap}
+.chat-progress-line .chat-trace-agent {max-width:26%;text-overflow:ellipsis;overflow:hidden;flex:none}
+.chat-progress-line .chat-trace-live-text {flex:1;text-align:left}
+.chat-trace-panel .chat-trace-answer {border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+@media(max-width:540px){.chat-progress-line .chat-trace-toggle,.chat-progress-line .progress-alerts {gap:3px;padding-inline:2px;font-size:11px}}

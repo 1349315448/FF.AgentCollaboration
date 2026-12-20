@@ -127,7 +127,7 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
         <button className="ui-button ui-button--primary ui-button--compact" disabled={working}>{action.confirmLabel}</button>
       </div>
     </form> : <>
-      {rememberPluginCall && <p className="chat-confirmation-hint">「始终允许此工具」仅限本项目、本窗口的此工具，后续调用参数可变；可随时在「设置 → 插件管理」撤销。</p>}
+      {rememberPluginCall && <p className="chat-confirmation-hint">「始终允许此工具」仅限本项目、本窗口和当前配置。后续参数可变，预览和实际执行可能使用同一操作，可能写入或删除数据；可随时在「设置 → 插件管理」撤销。</p>}
       <div className="chat-confirmation-actions">
       {action.choices?.length && onCustomReply ? <button type="button" className="ui-button ui-button--ghost ui-button--compact"
           disabled={working} onClick={onCustomReply}>自定义回复</button> : null}

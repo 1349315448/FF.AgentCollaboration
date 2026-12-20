@@ -32,7 +32,7 @@ export interface PluginSummary {
 }
 export interface PluginCatalog { plugins:PluginSummary[]; projects:string[]; secrets:SecretMetadata[] }
 export interface PluginToolGrant {
-  id:string; project:string; windowId:string; windowName:string;
+  id:string; project:string; profile:string; enabled:boolean; windowId:string; windowName:string;
   pluginId:string; server:string; tool:string;
 }
 export interface PluginPreview {previewId:string; sha256:string; manifest:PluginManifest; upgrade:boolean; skillNames:string[]; catalog:PluginSummary}
@@ -78,3 +78,13 @@ export async function exportPlugin(id:string) {
   link.click();
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+
+export type Operation = {server:string;tool:string;selected:string[]};
+export interface OperationCatalog {
+  version:string; enabled:boolean; tools:Operation[]; windows:{id:string;name:string}[];
+}
+export const discoverOperations=(id:string,project:string,profile:string,signal:AbortSignal)=>
+  request<OperationCatalog>("/plugins/"+id+"/operations/discover",{method:"POST",body:{project,profile},headers:viewHeaders(),signal});
+export const saveOperations=(id:string,project:string,profile:string,version:string,enabled:boolean,
+  changes:{server:string;tool:string;allow:boolean}[])=>
+  request<void>("/plugins/"+id+"/operations",{method:"PUT",headers:viewHeaders(),body:{project,profile,version,enabled,changes}});

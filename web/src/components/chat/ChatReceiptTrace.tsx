@@ -1,8 +1,9 @@
+import { ToolProgress } from "../common/ToolProgress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { pageId } from "../../services/workbenchPage";
 import { LazyMarkdownBody } from "../inspector/LazyMarkdownBody";
-import { formatTraceSummary, resolveTraceSummary, type Receipt, type ReceiptTraceDetail } from "./chatModel";
+import { formatLiveElapsed, resolveTraceSummary, type Receipt, type ReceiptTraceDetail } from "./chatModel";
 
 const categoryNames:Record<string,string> = {
   read: "读取", write: "修改", command: "命令", collab: "协作", other: "工具"
@@ -19,7 +20,9 @@ function formatDuration(ms?:number) {
   return ms<1000 ? `${ms}ms` : `${(ms/1000).toFixed(1).replace(/\.0$/,"")}s`;
 }
 
-function TraceCard({topic, postId, receipt, multi}:{topic:string; postId:string; receipt:Receipt; multi:boolean}) {
+function TraceCard({topic, postId, receipt, multi,pending}:{pending:string[];topic:string; postId:string; receipt:Receipt; multi:boolean}) {
+  const [locate,setLocate]=useState(0);
+  const [pendingIndex,setPendingIndex]=useState(0);
   const initial=receipt.trace;
   const [open,setOpen]=useState(false);
   const [loading,setLoading]=useState(false);
@@ -160,25 +163,34 @@ function TraceCard({topic, postId, receipt, multi}:{topic:string; postId:string;
   const tools=summary.available ? (detail?.tools ?? []) : [];
   const liveLine=summary.available ? summary.latestLine?.trim() : "";
 
+  const elapsed=summary.startedAtUtc && (isRunning||summary.completedAtUtc)
+    ?formatLiveElapsed({...summary,running:true},isRunning?now:Date.parse(summary.completedAtUtc!)):"";
+  const status=!summary.available?"终端详情不可用":isRunning?"进行中":"已结束";
+  const action=liveLine || (isRunning?"":summary.hasAnswer?"查看终稿":"查看处理过程");
   return <div ref={itemRef} className="chat-trace-item" data-open={open||undefined} data-available={summary.available} data-running={isRunning||undefined}>
-    <button type="button" className="text-button chat-trace-toggle" aria-expanded={open} onClick={toggle}>
-      {liveLine && <span className="chat-trace-live-line" data-kind={summary.latestKind ?? undefined} title={liveLine}>
+    <div className="chat-progress-line">
+      <button type="button" className="text-button chat-trace-toggle" aria-expanded={open} onClick={toggle}>
         {isRunning && <span className="chat-trace-dot" aria-hidden="true"/>}
-        <span className="chat-trace-live-text">{liveLine}</span>
-      </span>}
-      <span className="chat-trace-toggle-meta">
-        {!liveLine && isRunning && <span className="chat-trace-dot" aria-hidden="true"/>}
         <span aria-hidden="true">{open?"▾":"▸"}</span>
         {multi && <strong className="chat-trace-agent">@{receipt.name}</strong>}
-        <span>{isRunning || open || !summary.available ? formatTraceSummary(summary, isRunning ? now : undefined) : "查看处理过程"}</span>
-      </span>
-    </button>
+        {summary.available && <span className="chat-trace-live-text" title={action}>{action}</span>}
+        <span>{status} {elapsed}</span>
+      </button>
+      {summary.available && <div className="progress-alerts">
+        {!!summary.failedTools && <button type="button" className="text-button" data-failed title="查看失败步骤" onClick={()=>{
+          if(!open) toggle();setLocate(n=>n+1);
+        }}>失败 {summary.failedTools}</button>}
+        {isRunning && !!pending.length && <button type="button" className="text-button" title="定位此窗口待确认消息" onClick={()=>{
+          const target=document.querySelector<HTMLElement>('#group-chat [data-message="'+CSS.escape(pending[pendingIndex%pending.length])+'"]');
+          target?.scrollIntoView({block:"center"});
+          if(target){target.tabIndex=-1;target.focus({preventScroll:true});}
+          setPendingIndex(n=>n+1);
+        }}>待确认 {pending.length}</button>}
+      </div>}
+    </div>
     {open && <div className="ui-artifact chat-trace-panel">
       <div className="chat-trace-bar">
-        <span className="chat-trace-meta">
-          {!summary.available ? "终端详情不可用" : isRunning ? "终端实时运行中" : "已结束"}
-          {summary.sharedTurn ? " · 合并/追加共用本轮结果" : ""}
-        </span>
+        {summary.available && summary.sharedTurn && <span className="chat-trace-meta">合并/追加共用本轮结果</span>}
         <div className="chat-trace-bar-actions">
           <button type="button" className="text-button" disabled={loading} onClick={()=>void load()}>{loading?"刷新中…":"刷新"}</button>
           <button type="button" className="text-button" onClick={()=>setOpen(false)}>收起</button>
@@ -194,16 +206,7 @@ function TraceCard({topic, postId, receipt, multi}:{topic:string; postId:string;
           <summary>思考过程{summary.thoughtMs ? `（${formatDuration(summary.thoughtMs)}）` : ""}</summary>
           <pre>{detail.thought}</pre>
         </details>}
-        {tools.length>0 ? <ul className="chat-trace-tools">
-          {tools.map((tool,idx)=><li key={`${tool.name}-${idx}`} data-status={tool.status}>
-            <span className="chat-trace-tool-kind">{categoryNames[tool.category] ?? tool.category}</span>
-            <span className="chat-trace-tool-name">{tool.name}</span>
-            <span className="chat-trace-tool-status">
-              {tool.status==="failed"?"✗ 失败":tool.status==="completed"?"✓ 完成":"进行中"}
-              {tool.elapsedMs!=null ? ` · ${formatDuration(tool.elapsedMs)}` : ""}
-            </span>
-          </li>)}
-        </ul> : counts.length>0 ? <div className="chat-trace-counts">
+        {tools.length>0 ? <ToolProgress tools={tools} locate={locate}/> : counts.length>0 ? <div className="chat-trace-counts">
           {counts.map(([cat,count])=><span key={cat} className="chat-trace-pill">{categoryNames[cat] ?? cat} {count}</span>)}
         </div> : null}
         {detail.answer ? <div className="chat-trace-answer markdown-preview">
@@ -215,16 +218,10 @@ function TraceCard({topic, postId, receipt, multi}:{topic:string; postId:string;
   </div>;
 }
 
-export function ChatReceiptTraces({topic, postId, receipts, multipleTargets}:{
+export function ChatReceiptTraces({topic, postId, receipts, multipleTargets,pending}:{pending:Map<string,string[]>;
   topic:string; postId:string; receipts:Receipt[]; multipleTargets:boolean;
 }) {
   if (!receipts.length) return null;
-  const cards=receipts.map(receipt=><TraceCard key={receipt.id} topic={topic} postId={postId} receipt={receipt} multi={multipleTargets}/>);
-  const running=receipts.filter(r=>r.trace?.running).length;
-  return <div className="chat-traces" aria-label="关联终端记录">
-    {receipts.length===1 ? cards : <details className="chat-progress-group">
-      <summary>{running ? running+" 人处理中 · 查看进度" : "查看处理过程（"+receipts.length+" 人）"}</summary>
-      {cards}
-    </details>}
-  </div>;
+  const cards=receipts.map(receipt=><TraceCard pending={pending.get(receipt.target)??[]} key={receipt.id} topic={topic} postId={postId} receipt={receipt} multi={multipleTargets}/>);
+  return <div className="chat-traces" aria-label="关联终端记录">{cards}</div>;
 }

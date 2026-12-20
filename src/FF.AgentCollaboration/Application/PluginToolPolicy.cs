@@ -11,54 +11,12 @@ namespace FF.AgentCollaboration.Application;
 
 internal static class PluginToolPolicy
 {
-    // Only reviewed query routes of this exact archive. Never trust a name or a plugin's self-declared hint.
-    internal static bool CanRemember(ManagedPlugin plugin,string server,string tool) =>
-        plugin.Manifest.Profiles==null && plugin.Manifest.Id=="lx-tools" && server=="lx-tools" &&
-        plugin.Sha256.Equals("AE4F139168F4BFA2D07F084929BEA6DE8DD213D8BAE22ECA41199811ABF21C6E",StringComparison.OrdinalIgnoreCase) &&
-        tool is "categories" or "category" or "diffusion" or "pending" or "context" or "audit-summary"
-            or "members" or "member" or "buy-audits" or "buy-trace" or "transfers" or "me";
-
-    internal static void VerifyRememberedServer(ManagedMcp server)
-    {
-        if (server.Command=="node" && server.Args is [var path,"mcp"] && Path.GetFileName(path)=="lx-tools.mjs")
-        {
-            using var script=ProjectFileBrowser.OpenVerified(path);
-            if (Convert.ToHexString(SHA256.HashData(script))=="8BBFBD7068458E64C866E767CB423488A07996DD22A6A9149929F5C9DC333128")
-                return;
-        }
-        throw new WorkbenchError("插件程序已变化，请重新安装并核对权限",WorkbenchFailure.Conflict);
-    }
-
-    // Recognize the shipped 1.0.1 archives before and after the gateway Skill change. A user ZIP can
-    // reuse an ID or a tool name, but that does not give it the built-in tool's permission policy.
+    // Historical package identity is used only to validate the signed publication target.
     private static bool Release(ManagedPlugin plugin) => plugin.Manifest.Id=="ff-workbench-release" &&
         plugin.Sha256.ToUpperInvariant() is "B28073232D4B4D90AAD5A780A089A3A4AC765B89E696C7FDF37DE8910F3A3642"
         or "FFA6FF4650E20BD0EB158CC1A5B1CF74F81B135CE875E82AE44706AB68896452";
-    private static bool Signaling(ManagedPlugin plugin) => plugin.Manifest.Id=="ff-signaling-updater" &&
-        plugin.Sha256.ToUpperInvariant() is "AA7A2279EF6581650B3473106045792310A36AE0C46C120AAB16D832E637AA1B"
-        or "E06AF7BAC52E07CC5FC8AA1AD27DCA9052964978120AB6BB144F769DAC83200F";
-
     private static bool DryRun(JsonObject arguments) => !arguments.ContainsKey("dryRun") ||
         arguments["dryRun"] is JsonValue value && value.TryGetValue<bool>(out bool preview) && preview;
-
-    internal static bool RequiresConfirmation(ManagedPlugin plugin,AgentWindow window,string server,string tool,JsonObject arguments)
-    {
-        if(server=="workbench-release" && Release(plugin)) return tool switch
-        {
-            "verify_signed_manifest" or "verify_release_urls" => false,
-            "publish_github_release" or "clean_release_cache" => !DryRun(arguments),
-            "prepare_release_manifest" => window.Approval!="auto" || arguments.ContainsKey("cleanOldArchives") &&
-                !(arguments["cleanOldArchives"] is JsonValue clean && clean.TryGetValue<bool>(out bool remove) && !remove),
-            _ => true
-        };
-        if(server=="signaling-updater" && Signaling(plugin)) return tool switch
-        {
-            "check_signaling_update" or "get_update_progress" or "check_signaling_health" => false,
-            "apply_signaling_update" => !DryRun(arguments),
-            _ => true
-        };
-        return true;
-    }
 
     internal static TimeSpan Budget(string? tool,bool approved) => approved
         ? TimeSpan.FromMinutes(tool=="publish_github_release"?20:2)
@@ -85,7 +43,7 @@ internal static class PluginToolPolicy
     }
 
     internal static PluginOperation Operation(ManagedPlugin plugin,AgentWindow window,ManagedMcp server,
-        string tool,JsonObject arguments,string revision,bool remember)
+        string tool,JsonObject arguments,string revision)
     {
         var rule=plugin.Manifest.Profiles?.Tools?.FirstOrDefault(r=>r.Tool==tool);
         bool single=rule?.Single==true || System.Text.RegularExpressions.Regex.IsMatch(tool,
@@ -104,7 +62,7 @@ internal static class PluginToolPolicy
             using var verified=ProjectFileBrowser.OpenVerified(target);
         }
         string? batch=single?null:WorkbenchStore.Hash(JsonSerializer.Serialize(new {
-            plugin.Manifest.Id,plugin.Sha256,server.Name,tool=remember?null:tool,revision,review,remember
+            plugin.Manifest.Id,plugin.Sha256,server.Name,tool,revision,review
         }));
         return new(server.Name+" / "+tool,batch,review,file);
     }
