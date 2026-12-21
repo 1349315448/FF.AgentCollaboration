@@ -315,6 +315,9 @@ Agent 交付文件时会在本组聊天中发送一份文件清单。点击文�
 - 在原生终端的 `dsh >` 输入 `/model`、`/effort` 后按编号选择，或直接输入 `/model deepseek-flash`、`/effort high`。切换后下一轮生效。菜单中回车返回，此前排队的工作台消息会继续投递。
 - `/approval ask` 切换为逐次询问，`/approval auto` 开启当前窗格的自动审批。`/thought on|compact|off` 调整思考过程的显示。运行中按 Ctrl+C 中断当前轮次，空闲时连续按两次退出。`/clear` 重绘终端，`/exit` 关闭当前连接，会话可再次恢复。
 - `/usage` 或 `/balance` 显示上下文 Token、轮次、工具次数及账户余额。金额使用接口返回的币种。「本次」按窗格打开以来的账户余额差估算，其他窗口的用量、充值和赠金变化也会影响该数值。使用中转端点或查询失败时金额显示为 `--`。[DeepSeek 余额接口](https://api-docs.deepseek.com/api/get-user-balance/)
+- 在 DSH 平台窗口点状态栏的「命中」查看本轮、本会话、本会话今日用量。今日按北京时间统计，只算开始记录后的调用。旧会话明细不全时，若本轮数据完整，入口改为「本轮」并显示本轮命中率。未提供缓存读取数时显示不可用，明确为零且输入非零时显示 0%。
+- 输入包含普通输入、缓存读取和缓存写入。未命中含写入。按轮和步骤合并重试消耗，调用数分别计次。趋势横轴为轮号和步骤号。
+- 估算参照 [DeepSeek 公开价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing)。按结算时间划分，周一至周五北京时间 09:00–12:00、14:00–18:00 为高峰。法定节假日未单独扣除，第三方服务按同名模型折算，不代表实际扣款。缺少定价或完整数据的费用显示不可用。
 - dsh 可加载平台内置 Skill 和项目的 `.dsh/skills`、`.agents/skills`。Agent 可用 `ff_agent_command` 运行当前窗格的 `FF.AgentCollaboration agent` 本机命令。应用到 dsh 的托管 MCP 支持 stdio 和 Streamable HTTP，改动后重新打开该窗格生效。[DeepSeek Harness ACP 协议说明](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md)
 - 群里请 Agent 更新或重启本机工作台时，Agent 用原任务编号发起操作。需要批准时，原消息下显示授权卡，可允许本次、记住同范围或拒绝。
 

@@ -229,3 +229,9 @@ live 表示内存可读，running 表示仍在执行。活跃页面通过 X-FF-V
 ## 工作台本地更新
 
 LocalUpdateEndpoints 只接受本机活跃页面，按页面绑定一次性预览，五分钟失效。OfflineArchive 从 ZIP 注释或 gzip 扩展字段还原原包，使用安装目录受信公钥校验 ff-offline-v1 清单，匹配产品、架构、版本与 SHA-256。预览持有排他临时文件，用户确认后交 ManagedUpdates 复核摘要并走既有安装、重启和 UpdateSupervisor 回滚流程。在线清单另签整包，两种签名不能混用。更新后的首页禁用缓存，避免引用旧脚本。
+
+### DSH 平台终端用量
+
+DeepSeekEngine 仅在工作台会话的 ACP 补丁中挂载内置 Cordis 插件 usage.mjs。它只观察当前会话。sessionProjections 的 tokenUsage 提供累计值，session/event 提供结算序号与缓存字段是否存在。requestContext() 提供跨步骤及恢复后的有效模型。首轮之前的历史仅参与会话累计，不回填今日。统计不发送模型请求，不干预压缩和投递。
+
+工作台数据目录的 dsh-usage.sqlite 只记录用量元数据。按会话及序号去重，轮次、步骤与重试代次相同的修正覆盖旧值。Infrastructure 的 DshLedger 只读同一事务快照。Application 的 DshUsage 以窗口绑定会话为准汇总。GET /api/windows/{id}/dsh-usage 复用全控页面校验，不进入 /api/state 或联邦同步。状态栏与弹窗共用一个请求，后台暂停。费用按 2026 年 12 月的公开价估算，范围见使用指南。

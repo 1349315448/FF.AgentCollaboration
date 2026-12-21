@@ -50,7 +50,7 @@ def stdio():
 
 
 @contextmanager
-def mock_model_and_mcp():
+def mock_model_and_mcp(usage_probe=False):
     first, proceed, finish = threading.Event(), threading.Event(), threading.Event()
     calls, errors = queue.Queue(), queue.Queue()
 
@@ -94,8 +94,10 @@ def mock_model_and_mcp():
             tool_results = [block for block in blocks[index+1:] if block["type"] == "tool_result"]
             since_message = json.dumps(tool_results, ensure_ascii=False)
             status, tool = "end_turn", None
-            if "dsh-regression-first" in envelope:
-                assert "ff_collab" in envelope and "collab_help" in envelope
+            if usage_probe and "usage-probe" in envelope and len(tool_results)<2:
+                tool=("mcp__fixture_http__check",{})
+            elif "dsh-regression-first" in envelope:
+                assert "ff_collab" in envelope and "collab_call" in envelope and "ff_agent_command" in envelope
                 assert "mcp__fixture_stdio__check" in tools and "mcp__fixture_http__check" in tools, tools
                 assert "ff_agent_command" in tools, tools
                 assert "mcp__ff_collab__collab_call" in tools, tools
@@ -104,14 +106,15 @@ def mock_model_and_mcp():
                     assert proceed.wait(80)
                     tool = ("skill", {"name": "ff-agent-collab"})
                 elif len(tool_results) == 1:
-                    assert "回答用户如何操作工作台" in since_message, since_message[:180]
+                    assert "references/workbench-guide.md" in since_message and "collab_help" in since_message, since_message[:180]
                     tool = ("skill", {"name": "ff-dsh-probe"})
                 elif len(tool_results) == 2:
                     assert "DSH_PROJECT_SKILL_OK" in since_message, since_message[-300:]
                     tool = ("mcp__ff_collab__collab_call", {"command": "list-windows", "args": {"detail": True}})
                 elif len(tool_results) == 3:
                     result = tool_results[-1]
-                    peers = json.loads(result["content"][0]["text"])
+                    # The workbench may append an inbox reminder after the JSON array.
+                    peers, _ = json.JSONDecoder().raw_decode(result["content"][0]["text"])
                     assert not result.get("is_error") and [peer["name"] for peer in peers] == ["@Same topic"], result
                     tool = ("mcp__fixture_stdio__check", {})
                 elif len(tool_results) == 4:
@@ -135,6 +138,8 @@ def mock_model_and_mcp():
             def event(kind, **fields):
                 chunks.append(f"event: {kind}\ndata: {json.dumps(dict(type=kind, **fields))}\n\n")
             usage = {"input_tokens": 10, "output_tokens": 1}
+            if usage_probe:
+                usage.update(cache_read_input_tokens=30,cache_creation_input_tokens=2)
             event("message_start", message={"id": f"msg_{time.time_ns()}", "type": "message", "role": "assistant",
                   "model": req["model"], "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage})
             if tool:
