@@ -15,7 +15,7 @@ function loadQuota(engine, refresh = false, project = selectedProject) {
     quotas.set(key, entry);
     const query = new URLSearchParams();
     if (refresh) query.set("refresh","1");
-    if ((engine === "dsh" || engine === "claude") && project) query.set("project",project);
+    if (engine === "dsh" && project) query.set("project",project);
     request("/quota/" + engine + (query.size ? "?" + query : "")).then(quota => {
       entry.quota = quota;
     }, error => {

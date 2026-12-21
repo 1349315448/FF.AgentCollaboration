@@ -78,28 +78,6 @@ def verify(executable, case):
         query = "?" + urlencode({"project": str(project)})
         account = "/api/engines/antigravity/account" + query
         topic = http(base, "/api/topics", {"name": "AGY test", "project": str(project)})[1]
-        session = str(uuid.uuid4())
-        grant = uuid.uuid4().hex
-        with sqlite3.connect(state / "workbench.sqlite") as db:
-            db.execute("INSERT INTO windows(id,name,topic_id,project,engine,session,grant_hash,online) VALUES(?,?,?,?,?,?,?,1)",
-                       (uuid.uuid4().hex, "Claude report", topic["id"], str(project), "claude", session,
-                        hashlib.sha256(grant.encode()).hexdigest().upper()))
-        db.close()
-        def report(session_id):
-            data = {"session_id": session_id, "model": {"id": "claude-current"}, "rate_limits": {
-                "five_hour": {"used_percentage": 30, "resets_at": int(time.time()) + 600},
-                "seven_day": {"used_percentage": 100, "resets_at": int(time.time()) + 1200}}}
-            entry = ["dotnet", executable] if Path(executable).suffix == ".dll" else [executable]
-            return subprocess.run([*entry, "claude-quota-status"], input=json.dumps(data), text=True,
-                                  capture_output=True, env={**os.environ, "FF_CLAUDE_WORKBENCH_ROOT": str(state),
-                                                            "FF_P0_WINDOW_GRANT": grant}).returncode
-        assert report(str(uuid.uuid4())) != 0
-        assert report(session) == 0
-        with sqlite3.connect(state / "workbench.sqlite") as observed:
-            assert observed.execute("SELECT session_model,model FROM windows WHERE session=?", (session,)).fetchone() == ("claude-current",None)
-        observed.close()
-        captured = http(base, "/api/quota/claude" + query + "&refresh=1")[1]
-        assert [(b["window"], b["remainingPercent"]) for b in captured["buckets"]] == [("5 小时", 70), ("每周", 0)], captured
         create = {"topic": topic["id"], "name": "Antigravity", "engine": "antigravity", "newSession": True,
                   "model": "gemini-3.8-flash", "mode": "plan"}
         flag = project / "signed-out.fixture"
@@ -204,7 +182,7 @@ def verify(executable, case):
         assert http(base, route + "/session", {"newSession": False, "session": history})[0] == 204
         assert view()["agent"]["session"] == history
         assert http(base, route + "/stop", method="POST")[0] == 204
-        print("PASS Antigravity isolated resume, history, approval and dual quota; Qoder credits; scoped Claude and Copilot model observations")
+        print("PASS Antigravity isolated resume, history, approval and dual quota; Qoder credits; scoped Copilot model observations")
 
 
 if __name__ == "__main__":

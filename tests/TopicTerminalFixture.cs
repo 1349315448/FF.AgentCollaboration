@@ -70,9 +70,8 @@ class TopicTerminalFixture
             return;
         }
         if (args.Length > 0 && (args[0] == "login" || args[0] == "auth" || args[0] == "status")) { Environment.ExitCode = WorkbenchEngineFixture.Main(args); return; }
-        if (args.Contains("--version")) { Console.WriteLine(File.Exists("channel.fixture") ? "2.1.80 (Claude Code)" : "fixture 2.1"); return; }
+        if (args.Contains("--version")) { Console.WriteLine("fixture 2.1"); return; }
         if (args.Contains("--help") && File.Exists("queue.fixture")) { Console.WriteLine("  queue   Queue a message"); return; }
-        if (args.Contains("--help") && File.Exists("channel.fixture")) { Console.WriteLine("--channels <value>"); return; }
         if (args.Contains("--help") || args.Contains("--stdio")) { WorkbenchEngineFixture.Main(args); return; }
         if (args.Contains("app-server")) { WorkbenchEngineFixture.AppServer(); return; }
         if (args.Contains("--headless")) { WorkbenchEngineFixture.Main(args); return; }
@@ -92,7 +91,6 @@ class TopicTerminalFixture
         SetConsoleMode(GetStdHandle(-10), 0x200);
         SetConsoleMode(GetStdHandle(-11), 7);
         bool copilot = args.Any(a => a.Contains("--additional-mcp-config"));
-        bool claude = args.Contains("--mcp-config");
         var native = File.Exists("native-prompt.fixture") ? File.ReadAllText("native-prompt.fixture").Trim() : "";
         bool busy = File.Exists("busy-at-start.fixture");
         string queuedFollowup = null;
@@ -109,7 +107,7 @@ class TopicTerminalFixture
         System.Threading.Timer statusTicker = null;
         bool replaceOnKey = false;
         Action draw = () => {
-            if (File.Exists("channel.fixture") || File.Exists("queue.fixture")) File.WriteAllText("draft-observed.txt", draft);
+            if (File.Exists("queue.fixture")) File.WriteAllText("draft-observed.txt", draft);
             string cursor = newline ? "4;2" : "1;" + Math.Min(40, 3 + draft.Length);
             string content = "› " + (draft.Length == 0 ? "\x1b[2mAsk Codex to do anything\x1b[22m" : draft);
             const string plainHint = "Ask Codex to do anything";
@@ -149,11 +147,6 @@ class TopicTerminalFixture
                 content = "Session: 24.00 AIC used\r\n──────────────────────────\r\n> " + draft +
                     (newline ? "\r\n" : "") + "\r\n──────────────────────────";
                 cursor = newline ? "4;2" : "3;" + Math.Min(40, 3 + draft.Length);
-            }
-            if (claude)
-            {
-                content = "──────────────────────────\r\n❯ " + draft + "\r\n──────────────────────────\r\n? for shortcuts";
-                cursor = "2;" + (3 + draft.Length);
             }
             if (native == "qwen" || native == "codebuddy" || native == "qoder")
             {

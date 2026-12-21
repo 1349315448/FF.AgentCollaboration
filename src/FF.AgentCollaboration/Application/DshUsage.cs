@@ -48,17 +48,20 @@ internal static class DshUsage
     {
         using var db=new WorkbenchStore(root);
         var window=db.Window(id);
-        if(window.Engine!="dsh" || window.Session is not {} session)
+        if(window.Engine!="dsh")
             throw new WorkbenchError("仅 DSH 平台会话可查看用量");
-        var data=DshLedger.Read(root,session);
+        var controls=DshControls.Read(root,id);
+        var data=window.Session is {} session ? DshLedger.Read(root,session) : null;
         if(data==null || data.Samples.Count==0 && data.Uncached+data.Hits+data.Writes+data.Output==0)
-            return new {available=false};
+            return new {available=false,controls};
         var today=DateTimeOffset.UtcNow.ToOffset(Beijing).Date;
         var rows=data.Samples;
         var steps=rows.Where(x=>!x.Missing).GroupBy(x=>(x.Turn,x.Step))
             .Select(g=>new {g.Key.Turn,g.Key.Step,tokens=g.Sum(x=>x.Tokens)}).ToArray();
         return new {
-            available=true,session=Summary(rows,data),
+            available=true,controls,contextBreakdown=data.Context,turnTools=data.Tools,
+            turnSteps=rows.Where(x=>x.Turn==data.Turn).Select(x=>x.Step).Distinct().Count(),
+            session=Summary(rows,data),
             turn=Summary(rows.FindAll(x=>x.Turn==data.Turn)),
             today=Summary(rows.FindAll(x=>Local(x.At).Date==today)),
             rates=rows.GroupBy(x=>new {x.Model,peak=Peak(x)}).Select(g=>new {g.Key.Model,g.Key.peak,usage=Summary(g.ToList())}),

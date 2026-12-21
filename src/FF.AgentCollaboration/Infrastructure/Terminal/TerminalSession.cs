@@ -97,7 +97,7 @@ internal sealed partial class TerminalSession : IDisposable
         this.submissionReceipts = submissionReceipts;
         copilotSession = engine == "copilot";
         codexEditor = engine is "codex" or "traecli";
-        unsubmittedNewSession = engine is "claude" or "qoder" or "qwen" && arguments.Contains("--session-id") && !arguments.Contains("--fork-session");
+        unsubmittedNewSession = engine is "qoder" or "qwen" && arguments.Contains("--session-id") && !arguments.Contains("--fork-session");
         workingWithoutPrompt = engine is "codex" or "copilot";
         columns = cols;
         lines = rows;

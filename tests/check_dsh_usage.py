@@ -9,7 +9,7 @@ from check_workbench import host,http
 from unittest.mock import patch
 from functools import partial
 
-def run(exe,root,url,shots):
+def run(exe,root,url,shots,compare=None):
     project=root/"work"
     project.mkdir()
     dsh=shutil.which("dsh.cmd" if os.name=="nt" else "dsh")
@@ -18,9 +18,10 @@ def run(exe,root,url,shots):
     sid=new_native_session(dsh,project)
     state=root/"state"
     state.mkdir()
+    wid=uuid4().hex
     overlay=root/"usage.yml"
     plugin=exe.parent/"plugins/dsh/usage.mjs"
-    overlay.write_text(json.dumps([{"insert":[{"id":"ff-dsh-usage","name":str(plugin),"config":{"root":str(state),"session":sid}}]}]))
+    overlay.write_text(json.dumps([{"insert":[{"id":"ff-dsh-usage","name":str(plugin),"config":{"root":str(state),"session":sid,"windowId":wid}}]}]))
     def turn(switch=False):
         with subprocess.Popen([dsh,"--profile","acp","--patch",str(overlay)],cwd=project,stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE,text=True,encoding="utf8") as proc:
@@ -34,7 +35,7 @@ def run(exe,root,url,shots):
                 raise AssertionError(m)
             rpc(1,"initialize",protocolVersion=1,clientCapabilities={})
             info=rpc(2,"session/resume",sessionId=sid,cwd=str(project),mcpServers=[
-                dict(type="http",name="fixture_http",url=url+"/mcp",headers=[dict(name="X-Test",value="http-value")])])
+                dict(type="http",name="lx-tools" if compare is not None else "fixture_http",url=url+"/mcp",headers=[dict(name="X-Test",value="http-value")])])
             if switch:
                 options=next(x["options"] for x in info["configOptions"] if x["id"]=="model")
                 names=[o for group in options for o in group.get("options",[group])]
@@ -46,6 +47,20 @@ def run(exe,root,url,shots):
             proc.wait(timeout=25)
     turn()
     ledger=state/"dsh-usage.sqlite"
+    if compare is not None:
+        controls=state/"dsh-controls"/(wid+".json")
+        controls.parent.mkdir()
+        controls.write_text('{"mode":"custom","steps":1}')
+        turn()
+        controls.write_text('{"mode":"standard","steps":0}')
+        turn()
+        with closing(sqlite3.connect(ledger)) as db:
+            calls=db.execute("SELECT turn,count(*) FROM samples GROUP BY turn").fetchall()
+            tools=db.execute("SELECT turn,count(*)-count(bytes),sum(bytes) FROM tool_events GROUP BY turn").fetchall()
+            print("standard/custom/off",calls,tools,compare,flush=True)
+            assert calls==[(1,3),(2,2),(3,3)] and [r[1] for r in tools]==[2,1,2]
+            assert all(r[2]>0 for r in tools) and compare[4][1] and not compare[-1][0]
+        return
     with closing(sqlite3.connect(ledger)) as db:
         def check(n):
             rows=db.execute("SELECT turn,step,model,uncached,hits,writes,output,known FROM samples ORDER BY seq").fetchall()
@@ -62,7 +77,6 @@ def run(exe,root,url,shots):
     assert b"usage-probe" not in ledger.read_bytes() and b"FF_DSH_RESPONSE" not in ledger.read_bytes()
     with patch("check_workbench.http",partial(http,timeout=60)), host(exe,state,project,startup_timeout=150) as base:
         topic=http(base,"/api/topics",dict(name="DSH",project=str(project)))[1]["id"]
-        wid=uuid4().hex
         with closing(sqlite3.connect(state/"workbench.sqlite")) as db:
             db.execute("INSERT INTO windows(id,name,engine,project,session,topic_id) VALUES(?,?,'dsh',?,?,?)",
                 (wid,"DSH test",str(project),sid,topic))
@@ -74,6 +88,15 @@ def run(exe,root,url,shots):
             status,data=http(base,path,**headers)
             print(status,data,flush=True)
             assert status==200 and data["session"]["calls"]==6 and data["today"]["calls"]==data["turn"]["calls"]==3
+            assert data["turnTools"]["calls"]==data["turnTools"]["results"]==2 and data["turnTools"]["bytes"]>0
+            assert data["contextBreakdown"]["toolsTokens"]>0 and data["turnSteps"]==3
+            cfg=path.replace("dsh-usage","dsh-controls")
+            assert data["controls"]["mode"]=="standard"
+            assert http(base,cfg,dict(mode="custom",steps=3),"PUT")[0]==403
+            for steps in (0,201):
+                assert http(base,cfg,dict(mode="custom",steps=steps),"PUT",**headers)[0]==400
+            assert http(base,cfg,dict(mode="economy",steps=0),"PUT",**headers)[1]["steps"]==8
+            assert http(base,path,**headers)[1]["controls"]["mode"]=="economy"
             assert data["turn"]["cost"]>0 and data["session"]["input"]==252
             with closing(sqlite3.connect(ledger)) as db:
                 db.execute("UPDATE totals SET uncached=uncached+100000")
@@ -92,6 +115,12 @@ def run(exe,root,url,shots):
 if __name__=="__main__":
     for key in list(os.environ):
         if key.startswith(("FF_","DSH_","DEEPSEEK_")): del os.environ[key]
+    if "--compare" in sys.argv:
+        events=[]
+        with tempfile.TemporaryDirectory() as td,mock_model_and_mcp(True,events) as (url,*rest):
+            run(Path(sys.argv[1]).resolve(),Path(td),url,None,events)
+            assert rest[-1].empty()
+        sys.exit(0)
     with tempfile.TemporaryDirectory() as td,mock_model_and_mcp(usage_probe=True) as (url,*rest):
         run(Path(sys.argv[1]).resolve(),Path(td),url,sys.argv[2] if len(sys.argv)>2 else None)
         assert rest[-1].empty()

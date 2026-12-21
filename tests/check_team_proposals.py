@@ -22,7 +22,7 @@ def verify(exe, case):
     subprocess.run([compiler, "/nologo", "/main:TopicTerminalFixture", "/out:" + str(fixture),
                     Path(__file__).with_name("TopicTerminalFixture.cs"),
                     Path(__file__).with_name("WorkbenchEngineFixture.cs")], check=True)
-    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_CLAUDE_EXE=str(fixture), OPENAI_API_KEY="fixture",
+    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_CODEBUDDY_EXE=str(fixture), OPENAI_API_KEY="fixture",
                     FF_TEST_WORKBENCH_EXE=str(exe), FF_TEST_WORKBENCH_STATE=str(state)):
         with host(exe, state, project) as url, closing(sqlite3.connect(state / "workbench.sqlite")) as db:
             run(exe, state, project, url, db)
@@ -43,7 +43,7 @@ def run(exe, state, project, url, db):
     document_root = project / ".ff-acp-knowledge" / "topics"
     suggestions = [
         {"name":"验证","role":"核对流程。","taskSummary":"验证消息送达","suggestedEngine":"codex"},
-        {"name":"不选","role":"处理额外需求。","taskSummary":"本轮跳过","suggestedEngine":"claude"}
+        {"name":"不选","role":"处理额外需求。","taskSummary":"本轮跳过","suggestedEngine":"codebuddy"}
     ]
 
     def invoke(grant, name, error=False, **args):
@@ -73,9 +73,9 @@ def run(exe, state, project, url, db):
     propose(leader,True,members=[suggestions[0],dict(suggestions[0], name="@验证")])
     propose(leader,True,members=[dict(suggestions[0], name="接任")])
     inventory = invoke(leader,"list_available_engines")
-    assert {"codex","claude"} <= {e["engine"] for e in inventory if e["installed"]}, inventory
-    selected = {"members":[{"index":0,"name":"确认后的成员","engine":"claude",
-                            "model":"sonnet","effort":"high","role":"用户确认后的职责","mode":"default"}]}
+    assert {"codex","codebuddy"} <= {e["engine"] for e in inventory if e["installed"]}, inventory
+    selected = {"members":[{"index":0,"name":"确认后的成员","engine":"codebuddy",
+                            "role":"用户确认后的职责","mode":"default"}]}
     original=propose(leader)
     proposal=propose(leader)
     assert proposal["status"]=="awaiting_user_confirmation" and proposal["count"]==2
@@ -91,7 +91,7 @@ def run(exe, state, project, url, db):
     assert status==200 and batch["status"]=="created" and len(batch["members"])==1, (status,batch)
     agent=batch["members"][0]["windowId"]
     view=next(w["agent"] for w in snapshot()["windows"] if w["agent"]["id"]==agent)
-    assert (view["name"],view["engine"],view["role"],view["online"])==("确认后的成员","claude","用户确认后的职责",True),view
+    assert (view["name"],view["engine"],view["role"],view["online"])==("确认后的成员","codebuddy","用户确认后的职责",True),view
     assert len((project/"terminal-pids.txt").read_text().splitlines())==1
     assert decision(proposal["proposalId"],"confirm",selected)[0]==409
     ids=db.execute("SELECT target,text FROM inbox WHERE source='workbench-system'").fetchall()

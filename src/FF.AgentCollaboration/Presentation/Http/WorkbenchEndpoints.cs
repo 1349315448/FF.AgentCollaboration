@@ -318,6 +318,8 @@ internal static class WorkbenchEndpoints
             await workbench.PlatformTerminals.PlatformAction(WorkbenchInput.Id(id),input.Terminal,input.Action,input.Id,input.Value,ct,input.Model,input.Effort);
             return Results.NoContent();
         }).RequirePage("请从工作台页面操作终端");
+        app.MapPut("/api/windows/{id}/dsh-controls",(string id,DshControls input)=>
+            Results.Json(input.Save(startup.Root,WorkbenchInput.Id(id)))).RequireFullControlPage();
         app.MapGet("/api/windows/{id}/dsh-usage",(string id)=>
             Results.Json(DshUsage.Read(startup.Root,WorkbenchInput.Id(id)))).RequireFullControlPage();
         app.MapGet("/api/windows/{id}/platform-options",(string id,Workbench workbench)=>

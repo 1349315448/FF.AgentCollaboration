@@ -7,7 +7,7 @@
 | 命令 | 参数与结果 |
 | --- | --- |
 | `list-windows` | `detail`、`allTopics` 为布尔值，默认 false。返回 name、online，可含 role、leader。detail 附 id、engine、project；allTopics 附 topic。已授权远程项含胶囊 id、node，detail 时含 remote。 |
-| `receive-message` | 按通知传 `messageId` 和 `channelReceipt`。空参数领最早一封。返回 `id` 与 `message`，或 null。批次用 `batch: true`。 |
+| `receive-message` | 按通知传 `messageId`。空参数领最早一封。返回 `id` 与 `message`，或 null。批次用 `batch: true`。 |
 | `read-handoff-doc` | `pathOrId` 填实际 HANDOFF_DOC 路径、完整编号或唯一的 8 位 MSG_ID。返回 Markdown。 |
 | `list-topic-chat` | 本组红旗组长查群聊。用 `query` 搜正文或发件人，用 `sender` 筛发件人名或来源。默认 20 条，最多 50 条。用 `before` 接收上页的 `nextBefore`，用 `messageId` 单独读长文。 |
 | `report-task-status` | 填 `messageId` 和 `status`。可用 working、replying、need_info、completed。仅可操作当前窗收到的任务，返回当前状态。 |

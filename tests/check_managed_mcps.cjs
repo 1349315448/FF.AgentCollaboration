@@ -8,7 +8,7 @@ const {chromium} = require("playwright");
 const [base,,root] = process.argv.slice(2);
 const project=path.join(root,"one");
 const route="/managed-mcps";
-const engines=["codex","copilot","claude","codebuddy","qwen","zcode","traecli","qoder"];
+const engines=["codex","copilot","codebuddy","qwen","zcode","traecli","qoder"];
 function write(file,value) {
   fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,value);
@@ -41,14 +41,11 @@ async function readLaunch(file) {
     write(nativePath,nativeContent);
     write(path.join(project,".zcode","config.json"),'{"mcp":{"servers":{"from-project":{"type":"stdio","command":"fixture"}}}}');
     write(path.join(root,"cli-user",".zcode","cli","config.json"),'{"mcp":{"servers":{"from-user":{"type":"stdio","command":"fixture"}}}}');
-    write(path.join(root,"claude",".config.json"),'{"mcpServers":{"claude-active":{"command":"fixture"}}}');
-    write(path.join(root,"claude",".claude.json"),'{"mcpServers":{"claude-shadowed":{"command":"fixture"}}}');
     const catalog=()=>api("GET",route+"?"+new URLSearchParams({project}));
     const initial=await catalog();
     assert(initial.native.some(n=>n.name==="native-one" && n.engine==="codex"));
     assert(initial.native.some(n=>n.name==="from-project" && n.activeInWindow));
     assert(initial.native.some(n=>n.name==="from-user" && !n.activeInWindow));
-    assert(initial.native.some(n=>n.name==="claude-active") && !initial.native.some(n=>n.name==="claude-shadowed"));
     const zcodeConfig=path.join(project,".zcode","config.json");
     const zcodeFallback=path.join(project,".agents","mcp.json");
     write(zcodeFallback,'{"mcpServers":{"fallback":{"command":"fixture"}}}');

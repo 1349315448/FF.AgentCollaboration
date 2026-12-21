@@ -270,7 +270,7 @@ internal sealed partial class DeepSeekEngine(string cwd) : Engine
                 if (Environment.GetEnvironmentVariable("FF_DSH_WORKBENCH_ROOT") is {Length:>0} root)
                     providers.Add(new {id="ff-dsh-usage",
                         name=Path.Combine(Plugins.PluginLayout.Under(AppContext.BaseDirectory,"dsh"),"usage.mjs"),
-                        config=new {root,session=workbenchSession}});
+                        config=new {root,session=workbenchSession,windowId=Environment.GetEnvironmentVariable("FF_DSH_WINDOW_ID")}});
                 // Native discovery uses the nearest Git root. Keep nested registered projects visible too.
                 if (!Path.Exists(Path.Combine(folder,".git")) && AncestorHasGit(new DirectoryInfo(folder).Parent))
                     providers.Add(new {id="ff-workbench-project-skills",name="@deepseek-ai/dsh-skill-filesystem",config=new {
@@ -379,6 +379,7 @@ internal sealed partial class DeepSeekEngine(string cwd) : Engine
         if (!string.IsNullOrEmpty(window.Effort)) environment["FF_DSH_EFFORT"]=window.Effort;
         environment[ApprovalEnvironment]=autoApprove ? "auto" : "ask";
         environment["FF_DSH_WORKBENCH_ROOT"]=mcp.Root;
+        environment["FF_DSH_WINDOW_ID"]=window.Id;
         if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("DSH_BUNDLED_SKILL_DIR")))
             environment["DSH_BUNDLED_SKILL_DIR"]=Plugins.PluginLayout.Under(AppContext.BaseDirectory,"skills");
         return Task.FromResult(new TerminalLaunch(NativeArguments(window,mcp,newTitle,forkSource),environment) {NativeInbox=true});

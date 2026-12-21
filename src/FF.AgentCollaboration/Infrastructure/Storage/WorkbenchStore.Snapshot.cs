@@ -50,7 +50,7 @@ internal sealed partial class WorkbenchStore
                     (j.stage='starting' OR j.stage='handoff' AND j.id!=i.id AND NOT EXISTS(
                         SELECT 1 FROM inbox handoff WHERE handoff.id=j.id AND handoff.state='delivered'))),
                 w.engine<>'dsh' AND coalesce(w.active_terminal_mode,'native')<>'platform'
-                  AND (w.engine='codebuddy' OR (w.channel_confirmed=0 AND i.native_offered_at<=unixepoch()-15)),
+                  AND (w.engine='codebuddy' OR i.native_offered_at<=unixepoch()-15),
                 m.link,m.sender
             FROM inbox i JOIN windows w ON w.id=i.target
             LEFT JOIN fed_group_mail m ON i.source='peer-mailbox' AND m.inbox=i.id AND m.incoming=1

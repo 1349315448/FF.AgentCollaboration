@@ -13,7 +13,7 @@
 | **Domain（领域核心）** | `Domain/` | 实体、值对象、输入校验（`WorkbenchInput`）、错误语义（`WorkbenchError`）、纯状态与业务规则 | SQL、HTTP、`Process`、文件系统、框架依赖 |
 | **Protocols（底层协议）** | 协议模块（独立于业务，后续逐步收口至 `Protocols/`） | 纯协议编解码与通道：ACP/JSON-RPC（`RpcPipe`）、远程 E2EE 帧与隧道代理（`RemoteFrames`/`RemoteWorkbenchProxy`）、`SmtpMail`、`RtcWorker` 边车协议 | SQLite 查询、业务权限判断、话题/窗格规则 |
 | **Storage（存储与文件）** | `Infrastructure/Storage/`、`Infrastructure/Files/` | SQLite 领域仓储、统一键值配置与泛型加密读写（取代把非联邦配置塞进 `FedSetting`）、版本化 Schema 迁移、安全文件访问与知识库索引 | 业务编排、HTTP 状态码、直接启停引擎或推 SSE |
-| **Engines（AI 引擎适配）** | `Engines/` | 引擎能力声明、统一注册与协议驱动（`IPlatformTerminalDriver`：ACP / Codex-RPC / Claude-Stream / ZCode-RPC）、平台终端运行器（拆分为连接恢复、TUI 交互、宿主上报） | 猜测第三方 CLI 私有 `.env`/多层内部配置；多处复制参数表 |
+| **Engines（AI 引擎适配）** | `Engines/` | 引擎能力声明、统一注册与协议驱动（`IPlatformTerminalDriver`：ACP / Codex-RPC / ZCode-RPC）、平台终端运行器（拆分为连接恢复、TUI 交互、宿主上报） | 猜测第三方 CLI 私有 `.env`/多层内部配置；多处复制参数表 |
 | **Application（业务应用）** | `Application/` | 按业务子域组织的用例服务：窗口生命周期、投递与回执、跨 Agent 协作与确认、联邦协作、访问控制/锁屏/远程设备、离线通知编排 | 底层帧编解码、原生 SQL、Win32/POSIX 细节、HTTP Header 拼装 |
 | **Presentation（接入层）** | `Presentation/{Http,Mcp,Cli}/` | 薄路由、参数反序列化、声明式访问权限 Filter、MCP stdio 与 CLI 参数解析，调用 `Application` 返回结果 | 写跨表 SQL、手写分散权限 `if`、吞异常 |
 
@@ -69,7 +69,7 @@
 
 引擎通过 `Engine.SubmissionReceipts` 为已绑定的会话提供可选回执。投递前，`ISubmissionReceiptSource.Begin` 记录该会话日志的读取起点。投递后只检查新增的原生用户消息，核对消息 ID 和完整正文。Codex 与 CodeBuddy 已接入。能够读取权威记录时，单纯的屏幕重绘不能确认送达。Codex 兼容投递中，原生队列显示消息编号后继续等待会话日志确认。
 
-窗口的自动接收开关和收件方式独立保存。默认等待空闲。选「立即发送」时，Codex 工作中且原生编辑器确认可追加，工作台优先通过输入框提交；无法安全追加时使用可用的原生队列。频道型引擎立即获得收件通知，兼容终端按可用输入画面投递。手工草稿和审批界面阻止自动写入编辑器。收件等待、原生提交与任务执行完成分别判断。
+窗口的自动接收开关和收件方式独立保存。默认等待空闲。选「立即发送」时，Codex 工作中且原生编辑器确认可追加，工作台优先通过输入框提交；无法安全追加时使用可用的原生队列。兼容终端按可用输入画面投递。手工草稿和审批界面阻止自动写入编辑器。收件等待、原生提交与任务执行完成分别判断。
 
 ## 从功能定位代码
 
@@ -94,7 +94,7 @@
 
 工作台通过 `GET /api/engines/capabilities` 读取各引擎的模式、会话操作、模型与推理选项支持。适配器声明能力，建窗表单和会话抽屉使用同一份清单。动态模型、历史和额度仍通过各自接口读取。额度的 `status` 区分可用、无限额、不支持和暂时不可读。
 
-**打开窗口。** HTTP 接收建窗请求，工作台服务验证项目、话题和历史绑定。对应引擎生成新会话或分支的原生参数并注入窗口 MCP 授权。终端层启动进程，浏览器通过 WebSocket 重连同一窗格。Codex 与 TRAE CLI 2 共用 app-server 协议。Copilot 使用 ACP，Claude 和 CodeBuddy 读取项目会话文件，千问使用 `qwen sessions`。ZCode 使用自己的 app-server 协议创建、命名和查询会话，再用 `--resume` 打开终端。
+**打开窗口。** HTTP 接收建窗请求，工作台服务验证项目、话题和历史绑定。对应引擎生成新会话或分支的原生参数并注入窗口 MCP 授权。终端层启动进程，浏览器通过 WebSocket 重连同一窗格。Codex 与 TRAE CLI 2 共用 app-server 协议。Copilot 使用 ACP，CodeBuddy 读取项目会话文件，千问使用 `qwen sessions`。ZCode 使用自己的 app-server 协议创建、命名和查询会话，再用 `--resume` 打开终端。
 
 **平台终端错误。** 协议驱动通过 `EngineProtocolError` 保留引擎返回的错误文本和代码，失败请求由 `EngineRpcError` 带回，运行中的错误通知由 `EngineErrorNotice` 带回。宿主统一脱敏，按轮次或窗格沿用现有对话流和启动状态展示。只有引擎明确报告重试时才标记重试，最终失败保留已生成内容。协议接单回执与本轮结果各自记录。订阅额度、余额和其他错误使用同一套处理。
 
@@ -143,7 +143,7 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 - `tests/check_workbench.py` 覆盖首次建库、旧库迁移、窗口授权、消息重发、原生投递、进程释放和额度。
 - `tests/check_recovery.py` 检查 CLI 协作丢失确认时的恢复。
 - `tests/check_topics.py` 与 `--create` 分别验证工作台交互与建窗流程。在 Windows 安装 Python、Node.js、Playwright 和 Chromium 后运行。可用 `CHROME_PATH` 指定浏览器。
-- `tests/check_session_history.py` 使用已安装的 CLI 和临时会话。`tests/check_claude_fork.py` 使用本地模拟模型端点验证 Claude 分支。
+- `tests/check_session_history.py` 使用已安装的 CLI 和临时会话。
 - `tests/check_signaling_tls.ps1` 检查信令证书续期和指纹校验。`tests/check_signaling_settings.py` 检查加密配置、邀请签发和可选的 Chromium 界面验证。`tests/check_webrtc_federation.py` 使用两套独立工作台验证 WebRTC 收发和跨端附件授权。
 
 ## 群聊驱动的申请与审批
@@ -235,3 +235,7 @@ LocalUpdateEndpoints 只接受本机活跃页面，按页面绑定一次性预�
 DeepSeekEngine 仅在工作台会话的 ACP 补丁中挂载内置 Cordis 插件 usage.mjs。它只观察当前会话。sessionProjections 的 tokenUsage 提供累计值，session/event 提供结算序号与缓存字段是否存在。requestContext() 提供跨步骤及恢复后的有效模型。首轮之前的历史仅参与会话累计，不回填今日。统计不发送模型请求，不干预压缩和投递。
 
 工作台数据目录的 dsh-usage.sqlite 只记录用量元数据。按会话及序号去重，轮次、步骤与重试代次相同的修正覆盖旧值。Infrastructure 的 DshLedger 只读同一事务快照。Application 的 DshUsage 以窗口绑定会话为准汇总。GET /api/windows/{id}/dsh-usage 复用全控页面校验，不进入 /api/state 或联邦同步。状态栏与弹窗共用一个请求，后台暂停。费用按 2026 年 12 月的公开价估算，范围见使用指南。
+
+DSH 的 PrepareTerminal 给 dsh-pane 传入窗口 ID，--patch 将其交给 usage.mjs。全控页通过 PUT /api/windows/{id}/dsh-controls 保存模式和步数。DshControls 原子替换 dsh-controls/<窗口编号>.json。无配置时使用标准模式。economy.mjs 用公开 systemPrompt.section 在组装时读取窗口设置，标准返回空文本，开启后加入短规则和固定阈值。状态栏按本轮已结算步骤提醒，无硬中断，不改变压缩、审批或投递。通用执行与停止条件只写在按需读取的 ff-agent-collab 手册。
+
+contextBreakdown 投影只留最新的三项估算。tool/call 和 tool/result 按会话与事件序号去重，仅记录轮次、时间和内容序列化字节数。不记录参数、回包或提示正文。GET dsh-usage 单独返回本轮工具数、已结算步骤与当前估算。引擎目录使用仅回环 /api/agent/engine-catalog，复核窗口授权与专用审阅限制。

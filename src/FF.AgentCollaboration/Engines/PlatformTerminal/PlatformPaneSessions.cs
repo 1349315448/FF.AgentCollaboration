@@ -40,7 +40,6 @@ internal static partial class PlatformTerminalHost
             string? requestedMode=Environment.GetEnvironmentVariable(PlatformAcpMode.LaunchVariable);
             Environment.SetEnvironmentVariable(PlatformAcpMode.LaunchVariable,null);
             CodexRpcDriver.TakeLaunchOptions();
-            ClaudeRpcDriver.TakeLaunchOptions();
             var root=Environment.GetEnvironmentVariable("FF_DSH_WORKBENCH_ROOT");
             string? control=Environment.GetEnvironmentVariable(PlatformTerminalControl.Variable);
             Environment.SetEnvironmentVariable(PlatformTerminalControl.Variable,null);
@@ -206,7 +205,7 @@ internal static partial class PlatformTerminalHost
                 }
                 var nextConfigured=await ConfigureMode(next,targetSession,loaded,ct);
                 var candidateConfig=await ApplyOptions(next,targetSession,loaded,nextConfigured.Config,model,effort,ct);
-                if (engine is "codex" or "traecli" or "claude")
+                if (engine is "codex" or "traecli")
                     await next.Request("session/set_approval",new {sessionId=targetSession,policy=tui.AutoApprove?"never":"on-request"},ct);
                 if (createdFresh) CommitSessionBinding(Session,targetSession);
                 tui.Config(candidateConfig,nextConfigured.LegacyModes);

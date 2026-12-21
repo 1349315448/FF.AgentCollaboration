@@ -137,7 +137,7 @@ def verify(exe, case):
         if "--browser" in sys.argv:
             subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,dest,old["id"],sid,project],check=True,timeout=60)
         request = dict(topic=dest, project=str(project), engine="codex", session=sid, releasedWindow=old["id"])
-        for field, value in (("engine","claude"),("project",str(other)),("session",str(uuid4()))):
+        for field, value in (("engine","codebuddy"),("project",str(other)),("session",str(uuid4()))):
             assert http(base,"/api/windows",dict(request,name="Wrong",**{field:value}))[0]==400
         def create(name):
             return http(base,"/api/windows",dict(request,name=name),timeout=40)

@@ -91,7 +91,7 @@ def verify(exe, case, fixture_dir=None):
             return data
         caps = api("engines/capabilities")
         assert caps["dsh"]["defaultTerminalMode"] == "platform" and not caps["dsh"]["supportsNativeTerminal"]
-        assert not caps["cursor"]["supportsPlatformTerminal"] and caps["claude"]["supportsPlatformTerminal"]
+        assert not caps["cursor"]["supportsPlatformTerminal"] and caps["codebuddy"]["supportsPlatformTerminal"]
         assert all(profile["defaultTerminalMode"]=="platform" for engine,profile in caps.items() if engine!="cursor")
         topic = api("topics", {"project":str(project), "name":"隔离终端"})["id"]
         create = {"topic":topic,"name":"ACP fixture","engine":"antigravity","newSession":True}

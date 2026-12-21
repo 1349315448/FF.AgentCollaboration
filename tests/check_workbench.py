@@ -58,7 +58,7 @@ def host(executable, root, project=None, handoffs=None, knowledge=None, fixed=Tr
     env.pop("FF_UPDATE_BOOT",None)
     if os.name != "nt":
         env["XDG_DATA_HOME"] = str(Path(root).parent / "local-data")
-    for key, folder in (("CODEX_HOME", ".codex"), ("CLAUDE_CONFIG_DIR", ".claude")):
+    for key, folder in (("CODEX_HOME", ".codex"), ("CODEBUDDY_CONFIG_DIR", ".codebuddy")):
         if not env.get(key) or not Path(env[key]).resolve().is_relative_to(profile.parent.resolve()):
             env[key] = str(profile / folder)
     launch = {"env": env}
@@ -210,18 +210,18 @@ def verify(executable, directory):
         assert files == ["interface notes.md"], files
         assert http(base, "/api/handoffs", {}, "POST")[0] == 404
         capabilities = http(base, "/api/engines/capabilities")[1]
-        assert set(capabilities) == {"codex", "copilot", "claude", "codebuddy", "traecli", "qwen", "zcode", "qoder", "cursor", "opencode", "antigravity", "dsh"}
+        assert set(capabilities) == {"codex", "copilot", "codebuddy", "traecli", "qwen", "zcode", "qoder", "cursor", "opencode", "antigravity", "dsh", "minimax"}
         for engine, profile in capabilities.items():
             if engine in {"cursor", "antigravity"}:
                 assert set(profile["sessionActions"]) == {"new", "resume"}
             else:
                 assert {"new","resume","archive","restore"} <= set(profile["sessionActions"])
-            assert ("delete" in profile["sessionActions"]) == (engine in {"codex","copilot","claude","traecli"})
-            assert ("fork" in profile["sessionActions"]) == (engine in {"codex","copilot","claude","traecli","codebuddy","qoder"})
+            assert ("delete" in profile["sessionActions"]) == (engine in {"codex","copilot","traecli"})
+            assert ("fork" in profile["sessionActions"]) == (engine in {"codex","copilot","traecli","codebuddy","qoder"})
             assert ("latest" in profile["sessionActions"]) == (engine == "copilot")
             assert profile["nativeArchive"] == (engine in {"codex","traecli"})
             assert profile["models"] == (engine not in {"zcode"})
-            assert profile["efforts"] == (engine in {"codex","copilot","claude","traecli","dsh","codebuddy","qwen"})
+            assert profile["efforts"] == (engine in {"codex","copilot","traecli","dsh","codebuddy","qwen"})
             assert all(m["id"] and m["label"] for m in profile["modes"])
         for engine, guide in (("codebuddy", "套餐与用量"), ("qwen", "/usage"), ("zcode", "Coding Plan")):
             quota = http(base, "/api/quota/" + engine)[1]
@@ -799,10 +799,10 @@ def verify_install(executable, directory, fixture):
     apps = local / "Microsoft" / "WindowsApps"
     apps.mkdir(parents=True)
     # Only the temporary profile and native test binaries are visible to this host.
-    with patch.dict(os.environ, LOCALAPPDATA=str(local), USERPROFILE=str(local), PATH=str(apps), FF_CODEX_EXE="", FF_COPILOT_EXE="", FF_CLAUDE_EXE=""):
+    with patch.dict(os.environ, LOCALAPPDATA=str(local), USERPROFILE=str(local), PATH=str(apps), FF_CODEX_EXE="", FF_COPILOT_EXE=""):
         with host(executable, directory / "install-state", directory) as base:
             engines = http(base, "/api/engines")[1]
-            assert all(not engines[key] for key in ("codex", "copilot", "claude"))
+            assert all(not engines[key] for key in ("codex", "copilot"))
             route = "/api/engines/codex/install"
             assert http(base, route, method="POST")[0] == 503  # missing WinGet
             (apps / "winget.exe").write_bytes(fixture.read_bytes())
@@ -816,119 +816,57 @@ def verify_install(executable, directory, fixture):
                 assert list(pool.map(lambda _: http(base, route, method="POST")[0], range(2))) == [204, 204]
             assert http(base, "/api/engines/copilot/install", method="POST")[0] == 204
             engines = http(base, "/api/engines")[1]
-            assert engines["codex"] and engines["copilot"] and not engines["claude"]
+            assert engines["codex"] and engines["copilot"]
             commands = (local / "installs.txt").read_text().splitlines()
             expected = " --exact --source winget --silent --disable-interactivity --accept-package-agreements --accept-source-agreements"
             assert commands == ["install --id OpenAI.Codex" + expected + " --scope user"] * 2 + [
                 "install --id GitHub.Copilot" + expected], commands
-            (local / "deny.fixture").touch()
-            (apps / "npm.exe").write_bytes(fixture.read_bytes())
-            assert http(base, "/api/engines/claude/install", method="POST")[0] == 204
-            assert (local / "installs.txt").read_text().splitlines()[-2:] == [
-                "install --id Anthropic.ClaudeCode" + expected, "install -g @anthropic-ai/claude-code"]
 
 
 def verify_ff(executable, directory, fixture):
     project = directory / "FF project"
     project.mkdir()
     state = directory / "ff-state"
-    home = directory / "claude-profile"
-    shim = directory / "cli wrapper.cmd"
-    shim.write_text('@echo off\n"%~dp0engine.exe" %*\n')
-    import re
-    history = home / "projects" / re.sub("[^A-Za-z0-9]", "-", str(project))
-    history.mkdir(parents=True)
-    history_id = str(uuid4())
-    history_file = history / (history_id + ".jsonl")
-    history_file.write_text(json.dumps({"sessionId":history_id, "cwd":str(project), "customTitle":"历史会话"}) + "\n", encoding="utf8")
-    collision_id = str(uuid4())
-    foreign = history / (collision_id + ".jsonl")
-    foreign.write_text(json.dumps({"sessionId":collision_id, "cwd":str(directory)}), encoding="utf8")
-    with patch.dict(os.environ, FF_CLAUDE_EXE=str(shim), CLAUDE_CONFIG_DIR=str(home)):
-        with host(executable, state, project) as base:
-            details = {item["engine"]: item for item in http(base, "/api/engines?detail=true")[1]}
-            assert details["claude"]["version"] == "fixture 2.1"
-            assert len(http(base, "/api/models/claude")[1]) == 6
-            quota = http(base, "/api/quota/claude")[1]
-            assert not quota["supported"] and quota["status"] == "unavailable" and "/usage" in quota["message"]
-            assert len(http(base, "/api/shortcuts/claude")[1]) == 6
-            assert [s["id"] for s in http(base, "/api/sessions/claude")[1]] == [history_id]
-            defaults = http(base, "/api/settings")[1]["defaults"]
-            paths = dict(archive_root=str(directory / "FF archives"), handoffs=str(directory / "FF documents"))
-            assert http(base, "/api/settings", paths, "PUT")[1]["handoffs"] == paths["handoffs"]
-            assert http(base, "/api/settings", dict(paths, handoffs="relative"), "PUT")[0] == 400
-            Path(paths["handoffs"]).rmdir()
-            assert http(base, "/api/environment/repair", {"item":"handoffs"})[0] == 204
-            assert Path(paths["handoffs"]).is_dir()
-            assert http(base, "/api/environment/repair", {"item":"unknown"})[0] == 400
-            topic = http(base, "/api/topics", {"name":"接口 & UI","project":str(project)})[1]
-            assert Path(topic["folder"]).parent == Path(paths["archive_root"])
-            sender, peer = new_id(), new_id()
-            with closing(sqlite3.connect(state / "workbench.sqlite")) as db:
-                for actor in (sender, peer):
-                    db.execute("INSERT INTO windows(id,topic_id,name,engine,project,online,grant_hash) VALUES(?,?,?,'claude',?,1,?)",
-                               (actor,topic["id"],actor,str(project),hashlib.sha256(actor.encode()).hexdigest().upper()))
-                db.commit()
-            body = "分支资料" * 240
-            message = json.loads(mcp(executable, state, sender, "send_to_agent", target=peer, message=body)["content"][0]["text"])
-            original_path = Path(message["document"])
-            assert original_path.parent == Path(paths["handoffs"])
-            historical = new_id()
-            archived_file = Path(topic["folder"])/"handoffs"/(historical+".md")
-            archived_file.write_text("归档原文",encoding="utf8")
-            with closing(sqlite3.connect(state/"workbench.sqlite")) as db:
-                db.execute("INSERT INTO inbox(id,source,target,sender,text,files,document,state,document_ref,topic_id) "
-                           "VALUES(?,?,?,?,'旧正文','[]',1,'delivered',?,?)",(historical,sender,peer,sender,str(archived_file),topic["id"]))
-                db.commit()
-            moved = dict(paths, handoffs=str(directory / "FF moved"))
-            original_path.rename(original_path.with_suffix(".hold"))
-            assert http(base, "/api/settings", moved, "PUT")[0] == 409
-            original_path.with_suffix(".hold").rename(original_path)
-            assert http(base, "/api/settings", moved, "PUT")[0] == 200
-            assert (Path(moved["handoffs"])/archived_file.name).read_text("utf8") == "归档原文"
-            assert mcp(executable,state,peer,"read_handoff_doc",pathOrId=str(archived_file))["content"][0]["text"] == "归档原文"
-            assert (Path(moved["handoffs"])/original_path.name).read_text("utf8") == body
-            assert mcp(executable, state, peer, "read_handoff_doc",pathOrId=str(original_path))["content"][0]["text"] == body
-            route = "/api/windows"
-            code, window = http(base, route, dict(topic=topic["id"], name="研究员",engine="claude",model="sonnet",effort="high",mode="plan",newSession=True))
-            assert code == 200, code
-            def args():
-                for _ in range(80):
-                    if (project / "grant-ready").is_file():
-                        return (project / "claude-args.txt").read_text(encoding="utf-8-sig").splitlines()
-                    time.sleep(.05)
-                raise AssertionError("Claude fixture failed to receive its arguments and window grant")
-            first = args()
-            assert first[:4] == ["--session-id",window["session"],"--name","接口 & UI-研究员"], first[:4]
-            assert first[4:10] == ["--model","sonnet","--effort","high","--permission-mode","plan"]
-            server = json.loads(first[first.index("--mcp-config")+1])["mcpServers"]["ff_collab"]
-            assert server["args"][-4:] == ["workbench-mcp", str(state), "--notify-port", str(urlsplit(base).port)]
-            assert server["env"]["FF_P0_WINDOW_GRANT"] == "\u0024{FF_P0_WINDOW_GRANT}"
-            assert first[-2:] == ["--allowedTools","mcp__ff_collab__*"]
-            (project / "grant-ready").unlink()
-            win = route + "/" + window["id"]
-            assert http(base, win+"/session", {"session":history_id})[0] == 204
-            resumed = args()
-            assert resumed[:2] == ["--resume",history_id] and "--name" not in resumed
-            assert http(base, win+"/history/delete", {"session":history_id})[0] == 409
-            original_bytes = history_file.read_bytes()
-            (project / "grant-ready").unlink()
-            payload = {"topic":topic["id"],"engine":"claude","name":"分支研究","session":history_id,"forkSession":True}
-            assert http(base, route, dict(payload, session=collision_id))[0] == 409
-            status, fork = http(base, route, payload)
-            assert status == 200 and fork["session"] != history_id
-            launch = args()
-            assert launch[:7] == ["--resume",history_id,"--fork-session","--session-id",fork["session"],"--name","接口 & UI-分支研究"]
-            assert history_file.read_bytes() == original_bytes
-            assert http(base, route + "/" + fork["id"], method="DELETE")[0] == 204
-            assert http(base, win+"/session", {"newSession":True})[0] == 204
-            assert http(base, win+"/history/archive", {"session":history_id})[0] == 204
-            assert http(base, "/api/sessions/claude?archived=true")[1][0]["name"] == "历史会话"
-            assert http(base, win+"/history/delete", {"session":history_id,"archived":True})[0] == 204
-            assert not history_file.exists() and foreign.exists()
-        with host(executable, state, project) as base:
-            assert http(base, "/api/settings")[1]["archive_root"] == paths["archive_root"]
-            assert http(base, "/api/settings", defaults, "PUT")[0] == 200
+    with host(executable, state, project) as base:
+        defaults = http(base, "/api/settings")[1]["defaults"]
+        paths = dict(archive_root=str(directory / "FF archives"), handoffs=str(directory / "FF documents"))
+        assert http(base, "/api/settings", paths, "PUT")[1]["handoffs"] == paths["handoffs"]
+        assert http(base, "/api/settings", dict(paths, handoffs="relative"), "PUT")[0] == 400
+        Path(paths["handoffs"]).rmdir()
+        assert http(base, "/api/environment/repair", {"item":"handoffs"})[0] == 204
+        assert Path(paths["handoffs"]).is_dir()
+        assert http(base, "/api/environment/repair", {"item":"unknown"})[0] == 400
+        topic = http(base, "/api/topics", {"name":"接口 & UI","project":str(project)})[1]
+        assert Path(topic["folder"]).parent == Path(paths["archive_root"])
+        sender, peer = new_id(), new_id()
+        with closing(sqlite3.connect(state / "workbench.sqlite")) as db:
+            for actor in (sender, peer):
+                db.execute("INSERT INTO windows(id,topic_id,name,engine,project,online,grant_hash) VALUES(?,?,?,'codebuddy',?,1,?)",
+                           (actor,topic["id"],actor,str(project),hashlib.sha256(actor.encode()).hexdigest().upper()))
+            db.commit()
+        body = "分支资料" * 240
+        message = json.loads(mcp(executable, state, sender, "send_to_agent", target=peer, message=body)["content"][0]["text"])
+        original_path = Path(message["document"])
+        assert original_path.parent == Path(paths["handoffs"])
+        historical = new_id()
+        archived_file = Path(topic["folder"])/"handoffs"/(historical+".md")
+        archived_file.write_text("归档原文",encoding="utf8")
+        with closing(sqlite3.connect(state/"workbench.sqlite")) as db:
+            db.execute("INSERT INTO inbox(id,source,target,sender,text,files,document,state,document_ref,topic_id) "
+                       "VALUES(?,?,?,?,'旧正文','[]',1,'delivered',?,?)",(historical,sender,peer,sender,str(archived_file),topic["id"]))
+            db.commit()
+        moved = dict(paths, handoffs=str(directory / "FF moved"))
+        original_path.rename(original_path.with_suffix(".hold"))
+        assert http(base, "/api/settings", moved, "PUT")[0] == 409
+        original_path.with_suffix(".hold").rename(original_path)
+        assert http(base, "/api/settings", moved, "PUT")[0] == 200
+        assert (Path(moved["handoffs"])/archived_file.name).read_text("utf8") == "归档原文"
+        assert mcp(executable,state,peer,"read_handoff_doc",pathOrId=str(archived_file))["content"][0]["text"] == "归档原文"
+        assert (Path(moved["handoffs"])/original_path.name).read_text("utf8") == body
+        assert mcp(executable, state, peer, "read_handoff_doc",pathOrId=str(original_path))["content"][0]["text"] == body
+    with host(executable, state, project) as base:
+        assert http(base, "/api/settings")[1]["archive_root"] == paths["archive_root"]
+        assert http(base, "/api/settings", defaults, "PUT")[0] == 200
 
 
 def verify_new_engines(executable, directory, fixture):
@@ -963,7 +901,7 @@ def verify_new_engines(executable, directory, fixture):
                 if engine != "traecli":
                     view = next(v for v in http(base, "/api/state")[1]["windows"] if v["agent"]["id"] == window["id"])
                     assert view["activity"] == "idle" and not view["inputReady"] and view["agent"]["autoReceive"], view
-                    captured = project / ("zcode-launch.txt" if engine == "zcode" else "claude-args.txt")
+                    captured = project / ("zcode-launch.txt" if engine == "zcode" else "native-args.txt")
                     for _ in range(100):
                         if captured.exists() and captured.stat().st_size: break
                         time.sleep(.03)

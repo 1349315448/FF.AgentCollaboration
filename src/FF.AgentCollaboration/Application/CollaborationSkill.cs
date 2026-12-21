@@ -82,7 +82,7 @@ internal static class CollaborationSkill
     {
         string home = Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var roots = new[] { Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(home, ".codex"),
-            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(home, ".claude"), Path.Combine(home, ".agents") };
+            Path.Combine(home, ".agents") };
         var issues = new List<string>();
         foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {

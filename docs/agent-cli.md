@@ -70,7 +70,7 @@ MCP 调用示例为 `collab_call` 的 `{"command":"read_collaboration_skill","ar
 
 1. 运行 FF.AgentCollaboration workbench <独立数据目录> --fixed-data-dir --project <测试项目目录> --port 0 --loopback-only，打开控制台输出的本机地址。
 2. 新建两个小组并添加 Agent，设置组长。先在窗口中执行 list-windows。用户进入「协作小组 → 本机小组」保存双方成员名单，再用 list-windows --allTopics true --detail true 确认可见范围。跨端使用已批准的胶囊或联系人 ID。撤销关联后重新发送应返回权限错误。
-3. 用 send-to-agent 发信。收到原生频道通知时，按通知中的完整 messageId 和 channelReceipt 执行 receive-message；已收到完整信封的引擎直接处理。按原编号回信，群聊可查看收件和工作状态。后台负责唤醒和排队。
+3. 用 send-to-agent 发信。收到短编号通知时，按通知的 messageId 执行 receive-message；已收到完整信封的引擎直接处理。按原编号回信，群聊可查看收件和工作状态。后台负责唤醒和排队。
 4. 归档小组，等「Agent 已释放」。群聊和归档文件可继续查看。在进行中的小组点「＋Agent → 用旧会话创建 Agent」，选择来源小组、引擎、工作目录和标题。原生记录已移走或正在使用时会提示重新选择。
 
 在本组终端内执行 `finish-topic` 会关闭该终端。可在工作台核对归档状态及已释放的来源。Copilot 专用只读审阅窗格通过随包的原生扩展 `ff_agent_command` 运行同一个 CLI。按 Copilot 提示确认扩展启用和首次运行，窗口仅开放读取和该命令。一般 Copilot 窗口使用常规 CLI。[GitHub Copilot CLI 扩展说明](https://docs.github.com/en/copilot/tutorials/create-an-extension)

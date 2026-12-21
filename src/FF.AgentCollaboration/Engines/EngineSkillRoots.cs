@@ -10,7 +10,7 @@ internal static class EngineSkillRoots
 {
     private static readonly Dictionary<string,(string Variable,string Folder)> Homes=new()
     {
-        ["codex"]=("CODEX_HOME",".codex"), ["copilot"]=("COPILOT_HOME",".copilot"), ["claude"]=("CLAUDE_CONFIG_DIR",".claude"),
+        ["codex"]=("CODEX_HOME",".codex"), ["copilot"]=("COPILOT_HOME",".copilot"),
         ["codebuddy"]=("CODEBUDDY_CONFIG_DIR",".codebuddy"), ["traecli"]=("TRAE_HOME",".trae"),
         ["qwen"]=("QWEN_HOME",".qwen"), ["qoder"]=("QODER_CONFIG_DIR",".qoder"), ["zcode"]=("",".zcode"), ["cursor"]=("",".cursor"),
         ["opencode"]=("XDG_CONFIG_HOME",".opencode"), ["antigravity"]=("",".gemini/config"), ["dsh"]=("DSH_HOME",".dsh"),
@@ -33,13 +33,11 @@ internal static class EngineSkillRoots
     }
     private static string Project(string engine,string project)=>Path.Combine(project,engine switch {
         "copilot"=>".github", "antigravity"=>".agents", _=>Homes[engine].Folder },"skills");
-    internal static string ClaudeOverlay(string data,string project)=>Path.Combine(data,"engine-profiles","skill-roots","claude",Key(project));
     internal static string ZCodeGlobal(string data)=>Path.Combine(data,"engine-profiles","skill-roots","zcode","skills");
-    internal static bool PrivateTarget(SkillTarget t)=>t.Engine=="library" || t.Engine=="claude" && t.Project.Length>0 ||
+    internal static bool PrivateTarget(SkillTarget t)=>t.Engine=="library" ||
         t.Engine=="zcode" && t.Project.Length==0;
     internal static string Destination(string data,SkillTarget t) => t.Engine switch {
         "library"=>Plugins.PluginLayout.Under(data,"skills"),
-        "claude" when t.Project.Length>0=>Path.Combine(ClaudeOverlay(data,t.Project),".claude","skills"),
         "zcode" when t.Project.Length==0=>ZCodeGlobal(data),
         _ when t.Project.Length==0=>User(t.Engine,null),
         _=>Project(t.Engine,t.Project)
@@ -90,7 +88,7 @@ internal static class EngineSkillRoots
         if(project!=null)
         {
             foreach(var engine in EngineNames.All) Scan(Project(engine,project),engine);
-            Scan(Project("claude",project),"copilot");
+            Scan(Path.Combine(project,".claude","skills"),"copilot");
             foreach(string engine in new[]{"codex","copilot","qwen","zcode","cursor","dsh"}) Scan(Path.Combine(project,".agents","skills"),engine);
             var ancestors=new List<string>();
             for(var d=projectOnly?null:new DirectoryInfo(project);d!=null;d=d.Parent)

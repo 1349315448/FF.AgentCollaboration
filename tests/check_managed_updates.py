@@ -102,19 +102,19 @@ def verify(root, workbench, next_workbench, signal_host, next_signal):
                 exe.chmod(0o755)
     state = root / "db"
     session = str(uuid4())
-    home = root / "claude"
+    home = root / "codebuddy"
     history = home / "projects" / re.sub("[^a-zA-Z0-9]", "-", str(project))
     history.mkdir(parents=True)
     (history / (session + ".jsonl")).write_text(json.dumps(
         {"sessionId":session,"cwd":str(project),"type":"user","message":{"content":"Original session"}})+"\n")
     auth = root / "terminal.json"
-    cli = root / "claude-cli"
+    cli = root / "codebuddy-cli"
     cli.write_text("""#!/usr/bin/env python3
 import json, os, pathlib, sys
 if sys.argv[1:3] == ["auth", "status"]:
     print('{"loggedIn":true}')
 elif sys.argv[1:] == ["--version"]:
-    print("test-claude 1.0.0")
+    print("test-codebuddy 1.0.0")
 else:
     pathlib.Path(os.environ["TEST_TERM"]).write_text(json.dumps({"args":sys.argv[1:],"key":os.environ["FF_P0_WINDOW_GRANT"]}))
     sys.stdin.read()
@@ -124,7 +124,7 @@ else:
         app_port, signal_port = local_port(), local_port()
         app_url, signal_url = f"http://127.0.0.1:{app_port}", f"http://127.0.0.1:{signal_port}"
         env = dict(os.environ, SSL_CERT_FILE=str(cert), XDG_DATA_HOME=str(root/"local"),
-                   CLAUDE_CONFIG_DIR=str(home), FF_CLAUDE_EXE=str(cli), TEST_TERM=str(auth),
+                   CODEBUDDY_API_KEY="fixture", CODEBUDDY_CONFIG_DIR=str(home), FF_CODEBUDDY_EXE=str(cli), TEST_TERM=str(auth),
                    Updates__PublicKeyFile=str(public), Updates__ManifestUrl=origin+"/feed.json")
         assets = []
         for product, directory in (("workbench", next_workbench), ("signaling", next_signal)):
@@ -154,7 +154,7 @@ else:
         topic = http(app_url,"/api/topics",{"name":"Update fixture","project":str(project)})[1]["id"]
         window = new_id()
         with closing(sqlite3.connect(state/"workbench.sqlite")) as db, db:
-            db.execute("INSERT INTO windows(id,name,engine,project,topic_id,session,auto_start,auto_receive) VALUES(?,?,'claude',?,?,?,1,0)",
+            db.execute("INSERT INTO windows(id,name,engine,project,topic_id,session,auto_start,auto_receive,terminal_mode) VALUES(?,?,'codebuddy',?,?,?,1,0,'native')",
                        (window,"Fixture",str(project),topic,session))
         assert http(app_url,f"/api/windows/{window}/start",method="POST")[0]==204
         before=until(lambda:json.loads(auth.read_text()),bool)

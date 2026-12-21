@@ -17,7 +17,6 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from check_claude_platform import FIXTURE as CLAUDE
 from check_platform_drivers import FIXTURE
 from check_workbench import host, http
 
@@ -117,7 +116,7 @@ def wait(read, description):
 def verify(executable, case, base, state, engine, startup=False):
     case.mkdir()
     fixture = case/"fixture.mjs"
-    fixture.write_text(CLAUDE if engine=="claude" else FIXTURE, encoding="utf-8")
+    fixture.write_text(FIXTURE, encoding="utf-8")
     launcher = fixture
     if os.name=="nt":
         launcher=case/"fixture.cmd"
@@ -139,7 +138,7 @@ def verify(executable, case, base, state, engine, startup=False):
         env=dict(os.environ,TEST_DRIVER=engine,TEST_SESSION=sid,FF_P0_WINDOW_GRANT=grant,FF_AGENT_PORT=str(port),
                  FF_DSH_WORKBENCH_ROOT=str(state),FF_PLATFORM_CONTROL="test-error-"+uuid4().hex,
                  FF_DSH_MODEL="",FF_DSH_EFFORT="",FF_DSH_MCP_SERVERS="[]",FF_PLATFORM_RPC_ARGS="[]",
-                 CLAUDE_CONFIG_DIR=str(case/"claude"),DSH_HOME=str(case/"dsh"),DEEPSEEK_API_KEY="fixture-dsh-key",
+                 DSH_HOME=str(case/"dsh"),DEEPSEEK_API_KEY="fixture-dsh-key",
                  TEST_PROTOCOL_ERRORS="startup" if startup else str(release))
         env["FF_"+engine.upper()+"_EXE"]=str(launcher)
         entry=["dotnet",executable] if executable.suffix==".dll" else [executable]
@@ -181,12 +180,9 @@ def verify(executable, case, base, state, engine, startup=False):
                 detail=failure["error"]
                 assert "[429]" in detail and "23:47 UTC+8. Choose another model." in detail, failure
                 assert "fake-wire-secret" not in detail and failure["answer"]=="PARTIAL_OUTPUT", failure
-                if engine=="claude":
-                    assert {"text":"[503] server_error","willRetry":True} in failure["notices"], failure
-                if engine!="claude":
-                    send("failure-before-ack","delivery_uncertain")
-                    rejected=wait(lambda: turn("failure-before-ack"),"missing rejected request")
-                    assert "[429]" in rejected["error"] and not rejected.get("answer"), rejected
+                send("failure-before-ack","delivery_uncertain")
+                rejected=wait(lambda: turn("failure-before-ack"),"missing rejected request")
+                assert "[429]" in rejected["error"] and not rejected.get("answer"), rejected
                 if engine=="codex":
                     send("no-error-detail","delivered")
                     unexplained=wait(lambda: turn("no-error-detail"),"missing unexplained failure")
@@ -227,7 +223,7 @@ def verify(executable, case, base, state, engine, startup=False):
 
 if __name__=="__main__":
     executable=Path(sys.argv[1]).resolve()
-    engines=sys.argv[2:] or ["codex","traecli","zcode","claude","qwen","opencode","copilot","codebuddy","qoder","antigravity","dsh","startup"]
+    engines=sys.argv[2:] or ["codex","traecli","zcode","qwen","opencode","copilot","codebuddy","qoder","antigravity","dsh","startup"]
     with tempfile.TemporaryDirectory(prefix="ff-errors-") as folder:
         case=Path(folder)
         with host(executable,case/"state",case) as base:

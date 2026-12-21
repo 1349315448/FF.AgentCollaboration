@@ -35,14 +35,6 @@ internal sealed partial class WorkbenchStore
             ? pending with { ClaimableId=NativeOffer(window,null,includePtyPointer:true,activePull:true) } : null;
     }
 
-    internal (string? Id,int Attempt,bool Batch) NextChannelNotice(string grant)
-    {
-        var window=Caller(grant);
-        if (NativeOffer(window.Id,null) is not { } id) return (null,0,false);
-        var item=Preview(id);
-        return (id,item.RetryCount,PendingBatch(window,item,native:true,enabled:window.AutoBatch).IsBatch);
-    }
-
     private const string LastAttempt = "max(coalesce(inbox.last_attempt_at,0),coalesce(inbox.native_offered_at,0),coalesce(unixepoch(inbox.created_at),0))";
     private const string DueDeliveryCandidates = $"""
         FROM inbox JOIN windows w ON inbox.target=w.id JOIN topics t ON t.id=w.topic_id

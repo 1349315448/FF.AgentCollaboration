@@ -13,8 +13,8 @@ const path=require("node:path");
       await page.route(url=>url.pathname==="/api/state",async r=>{
         const response=await r.fetch(),state=await response.json();
         const view=state.windows.find(v=>v.agent.id===id);
-        Object.assign(view,{terminal:"dsh-fixture",activity:"idle",inputReady:true,effectiveTerminalMode:"platform",
-          nativeInbox:true,platformStatus:{toolCount:0,used:2400,size:20000}});
+        Object.assign(view,{terminal:"dsh-fixture",activity:"working",inputReady:true,effectiveTerminalMode:"platform",
+          nativeInbox:true,platformStatus:{phase:"tool",toolCount:12,used:2400,size:20000}});
         view.agent.online=true;
         await r.fulfill({response,json:state});
       });
@@ -36,6 +36,12 @@ const path=require("node:path");
         await report.getByText("本会话今日").waitFor();
         assert(await report.locator(".dsh-scroll").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
         assert.equal(await report.locator(".dsh-bars div").count(),6);
+        await report.getByText(/工具调用 2 次/).waitFor();
+        await report.locator("select").selectOption("custom");
+        await report.locator('input[type="number"]').fill("2");
+        await report.getByRole("button",{name:"保存"}).click();
+        await report.getByText(/已保存/).waitFor();
+        await meter.locator(".dsh-alert").waitFor();
         await page.screenshot({path:path.join(out,width+"-report.png")});
         await report.getByText("关闭",{exact:true}).click();
         await page.route("**/api/windows/*/dsh-usage",async r=>{
@@ -45,10 +51,35 @@ const path=require("node:path");
           await r.fulfill({response,json:data});
         });
         await meter.click();
-        await page.getByText("本轮 90.0%",{exact:true}).first().waitFor({state:"attached"});
+        await meter.filter({hasText:"本轮 90.0%"}).waitFor({state:"attached"});
         assert.match(await meter.getAttribute("title"),/本会话缺少/);
         await report.getByText(/明细不完整/).first().waitFor();
         await report.getByText("关闭",{exact:true}).click();
+        const bar=meter.locator("..");
+        await bar.locator(".platform-interrupt-btn").waitFor();
+        const usage=bar.locator(".platform-status-usage");
+        assert.equal(await usage.textContent(),"12.0%");
+        for(const rate of ["90.0%","100.0%"]){
+          const geometry=await bar.evaluate((el,rate)=>{
+            el.style.width="263px";
+            el.style.maxWidth="263px";
+            const btn=el.querySelector(".dsh-meter");
+            btn.lastChild.nodeValue="本轮 "+rate;
+            const stop=el.querySelector(".platform-interrupt-btn").getBoundingClientRect();
+            const meter=btn.getBoundingClientRect(), rect=el.getBoundingClientRect();
+            return {width:rect.width,overflow:el.scrollWidth-el.clientWidth,
+              visible:meter.right<=rect.right && stop.right<=meter.left && stop.width>0 && !!btn.querySelector(".dsh-alert")};
+          },rate);
+          assert(await usage.isHidden());
+          console.log(rate,geometry);
+          assert(geometry.width<=264 && geometry.visible && geometry.overflow<=1);
+        }
+        await bar.screenshot({path:path.join(out,width+"-narrow.png")});
+        await bar.evaluate(el=>{el.style.width="";el.style.maxWidth="";});
+        if(width===1440){
+          await usage.waitFor();
+          assert(await usage.evaluate(el=>el.getBoundingClientRect().left>=el.parentElement.getBoundingClientRect().left));
+        }
         assert.deepEqual(errors,[]);
         console.log("PASS Edge",width);
       }finally{await page.screenshot({path:path.join(out,width+"-status.png")});}

@@ -42,8 +42,8 @@ const [base,exe,root] = process.argv.slice(2);
     assert.equal(await page.locator("#topic-timeline").evaluate(el => el.clientHeight), 130);
     const topic=await post("/topics",{name:"文件审阅",project});
     const unrelated=await post("/topics",{name:"其他话题",project});
-    await post("/windows",{topic:topic.id,name:"审阅",engine:"claude",newSession:true});
-    await post("/windows",{topic:topic.id,name:"接收",engine:"claude",newSession:true,role:"初始身份"});
+    await post("/windows",{topic:topic.id,name:"审阅",engine:"codebuddy",newSession:true});
+    await post("/windows",{topic:topic.id,name:"接收",engine:"codebuddy",newSession:true,role:"初始身份"});
     const state=await (await page.request.get(base+"/api/state?topic="+topic.id)).json();
     const [sender,peer]=state.windows.filter(w=>w.agent.topicId===topic.id).map(w=>w.agent);
     assert((await page.request.put(base+"/api/windows/"+peer.id+"/auto-receive",{data:{enabled:false}})).ok());
@@ -80,14 +80,14 @@ const [base,exe,root] = process.argv.slice(2);
     assert.equal(await members.locator(".agent-mail-count").innerText(),"3");
     const topMember=page.locator('#topic-list [data-agent="'+peer.id+'"]');
     let quotaRequests=0;
-    await page.route("**/api/quota/claude?refresh=1",route=>{
+    await page.route("**/api/quota/codebuddy?refresh=1",route=>{
       quotaRequests++;
       return route.fulfill({json:{supported:true,primary:{remainingPercent:73,windowDurationMins:1440},credits:{balance:123.8}}});
     });
     await members.locator(".nav-quota").click();
     for (const member of [members,topMember]) {
       await member.getByText("[73%]",{exact:true}).waitFor();
-      assert.equal(await member.locator(".nav-engine").textContent(),"Claude");
+      assert.equal(await member.locator(".nav-engine").textContent(),"CodeBuddy");
       assert.match(await member.locator(".nav-quota").getAttribute("title"),/123/);
     }
     assert.equal(quotaRequests,1);
@@ -378,9 +378,9 @@ const [base,exe,root] = process.argv.slice(2);
     const attempts=await page.request.put(base+"/api/windows/"+peer.id+"/config",{data:{name:saved.agent.name,role:saved.agent.role,sessionMode:"resume",sessionId:"not-in-catalog"}});
     assert.equal(attempts.status(),409);assert.equal((await current()).terminal,saved.terminal);
     await page.request.post(base+"/api/windows/"+peer.id+"/stop");
-    const change=await page.request.put(base+"/api/windows/"+peer.id+"/config",{data:{name:saved.agent.name,role:"",engine:"claude",sessionMode:"new"}});
+    const change=await page.request.put(base+"/api/windows/"+peer.id+"/config",{data:{name:saved.agent.name,role:"",engine:"codebuddy",sessionMode:"new"}});
     assert(change.ok(),await change.text());
-    saved=await current();assert.equal(saved.agent.online,false);assert.equal(saved.agent.role??null,null);assert.equal(saved.agent.engine,"claude");
+    saved=await current();assert.equal(saved.agent.online,false);assert.equal(saved.agent.role??null,null);assert.equal(saved.agent.engine,"codebuddy");
     console.log("PASS tree/header shared engine quota, separate mailbox columns, live identity, online engine switch and offline save");
     const successor = await browser.newPage();
     await successor.goto(base);

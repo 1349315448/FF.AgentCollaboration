@@ -122,12 +122,6 @@ internal static class EngineExecutable
             }
             return path;
         }
-        if (name == "claude")
-        {
-            string native = Path.Combine(Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                ".local", "bin", "claude.exe");
-            if (File.Exists(native)) return native;
-        }
         var directories = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
         string arch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64 ? "arm64" : "x64";
         string target = arch == "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
@@ -135,8 +129,6 @@ internal static class EngineExecutable
         {
             string binary = Path.Combine(directory, name + ".exe");
             if (File.Exists(binary)) return Path.GetFullPath(binary);
-            if (name == "claude" && File.Exists(Path.Combine(directory, "claude.cmd")))
-                return Path.GetFullPath(Path.Combine(directory, "claude.cmd"));
             if (name == "copilot")
             {
                 binary = Path.Combine(directory, $"node_modules/@github/copilot/node_modules/@github/copilot-win32-{arch}/copilot.exe");
@@ -166,7 +158,7 @@ internal static class EngineExecutable
             if (File.Exists(portable)) return portable;
             string installedBinary = name == "copilot" ? Path.Combine(local, "GitHubCopilotCLI", "copilot.exe")
                 : Path.Combine(package, $"codex-{target}.exe");
-            if (name != "claude" && File.Exists(installedBinary)) return installedBinary;
+            if (File.Exists(installedBinary)) return installedBinary;
         }
         if (name == "codex")
         {
@@ -178,15 +170,6 @@ internal static class EngineExecutable
                     string binary = Path.Combine(vendor, subdir, "codex.exe");
                     if (File.Exists(binary)) return Path.GetFullPath(binary);
                 }
-            }
-        }
-        if (name == "claude")
-        {
-            foreach (string directory in directories.Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm")))
-            {
-                string package = Path.Combine(directory, "node_modules", "@anthropic-ai", "claude-code");
-                foreach (string entry in new[] { "bin/claude.exe", "cli.js" })
-                    if (File.Exists(Path.Combine(package, entry))) return Path.GetFullPath(Path.Combine(package, entry));
             }
         }
         return null;

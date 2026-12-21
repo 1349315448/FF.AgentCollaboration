@@ -274,7 +274,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             case "/approval":
                 if (arg is "ask" or "auto")
                 {
-                    if (engine is "codex" or "traecli" or "claude")
+                    if (engine is "codex" or "traecli")
                     {
                         try { await rpc.Request("session/set_approval",new {sessionId=session,policy=arg=="auto"?"never":"on-request"},ct); }
                         catch (EngineRpcError error) { EngineError?.Invoke(error.ProtocolError); return true; }

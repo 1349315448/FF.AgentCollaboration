@@ -9,7 +9,6 @@ internal abstract class Engine : IDisposable
     {
         "codex" => new CodexEngine(cwd),
         "copilot" => new CopilotEngine(cwd),
-        "claude" => new ClaudeEngine(cwd),
         "codebuddy" => new CodeBuddyEngine(cwd),
         "qwen" => new QwenEngine(cwd),
         "qoder" => new QoderEngine(cwd),
@@ -47,16 +46,7 @@ internal abstract class Engine : IDisposable
         string? forkSource, bool reopening, CancellationToken ct)
     {
         var args = NativeArguments(window, mcp, newTitle, forkSource);
-        bool channels = false;
-        // CodeBuddy 的 --channels 存在于帮助中，但自定义服务器仍受厂商白名单限制。
-        if (window.Engine == "claude")
-        {
-            // Claude 从 2.1.80 支持频道；部分版本的 --help 隐藏此预览参数。
-            var (code, version) = await EngineAuthentication.Command("claude",window.Project,["--version"],ct);
-            channels = code == 0 && Version.TryParse(version.Split(' ')[0],out var installed) && installed >= new Version(2,1,80);
-        }
-        if (channels) args.InsertRange(0,["--channels","server:ff_collab"]);
-        return new TerminalLaunch(args, TerminalEnvironment(window, mcp)) { NativeInbox = channels };
+        return new TerminalLaunch(args, TerminalEnvironment(window, mcp));
     }
     public virtual void Dispose() { }
 }

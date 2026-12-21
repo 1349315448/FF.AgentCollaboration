@@ -215,7 +215,7 @@ async function run() {
       };
       const topic = await post("/topics",{name:"手动投递与草稿",project});
       const receiver = await post("/windows",{topic:topic.id,name:"接收",engine:"codex",newSession:true});
-      const sender = await post("/windows",{topic:topic.id,name:"发件",engine:"claude",newSession:true,project:path.join(root,"two")});
+      const sender = await post("/windows",{topic:topic.id,name:"发件",engine:"codebuddy",newSession:true,project:path.join(root,"two")});
       sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(token).digest("hex").toUpperCase(),sender.id);
       await page.goto(base);
       await page.getByRole("button",{name:"多窗口",exact:true}).click();
@@ -273,7 +273,7 @@ async function run() {
       const post=async(route,data)=>{const r=await page.request.post(base+"/api"+route,{data});assert(r.ok(),await r.text());return r.json();};
       const topic=await post("/topics",{name:"无重绘提交",project});
       const target=await post("/windows",{topic:topic.id,name:"Codex",engine:"codex",newSession:true});
-      const source=await post("/windows",{topic:topic.id,name:"来源",engine:"claude",newSession:true,project:path.join(root,"two")});
+      const source=await post("/windows",{topic:topic.id,name:"来源",engine:"codebuddy",newSession:true,project:path.join(root,"two")});
       const home=path.join(root,"receipt-home"),sessions=path.join(home,"sessions");
       fs.mkdirSync(sessions,{recursive:true});
       const rollout=path.join(sessions,"rollout-test-"+target.session+".jsonl");
@@ -363,7 +363,6 @@ async function run() {
         assert(result.ok(),await result.text());return result.json();
       };
       fs.writeFileSync(path.join(project,"native-prompt.fixture"),"codebuddy");
-      fs.writeFileSync(path.join(project,"channel.fixture"),"");
       const topic = await post("/topics",{name:"灰字与收件",project});
       const target = await post("/windows",{topic:topic.id,name:"接收",engine:"codebuddy",newSession:true});
       const sender = await post("/windows",{topic:topic.id,name:"发件",engine:"codex",newSession:true,project:path.join(root,"two")});
@@ -371,11 +370,10 @@ async function run() {
       await page.goto(base);
       await page.waitForFunction(id=>window.panes?.get?.(id)?.view.inputReady,target.id);
       const msg = mcp("send_to_agent",{target:target.id,message:"确认灰色建议不阻塞收件"}).id;
-      await until(()=>sql("SELECT state FROM inbox WHERE id=?",msg)[0][0]==="delivered","unconfirmed channel falls back on an empty CodeBuddy editor",35000);
+      await until(()=>sql("SELECT state FROM inbox WHERE id=?",msg)[0][0]==="delivered","deliver to an empty CodeBuddy editor",35000);
       assert.equal(logLines("one","accepted.txt").filter(line=>line.includes(msg.slice(0,8))).length,1);
       assert.equal(logLines("one","enters.txt").length,1);
-      assert.equal(sql("SELECT channel_confirmed FROM windows WHERE id=?",target.id)[0][0],0);
-      console.log("PASS unconfirmed native channel falls back to CodeBuddy with grey suggestion and submits exactly once");return;
+      console.log("PASS CodeBuddy native input with grey suggestion and submits exactly once");return;
     }
     const nativeSteering = process.argv.includes("--native-steering");
     if (process.argv.includes("--phase13") || nativeSteering) {
@@ -389,7 +387,7 @@ async function run() {
         fs.writeFileSync(path.join(root,"one","footer-only.fixture"),"");
       }
       const target=await create("/windows",{topic:topic.id,name:"Codex",engine:"codex",newSession:true});
-      const source=await create("/windows",{topic:topic.id,name:"来源",engine:"claude",newSession:true,project:path.join(root,"two")});
+      const source=await create("/windows",{topic:topic.id,name:"来源",engine:"codebuddy",newSession:true,project:path.join(root,"two")});
       sql("UPDATE windows SET grant_hash=? WHERE id=?",crypto.createHash("sha256").update(token).digest("hex").toUpperCase(),source.id);
       await page.goto(base);
       await page.locator('.topic-tab[data-topic="'+topic.id+'"]').click();
@@ -444,7 +442,7 @@ async function run() {
           const Terminal=panes.get(id).term.constructor;
           const body="MSG_ID: d336aab4 | MSG: working on Enter to select";
           const results=[];
-          for (const engine of ["codex","copilot","claude","antigravity","opencode"]) {
+          for (const engine of ["codex","copilot","codebuddy","antigravity","opencode"]) {
             for (const approval of [false,true]) {
               const term=new Terminal({allowProposedApi:true,cols:100,rows:10});
               const status=approval ? "Approval request · Enter to select" : "";
@@ -549,7 +547,7 @@ async function run() {
       await until(()=>sql("SELECT state FROM inbox WHERE id=?",approval)[0][0]==="delivery_uncertain","approval replaced folded draft",26000);
       assert.equal(logLines("one","enters.txt").filter(mode=>mode==="folded-approval").length,0);
       console.log("PASS an approval replacing an observed folded editor receives zero Enter keys");
-      const offline=await create("/windows",{topic:topic.id,name:"离线",engine:"claude",newSession:true,project:path.join(root,"third")});
+      const offline=await create("/windows",{topic:topic.id,name:"离线",engine:"codebuddy",newSession:true,project:path.join(root,"third")});
       await page.waitForFunction(id=>panes.get(id)?.view.inputReady,offline.id);
       const targetUrl=base+"/api/windows/"+offline.id;
       const signout=path.join(root,"third","signed-out.fixture");
@@ -744,7 +742,7 @@ async function run() {
     await page.locator("#open-settings").click();
     await page.waitForFunction(() => window.reducedMotionDrawers.includes("settings-dialog"));
     await page.locator("#path-data_dir").waitFor();
-    await page.locator("#settings-engines .health-row").filter({hasText:"Claude Code"}).waitFor();
+    await page.locator("#settings-engines .health-row").filter({hasText:"腾讯 CodeBuddy Code"}).waitFor();
     await page.locator("#settings-environment .health-row").filter({hasText:"Windows ConPTY"}).waitFor();
     assert.equal(await page.locator("#path-data_dir").inputValue(), path.join(root, "state"));
     assert(await page.evaluate(() => {
@@ -1336,7 +1334,7 @@ async function run() {
     assert.equal(await page.title(),"Agent Collaboration Platform");
     await page.locator("#open-settings").click();
     await page.locator("#path-data_dir").waitFor();
-    await page.locator("#settings-engines .health-row").filter({hasText:"Claude Code"}).waitFor();
+    await page.locator("#settings-engines .health-row").filter({hasText:"腾讯 CodeBuddy Code"}).waitFor();
     await page.locator("#settings-environment .health-row").filter({hasText:"Windows ConPTY"}).waitFor();
     await page.locator("#close-settings").click();
     await page.locator("#empty-create").click();
@@ -1716,8 +1714,6 @@ async function run() {
         read("codebuddy", ["────────","❯ esc to interrupt","────────","? for shortcuts"],1),
         read("zcode", ["╰────────╯","⠙ esc to interrupt          7%"]),
         read("zcode", ["╰────────╯","                             7%"]),
-        read("claude", ["✻ Cooked for 34s","────────","❯","────────","? for shortcuts"],2),
-        read("claude", ["✻ Thinking…","────────","❯","────────","? for shortcuts"],2),
         read("traecli", ["◦ Working (12s • esc to interrupt)","› "]),
       ];
     });
@@ -1725,7 +1721,7 @@ async function run() {
       ["idle",false],["active",false],["blocked",false],["idle",false],["clear",true],["draft",false],["clear",true],
       ["clear",true],["blocked",false],["draft",false],["clear",true],["idle",false],
       ["blocked",false],["running",false],["draft",false],["active",false],["idle",false],
-      ["clear",true],["running",false],["running",false],
+      ["running",false],
     ]);
     const thick=await page.evaluate(()=>{
       function read(lines){
@@ -1919,15 +1915,15 @@ async function run() {
         cells.every(c=>c.offsetTop===cells[0].offsetTop && getComputedStyle(c,"::before").animationName==="none") &&
         new Set(cells.map(c=>getComputedStyle(c,"::before").backgroundColor)).size===3;
     }));
-    const claudeTopic = await post("/topics",{name:"Claude 实测",project:path.join(root,"third")});
-    const claude = await post("/windows",{name:"Claude审阅",engine:"claude",topic:claudeTopic.id,newSession:true});
-    await choose(claudeTopic.id);
-    await ready(claude.id);
-    const receipt = send("@Claude 实测/Claude审阅","验证 Claude 收件");
-    await page.waitForFunction(id=>panes.get(id)?.view.inputReady,claude.id);
+    const codebuddyTopic = await post("/topics",{name:"CodeBuddy 实测",project:path.join(root,"third")});
+    const codebuddy = await post("/windows",{name:"CodeBuddy审阅",engine:"codebuddy",topic:codebuddyTopic.id,newSession:true});
+    await choose(codebuddyTopic.id);
+    await ready(codebuddy.id);
+    const receipt = send("@CodeBuddy 实测/CodeBuddy审阅","验证 CodeBuddy 收件");
+    await page.waitForFunction(id=>panes.get(id)?.view.inputReady,codebuddy.id);
     await page.waitForFunction(id=>snapshot.timeline.some(m=>m.id===id && m.state==="delivered"),receipt);
     assert(fs.readFileSync(path.join(root,"third","accepted.txt"),"utf8").includes(receipt.slice(0,8)));
-    const sequential = [send("@Claude 实测/Claude审阅","连续投递一"), send("@Claude 实测/Claude审阅","连续投递二")];
+    const sequential = [send("@CodeBuddy 实测/CodeBuddy审阅","连续投递一"), send("@CodeBuddy 实测/CodeBuddy审阅","连续投递二")];
     await until(() => sequential.every(id => state(id) === "delivered"), "wake drains both queued messages", 24000);
     const accepted = logLines("third","accepted.txt").filter(line => sequential.some(id => line.includes(id.slice(0,8))));
     assert.equal(accepted.length, 2);
@@ -1950,7 +1946,7 @@ async function run() {
     await page.keyboard.press("Escape");
     await page.waitForFunction(()=>snapshot.timeline.length===0);
     console.log("PASS timeline withdrawal and all four cleanup ranges with full-clean confirmation");
-    await page.evaluate(id=>{window.liveProjectSocket=panes.get(id).socket;},claude.id);
+    await page.evaluate(id=>{window.liveProjectSocket=panes.get(id).socket;},codebuddy.id);
     await card.hover();
     await page.getByRole("button",{name:"移除当前项目"}).click();
     await page.locator('#confirm-action button[value="cancel"]').click();
@@ -1960,11 +1956,11 @@ async function run() {
     await page.waitForFunction(path=>!snapshot.projects.includes(path),path.join(root,"third"));
     await page.locator("#add-project").click();
     await pickFolder(path.join(root,"third"));
-    await page.waitForFunction(id=>selectedTopicId===id,claudeTopic.id);
-    assert(await page.evaluate(id=>panes.get(id).socket===window.liveProjectSocket && window.liveProjectSocket.readyState===WebSocket.OPEN,claude.id));
+    await page.waitForFunction(id=>selectedTopicId===id,codebuddyTopic.id);
+    assert(await page.evaluate(id=>panes.get(id).socket===window.liveProjectSocket && window.liveProjectSocket.readyState===WebSocket.OPEN,codebuddy.id));
     console.log("PASS empty startup, manual project add, remove and reopen with same topic and live terminal");
-    console.log("PASS settings, three-row project cards with static working/idle/offline lights, Claude ConPTY delivery");
-    const terminal = pane(claude.id);
+    console.log("PASS settings, three-row project cards with static working/idle/offline lights, CodeBuddy ConPTY delivery");
+    const terminal = pane(codebuddy.id);
     async function toolbarAction(selector) {
       const button = terminal.locator(selector);
       if (!await button.isVisible()) await terminal.locator(".pane-more").click();
@@ -1973,7 +1969,7 @@ async function run() {
     const meta = await page.evaluate(id => {
       const {online, ...configuration} = panes.get(id).agent;
       return configuration;
-    }, claude.id);
+    }, codebuddy.id);
     const power = terminal.locator(".pane-header .pane-power");
     assert(await power.evaluate(button => button.nextElementSibling.matches(".agent-light") &&
       button.getAttribute("aria-pressed") === "true" && getComputedStyle(button).color === "rgb(54, 229, 121)"));
@@ -1987,8 +1983,8 @@ async function run() {
     assert(await page.evaluate(({meta,id}) => {
       const runtime = panes.get(id);
       return !runtime.agent.online && Object.entries(meta).every(([k,v]) => runtime.agent[k] === v);
-    }, {meta,id:claude.id}));
-    const startRoute = "**/api/windows/" + claude.id + "/start";
+    }, {meta,id:codebuddy.id}));
+    const startRoute = "**/api/windows/" + codebuddy.id + "/start";
     await page.route(startRoute, route => route.fulfill({status:503, json:{error:"模拟启动失败"}}), {times:1});
     await launcher.click();
     await terminal.getByRole("alert").filter({hasText:"模拟启动失败"}).waitFor();
@@ -2002,7 +1998,7 @@ async function run() {
     assert(await launcher.isDisabled() && await power.isHidden());
     const origin = await launcher.boundingBox();
     releaseStart();
-    await page.waitForFunction(id => panes.get(id)?.agent.online && panes.get(id).socket?.readyState === WebSocket.OPEN, claude.id);
+    await page.waitForFunction(id => panes.get(id)?.agent.online && panes.get(id).socket?.readyState === WebSocket.OPEN, codebuddy.id);
     await power.waitFor();
     const flight = await page.evaluate(() => window.effects.filter(e => e.classes.includes("pane-power")).at(-1));
     const delta = await page.evaluate(frame => { const m = new DOMMatrix(frame.transform); return [m.e,m.f]; }, flight.frames[0]);
@@ -2012,31 +2008,31 @@ async function run() {
     await power.evaluate(button => Promise.all(button.getAnimations().map(animation => animation.finished)));
     assert(await launcher.isHidden() && await power.isEnabled());
     assert.equal(await power.evaluate(button => getComputedStyle(button).color), "rgb(54, 229, 121)");
-    assert(await page.evaluate(({id,meta}) => Object.entries(meta).every(([k,v]) => panes.get(id).agent[k] === v), {id:claude.id,meta}));
+    assert(await page.evaluate(({id,meta}) => Object.entries(meta).every(([k,v]) => panes.get(id).agent[k] === v), {id:codebuddy.id,meta}));
     await terminal.locator(".toggle-collapse").click();
-    const tagPower=tag(claude.id).locator(".tag-power");
-    await tagPower.click(); await page.waitForFunction(id=>!panes.get(id).agent.online,claude.id);
+    const tagPower=tag(codebuddy.id).locator(".tag-power");
+    await tagPower.click(); await page.waitForFunction(id=>!panes.get(id).agent.online,codebuddy.id);
     assert(await tagPower.isVisible() && await launcher.isHidden());
-    await tagPower.click();await page.waitForFunction(id=>panes.get(id).agent.online && !panes.get(id).presentation.powerAction,claude.id);
-    assert.equal(await terminal.getAttribute("data-collapsed"),"true"); await fold(claude.id);
-    const wakeUrl = base + "/api/windows/" + claude.id + "/auto-receive";
+    await tagPower.click();await page.waitForFunction(id=>panes.get(id).agent.online && !panes.get(id).presentation.powerAction,codebuddy.id);
+    assert.equal(await terminal.getAttribute("data-collapsed"),"true"); await fold(codebuddy.id);
+    const wakeUrl = base + "/api/windows/" + codebuddy.id + "/auto-receive";
     assert((await page.request.put(wakeUrl,{data:{enabled:false}})).ok());
-    await post("/windows/" + claude.id + "/stop",{});
-    await page.waitForFunction(id=>!panes.get(id).agent.online,claude.id);
-    const heldOffline=send(claude.id,"关机，保留收件");
-    await page.waitForFunction(({id,msg})=>panes.get(id).view.inbox.some(i=>i.id===msg),{id:claude.id,msg:heldOffline});
+    await post("/windows/" + codebuddy.id + "/stop",{});
+    await page.waitForFunction(id=>!panes.get(id).agent.online,codebuddy.id);
+    const heldOffline=send(codebuddy.id,"关机，保留收件");
+    await page.waitForFunction(({id,msg})=>panes.get(id).view.inbox.some(i=>i.id===msg),{id:codebuddy.id,msg:heldOffline});
     assert.equal(sql("SELECT wake_requested FROM inbox WHERE id=?",heldOffline)[0][0],0);
     assert.equal(state(heldOffline),"pending");
     assert((await page.request.put(wakeUrl,{data:{enabled:true}})).ok());
-    const firstWake=send(claude.id,"唤醒同一会话 1"), nextWake=send(claude.id,"唤醒同一会话 2");
-    await page.waitForFunction(id=>panes.get(id).agent.online && panes.get(id).socket?.readyState===WebSocket.OPEN,claude.id);
-    const wakeGeneration = await page.evaluate(id=>panes.get(id).generation,claude.id);
+    const firstWake=send(codebuddy.id,"唤醒同一会话 1"), nextWake=send(codebuddy.id,"唤醒同一会话 2");
+    await page.waitForFunction(id=>panes.get(id).agent.online && panes.get(id).socket?.readyState===WebSocket.OPEN,codebuddy.id);
+    const wakeGeneration = await page.evaluate(id=>panes.get(id).generation,codebuddy.id);
     await until(()=>[heldOffline,firstWake,nextWake].every(msg=>state(msg)==="delivered"),"offline native wake and FIFO",30000);
     assert(await page.evaluate(({id,gen,meta})=>panes.get(id).generation===gen &&
-      Object.entries(meta).every(([k,v])=>panes.get(id).agent[k]===v),{id:claude.id,gen:wakeGeneration,meta}));
+      Object.entries(meta).every(([k,v])=>panes.get(id).agent[k]===v),{id:codebuddy.id,gen:wakeGeneration,meta}));
     console.log("PASS offline delivery auto-wakes the same Agent and session once, opt-out stays offline");
     await toolbarAction(".close-pane");
-    await page.waitForFunction(id => !panes.has(id) && !snapshot.windows.some(w => w.agent.id === id), claude.id);
+    await page.waitForFunction(id => !panes.has(id) && !snapshot.windows.some(w => w.agent.id === id), codebuddy.id);
     const inactive = page.locator(".project-button").filter({has:page.locator('[aria-label="移除项目"]')}).first();
     await inactive.hover();
     const inactivePath = await inactive.locator("strong").getAttribute("title");
@@ -2054,7 +2050,7 @@ async function run() {
     await choose(peerTopic.id);
     await ready(replyPeer.id);
     const receiveState = async id => (await (await page.request.get(base+"/api/messages/"+id)).json()).state;
-    for (const engine of ["qwen","codebuddy","zcode","claude","traecli","copilot","codex","qoder"]) {
+    for (const engine of ["qwen","codebuddy","zcode","traecli","copilot","codex","qoder"]) {
       const project = path.join(root,engine);
       fs.mkdirSync(project);
       fs.writeFileSync(path.join(project,"native-prompt.fixture"),engine);
@@ -2117,7 +2113,7 @@ async function run() {
       assert.equal((await applied).status(),204,engine);
       await page.waitForFunction(([id,old])=>panes.get(id).generation!==old && panes.get(id).agent.approval==="auto",[agent.id,generation]);
       assert.equal(await page.evaluate(id=>panes.get(id).agent.session,agent.id),agent.session);
-      const expected = {qwen:"auto-edit",codebuddy:"auto",qoder:"auto",zcode:"yolo",claude:"auto",copilot:"--allow-all-tools",
+      const expected = {qwen:"auto-edit",codebuddy:"auto",qoder:"auto",zcode:"yolo",copilot:"--allow-all-tools",
         codex:'approval_policy="never"',traecli:'approval_policy="never"'};
       await until(()=>logLines(engine,"terminal-launch.txt").includes(expected[engine]),engine+" approval launch args");
       assert.equal((await page.request.put(approvalUrl,{data:{terminal:generation,approval:"ask"}})).status(),409);
@@ -2125,7 +2121,7 @@ async function run() {
       assert.equal((await page.request.put(approvalUrl,{data:{terminal:current,approval:"invalid"}})).status(),400);
       assert.equal((await page.request.put(approvalUrl,{data:{terminal:current,approval:"ask"}})).status(),204);
       await page.waitForFunction(id=>panes.get(id).agent.approval==="ask",agent.id);
-      const askArgs = {qwen:"default",codebuddy:"default",qoder:"default",claude:"default",zcode:"build",
+      const askArgs = {qwen:"default",codebuddy:"default",qoder:"default",zcode:"build",
         codex:'approval_policy="on-request"',traecli:'approval_policy="on-request"'};
       await until(()=>{
         const args = logLines(engine,"terminal-launch.txt");

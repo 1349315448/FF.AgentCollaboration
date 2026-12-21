@@ -19,7 +19,7 @@ internal static class TeamEndpoints
             workbench.RejectTeamProposal(WorkbenchInput.Id(topic), WorkbenchInput.Id(proposal));
             return Results.NoContent();
         });
-        app.MapPost("/api/team/engine-catalog", (HttpContext context, SessionCatalog catalog) =>
+        app.MapPost("/api/agent/engine-catalog", (HttpContext context, SessionCatalog catalog) =>
         {
             using var state = new WorkbenchStore(startup.Root);
             var caller = state.Caller(context.Request.Headers["X-FF-Window-Grant"].ToString());

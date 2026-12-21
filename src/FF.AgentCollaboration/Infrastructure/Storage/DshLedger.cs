@@ -7,8 +7,12 @@ internal sealed record DshSample(long Turn,long Step,long At,string? Model,long 
     internal long Tokens=>Uncached+Hits+Writes+Output;
 }
 
+internal sealed record DshContext(long SystemTokens,long ToolsTokens,long MessageTokens);
+internal sealed record DshTools(long Calls,long Results,long Bytes);
 internal sealed record DshLedger(long Turn,long Uncached,long Hits,long Writes,long Output,List<DshSample> Samples)
 {
+    internal DshContext? Context {get;private set;}
+    internal DshTools? Tools {get;private set;}
     internal static DshLedger? Read(string root,string session)
     {
         var path=Path.Combine(root,"dsh-usage.sqlite");
@@ -33,6 +37,21 @@ internal sealed record DshLedger(long Turn,long Uncached,long Hits,long Writes,l
         while(rows.Read())
             ledger.Samples.Add(new(rows.GetInt64(0),rows.GetInt64(1),rows.GetInt64(2),rows.IsDBNull(3)?null:rows.GetString(3),
                 rows.GetInt64(4),rows.GetInt64(5),rows.GetInt64(6),rows.GetInt64(7),rows.GetBoolean(8),rows.GetBoolean(9)));
+        rows.Close();
+        command.CommandText="SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('breakdown','tool_events')";
+        if((long)command.ExecuteScalar()! == 2)
+        {
+            command.Parameters.AddWithValue("$turn",ledger.Turn);
+            command.CommandText="""
+                SELECT system,tools,messages FROM breakdown WHERE session=$session;
+                SELECT count(*)-count(bytes),count(bytes),coalesce(sum(bytes),0) FROM tool_events
+                WHERE session=$session AND turn=$turn;
+                """;
+            using var extra=command.ExecuteReader();
+            if(extra.Read()) ledger.Context=new(extra.GetInt64(0),extra.GetInt64(1),extra.GetInt64(2));
+            extra.NextResult();
+            if(extra.Read()) ledger.Tools=new(extra.GetInt64(0),extra.GetInt64(1),extra.GetInt64(2));
+        }
         return ledger;
     }
 }

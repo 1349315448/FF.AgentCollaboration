@@ -14,6 +14,7 @@ internal static partial class PlatformTerminalHost
     // The pane uses stdio for ACP and the workbench's authenticated inbox for durable input.
     internal static async Task<int> RunPane(string engine,string session)
     {
+        if(!EngineNames.Supports(engine)) return 64;
         using var adapter=Engine.Create(engine,Directory.GetCurrentDirectory());
         bool fresh=session=="-" && engine!="dsh";
         if ((!fresh && !adapter.ValidSessionId(session)) || !int.TryParse(Environment.GetEnvironmentVariable("FF_AGENT_PORT"),out var port) ||

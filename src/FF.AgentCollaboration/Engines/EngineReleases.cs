@@ -15,7 +15,7 @@ internal static class EngineReleases
 
     internal static string? NpmPackage(string engine) => engine switch
     {
-        "codex" => "@openai/codex", "copilot" => "@github/copilot", "claude" => "@anthropic-ai/claude-code",
+        "codex" => "@openai/codex", "copilot" => "@github/copilot",
         "codebuddy" => "@tencent-ai/codebuddy-code", "qwen" => "@qwen-code/qwen-code", "qoder" => "@qoder-ai/qodercli",
         "opencode" => "@opencode/cli", "dsh" => "@deepseek-ai/dsh", MiniMaxEngine.Id => "@minimax-ai/code", _ => null
     };

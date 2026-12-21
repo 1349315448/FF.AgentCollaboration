@@ -98,24 +98,16 @@ const markdown="---\nname: drawer-test\ndescription: Inspect the drawer\n---\n\n
     }
     // Validate the two launch-only roots using real ConPTY processes with native protocol fixtures.
     const topic=await post("topics",{name:"Skills",project});
-    for(const engine of ["claude","zcode"]) {
-      const claude=engine==="claude";
-      await post("managed-skills",{content:markdown.replace("drawer-test",engine+"-fixture"),scope:claude?"project":"global",projectPath:project,engines:[engine],enabled:true});
+    for(const engine of ["zcode"]) {
+      await post("managed-skills",{content:markdown.replace("drawer-test",engine+"-fixture"),scope:"global",projectPath:project,engines:[engine],enabled:true});
       const agent=await post("windows",{topic:topic.id,project,engine,name:engine,newSession:true});
       const file=path.join(project,"terminal-launch.txt");
       await page.waitForTimeout(200);
-      if(claude) {
-        const args=fs.readFileSync(file,"utf8").trim().split(/\r?\n/);
-        const index=args.indexOf("--add-dir");assert(index>=0);
-        assert(fs.existsSync(path.join(args[index+1],".claude","skills","claude-fixture",".ff-managed")));
-        assert(!fs.existsSync(path.join(project,".claude","skills","claude-fixture")));
-      } else {
         const cfg=JSON.parse(fs.readFileSync(path.join(root,"state","engine-profiles",agent.id,".zcode","cli","config.json"),"utf8"));
         assert(fs.existsSync(path.join(cfg.skills.roots[0],"zcode-fixture","SKILL.md")));
-      }
       await post("windows/"+agent.id+"/stop",{});
     }
     assert.deepEqual(errors,[]);
-    console.log("PASS Claude additional project root and ZCode isolated user root in native launch adapters");
+    console.log("PASS ZCode isolated user root in native launch adapters");
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

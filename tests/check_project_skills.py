@@ -28,7 +28,7 @@ def check(exe, shots):
 
         native = skill(project / ".agents/skills/shared", "native-A")
         skill(project / ".codex/skills/shared", "codex-A")
-        skill(project / ".claude/skills/restricted", "claude only")
+        skill(project / ".codebuddy/skills/restricted", "codebuddy only")
         skill(root / "repo/.agents/skills/ancestor", "parent only")
         skill(root / "cli-user/.codex/skills/personal", "user only")
         skill(other / ".agents/skills/foreign", "not A")
@@ -36,7 +36,7 @@ def check(exe, shots):
             topic = http(base, "/api/topics", dict(name="技能",project=str(project)))[1]["id"]
             win, grant = agent(db, topic, project, "演示")
             second, _ = agent(db, topic, project, "乙方")
-            db.execute("UPDATE windows SET engine='claude' WHERE id=?", (second,))
+            db.execute("UPDATE windows SET engine='codebuddy' WHERE id=?", (second,))
             db.commit()
             assert http(base, "/api/project", dict(path=str(other)), "PUT")[0] == 200
             other_topic = http(base, "/api/topics", dict(name="外部",project=str(other)))[1]["id"]
@@ -60,7 +60,7 @@ def check(exe, shots):
                 assert all(r["key"]=="platform/"+r["name"] and r["origin"]=="平台内置" and r["engines"]==[]
                            and set(r)=={"key","name","origin","engines","title"} for r in builtins)
                 rows=[r for r in rows if r not in builtins]
-                assert {r["key"] for r in rows} == {".agents/shared",".codex/shared",".claude/restricted","project/managed"}, rows
+                assert {r["key"] for r in rows} == {".agents/shared",".codex/shared",".codebuddy/restricted","project/managed"}, rows
                 assert all(set(r) == {"key","name","origin","engines"} for r in rows)
                 print("PASS scoped catalog, same names, no global, parent, disabled, full path or body", flush=True)
 
@@ -79,7 +79,7 @@ def check(exe, shots):
                 assert read(builtin)["content"][0]["text"]==body
                 native_review.unlink()
                 print(f"PASS {len(builtins)} built-ins, exact read, same-name project isolation",flush=True)
-                for key in ("platform/../ff-code-review","platform/ff-team-leader","platform/missing","platform/FF-CODE-REVIEW","../shared",".agents/../foreign",".claude/restricted","project/hidden",str(native)):
+                for key in ("platform/../ff-code-review","platform/ff-team-leader","platform/missing","platform/FF-CODE-REVIEW","../shared",".agents/../foreign",".codebuddy/restricted","project/hidden",str(native)):
                     assert read(key).get("isError"), key
                 assert read(".agents/shared",foreign).get("isError")
                 db.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?, '1')", ("peer_reader."+foreign_win,))
