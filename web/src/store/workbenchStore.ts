@@ -27,7 +27,11 @@ export interface WindowView { agent: Agent; activity: Activity; inbox: Message[]
 export interface TimelineEntry { id: string; source?:string; state: string; from: string; to: string; summary: string; acknowledged?: boolean; createdAt?: string; hasDocument?:boolean; workState?:string|null }
 export interface HandoffRoute { id: string; source: string; target: string; state: string; acknowledged: boolean; sourceTopic?:string|null; targetTopic?:string|null; post?:string|null }
 export interface GroupPair { first:string; second:string; firstMembers?:string[]; secondMembers?:string[]; firstMode?:string; secondMode?:string }
-export interface Snapshot { project?: string; projects: string[]; topics: Topic[]; windows: WindowView[]; timelineTopic?: string; timeline: TimelineEntry[]; recentHandoffs?: HandoffRoute[]; federation?: Federation; knowledgeModes?: Record<string,KnowledgeMode>; teamProposals?: TeamProposal[];groupLinks?:GroupPair[]; version?:string }
+export interface WorkbenchAlert {
+  id:string; kind:"approval"|"interrupt"|"reply"|"completed"; project:string;
+  topicId:string; topicName:string; sender:string; title:string; messageId:string; createdAt:string;
+}
+export interface Snapshot { alerts?:WorkbenchAlert[]; project?: string; projects: string[]; topics: Topic[]; windows: WindowView[]; timelineTopic?: string; timeline: TimelineEntry[]; recentHandoffs?: HandoffRoute[]; federation?: Federation; knowledgeModes?: Record<string,KnowledgeMode>; teamProposals?: TeamProposal[];groupLinks?:GroupPair[]; version?:string }
 export interface Layout {
   chatRatio?: number;
   activeWindowId: string | null; openedIds: string[];

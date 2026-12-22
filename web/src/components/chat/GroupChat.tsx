@@ -19,7 +19,9 @@ import { agentActivity } from "../workspace/agentSupervision";
 import { animateWorkstationArrivals } from "../workspace/workstationFx";
 import "../../styles/chat.css";
 
-export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplication?:{topic:string;id:string}}) {
+type Destination={topic:string;id:string};
+interface Jump { target?:Destination; clearTarget: (value:undefined)=>void }
+export function GroupChat({sentApplication,visible,target,clearTarget}:Jump & {visible:boolean;sentApplication?:{topic:string;id:string}}) {
   const {topic} = useWorkbench(), drafts=useRef(new Map<string,ChatDraft>());
   const wasVisible=useRef(visible);
   useLayoutEffect(()=>{
@@ -27,10 +29,10 @@ export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplica
       void chatReads.get(topic.id)?.refresh(true);
     wasVisible.current=visible;
   },[visible,topic]);
-  return topic ? <Group key={topic.id} topic={topic} visible={visible} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
+  return topic ? <Group target={target?.topic===topic.id?target:undefined} clearTarget={clearTarget} key={topic.id} topic={topic} visible={visible} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
 }
 
-function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
+function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & {topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
   const [collapsed,setCollapsed]=useState(false);
   const [recentDrawer,setRecentDrawer]=useState(false);
   const [drawer,setDrawer]=useState(false);
@@ -194,6 +196,26 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:post}));
     animateWorkstationArrivals(pendingArrivals.current.splice(0));
   },[posts,history]);
+  useEffect(()=>{
+    if(!target || !syncedOnce || !visible) return;
+    const id=target.id;
+    const anchor=Array.from(list.current?.querySelectorAll<HTMLElement>("[data-message]")??[])
+      .find(el=>el.dataset.message===id || el.dataset.cards?.split(" ").includes(id));
+    if(anchor) {
+      atBottom.current=false;
+      jumpToPost(anchor.dataset.message!);
+      clearTarget(undefined);
+      return;
+    }
+    const ctrl=new AbortController();
+    void request<ChatPost[]>(route+"?refresh="+encodeURIComponent(id),{headers:viewHeaders(),signal:ctrl.signal})
+      .then(rows=>{
+        if(ctrl.signal.aborted)return;
+        if(rows.length && !displayed.some(p=>p.id===id))setHistory(prev=>[...prev.filter(p=>p.id!==id),...rows]);
+        else {setNotice("原消息已清理或不可见"); clearTarget(undefined);}
+      }).catch(e=>{if(!ctrl.signal.aborted){setNotice(e.message);clearTarget(undefined);}});
+    return ()=>ctrl.abort();
+  },[target,visible,syncedOnce,displayed,clearTarget]);
   async function loadOlder(){
     if(loading||!displayed[0])return;
     setLoading(true);

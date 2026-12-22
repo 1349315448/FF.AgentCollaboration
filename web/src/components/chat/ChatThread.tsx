@@ -1,3 +1,4 @@
+import {toast} from "../../services/feedback";
 import {ApiImage, ApiDownload} from "../PortalMedia";
 import { useState } from "react";
 import { isOpenQuestion } from "./chatModel";
@@ -22,7 +23,12 @@ import { UserConfirmationCard } from "./UserConfirmationCard";
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
 const attachmentRoute = (topic:string,post:string,key:string) =>
   "/topics/"+topic+"/chat/"+encodeURIComponent(post)+"/attachments/"+encodeURIComponent(key);
-const time = (value:string) => new Date(value).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+function time(value:string) {
+  const date=new Date(value);
+  if(!Number.isFinite(date.getTime()))return "";
+  const pad=(n:number)=>String(n).padStart(2,"0");
+  return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 function addressLabel(name:string) {
   if (name==="工作台用户" || name==="我") return "我";
@@ -155,6 +161,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
   targets:ChatTarget[];
   onScroll:()=>void; listRef:React.RefObject<HTMLDivElement|null>; notice:(message:string)=>void;
 }) {
+  const [expanded,setExpanded]=useState(()=>new Set<string>());
   const [cancellingIds,setCancellingIds]=useState<Set<string>>(()=>new Set());
   const batch=useConfirmationBatches(topic,posts,visible,notice);
   const owners=traceOwners(posts);
@@ -250,6 +257,22 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       const revocable=canReply && canCancelPost(post,mine,system);
       const dispatchable=canReply && canDispatchPost(post,topic);
       const withdrawn=isAllCancelled(post);
+      const foldable=!mine && !toMe && !system && !post.confirmation && !post.application &&
+        !post.authorizations?.length && !withdrawn && !!destination &&
+        !post.receipts.some(r=>r.work==="need_info" || ["blocked","delivery_uncertain","failed"].includes(r.delivery));
+      const toggle=()=>setExpanded(old=>{
+        const next=new Set(old);
+        if(!next.delete(post.id))next.add(post.id);
+        return next;
+      });
+      if(foldable && !expanded.has(post.id))return <article className="chat-message chat-fold" key={post.id} data-message={post.id}>
+        <button type="button" aria-expanded={false} onClick={toggle}>
+          <span className="chat-sender-status" data-activity={sender?.activity} title={status}><span className="nav-dot"/></span>
+          <strong>{senderName} → {destination}</strong><span className="fold-summary">{followupSummary}</span>
+          {post.attachments.length>0&&<small>附件 {post.attachments.length}</small>}
+          <time dateTime={post.createdAt}>{time(post.createdAt)}</time><span>展开</span>
+        </button>
+      </article>;
       function beginReply(answerChoice=false) {
         const raw=displayText.replace(/\s+/g," ").trim();
         const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
@@ -259,9 +282,9 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
         if (!handled && answerChoice) notice("提问人当前不可联系，问题仍待确认。");
         else if (!handled) void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"));
       }
-      return <article className="chat-message" key={post.id} data-message={post.id} data-mine={mine} data-to-me={toMe} data-system={system} data-withdrawn={withdrawn||undefined}>
+      return <article className="chat-message" key={post.id} data-message={post.id} data-cards={groupCards?.map(c=>c.id).join(" ")} data-mine={mine} data-to-me={toMe} data-system={system} data-withdrawn={withdrawn||undefined}>
         <div className="chat-message-body">
-          <header>{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
+          <header>{foldable&&<button className="text-button" type="button" aria-expanded="true" onClick={toggle}>收起</button>}{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
             <strong>{senderName}</strong>{destination&&<span className="chat-destination" title={"发给 "+destination}>
               → <span className={destination.startsWith("@")?"chat-address":undefined}>{destination}</span></span>}
             {toMe&&<span className="chat-role-badge" data-role="to-me">回我</span>}
@@ -273,7 +296,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
               {members.has(post.source)&&<button className="text-button" type="button" title="查看终端" aria-label={"查看 "+post.sender+" 的终端"}
                 onClick={()=>navigation.selectAgent(topic,post.source)}><WorkspaceIcon name="terminal"/></button>}
               <button className="text-button" type="button" title="复制消息" aria-label="复制消息"
-                onClick={()=>void copyText(post.text).then(()=>notice("已复制消息"),e=>notice(e.message))}>复制</button>
+                onClick={()=>void copyText(post.text).then(()=>toast("已复制消息","success"),e=>notice(e.message))}>复制</button>
             </div>}
           </header>
           {withdrawn ? <div className="chat-withdrawn-notice" role="status">已撤回此消息</div> : <>

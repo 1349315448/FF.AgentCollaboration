@@ -33,8 +33,10 @@ internal static class WorkbenchEndpoints
             startup.Initialize(paths);
             return Results.NoContent();
         });
-        app.MapGet("/api/state", (string? topic, int? recent, Workbench workbench) =>
-            workbench.Snapshot(topic == null ? null : WorkbenchInput.Id(topic), Math.Clamp(recent ?? 6, 1, 30)));
+        app.MapGet("/api/state", (string? topic, int? recent, Workbench workbench, HttpContext http, WorkbenchEvents events) =>
+            workbench.Snapshot(topic == null ? null : WorkbenchInput.Id(topic), Math.Clamp(recent ?? 6, 1, 30),
+                !http.Request.Headers.ContainsKey("X-FF-Window-Grant") && SecretEndpoints.Page(http) is { } page &&
+                events.ActivePage(page.Id,page.Device)));
         app.MapGet("/api/windows/{id}/delivery", (string id, Workbench workbench) => workbench.DeliveryStatus(WorkbenchInput.Id(id)));
         app.MapPost("/api/windows/{id}/inbox/{messageId}/retry", (string id,string messageId,WorkbenchEvents events)=>
         {

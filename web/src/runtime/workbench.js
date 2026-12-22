@@ -1,7 +1,7 @@
 import { animateGroupHandoffs } from "./activity.js";
 import { animateWorkstationSnapshot } from "../components/workspace/workstationFx";
 import { request } from "../services/api";
-import { pageRetired, remoteWorkbench } from "../services/workbenchPage";
+import { pageId, pageRetired, remoteWorkbench } from "../services/workbenchPage";
 import { chatReads } from "../services/navigation";
 import { byId, feedback, setBusy } from "./dom.js";
 import { attachLayoutControls, renderLayout } from "./layout.js";
@@ -38,7 +38,7 @@ function refresh() {
   if (!refreshing) {
     const requestedTopic = selectedTopicId;
     const query = selectedTopicId ? "?topic=" + encodeURIComponent(selectedTopicId) + "&recent=30" : "";
-    refreshing = request("/state" + query).then(data => {
+    refreshing = request("/state" + query, {headers:pageId ? {"X-FF-View":pageId} : undefined}).then(data => {
       if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
       const formOpen = isDialogOpen("new-dialog");
       const samePanes = data.windows.length === panes.size && data.windows.every(w => {

@@ -38,6 +38,7 @@ internal sealed partial class WorkbenchStore
         Exec("CREATE UNIQUE INDEX IF NOT EXISTS chat_post_request ON chat_post(topic,source,request_id) WHERE request_id IS NOT NULL");
         if (!Read("PRAGMA table_info(chat_post)",row=>row.GetString(1)).Contains("dispatch_request"))
             Exec("ALTER TABLE chat_post ADD COLUMN dispatch_request TEXT");
+        InitializeAlerts();
         InitializeChatLinkMembers();
         InitializePeerChat();
     }
@@ -336,6 +337,7 @@ internal sealed partial class WorkbenchStore
             var attachment = files.Select(file => ProjectFolders.Attachment(source.Project,file)).ToArray();
             var origin = ChatOrigin.From(source);
             SaveChat(post,origin,body,path == null ? attachment : [path,..attachment],replyPost);
+            RecordAlert(post,"reply",source.Name);
             if (destination != topic.Id)
                 LinkChat(post,post,destination,InboxItem.ChatUser,"我");
             if (task != null)

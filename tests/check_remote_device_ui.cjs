@@ -67,6 +67,11 @@ const [base,out=__dirname]=process.argv.slice(2);
     await qr.waitFor();
     await qr.evaluate(e=>e.decode());
     assert.equal(await qr.evaluate(e=>getComputedStyle(e).backgroundColor),"rgb(255, 255, 255)");
+    const [download]=await Promise.all([page.waitForEvent("download"),btn("导出 .ffkey").click()]);
+    assert.equal(download.suggestedFilename(),"workbench.ffkey");
+    assert.equal(require("node:fs").readFileSync(await download.path(),"utf8"),
+      JSON.stringify({code,portal:"https://fixture.invalid/portal",expiresAt:"2026-12-22T05:59:00Z",format:"ffkey-v1"}));
+    await box.getByText("已触发下载 workbench.ffkey").waitFor();
     await btn("复制配对码").click();
     await box.getByText("配对码已复制").waitFor();
     assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),code);

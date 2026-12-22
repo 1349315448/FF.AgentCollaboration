@@ -42,6 +42,7 @@
 | `list-available-engines` | 空参数。查安装、缓存的登录、额度和模型。未检查项显示未知。 |
 | `propose-team-agents` | 本组长使用。填 `summary` 和 1 至 8 名 `members`。成员名须组内唯一，填 `name`、`role`（≤ 200 字）和 `taskSummary`（≤ 500 字）。可给 `suggestedEngine`、`suggestedModel`、`suggestedEffort`。返回 `proposalId`、`count` 和待确认状态。 |
 | `update-team-context` | 本组长使用。`goal` 改目标，或用 `roles` 改成员职责，每项填 `agentId`、`role`。成功返回 updated。 |
+| `kb-create-record` | 传 `title`、`content`，默认写本话题自己的记录目录，勿拼记录路径或 YAML。`kb-read` 直接用返回的 `path`；`send-to-agent` 的 `document` 须填 `.ff-acp-knowledge/<返回的 path>`。 |
 | `kb-team-context` / `kb-search` / `kb-read` / `kb-write` | 查组内上下文，或按授权读写知识。先读 `read-knowledge-skill`。 |
 | `read-collaboration-skill` | 不传 `topic` 读取主目录。指定该目录列出的编号可读专题。 |
 | `read-development-skill` | 填 `kind` 选开发 Skill。可用 develop、review 或帮助列出的名称。指定 `topic` 时读取该技能的分册。 |

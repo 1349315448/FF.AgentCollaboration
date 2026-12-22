@@ -226,6 +226,17 @@ internal static class AgentOperations
         },
         new
         {
+            name = CollaborationTools.KnowledgeCreate,
+            description = "Create an ordered Markdown record. The host chooses path and timestamps. Defaults to your own topic records.",
+            inputSchema = new { type = "object", properties = new {
+                title = new { type = "string" }, content = new { type = "string" },
+                scope = new { type = "string", @enum = new[] {"topic","agent","project"} },
+                keywords = new { type = "array", items = new { type = "string" } },
+                status = new { type = "string", @enum = new[] {"planned","working","done","blocked"} },
+                theme = new { type = "string" }, taskId = new { type = "string" }, replyTo = new { type = "string" }
+            }, required = new[] { "title", "content" }, additionalProperties = false }
+        },
+        new {
             name = CollaborationTools.KnowledgeWrite,
             description = "Write Markdown in an authorized knowledge scope. Use a path relative to the selected scope or a knowledge-relative path returned by a tool.",
             inputSchema = new { type = "object", properties = new {
@@ -397,6 +408,10 @@ internal static class AgentOperations
             case CollaborationTools.KnowledgeRead:
                 return JsonSerializer.Serialize(WorkbenchKnowledge.Read(state, state.LogicalProject(caller.Project),
                     WorkbenchInput.Text((string?)input["path"], "知识库路径", 512), caller), KnowledgeJson);
+            case CollaborationTools.KnowledgeCreate:
+                var record = WorkbenchKnowledge.Write(state, state.LogicalProject(caller.Project),
+                    input.Deserialize<KnowledgeWrite>(KnowledgeJson)!, caller, grant, createRecord: true);
+                return JsonSerializer.Serialize(new { record.Path, record.Frontmatter.Id, record.Frontmatter.Created, record.Version }, KnowledgeJson);
             case CollaborationTools.KnowledgeWrite:
                 return JsonSerializer.Serialize(WorkbenchKnowledge.Write(state, state.LogicalProject(caller.Project),
                     input.Deserialize<KnowledgeWrite>(KnowledgeJson)!, caller, grant), KnowledgeJson);

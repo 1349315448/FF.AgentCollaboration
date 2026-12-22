@@ -15,7 +15,7 @@ internal static class WorkbenchSnapshotQuery
         bool canMerge, bool pendingMcp, string? continuation, (string GrantHash,long ReportedAt) task);
 
     internal static WorkbenchView Read(string root,string? topicId,int recent,
-        Func<Dictionary<string,string>> presence,WindowProjection project)
+        Func<Dictionary<string,string>> presence,WindowProjection project,bool alerts=false)
     {
         using var state = new WorkbenchStore(root);
         var pendingMcps = state.McpRevisions();
@@ -43,7 +43,7 @@ internal static class WorkbenchSnapshotQuery
         return new(current, projects, topics, windows, topicId, topicId == null ? [] : state.Timeline(topicId, recent),
             state.MentionShortcut(), state.RecentHandoffs(), state.FederationSummary() with { Presence=presence() },
             projects.Distinct(ProjectFolders.Comparer).ToDictionary(path => path, state.KnowledgeMode, ProjectFolders.Comparer),
-            state.PendingTeamProposals(), state.GroupPairs(), BuildVersion);
+            state.PendingTeamProposals(), state.GroupPairs(), BuildVersion, alerts ? state.WorkbenchAlerts() : null);
     }
 
 }

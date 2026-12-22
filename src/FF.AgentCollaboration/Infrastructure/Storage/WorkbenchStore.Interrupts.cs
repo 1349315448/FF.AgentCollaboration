@@ -165,6 +165,7 @@ internal sealed partial class WorkbenchStore
             var sender=new ChatOrigin("workbench-system","工作台",topic.Id,topic.Project);
             string detail=$"@{window.Name} 异常停工 · {reason}\n未结案 MSG_ID：{taskList}"+(summary.Length==0?"":"\n"+summary);
             SaveChat(post,sender,detail,[]);
+            RecordAlert(post,"interrupt",window.Name);
             result=(topic.Id,post,detail);
         });
         return result;

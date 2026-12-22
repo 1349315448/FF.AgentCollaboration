@@ -11,6 +11,7 @@ internal sealed partial class WorkbenchStore
             request TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('pending','running','completed','failed','rejected')),
             result TEXT
         );
+        CREATE INDEX IF NOT EXISTS pending_confirmation_alerts ON user_confirmations(id) WHERE status='pending';
         """);
 
     internal string RequestUserConfirmation(string grant, Func<AgentWindow,string,string,UserConfirmationRequest> freeze)

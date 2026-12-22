@@ -9,7 +9,11 @@ internal sealed record WindowView(AgentWindow Agent, string? Terminal, uint? Exi
 internal sealed record TimelineEntry(string Id, string Source, string Target, string From, string To, string Summary, string State, string? CreatedAt, bool Acknowledged, bool HasDocument, string? WorkState);
 internal sealed record HandoffRoute(string Id, string Source, string Target, string State, bool Acknowledged,
     string? SourceTopic, string? TargetTopic, string? Post);
+internal sealed record WorkbenchAlert(string Id,string Kind,string Project,string TopicId,string TopicName,
+    string Sender,string Title,string MessageId,string CreatedAt);
 internal sealed record WorkbenchView(string? Project, IReadOnlyList<string> Projects, IReadOnlyList<WorkbenchTopic> Topics, IReadOnlyList<WindowView> Windows,
     string? TimelineTopic, IReadOnlyList<TimelineEntry> Timeline, string MentionShortcut, IReadOnlyList<HandoffRoute> RecentHandoffs,
     FederationSummary Federation, IReadOnlyDictionary<string, string> KnowledgeModes,
-    IReadOnlyList<TeamProposal> TeamProposals, IReadOnlyList<GroupPair> GroupLinks, string Version);
+    IReadOnlyList<TeamProposal> TeamProposals, IReadOnlyList<GroupPair> GroupLinks, string Version,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<WorkbenchAlert>? Alerts=null);

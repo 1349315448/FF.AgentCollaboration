@@ -82,8 +82,16 @@ export function RemoteDeviceSettings() {
     if(!key)return;
     const url=URL.createObjectURL(new Blob([JSON.stringify(key)],{type:"application/json"}));
     const anchor=document.createElement("a");
-    anchor.href=url;anchor.download="workbench.ffkey";anchor.click();
-    setTimeout(()=>URL.revokeObjectURL(url),5000);
+    anchor.href=url;
+    anchor.download="workbench.ffkey";
+    document.body.appendChild(anchor);
+    try {
+      anchor.click();
+      setNotice("已触发下载 workbench.ffkey");
+    } finally {
+      anchor.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60_000);
+    }
   }
   async function disconnect(device:Device,permanent:boolean) {
     await request(`/access/devices/${device.id}?revoke=${permanent}`,{method:"DELETE"});

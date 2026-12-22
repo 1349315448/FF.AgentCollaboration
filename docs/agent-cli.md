@@ -37,6 +37,7 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 | `read_development_skill` | `read-development-skill` | 用 `--kind` 指定开发技能，可加 `--topic` 读取该技能列出的专题 |
 | `kb_search` | `kb-search` | 搜索授权知识范围 |
 | `kb_read` | `kb-read` | 读取知识和版本 |
+| `kb_create_record` | `kb-create-record` | 按 `title`、`content` 新建记录，可用 `taskId`、`replyTo` 关联上下游，返回 path、id、created、version |
 | `kb_write` | `kb-write` | 按权限和版本写知识 |
 | `kb_team_context` | `kb-team-context` | 读取团队上下文 |
 | `read_knowledge_skill` | `read-knowledge-skill` | 读取知识库手册 |

@@ -140,9 +140,14 @@ internal static class WorkbenchKnowledge
     }
 
     internal static KnowledgeDocument Write(WorkbenchStore db, string project, KnowledgeWrite input, AgentWindow? caller = null,
-        string? grant = null)
+        string? grant = null, bool createRecord = false)
     {
         project = Project(db, project, caller);
+        if (createRecord)
+        {
+            if (caller == null) throw Forbidden();
+            input = input with { Scope = input.Scope ?? "topic", Title = WorkbenchInput.Text(input.Title, "记录标题", 200) };
+        }
         string requestedScope = KnowledgeFiles.Scope(input.Scope);
         return InProject(project, () =>
         {
@@ -150,14 +155,27 @@ internal static class WorkbenchKnowledge
             var document = db.WithKnowledgeWriteAuthorization(() =>
             {
                 var scope = new ProjectScope(db, project, files);
-                string path = files.MarkdownPath(WorkbenchInput.Text(input.Path, "知识库文档位置", 512));
+                (string Id, DateTimeOffset Time)? stamp = null;
+                string path = createRecord ? "" : files.MarkdownPath(WorkbenchInput.Text(input.Path, "知识库文档位置", 512));
                 if (caller != null)
                 {
                     if (grant == null) throw Forbidden();
                     var current = db.Caller(grant);
                     if (current.Id != caller.Id) throw Forbidden();
                     CheckCaller(db, db.RegisteredProject(project), current);
+                    if (createRecord)
+                    {
+                        stamp = Ulid.Next();
+                        path = KnowledgeFiles.RecordName(stamp.Value.Time, input.Title!);
+                        if (requestedScope == "topic")
+                            path = "records/" + scope.AgentDirectory(current.Id, current.Name, create: true).Split('/')[1] + "/" + path;
+                    }
                     path = scope.AgentWritePath(current, requestedScope, path);
+                    if (createRecord && files.Exists(path))
+                    {
+                        string stem = path[..^3];
+                        path = stem + "-" + stamp!.Value.Id[^4..] + ".md";
+                    }
                     caller = current;
                 }
                 var address = scope.Identify(path) ?? throw Forbidden();
@@ -172,7 +190,7 @@ internal static class WorkbenchKnowledge
                     if (plan && input.Content != null && !input.Content.AsSpan().TrimEnd().EndsWith("\n" + RecordsLink, StringComparison.Ordinal))
                         input = input with { Content = input.Content + "\n\n" + RecordsLink + "\n" };
                 }
-                return files.Write(path, address.Scope, address.TopicId, address.AgentId, caller == null ? null : "@" + caller.Name, input);
+                return files.Write(path, address.Scope, address.TopicId, address.AgentId, caller == null ? null : "@" + caller.Name, input, stamp: stamp);
             });
             KnowledgeIndex.Open(files, index => { index.Update(document); return true; });
             return document;

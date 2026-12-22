@@ -51,8 +51,8 @@ internal sealed partial class Workbench : BackgroundService
     private readonly SemaphoreSlim lifecycle = new(1);
     private int disposed;
 
-    internal WorkbenchView Snapshot(string? topicId, int recent = 6) =>
-        WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow);
+    internal WorkbenchView Snapshot(string? topicId, int recent = 6, bool alerts = false) =>
+        WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow,alerts);
 
     private WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
         bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task)

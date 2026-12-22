@@ -27,6 +27,7 @@ internal static class CollaborationTools
     internal const string ReadDevelopmentSkill = "read_development_skill";
     internal const string KnowledgeSearch = "kb_search";
     internal const string KnowledgeRead = "kb_read";
+    internal const string KnowledgeCreate = "kb_create_record";
     internal const string KnowledgeWrite = "kb_write";
     internal const string KnowledgeTeam = "kb_team_context";
     internal const string ReadKnowledgeSkill = "read_knowledge_skill";
@@ -35,5 +36,5 @@ internal static class CollaborationTools
     internal const string UpdateTeam = "update_team_context";
     internal static readonly string[] Names =
         [ListWindows, ListTopicChat, Send, Receive, ReportTask, ResumeAfterRestart, ContinueSession, WorkbenchUpdate, ShowExternalApproval, SendPeerFiles, ReadDocument, FinishTopic, ReadSkill,
-         KnowledgeSearch, KnowledgeRead, KnowledgeWrite, KnowledgeTeam, ReadKnowledgeSkill, ReadTeamSkill, ReadDevelopmentSkill, ReadProjectSkill, AvailableEngines, ProposeTeam, UpdateTeam];
+         KnowledgeSearch, KnowledgeRead, KnowledgeCreate, KnowledgeWrite, KnowledgeTeam, ReadKnowledgeSkill, ReadTeamSkill, ReadDevelopmentSkill, ReadProjectSkill, AvailableEngines, ProposeTeam, UpdateTeam];
 }

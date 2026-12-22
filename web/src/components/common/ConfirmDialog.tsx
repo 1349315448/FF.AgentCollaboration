@@ -35,7 +35,7 @@ export function Toast() {
     const element = notice.current;
     if (!item || !element) return;
     element.showPopover?.();
-    const timer = window.setTimeout(()=>dismissNotice(item), item.kind==="error"?6000:4000);
+    const timer = window.setTimeout(()=>dismissNotice(item), item.kind==="error"?6000:2000);
     return () => { window.clearTimeout(timer); element.hidePopover?.(); };
   }, [item]);
   return <div className="ui-toast" popover="manual" ref={notice} hidden={!item}

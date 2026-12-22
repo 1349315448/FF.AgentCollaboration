@@ -136,6 +136,8 @@ def verify_library(exe, case):
         assert sum(not reply.get("isError") for reply in replies)==1, replies
         assert call(leader,"kb_read",path=plan_path)["version"]==plan["version"]
         call(member,"kb_write",True,scope="topic",path=b["path"],content="跨成员覆盖",expectedVersion=b["version"])
+        from check_knowledge_records import verify_records
+        verify_records(exe, runtime, url, directory, index_path(project, runtime), member, leader, outsider, call, selector)
         policy = call(leader, "kb_write", scope="project", path="policy.md", content="所有话题可读取")
         assert call(outsider, "kb_read", path=policy["path"])["body"].strip()=="所有话题可读取"
         hits = search(topicId=topic, query="确认回执", theme="消息投递", keywords=["协议"])
@@ -187,6 +189,7 @@ def verify_library(exe, case):
         assert call(leader, "kb_write", scope="topic", path="PLAN.md", content="改名后",expectedVersion=refreshed["version"])["path"] == plan["path"]
         db.execute("INSERT INTO settings VALUES(?, '1')", ("peer_reader." + leader,))
         db.commit()
+        call(leader, "kb_create_record", True, title="专用审阅", content="不能写")
         call(leader, "kb_write", True, scope="project", path="forbidden.md", content="专用审阅窗口")
         call(leader, "kb_team_context", True)
         guide = mcp(exe, runtime, leader, "read_team_skill")
