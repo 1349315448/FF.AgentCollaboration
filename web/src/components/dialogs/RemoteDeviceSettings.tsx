@@ -1,3 +1,5 @@
+import { copyText } from "../../services/clipboard";
+import "../../styles/remoteDevices.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { PanelLoading } from "../common/PanelLoading";
@@ -13,6 +15,7 @@ export function RemoteDeviceSettings() {
   const [listFailed,setListFailed]=useState(false);
   const deviceRequest=useRef<AbortController|null>(null);
   const [key,setKey]=useState<PairKey|null>(null),[qr,setQr]=useState(""),[notice,setNotice]=useState("");
+  const [codeRevision,setCodeRevision]=useState(0);
   const [issuing,setIssuing]=useState(false);
   const issueRequest=useRef<AbortController|null>(null);
   const [busy,setBusy]=useState(false),[revoke,setRevoke]=useState<Device|null>(null);
@@ -88,52 +91,74 @@ export function RemoteDeviceSettings() {
   }
   if(devices===null && !listFailed) return <PanelLoading label="正在加载设备列表…"/>;
   if(fullControlWorkbench && configured===undefined && !privacyFailed) return <PanelLoading/>;
-  return <section className="remote-device-settings">
-    <h3>远程与设备管理</h3>
-    {privacyFailed && <p role="alert">无法读取锁屏设置，请重新打开此页。</p>}
-    {fullControlWorkbench && !privacyFailed && <>
-      {!remoteWorkbench && <form onSubmit={event=>{event.preventDefault();void perform(async()=>{
+  return <div className="remote-device-settings">
+    {fullControlWorkbench && <div className="ui-card ui-section">
+      <div className="device-heading"><h3>隐私锁屏码</h3>
+        {configured!==undefined && <span className="device-badge" data-online={configured}>{configured?"已设置":"未设置"}</span>}
+      </div>
+      {privacyFailed ? <p role="alert">无法读取锁屏设置，请重新打开此页。</p> :
+       remoteWorkbench ? <small>请在主电脑上设置或更换锁屏码。</small> :
+       <form className="device-input" onSubmit={event=>{event.preventDefault();void perform(async()=>{
         await request("/access/privacy/code",{method:"PUT",body:{code}});
-        setCode("");setConfigured(true);setNotice("锁屏码已保存");
+        setCode("");setCodeRevision(v=>v+1);setConfigured(true);setNotice("锁屏码已保存");
       });}}>
-        <label className="ui-field">{configured?"更换本机锁屏码":"设置本机锁屏码"}
-          <input autoComplete="new-password" type="password" minLength={4} maxLength={32} required value={code}
-            onChange={event=>setCode(event.target.value)}/>
-        </label>
+        <input key={codeRevision} className="ui-input" aria-label={configured?"更换本机锁屏码":"设置本机锁屏码"} placeholder={configured?"输入新锁屏码（4–32 位）":"设置锁屏码（4–32 位）"}
+          autoComplete="new-password" disabled={busy} type="password" minLength={4} maxLength={32} required value={code}
+          onChange={event=>setCode(event.target.value)}/>
         <button type="submit" className="ui-button" disabled={busy}>保存锁屏码</button>
       </form>}
-      <button type="button" className="ui-button" disabled={busy||!configured} aria-busy={issuing} onClick={()=>void perform(issue)}>
-        {issuing ? "正在注册远程配对…" : "生成一次性钥匙"}
-      </button>
+    </div>}
+    {fullControlWorkbench && !privacyFailed && <div className="ui-card ui-section">
+      <div className="device-heading"><h3>扫码添加设备</h3>
+        <button type="button" className="ui-button ui-button--primary" disabled={busy||!configured} aria-busy={issuing} onClick={()=>void perform(issue)}>
+          {issuing ? "正在注册远程配对…" : "生成一次性钥匙"}
+        </button>
+      </div>
+      {!configured && <small>请先设置锁屏码</small>}
       {key && <div className="remote-device-key">
-        <img src={qr} alt="扫描二维码绑定远程设备" width={160} height={160}/>
-        <a href={key.portal} target="_blank" rel="noreferrer">打开远程门禁</a>
-        <label className="ui-field">配对码<input readOnly value={key.code} onFocus={event=>event.target.select()}/></label>
-        <small>有效至 {new Date(key.expiresAt).toLocaleTimeString()}，仅可使用一次</small>
-        <button type="button" className="ui-button" onClick={exportKey}>导出 .ffkey</button>
+        <img src={qr} alt="扫描二维码绑定远程设备" width={156} height={156}/>
+        <div className="device-pair-info">
+          <strong>配对码</strong>
+          <input className="ui-input" aria-label="配对码" readOnly value={key.code} onFocus={event=>event.target.select()}/>
+          <small>有效至 {new Date(key.expiresAt).toLocaleTimeString("zh-CN",{hour12:false})} · 仅可使用一次</small>
+          <div className="device-actions">
+            <button type="button" className="ui-button" onClick={()=>void copyText(key.code).then(()=>setNotice("配对码已复制"),()=>setNotice("复制失败，请手动复制配对码"))}>复制配对码</button>
+            <a className="ui-button" href={key.portal} target="_blank" rel="noopener noreferrer">打开远程门禁</a>
+            <button type="button" className="ui-button" onClick={exportKey}>导出 .ffkey</button>
+          </div>
+        </div>
       </div>}
-    </>}
-    {devices===null && listFailed && <div className="remote-device-controls">
-      <small role="alert">设备列表加载失败。</small>
-      <button type="button" className="ui-button" onClick={()=>{setListFailed(false);refresh(true);}}>重试</button>
     </div>}
-    {devices?.length===0 && <small>尚未绑定远程设备。</small>}
-    {devices?.map(device=><div className="remote-device-row" key={device.id}>
-      <div className="remote-device-title">
-        <strong>{device.name}</strong><span>{device.kind==="phone"?"手机":"电脑"}</span>
-        <small className={device.online?"health-ok":"remote-device-offline"}>{device.online?"在线":"离线"}</small>
-      </div>
-      <small>{device.online ? ({"direct-lan":"内网直连",webrtc:"WebRTC 连接","encrypted-relay":"加密信令通道"})[device.transport] :
-        device.lastActive ? `上次活动 ${new Date(device.lastActive).toLocaleString()}`:""}</small>
-      <div className="remote-device-controls">
-        <button type="button" className="ui-button" disabled={busy||!device.online} onClick={()=>void perform(()=>disconnect(device,false))}>断开</button>
-        <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>setRevoke(device)}>吊销</button>
-      </div>
-    </div>)}
-    {revoke && <div role="alert"><p>吊销「{revoke.name}」后，需重新配对。</p>
-      <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>void perform(()=>disconnect(revoke,true))}>确认吊销</button>
-      <button type="button" className="ui-button" onClick={()=>setRevoke(null)}>取消</button>
-    </div>}
-    <small role="status">{notice}</small>
-  </section>;
+    {notice && <small role="status">{notice}</small>}
+    <div className="ui-card ui-section">
+      <div className="device-heading"><h3>已授权设备</h3>{devices && <span className="device-badge">{devices.length}</span>}</div>
+      {listFailed && <div className="device-heading">
+        <small role="alert">设备列表加载失败。</small>
+        <button type="button" className="ui-button" onClick={()=>{setListFailed(false);refresh(true);}}>重试</button>
+      </div>}
+      {!listFailed && devices?.length===0 && <small className="device-empty">尚未绑定远程设备。</small>}
+      {devices?.map(device=><div className="remote-device-row" key={device.id}>
+        <div className="remote-device-title">
+          <span className="device-badge">{device.kind==="phone"?"手机":"电脑"}</span>
+          <strong>{device.name}</strong>
+          <small className="device-badge" data-online={device.online}>{device.online?"在线":"离线"}</small>
+        </div>
+        <div className="device-heading">
+          <small>{device.online ? ({"direct-lan":"内网直连",webrtc:"WebRTC 连接","encrypted-relay":"加密信令通道"})[device.transport] :
+            device.lastActive ? "上次活动 "+new Date(device.lastActive).toLocaleString():"暂无活动记录"}</small>
+          <div className="remote-device-controls">
+            <button type="button" className="ui-button ui-button--compact" disabled={busy||!device.online} onClick={()=>void perform(()=>disconnect(device,false))}>断开</button>
+            <button type="button" className="ui-button ui-button--compact ui-button--danger" disabled={busy} onClick={()=>setRevoke(device)}>吊销</button>
+          </div>
+        </div>
+        {revoke?.id===device.id && <div className="device-revoke device-heading" role="alert">
+          <span>吊销「{device.name}」后，需重新配对。</span>
+          <div className="remote-device-controls">
+            <button type="button" className="ui-button" disabled={busy} onClick={()=>setRevoke(null)}>取消</button>
+            <button type="button" className="ui-button ui-button--danger" disabled={busy} onClick={()=>void perform(()=>disconnect(device,true))}>确认吊销</button>
+          </div>
+        </div>}
+      </div>)}
+    </div>
+  </div>;
 }

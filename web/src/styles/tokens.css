@@ -70,8 +70,8 @@
   --shadow-floating: 0 6px 24px rgb(0 0 0 / .35);
   --scroll-thumb: rgb(255 255 255 / .22);
   --scroll-hover: rgb(255 255 255 / .4);
-  --radius-small: 4px;
-  --radius-medium: 6px;
+  --radius-small: 5px;
+  --radius-medium: 8px;
   --radius-large: 8px;
   --font-caption: 11px;
   --font-control: 12px;
@@ -85,8 +85,8 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --control-compact: 24px;
-  --control-height: 28px;
+  --control-compact: 22px;
+  --control-height: 26px;
   --dialog-small: 420px;
   --dialog-medium: 640px;
   --dialog-large: 860px;
@@ -192,4 +192,8 @@
   --ansi-bright-magenta: #7c3aed;
   --ansi-bright-cyan: #0f766e;
   --ansi-bright-white: #334155;
+}
+
+@media (width < 768px) {
+  :root { --control-height:36px; --control-compact:34px; }
 }

@@ -15,6 +15,7 @@ async function run() {
     } }));
     await page.goto(base);
     await page.locator("#open-settings").click();
+    await page.locator("#settings-category-engines").click();
     const rows = page.locator("#settings-engines .health-row");
     const row = rows.filter({ hasText: "CodeBuddy" });
     await row.getByText("最新 " + latest + " · 有更新").waitFor();

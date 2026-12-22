@@ -136,7 +136,7 @@ export async function openWorkbenchPage(start: () => void) {
       if (events !== source || pageRetired) return;
       const dot = document.getElementById("connection");
       if (dot) {
-        dot.dataset.state = "offline";
+        dot.dataset.state = remoteWorkbench ? "connecting" : "offline";
         dot.title = "正在重新连接工作台";
         dot.setAttribute("aria-label", dot.title);
       } else if (!started) {

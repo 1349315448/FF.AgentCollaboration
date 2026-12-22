@@ -1,0 +1,130 @@
+// node tests/portal_steps.cjs <evidence-dir> with Playwright and CHROME_PATH
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
+const path=require("node:path");
+const out=process.argv[2];
+const assets=path.resolve(__dirname,"../src/FF.AgentCollaboration.Signaling/PortalAssets");
+const csp="default-src 'self'; connect-src 'self' wss:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
+
+function mockHost() {
+  if(window!==top)return;
+  window.steps=[];
+  const encoder=new TextEncoder();
+  Object.defineProperty(navigator,"serviceWorker",{value:undefined});
+  document.addEventListener("DOMContentLoaded",()=>{
+    const label=document.querySelector("#loading span:last-child");
+    new MutationObserver(()=>steps.push(label.textContent)).observe(label,{childList:true});
+  });
+  window.WebSocket=class {
+    static OPEN=1;
+    readyState=1;
+    count=0;
+    constructor(){setTimeout(()=>this.onopen(),80);}
+    close(){this.readyState=3;this.onclose();}
+    async send(data){
+      const salt=new Uint8Array(64);
+      if(!this.key){
+        salt.set(data);
+        const key=await crypto.subtle.importKey("raw",new Uint8Array(32),"HKDF",false,["deriveKey"]);
+        this.key=await crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt,
+          info:encoder.encode("ff-portal-v1/"+"0".repeat(32)+"/host")},key,{name:"AES-GCM",length:256},false,["encrypt"]);
+        this.onmessage({data:salt.slice(32).buffer});
+        return;
+      }
+      const iv=new Uint8Array(12);
+      new DataView(iv.buffer).setBigUint64(4,BigInt(++this.count));
+      const msg=this.count===1?{type:"connected",rtc:true}:window.direct&&this.count===2?
+        {type:"transport-answer",sdp:"fixture"}:{type:"transport-ready",rtc:window.direct};
+      const packet=await crypto.subtle.encrypt({name:"AES-GCM",iv},this.key,encoder.encode(JSON.stringify(msg)));
+      setTimeout(()=>this.onmessage({data:packet}),100);
+    }
+  };
+  window.RTCPeerConnection=class extends EventTarget {
+    iceGatheringState="complete";
+    createDataChannel(){return window.channel={readyState:"open"};}
+    async createOffer(){if(!window.direct)throw Error("fixture");return {sdp:"offer"};}
+    async setLocalDescription(d){this.localDescription=d;}
+    async setRemoteDescription(){}
+    close(){}
+  };
+}
+(async()=>{
+  const failures=[];
+  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+  try{
+    for(const direct of [true,false]){
+      const theme=direct?"dark":"light";
+      const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
+      const errors=[];
+      page.on("pageerror",e=>errors.push(e.message));
+      page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
+      await page.addInitScript(mockHost);
+      let releaseBridge;
+      const bridgeGate=new Promise(resolve=>{releaseBridge=resolve;});
+      await page.route("**/*",async route=>{
+        const url=new URL(route.request().url());
+        if(url.origin!=="https://fixture.invalid")return route.abort();
+        if(url.pathname==="/portal/bridge"){
+          await bridgeGate;
+          return route.fulfill({contentType:"text/html",body:'<div id="root"><div>工作台</div></div>'});
+        }
+        const file=url.pathname==="/portal"?"index.html":path.basename(url.pathname);
+        await route.fulfill({path:path.join(assets,file),headers:{"Content-Security-Policy":csp}});
+      });
+      await page.goto("https://fixture.invalid/portal");
+      const footer=page.locator("footer a");
+      assert.equal(await footer.innerText(),"豫ICP备2026068282号");
+      assert.equal(await footer.getAttribute("href"),"https://beian.miit.gov.cn/");
+      assert.equal(await footer.getAttribute("rel"),"noopener noreferrer");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.querySelector("footer").getBoundingClientRect().bottom<=innerHeight));
+      const shot=name=>page.screenshot({path:path.join(out,theme+"-"+name+".png")});
+      await shot("gate");
+      const submit=page.locator("#pair button");
+      await page.fill("#code","invalid");
+      await submit.click();
+      await page.getByText("配对码格式不正确。").waitFor();
+      assert.equal(await submit.innerText(),"重新连接");
+      await shot("retry");
+      await page.evaluate(v=>window.direct=v,direct);
+      await page.fill("#code","0".repeat(32)+"."+"0".repeat(64));
+      await submit.click();
+      try {
+        await page.locator("iframe").waitFor();
+        const loading=page.locator("#loading");
+        assert.ok(await loading.isVisible());
+        assert.equal((await loading.innerText()).trim(),direct?"正在加载工作台（WebRTC 直连）…":"正在加载工作台（加密中继）…");
+        const colors=await loading.evaluate(el=>{
+          const style=getComputedStyle(el);
+          return [style.backgroundColor,style.color,getComputedStyle(document.querySelector("iframe")).backgroundColor];
+        });
+        const luminance=rgb=>rgb.match(/\d+/g).map(n=>Number(n)/255)
+          .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4)
+          .reduce((sum,v,i)=>sum+v*[0.2126,0.7152,0.0722][i],0);
+        const [bg,fg]=colors.map(luminance);
+        const ratio=(Math.max(bg,fg)+0.05)/(Math.min(bg,fg)+0.05);
+        console.log(theme,colors,"contrast",ratio.toFixed(2));
+        if(ratio<4.5 || colors[0]!==colors[2] || (theme==="light")!==(bg>fg)) failures.push(theme+" loading contrast or iframe");
+        await shot("loading");
+      } finally { releaseBridge(); }
+      await page.locator("#loading").waitFor({state:"hidden"});
+      assert.ok(!await footer.isVisible());
+      if(direct){
+        await page.evaluate(()=>{window.direct=false;window.channel.onclose();});
+        await page.locator("#loading").getByText("正在加载工作台（加密中继）…").waitFor({state:"attached",timeout:5000});
+        await page.locator("#loading").waitFor({state:"hidden"});
+      }
+      const steps=await page.evaluate(()=>window.steps);
+      console.log(theme,steps);
+      for(const step of ["正在连接信令服务器…","正在验证配对凭证…","正在建立 WebRTC 连接…","正在加载工作台（加密中继）…",
+        ...(direct?["正在加载工作台（WebRTC 直连）…","连接波动，正在重连加密中继…"]:[])])assert.ok(steps.includes(step),step);
+      const fallback="WebRTC 未连通，正在切换加密中继…";
+      if(direct){
+        const reconnect=steps.slice(steps.indexOf("连接波动，正在重连加密中继…"));
+        if(reconnect.length!==2 || reconnect[1]!=="正在加载工作台（加密中继）…") failures.push("relay reconnect regressed");
+      }else assert.ok(steps.includes(fallback));
+      assert.deepEqual(errors,[]);
+      await page.close();
+    }
+    assert.deepEqual(failures,[]);
+  }finally{await browser.close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -26,7 +26,7 @@ const [base,exe,root] = process.argv.slice(2);
     "ppt/slides/_rels/slide2.xml.rels":'<rels><Relationship Id="img" Target="../media/a.png"/></rels>',
     "ppt/media/a.png":new Uint8Array(fs.readFileSync(path.join(project,"pic.png")))
   }).map(([key,val])=>[key,typeof val==="string"?strToU8(val):val]))));
-  for(let i=0;i<8;i++) fs.writeFileSync(path.join(project,"sample"+i+".txt"),"sample");
+  for(let i=0;i<10;i++) fs.writeFileSync(path.join(project,"sample"+i+".txt"),"sample");
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   try {
     const page=await browser.newPage({viewport:{width:1500,height:900}});
@@ -266,31 +266,13 @@ const [base,exe,root] = process.argv.slice(2);
     await view.getByRole("button",{name:"编辑",exact:true}).click();
     const editor=view.getByRole("textbox",{name:"编辑文件内容"});
     await editor.fill("class 草稿 {}\n");
-    await view.getByRole("button",{name:"关闭 src/Main.cs"}).click();
+    await tree.getByRole("button",{name:"pic.png"}).click();
     await page.locator('#confirm-action button[value="cancel"]').click();
     assert.equal(await editor.inputValue(),"class 草稿 {}\n");
     await page.locator("#inspector-tab-docs").click();
     await page.getByRole("button",{name:"README.md",exact:true}).click();await page.getByRole("heading",{name:"项目说明"}).waitFor();
     await page.locator("#inspector-tab-files").click();
     assert.equal(await editor.inputValue(),"class 草稿 {}\n");
-    await tree.getByRole("button",{name:"pic.png"}).click();
-    await view.locator(".image-box img").waitFor();
-    await page.waitForFunction(()=>document.querySelector(".image-box img")?.naturalWidth===1);
-    await view.getByRole("button",{name:"放大图片"}).click();await view.getByRole("button",{name:"旋转 90°"}).click();
-    assert.match(await view.locator(".image-box img").getAttribute("style"),/rotate\(90deg\)/);
-    for(const ext of ["pdf","xlsx","xls","csv","pptx"]){
-      const name="文档."+ext;
-      await tree.getByRole("button",{name,exact:true}).click();
-      if(ext==="pdf"){await view.locator("iframe").waitFor();const raw=await page.request.get(base+await view.locator("iframe").getAttribute("src"));
-        assert.equal(raw.headers()["content-type"],"application/pdf");assert.match(raw.headers()["content-security-policy"],/frame-ancestors 'self'/);}
-      else if(ext==="pptx"){await view.getByRole("heading",{name:"第一页标题"}).waitFor();await view.getByRole("cell",{name:"单元格"}).waitFor();
-        await page.waitForFunction(()=>document.querySelector(".slide-preview img")?.naturalWidth===1);
-        await view.getByText("下一页",{exact:true}).click();await view.getByText("第二页文本",{exact:true}).waitFor();}
-      else {if(ext!=="csv"){await view.getByRole("button",{name:"第二页",exact:true}).click();await view.getByRole("cell",{name:"第二页中文"}).waitFor();}
-        else await view.getByRole("cell",{name:"千问"}).waitFor();}
-      await view.getByRole("button",{name:"关闭 "+name}).click();
-    }
-    await view.getByRole("tab",{name:"Main.cs"}).click();
     assert.equal(await editor.inputValue(),"class 草稿 {}\n");
     const mixed = "class Disk {}\r\n// 保留 LF\n// 保留 CRLF\r\n";
     fs.writeFileSync(source,mixed);
@@ -311,11 +293,26 @@ const [base,exe,root] = process.argv.slice(2);
     await editor.fill(mixed.replaceAll("\r\n","\n").replace("Disk","已保存")); await editor.press("Control+s");
     await view.locator(".source-scroll").waitFor();
     assert.equal(fs.readFileSync(source,"utf8"),mixed.replace("Disk","已保存"));
-    let fileTab=view.getByRole("tab",{name:"pic.png"}); await fileTab.click({button:"middle"}); assert.equal(await fileTab.count(),0);
+    await tree.getByRole("button",{name:"pic.png"}).click();
+    await view.locator(".image-box img").waitFor();
+    await page.waitForFunction(()=>document.querySelector(".image-box img")?.naturalWidth===1);
+    await view.getByRole("button",{name:"放大图片"}).click();await view.getByRole("button",{name:"旋转 90°"}).click();
+    assert.match(await view.locator(".image-box img").getAttribute("style"),/rotate\(90deg\)/);
+    for(const ext of ["pdf","xlsx","xls","csv","pptx"]){
+      const name="文档."+ext;
+      await tree.getByRole("button",{name,exact:true}).click();
+      if(ext==="pdf"){await view.locator("iframe").waitFor();const raw=await page.request.get(base+await view.locator("iframe").getAttribute("src"));
+        assert.equal(raw.headers()["content-type"],"application/pdf");assert.match(raw.headers()["content-security-policy"],/frame-ancestors 'self'/);}
+      else if(ext==="pptx"){await view.getByRole("heading",{name:"第一页标题"}).waitFor();await view.getByRole("cell",{name:"单元格"}).waitFor();
+        await page.waitForFunction(()=>document.querySelector(".slide-preview img")?.naturalWidth===1);
+        await view.getByText("下一页",{exact:true}).click();await view.getByText("第二页文本",{exact:true}).waitFor();}
+      else {if(ext!=="csv"){await view.getByRole("button",{name:"第二页",exact:true}).click();await view.getByRole("cell",{name:"第二页中文"}).waitFor();}
+        else await view.getByRole("cell",{name:"千问"}).waitFor();}
+    }
     const query=tree.getByRole("searchbox");await query.fill("sample");
-    for(let i=0;i<8;i++) await tree.getByRole("button",{name:"sample"+i+".txt"}).click();
-    assert.equal(await view.getByRole("tab").count(),8);
-    await view.getByText("已打开 8 个文件，请先关闭一个标签").waitFor();
+    for(let i=0;i<10;i++) await tree.getByRole("button",{name:"sample"+i+".txt"}).click();
+    assert.equal(await view.locator(".file-tabbar").count(),0);
+    await view.locator(".preview-titlebar-path").filter({hasText:"sample9.txt"}).waitFor();
     await page.locator("#inspector-tab-docs").click();
     await page.getByRole("button",{name:"README.md",exact:true}).click();await page.getByRole("heading",{name:"项目说明"}).waitFor();
     await page.locator(".markdown-preview table").waitFor();
@@ -335,11 +332,11 @@ const [base,exe,root] = process.argv.slice(2);
     await page.setViewportSize({width:320,height:720});
     await checkTopicHeader();
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
-    await page.locator("#inspector-tab-files").click(); await tree.waitFor();
+    await page.locator("#inspector-tab-files").click(); await view.locator(".preview-back").click(); await tree.waitFor();
     assert(await view.evaluate(e=>e.getBoundingClientRect().width<=window.innerWidth));
     assert(await controlsFit(),"窄屏操作组应留在模式下方");
     await page.setViewportSize({width:1440,height:900});
-    await view.getByRole("tab",{name:"sample0.txt"}).click();
+    await tree.getByRole("button",{name:"sample0.txt"}).click();
     await view.getByRole("button",{name:"编辑",exact:true}).click();
     const recoveryText = "保留未保存的中文 <b>草稿</b> & 原样复制";
     await editor.fill(recoveryText);
@@ -389,6 +386,6 @@ const [base,exe,root] = process.argv.slice(2);
     assert.equal(await page.locator(".xterm, script, pre b").count(),0);
     assert.equal(fs.readFileSync(path.join(project,"sample0.txt"),"utf8"),"sample");
     assert.deepEqual(errors,[]);
-    console.log("PASS Chromium tree/search, highlight, 8 tabs, image, path insertion, conflict draft, Ctrl+S CRLF, scoped Markdown, log link and mobile");
+    console.log("PASS Chromium tree/search, highlight, single-file switch, image, path insertion, conflict draft, Ctrl+S CRLF, scoped Markdown, log link and mobile");
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

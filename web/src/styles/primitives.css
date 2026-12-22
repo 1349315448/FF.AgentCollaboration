@@ -1,13 +1,13 @@
 .ui-button {
   --button-fg: var(--text);
   --button-bg: var(--raised);
-  --button-border: var(--line-hover);
+  --button-border: var(--line);
   display: inline-flex;
   justify-content: center;
   align-items: center;
   gap: var(--space-1);
   min-height: var(--control-height);
-  padding: 0 var(--space-3);
+  padding: 0 10px;
   border: 1px solid var(--button-border);
   border-radius: var(--radius-small);
   background: var(--button-bg);
@@ -20,7 +20,7 @@
 .ui-button--ghost { --button-bg: transparent; --button-border: transparent; --button-fg: var(--muted); }
 .ui-button--secondary { --button-bg: var(--raised); }
 .ui-button--compact { min-height: var(--control-compact); padding-inline: var(--space-2); }
-.ui-button:hover:enabled { filter: brightness(1.07); }
+.ui-button:hover:enabled { border-color:var(--accent-text); }
 .ui-button--ghost:hover:enabled { background:var(--wash); color:var(--text); }
 .ui-button:focus-visible { outline:1.5px solid var(--accent-text); }
 button[aria-busy=true].save-progress { opacity: 1; }
@@ -46,7 +46,7 @@ dialog.ui-dialog {
   width: min(var(--ui-dialog-width, var(--dialog-medium)), calc(100vw - 2 * var(--space-4)));
   max-height: calc(100dvh - 2 * var(--space-4));
   padding: 0;
-  border: 1px solid var(--line-hover);
+  border: 1px solid var(--line);
   border-radius: var(--radius-large);
   background: var(--surface);
   color: var(--text);
@@ -88,7 +88,7 @@ dialog * {
   display: inline-grid;
   place-items: center;
   background: var(--raised);
-  border: 1px solid var(--line-hover);
+  border: 1px solid var(--line);
   color: var(--text);
 }
 .engine-mini-badge--sm { width: 20px; height: 20px; border-radius: 5px; }
@@ -117,7 +117,21 @@ dialog * {
 .ui-form { display: grid; gap: var(--space-3); }
 .ui-field, .field { display:grid; min-width:0; gap:var(--space-1); color:var(--muted); font-size:var(--font-control); }
 .ui-field :is(small,.field-hint), .field :is(small,.field-hint) { color:var(--muted); font-size:var(--font-caption); }
-dialog :is(input:not([type=checkbox],[type=radio],[type=file]),select) { min-height:var(--control-height); padding-block:3px; }
+.ui-input,.ui-select,dialog :is(input:not([type=checkbox],[type=radio],[type=file],[type=range]),select) {
+  min-width:0; min-height:var(--control-height); padding:0 10px; border:1px solid var(--line);
+  border-radius:var(--radius-small); font-size:var(--font-control); color:var(--text); background:var(--shell);
+}
+.ui-tabs { display:flex; align-items:center; gap:3px; padding:3px; border-radius:var(--radius-large); background:var(--raised); }
+.ui-tabs [role=tab] {
+  color:var(--text); background:transparent; border:1px solid transparent; border-radius:var(--radius-small);
+  min-height:var(--control-height); padding:0 10px; font-size:var(--font-control); cursor:pointer;
+}
+.ui-tabs [role=tab]:hover { border-color:var(--line-hover); }
+.ui-tabs [aria-selected=true] { background:var(--selected); color:var(--accent-text); border-color:var(--line-accent); font-weight:600; }
+.ui-card { min-width:0; padding:12px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-large); }
+.ui-section { min-width:0; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; border-top:1px solid var(--line); }
+.ui-row { display:flex; align-items:center; justify-content:space-between; min-width:0; gap:10px; min-height:var(--control-height); }
+
 dialog :is(input,textarea,select):disabled { opacity:.55; }
 dialog :is(input,textarea,select):is([aria-invalid=true],:user-invalid) { border-color:var(--danger); }
 .theme-field { max-width:240px; }
@@ -134,7 +148,7 @@ dialog :is(input,textarea,select):is([aria-invalid=true],:user-invalid) { border
   max-width: min(var(--dialog-medium), calc(100vw - 2 * var(--space-4)));
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line-hover);
+  border: 1px solid var(--line);
   border-radius: var(--radius-medium);
   background: var(--elevated);
   color: var(--text);

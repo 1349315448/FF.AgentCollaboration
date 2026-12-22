@@ -97,8 +97,16 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   useLayoutEffect(()=>{
     const control = new AbortController();
     let task:Promise<boolean>|undefined, pending=false, scheduled:number|undefined;
-    let lastSuccess=false;
-    const read=(showIndicator=false)=>{
+    let lastSuccess=false, failures=0, manualPending=false, waiting=false;
+    let retry:number|undefined;
+    let retryable=false, showFailure=false;
+    const scheduleRetry=()=>{
+      if(retryable && !control.signal.aborted && retry===undefined)
+        retry=window.setTimeout(()=>void read(),3000);
+    };
+    const read=(showIndicator=false,manual=false)=>{
+      window.clearTimeout(retry);retry=undefined;
+      manualPending ||= manual;
       if(control.signal.aborted)return Promise.resolve(false);
       if(showIndicator) setSyncing(true);
       if(task){pending=true;return task;}
@@ -107,20 +115,32 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
         let success=false;
         do {
           pending=false;
+          const userRetry=manualPending;
+          manualPending=false;
           try {
             await sync(control.signal);
+            failures=0;
+            waiting=retryable=showFailure=false;
             if(!control.signal.aborted)setSyncError("");
             success=true;
           } catch(error) {
             success=false;
-            if(!control.signal.aborted)setSyncError((error as Error).message);
+            if(control.signal.aborted) break;
+            const failure=error as Error & {transientRead?:boolean;status?:number};
+            retryable=remoteWorkbench && (!!failure.transientRead || (failure.status??0)>=500);
+            failures=retryable ? failures+1 : 0;
+            showFailure=userRetry || !retryable || failures>=3;
+            waiting=!!failure.transientRead && !showFailure;
+            setSyncError(waiting ? "" : failure.transientRead ? "暂时无法同步" : failure.message);
           }
         } while(pending&&!control.signal.aborted);
         return success&&!control.signal.aborted;
       })().then(success=>{
         lastSuccess=success;
         if(!control.signal.aborted){
-          const finish=()=>{setSyncing(false);if(success)setSyncedOnce(true);};
+          // Startup retries are owned by syncPortal until the loading mask is released.
+          if(!document.body.hasAttribute("data-starting")) scheduleRetry();
+          const finish=()=>{setSyncing(waiting);if(success)setSyncedOnce(true);};
           if(document.body.hasAttribute("data-starting"))flushSync(finish);
           else finish();
         }
@@ -144,13 +164,13 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       }
       return lastSuccess && !control.signal.aborted;
     };
-    const reads={initial:read(true),refresh:read,settle};
+    const reads={initial:read(true),refresh:read,settle,get showFailure(){return showFailure;},scheduleRetry};
     chatReads.set(topic.id,reads);
     window.addEventListener("ff:state-changed",onStateChanged);
     document.addEventListener("visibilitychange",onResume);
     window.addEventListener("online",onOnline);
     return ()=>{
-      control.abort();window.clearTimeout(scheduled);
+      control.abort();window.clearTimeout(scheduled);window.clearTimeout(retry);
       if(chatReads.get(topic.id)===reads)chatReads.delete(topic.id);
       window.removeEventListener("ff:state-changed",onStateChanged);
       document.removeEventListener("visibilitychange",onResume);
@@ -262,7 +282,7 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       <span className="chat-sync-spinner" aria-hidden="true"/>正在同步最新消息…
     </div>}
     {syncError && !syncing && <div className="chat-sync-bar" role="alert">
-      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true)}>重新同步</button>
+      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>
     </div>}
     <ChatThread topic={topic.id} visible={visible} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
       canReply={active&&!switchingTopic&&topic.id===selectedTopicId}

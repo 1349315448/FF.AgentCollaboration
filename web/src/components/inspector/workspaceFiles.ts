@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 
 export interface FileView { path:string; fullPath?:string; kind:"text"|"image"|"video"|"binary"|"large"|"ppt"|"excel"|"pdf"|"legacy-ppt"; size:number; content?:string; mtimeUtc:string }
 export interface FileTab { path:string; file?:FileView; draft?:string; loading?:boolean; saving?:boolean; conflict?:boolean; error?:string }
-export interface EditorState { tabs:FileTab[]; active:string }
+
 const sessions = new Map<string, EditorSession>();
 export function workspaceUrl(route:string, params:Record<string,string>) {
   return "/workspace/" + route + "?" + new URLSearchParams(params);
@@ -13,42 +13,38 @@ export function workspaceUrl(route:string, params:Record<string,string>) {
 export function fileUrl(project:string, path:string) { return workspaceUrl("file", {project,path}); }
 export function dirty(tab:FileTab) { return tab.draft !== undefined && tab.draft !== tab.file?.content; }
 
-// 保存期间切换话题时，结果依然归原项目；只有仍在页签栏里的同一份文件接受响应。
+// 保存期间切换话题时，结果依然归原项目；只接受当前文件最近一次读取的结果。
 class EditorSession {
-  state:EditorState = {tabs:[], active:""};
+  state?:FileTab;
   private listeners = new Set<() => void>();
-  private loads = new Map<string, object>();
+  private loadId=0;
   constructor(readonly project:string) {}
   subscribe = (fn:() => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   read = () => this.state;
-  private set(state:EditorState) { this.state=state; this.listeners.forEach(fn => fn()); }
+  private set(state:FileTab) { this.state=state; this.listeners.forEach(fn => fn()); }
   update(path:string, fields:Partial<FileTab>) {
-    this.set({...this.state, tabs:this.state.tabs.map(t => t.path === path ? {...t,...fields} : t)});
+    if (this.state?.path===path) this.set({...this.state,...fields});
   }
-  select(path:string) { this.set({...this.state,active:path}); }
-  async open(path:string, file?:FileView) {
-    if (this.state.tabs.some(t => t.path === path)) { this.select(path); return; }
-    if (this.state.tabs.length === 8) throw new Error("已打开 8 个文件，请先关闭一个标签");
-    this.set({tabs:[...this.state.tabs,{path,file}], active:path});
-    if(!file) await this.load(path);
+  async open(path:string) {
+    const previous=this.state;
+    if (previous?.path===path) return true;
+    if (previous?.saving) return false;
+    if (previous && dirty(previous)) {
+      if (!await confirmAction("切换文件会放弃未保存的修改，继续？", {confirmLabel:"放弃修改", danger:true})) return false;
+      if (this.state!==previous) return false;
+    }
+    this.set({path,loading:true});
+    void this.load(path);
+    return true;
   }
   async load(path:string) {
-    const key = {};
-    this.loads.set(path,key);
+    if (this.state?.path!==path) return;
+    const key=++this.loadId;
     this.update(path,{error:undefined,loading:true});
     try {
       const file = await request<FileView>(fileUrl(this.project,path));
-      if (this.loads.get(path) === key) this.update(path,{file,draft:undefined,conflict:false,loading:false});
-    } catch (e) { if (this.loads.get(path) === key) this.update(path,{error:(e as Error).message,loading:false}); }
-  }
-  async close(path:string) {
-    const item = this.state.tabs.find(t => t.path === path);
-    if (!item || item.saving || (dirty(item) && !await confirmAction("关闭标签并放弃未保存的修改？", {confirmLabel:"关闭标签", danger:true}))) return;
-    const index = this.state.tabs.indexOf(item);
-    if (index < 0) return;
-    this.loads.delete(path);
-    const tabs = this.state.tabs.filter(t => t.path !== path);
-    this.set({tabs,active:this.state.active === path ? tabs[Math.min(index,tabs.length-1)]?.path ?? "" : this.state.active});
+      if (this.loadId === key) this.update(path,{file,draft:undefined,conflict:false,loading:false});
+    } catch (e) { if (this.loadId === key) this.update(path,{error:(e as Error).message,loading:false}); }
   }
   async save(tab:FileTab) {
     if (!dirty(tab) || !tab.file || tab.loading || tab.saving || tab.conflict) return;
@@ -68,12 +64,13 @@ function editor(project:string) {
 }
 export function useEditor(project:string) {
   const session = editor(project);
-  return {session,...useSyncExternalStore(session.subscribe,session.read)};
+  return {session,tab:useSyncExternalStore(session.subscribe,session.read)};
 }
 window.addEventListener("ff:recover-drafts", event => {
   const recovery = (event as CustomEvent<Document>).detail;
   for (const session of sessions.values()) {
-    for (const tab of session.state.tabs.filter(dirty)) {
+    const tab=session.state;
+    if (tab && dirty(tab)) {
       const title = recovery.createElement("h2");
       title.textContent = session.project + " / " + tab.path;
       const content = recovery.createElement("pre");
@@ -83,5 +80,5 @@ window.addEventListener("ff:recover-drafts", event => {
   }
 });
 window.addEventListener("beforeunload", event => {
-  if (!pageRetired && [...sessions.values()].some(s => s.state.tabs.some(dirty))) { event.preventDefault(); event.returnValue=""; }
+  if (!pageRetired && [...sessions.values()].some(s => s.state && dirty(s.state))) { event.preventDefault(); event.returnValue=""; }
 });

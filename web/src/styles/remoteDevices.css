@@ -1,0 +1,41 @@
+.remote-device-settings,.device-pair-info,.remote-device-row {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-width:0; font-size:var(--font-control);
+}
+.remote-device-settings { container-type:inline-size; padding-block:10px; }
+.remote-device-settings .device-heading h3 { margin:0; font-size:14px; font-weight:600; }
+.remote-device-settings :is(small,p) { margin:0; color:var(--muted); font-size:var(--font-caption); }
+.remote-device-settings [role=status] { color:var(--text); }
+.device-heading,.remote-device-title,.remote-device-controls,.device-actions {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0;
+}
+.device-heading { justify-content:space-between; }
+.device-badge {
+  display:inline-flex; align-items:center; gap:5px; min-height:20px; padding:0 7px; border-radius:20px;
+  background:var(--raised); color:var(--muted); font-size:var(--font-caption); white-space:nowrap;
+}
+.device-badge[data-online]::before { content:""; width:6px; height:6px; border-radius:50%; background:var(--muted); }
+.device-badge[data-online=true]::before { background:var(--status-done); }
+.device-input { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
+.remote-device-settings .ui-input { width:100%; min-width:0; }
+.remote-device-key {
+  display:grid; grid-template-columns:auto minmax(0,1fr); gap:14px; align-items:center;
+  border-top:1px solid var(--line); padding-top:12px;
+}
+.remote-device-key img { display:block; padding:8px; background:#fff; border-radius:var(--radius-large); max-width:100%; height:auto; }
+.device-pair-info input { font:13px monospace; }
+.device-actions .ui-button { padding-inline:7px; }
+.device-actions a { text-decoration:none; }
+.device-empty { padding:16px 0; text-align:center; }
+.remote-device-row { padding:10px; border:1px solid var(--line); border-radius:var(--radius-large); background:var(--stage); }
+.remote-device-title { flex-wrap:nowrap; }
+.remote-device-title strong { flex:1; min-width:0; overflow-wrap:anywhere; }
+.remote-device-controls { margin-inline-start:auto; gap:6px; }
+.device-revoke {
+  padding:8px; border:1px solid color-mix(in srgb,var(--danger) 40%,var(--line));
+  background:color-mix(in srgb,var(--danger) 6%,var(--surface)); border-radius:var(--radius-small); overflow-wrap:anywhere;
+}
+@container (width < 430px) {
+  .remote-device-key { grid-template-columns:minmax(0,1fr); }
+  .remote-device-key img { justify-self:center; }
+  .device-actions { gap:6px; }
+}

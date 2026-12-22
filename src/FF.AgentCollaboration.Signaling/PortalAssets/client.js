@@ -5,6 +5,11 @@ const file = document.getElementById("file");
 const result = document.getElementById("result");
 const gate = document.getElementById("gate");
 const loading = document.getElementById("loading");
+function progress(text) {
+  const label=loading.querySelector("span:last-child");
+  if (label.textContent!==text) label.textContent=text;
+}
+const relayHint="WebRTC 未连通，正在切换加密中继…";
 const forget = document.getElementById("forget");
 const storageKey = "ff-portal-credential-v1";
 const chunks = 32 * 1024;
@@ -57,7 +62,8 @@ function fromBase64(text) { return Uint8Array.from(atob(text),value=>value.charC
 function nonce(counter) { const iv=new Uint8Array(12); new DataView(iv.buffer).setBigUint64(4,counter); return iv; }
 
 class Tunnel {
-  constructor(socket, secret, room) {
+  constructor(socket, secret, room, relayOnly=false) {
+    this.relayOnly=relayOnly;
     this.socket=socket;
     this.secret=secret;
     this.room=room;
@@ -86,6 +92,7 @@ class Tunnel {
         gate.hidden=false;
         result.textContent="远程连接已断开，可重新连接。";
         form.querySelector("button").disabled=false;
+        form.querySelector("button").textContent="重新连接";
         if (this.ready && !opening && this.rtcLost && frameCredential) {
           // 新握手使用独立的加密帧序号。不可将旧 RTC 通道的半截数据直接换到信令套接字。
           void open(frameCredential,true,this.releaseBrowser);
@@ -105,6 +112,8 @@ class Tunnel {
       const derive=(side,usage)=>crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt,
         info:encoder.encode(`ff-portal-v1/${this.room}/${side}`)},key,{name:"AES-GCM",length:256},false,[usage]);
       [this.decrypt,this.encrypt]=await Promise.all([derive("host","decrypt"),derive("guest","encrypt")]);
+      if (this.closed.signal.aborted || this.socket.readyState!==WebSocket.OPEN) return;
+      if (!this.relayOnly) progress("正在验证配对凭证…");
       await this.send({type:"connect",name:name.value.trim(),kind:matchMedia("(max-width: 767px)").matches?"phone":"computer"});
       return;
     }
@@ -138,19 +147,23 @@ class Tunnel {
 
   async negotiate(iceServers,relayOnly) {
     const ready=this.waitFor("transport-ready",19000);
-    if (relayOnly) {
+    if (relayOnly || !globalThis.RTCPeerConnection) {
+      if (!relayOnly) progress(relayHint);
       await this.send({type:"transport",switch:false});
-      await ready;
+      if (!await ready) throw new Error("加密中继未就绪，请重新连接。");
       return;
     }
     let peer,channel,offered=false,opened=false;
     try {
-      if(!globalThis.RTCPeerConnection) throw new Error("WebRTC unavailable");
+      progress("正在建立 WebRTC 连接…");
       peer=new RTCPeerConnection({iceServers});
       channel=peer.createDataChannel("ff-portal-v1",{ordered:true});
       channel.binaryType="arraybuffer";
       channel.onmessage=event=>this.onPacket(event);
-      await peer.setLocalDescription(await peer.createOffer());
+      // Bound browser SDP calls by the same transport deadline as the handshake.
+      const untilReady=operation=>Promise.race([operation,ready.then(()=>{throw new Error("协商已结束");})]);
+      const offer=await untilReady(peer.createOffer());
+      await untilReady(peer.setLocalDescription(offer));
       await new Promise(resolve=>{
         const finish=()=>{clearTimeout(timer);peer.removeEventListener("icegatheringstatechange",changed);resolve();};
         const changed=()=>{if(peer.iceGatheringState==="complete")finish();};
@@ -163,7 +176,7 @@ class Tunnel {
       offered=true;
       const response=await Promise.race([answer,ready.then(()=>null)]);
       if(response?.sdp) {
-        await peer.setRemoteDescription({type:"answer",sdp:response.sdp});
+        await untilReady(peer.setRemoteDescription({type:"answer",sdp:response.sdp}));
         opened=await new Promise(resolve=>{
           const timer=setTimeout(()=>resolve(false),6500);
           if(channel.readyState==="open") {clearTimeout(timer);resolve(true);}
@@ -171,8 +184,16 @@ class Tunnel {
         });
       }
     } catch { /* 继续使用已加密的信令连接。 */ }
-    await this.send({type:"transport",switch:offered && opened});
-    const selected=await ready;
+    if (!opened) progress(relayHint);
+    let selected;
+    try {
+      await this.send({type:"transport",switch:offered && opened});
+      selected=await ready;
+      if (!selected) throw new Error("传输协商超时，请重新连接。");
+    } catch (error) {
+      peer?.close();
+      throw error;
+    }
     if(selected?.rtc && opened) {
       this.rtcPeer=peer;
       this.rtcChannel=channel;
@@ -181,7 +202,10 @@ class Tunnel {
         this.rtcLost=true;
         this.socket.close();
       };
-    } else peer?.close();
+    } else {
+      progress(relayHint);
+      peer?.close();
+    }
   }
 
   route(data,port,socket) {
@@ -232,15 +256,17 @@ async function connect(ticket,relayOnly=false) {
   }
   const mac=await crypto.subtle.importKey("raw",secret,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
   const token=hex(new Uint8Array(await crypto.subtle.sign("HMAC",mac,encoder.encode("ff-portal-guest-v1"))));
+  let reachedHost=false;
   for(let attempt=0;attempt<5;attempt++) {
     const address=new URL(`/api/portal/${room}/guest`,location.href);
     address.protocol="wss:";
     let socket;
+    if (!relayOnly) progress("正在连接信令服务器…");
     try { socket=new WebSocket(address,["ff-portal-v1",token]); }
     catch { throw new Error("当前浏览器无法建立 WSS 连接，请在系统浏览器打开。"); }
-    const tunnel=new Tunnel(socket,secret,room);
+    const tunnel=new Tunnel(socket,secret,room,relayOnly);
     const response=await new Promise(resolve=>{
-      const deadline=setTimeout(()=>socket.close(),6000);
+      const deadline=setTimeout(()=>{ tunnel.accept(false); socket.close(); },6000);
       tunnel.accept=value=>{ clearTimeout(deadline); resolve(value); };
     });
     if (response?.credential) {
@@ -250,12 +276,17 @@ async function connect(ticket,relayOnly=false) {
       return connect(response.credential,relayOnly);
     }
     if (response) {
-      if(response.rtc) await tunnel.negotiate(response.iceServers || [],relayOnly);
+      if(response.rtc) {
+        try { await tunnel.negotiate(response.iceServers || [],relayOnly); }
+        catch (error) { socket.close(); throw error; }
+      }
       return {tunnel,credential:ticket};
     }
+    reachedHost ||= !!tunnel.decrypt;
     await new Promise(resolve=>setTimeout(resolve,1000));
   }
-  throw new Error("工作台未连接，或者配对码已过期或使用过。");
+  throw new Error(reachedHost ? "主电脑未确认配对凭证，请检查配对码或重新配对。" :
+    "未能通过信令连接主电脑，请检查网络、主电脑在线状态和配对码有效期。");
 }
 
 function showWorkbench(credential) {
@@ -360,7 +391,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
   const button=form.querySelector("button");
   button.disabled=true;
   gate.hidden=true;
-  loading.querySelector("span:last-child").textContent="正在连接工作台…";
+  progress(relayOnly ? "连接波动，正在重连加密中继…" : "正在检查连接环境…");
   loading.hidden=false;
   let releaseBrowser,tunnel,credential,relayRetry;
   try {
@@ -394,7 +425,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
         bridge=true;
       }
     }
-    if (bridge) loading.querySelector("span:last-child").textContent="正在通过加密通道加载工作台…";
+    progress(tunnel.rtcChannel ? "正在加载工作台（WebRTC 直连）…" : "正在加载工作台（加密中继）…");
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
     const reused=!!iframe && frameCredential===credential;
     const frame=showWorkbench(credential);
@@ -408,7 +439,8 @@ async function open(ticket,relayOnly=false,heldBrowser) {
     failed?.socket.close();
     if (iframe) iframe.hidden=true;
     gate.hidden=false;
-    result.textContent=error.message;
+    button.textContent="重新连接";
+    result.textContent=/[一-鿿]/.test(error.message) ? error.message : "远程连接失败，请检查浏览器权限与网络后重新连接。";
   } finally {
     if (!active && !relayRetry) releaseBrowser?.();
     loading.hidden=true;

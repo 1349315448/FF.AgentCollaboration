@@ -271,6 +271,27 @@ test("portal forwards multipart bytes when WebKit does not expose the body strea
   }
 });
 
+test("only transient Portal state and chat reads get a grace period",async()=>{
+  function api(remoteWorkbench,reply) {
+    const exports={};
+    runInContext(apiModule,createContext({exports,FormData,Headers,Response,Blob,
+      require:()=>({pageId:"view",remoteWorkbench}),fetch:reply}));
+    return exports.request;
+  }
+  const offline=()=>new Response("<html>offline</html>",{status:503});
+  const read=api(true,offline);
+  for (const path of ["/state?topic=abc","/topics/abc/chat?refresh=id"])
+    await assert.rejects(read(path),{transientRead:true,status:503});
+  await assert.rejects(api(true,async()=>{throw new TypeError("network");})("/state"),{transientRead:true});
+  await assert.rejects(api(true,()=>new Response("bad json"))("/state"),{transientRead:true});
+  for(const method of ["POST","PUT","DELETE"])
+    await assert.rejects(read("/topics/abc/chat",{method}),{transientRead:false,message:"操作失败，请检查工作台连接"});
+  await assert.rejects(api(false,offline)("/state"),{transientRead:false});
+  await assert.rejects(read("/topics/abc/chat/item"),{transientRead:false});
+  await assert.rejects(api(true,()=>Response.json({error:"真实错误"},{status:503}))("/state"),
+    {transientRead:false,message:"真实错误"});
+});
+
 test("legacy remote and PWA small forms buffer before fetch, other local and large forms stay streamed", async () => {
   function basedOn(remoteWorkbench,controller) {
     const options=[];
@@ -487,7 +508,7 @@ test("a closed EventSource reconnects once with the original view after its work
   assert.equal(page.timers.size, 0, "a CONNECTING stream retries natively");
   original.error(2);
   original.error(2);
-  assert.equal(page.connection.dataset.state, "offline");
+  assert.equal(page.connection.dataset.state, "connecting");
   page.reconnect();
   assert.deepEqual(page.requests, ["/api/page"]);
   assert.deepEqual(page.sources.map(source => source.url), [original.url, original.url]);

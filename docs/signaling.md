@@ -161,4 +161,6 @@ openssl s_client -connect ffacp.cn:443 -servername ffacp.cn -verify_hostname ffa
 
 先在同一版本源码中运行 npm --prefix web run build，再构建信令和工作台。信令将公开的工作台入口、脚本、样式和图片嵌入程序集。更新工作台本身不会更新信令里的静态前端。反向代理需让 /portal、/portal/*、/assets/*、/vendor/*、/theme-bootstrap.js、/platform-mark.svg、/page-inactive.html 及既有 WSS 路径到达信令。不得把工作台业务 API 反代到公网。保留 HTTPS、WebSocket 升级、CSP 和不缓存策略。
 
+门禁页底部可查看备案号。连接时按实际握手、凭证验证和传输协商显示进度。加载工作台时显示最终通道（WebRTC 直连或加密中继）。直连中断后会尝试通过加密中继重连，失败后按页面提示检查并点「重新连接」。
+
 无 Service Worker 或注册被拒时自动使用 /portal/bridge。没有 WebRTC 时沿用加密 WSS 中继。微信需允许本地存储，浏览器限制下载时可先用附件预览。上线后用临时测试设备核对微信真机扫码、发送附件、切后台重连和吊销。

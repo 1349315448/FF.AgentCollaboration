@@ -48,11 +48,11 @@ export function IdleSleepSettings() {
     }
   }
 
-  return <section>
+  return <section className="ui-section" data-loading={saved===undefined&&!notice}>
     <h3 id="idle-sleep-heading">Agent 休眠</h3>
     <form aria-labelledby="idle-sleep-heading" onSubmit={save} noValidate>
-      <label className="ui-field theme-field" htmlFor="idle-sleep-minutes">空闲自动休眠（分钟）
-        <input id="idle-sleep-minutes" type="number" min={0} max={1440} step={1} required
+      <label className="ui-row" htmlFor="idle-sleep-minutes">空闲自动休眠（分钟）
+        <input className="ui-input" id="idle-sleep-minutes" type="number" min={0} max={1440} step={1} required
           aria-describedby="idle-sleep-hint idle-sleep-feedback" aria-invalid={invalid || undefined}
           value={value} disabled={saved === undefined || saving}
           onChange={event => { setValue(event.target.value); setInvalid(false); setNotice(""); }} />
@@ -63,7 +63,7 @@ export function IdleSleepSettings() {
           onClick={() => { setNotice(""); setAttempt(count => count + 1); }}>重试</button> :
         <button className="ui-button ui-button--secondary" type="submit"
           disabled={saved === undefined || saving || value === String(saved)}>{saving ? "正在保存…" : "保存休眠设置"}</button>}
-      <p id="idle-sleep-feedback" role="status">{notice || (saved === undefined ? "正在加载…" : "")}</p>
+      <p id="idle-sleep-feedback" role="status">{notice}</p>
     </form>
   </section>;
 }

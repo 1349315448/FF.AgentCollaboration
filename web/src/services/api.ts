@@ -45,8 +45,19 @@ export async function request<T = unknown>(path: string, { method = "GET", body,
     headers.set("Content-Type", "application/json");
     options.body = JSON.stringify(body);
   }
-  const response = direct ? await uploadPortalForm(url,body,headers,signal) : await fetch(url,options);
+  const syncRead = remoteWorkbench && method==="GET" && /^\/(state|topics\/[^/]+\/chat)(?:\?|$)/.test(path);
+  let response:Response;
+  try {
+    response = direct ? await uploadPortalForm(url,body,headers,signal) : await fetch(url,options);
+  } catch (error) {
+    if (!syncRead || signal?.aborted) throw error;
+    throw Object.assign(new Error("暂未连上主电脑"),{transientRead:true});
+  }
   const result = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) throw Object.assign(new Error(result?.error || "操作失败，请检查工作台连接"), { status:response.status });
+  const transientRead = syncRead && !result?.error &&
+    (response.ok ? result===null : response.status===408 || response.status>=500);
+  if (transientRead || !response.ok) throw Object.assign(
+    new Error(result?.error || (syncRead ? "暂时无法读取工作台数据" : "操作失败，请检查工作台连接")),
+    {status:response.status,transientRead});
   return result;
 }

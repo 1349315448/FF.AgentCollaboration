@@ -58,6 +58,10 @@ export function App() {
           {mobile && mobileSurface==="topics" && <MobileTopics onSelect={()=>setMobileSurface("chat")}/>}
           <SettingsDrawer mobile={mobile} mobileActive={mobileSurface==="settings"} openMobile={openMobileSettings}/>
           <p id="mention-notice" className="banner" role="status" hidden></p>
+          <div id="connection-retry" role="status" hidden>
+            <span id="connection-retry-text" />
+            <button type="button" id="connection-retry-button" className="ui-button ui-button--ghost ui-button--compact">重新同步</button>
+          </div>
           <p id="connection-error" className="banner" role="alert" hidden></p>
           <div id="navigation-loading" role="status" aria-atomic="true" hidden>
             <span className="navigation-mark" aria-hidden="true">

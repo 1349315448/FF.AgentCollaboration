@@ -119,7 +119,7 @@ function Collaboration({entry,topic,topics,close,switchTopic,applicationSent}:Pr
       <button type="button" className="icon-button" aria-label="关闭协作" onClick={close}>×</button>
     </header>
     <div hidden={past} className="collab-navigation">
-      <nav className="group-collab-tabs" role="tablist" aria-label="协作功能">
+      <nav className="ui-tabs group-collab-tabs" role="tablist" aria-label="协作功能">
         {tabs.map((label,i)=><button key={label} role="tab" id={"collab-tab-"+i} aria-controls={"collab-panel-"+i}
           aria-selected={tab===i} tabIndex={tab===i?0:-1} onClick={()=>navigate(i)} onKeyDown={e=>{
             const index=({Home:0,End:2,ArrowLeft:(i+2)%3,ArrowRight:(i+1)%3} as Record<string,number>)[e.key];
@@ -145,7 +145,7 @@ function Collaboration({entry,topic,topics,close,switchTopic,applicationSent}:Pr
         {visited&&<ShareTemplatesSection topic={topic} roster={roster} version={version} invalidated={()=>reset(n=>n+1)} query={query}/>}
       </div>
       {past&&<div className="group-collab-body"><strong>{topic.name} · 已结束的协作</strong>
-        {history.map(g=><article key={g.id} className="collab-card"><strong>{g.remote.name||g.user}</strong>
+        {history.map(g=><article key={g.id} className="ui-card collab-card"><strong>{g.remote.name||g.user}</strong>
           <span>{collaborationDecisionLabel(g)} · {g.purpose}</span></article>)}
         {!history.length&&<p>本组暂无历史记录。</p>}</div>}
       <div hidden={tab!==1||past} role="tabpanel" aria-labelledby="collab-tab-1" id="collab-panel-1" className="group-collab-body">
@@ -234,7 +234,7 @@ function ShareTemplatesSection({topic,roster,version,query,invalidated}:{topic:T
     const scope=item.selection?.memberMode==="selected"
       ? item.selection.members.map(id=>roster.find(v=>v.agent.id===id)?.agent.name??id.slice(0,8)).join("、")
       : "整个小组（含未来成员）";
-    return <div key={item.id} className="collab-card">
+    return <div key={item.id} className="ui-card collab-card">
       <div className="group-share-card-head"><strong>{item.purpose}</strong>
         <span>{item.connection==="rtc"?"跨内网":"直连"} · {formatInviteExpiry(item.expiresAt,item.connection)}</span></div>
       <div className="group-share-card-meta"><span>{scope}</span>
@@ -489,7 +489,7 @@ function ManageGroupDetail({topic,group,roster,presence,expanded,toggle}:{
   }
   const paused=group.policy.paused;
   const showEditor=editable||canOpen;
-  return <article className="collab-card" id={"collab-"+group.id}>
+  return <article className="ui-card collab-card" id={"collab-"+group.id}>
     <div className="group-share-card-head">
       <strong>{group.remote.name||group.user||"外部小组"}</strong>
       <span>{incoming||waiting?collaborationDecisionLabel(group):groupDirectionLabel(group)+" · "+groupConnectionLabel(group,presence)}</span>
@@ -513,7 +513,7 @@ function ManageGroupDetail({topic,group,roster,presence,expanded,toggle}:{
       </div>
     </div>}
     <div className="collab-controls">
-      {showEditor&&<button className="button primary" aria-expanded={expanded} disabled={busy} onClick={toggle}>
+      {showEditor&&<button className={expanded?"button":"button primary"} aria-expanded={expanded} disabled={busy} onClick={toggle}>
         {expanded?"收起设置":incoming?"审批申请":client?"向对方开放":"修改权限"}</button>}
       {!waiting&&!incoming&&group.policy.status==="approved"&& (client||!!topic.leaderWindowId)&&
         <button className="button" disabled={busy} onClick={()=>void act(()=>configure(!paused,!!group.policy.commandAuthorized),paused?"已取消本方暂停":"已暂停协作")}>

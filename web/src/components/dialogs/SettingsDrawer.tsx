@@ -11,6 +11,7 @@ export function SettingsDrawer({mobile,mobileActive,openMobile}:{
 }) {
   const [category,select] = useState<SettingsCategory|null>(null);
   const [desktopOpen,setDesktopOpen] = useState(false);
+  const [wide,setWide] = useState(false);
   const desktop = useRef<HTMLDialogElement>(null);
   const mobileSlot = useRef<HTMLDivElement>(null);
   const desktopSlot = useRef<HTMLDivElement>(null);
@@ -25,13 +26,18 @@ export function SettingsDrawer({mobile,mobileActive,openMobile}:{
     return ()=>content.remove();
   },[mobile,content]);
 
+  function dismiss() {
+    setDesktopOpen(false);
+    if (!mobile) select(null);
+  }
   useEffect(() => {
     const open = (event:Event) => {
       const devices = (event as CustomEvent).detail === "devices";
       if (devices) select("devices");
       if (mobile) openMobile();
       else {
-        if (!devices && !desktopOpen) select("general");
+        if (!devices && !desktop.current?.open) select("general");
+        if (desktopOpen && !desktop.current?.open) desktop.current?.showModal();
         setDesktopOpen(true);
       }
     };
@@ -47,24 +53,30 @@ export function SettingsDrawer({mobile,mobileActive,openMobile}:{
   },[desktopOpen,mobile]);
 
   useEffect(() => {
-    setSettingsActive(active);
-    return ()=>setSettingsActive(false);
-  },[active]);
+    setSettingsActive(active,visibleCategory);
+    content.querySelector(".settings-scroll")?.scrollTo({top:0});
+  },[active,visibleCategory,content]);
+  useEffect(()=>()=>setSettingsActive(false,null),[]);
 
   useEffect(() => {
     if (mobileActive && mobile && category) {
-      content.querySelector(".settings-scroll")?.scrollTo({top:0});
       back.current?.focus({preventScroll:true});
     }
   },[mobileActive,mobile,category,content]);
 
   return <>
-    <dialog ref={desktop} id="settings-dialog" className="ui-dialog ui-dialog--large" closedby="any"
-      aria-labelledby="settings-title" onClose={()=>{setDesktopOpen(false);if (!mobile) select(null);}}>
+    <dialog ref={desktop} id="settings-dialog" data-wide={wide} className="ui-dialog ui-dialog--large" closedby="any"
+      aria-labelledby="settings-title" onCancel={dismiss}
+      onClose={event=>{if (!event.currentTarget.open) dismiss();}}
+      onClick={event=>{
+        if (event.target===event.currentTarget && event.clientX<event.currentTarget.getBoundingClientRect().left) dismiss();
+      }}>
       <header className="dialog-header">
         <h2 id="settings-title">工作台设置</h2>
+        <button type="button" className="ui-button ui-button--compact" id="settings-wide" aria-pressed={wide}
+          onClick={()=>setWide(value=>!value)}>{wide?"恢复默认宽度":"宽屏"}</button>
         <button type="button" className="icon-button" id="close-settings" aria-label="关闭配置"
-          onClick={()=>desktop.current?.close()}>×</button>
+          onClick={dismiss}>×</button>
       </header>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="设置分类">

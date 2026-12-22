@@ -126,21 +126,14 @@ async function settingsEnvironment(signal) {
   }));
 }
 
-async function loadSettings(signal) {
-  resetMentionRecorder();
+async function loadPaths(signal) {
   byId("save-paths").disabled = true;
-  for (const id of ["settings-paths","settings-engines","settings-environment"]) byId(id).textContent = "正在检测…";
-  settingsNote("");
+  byId("settings-paths").replaceChildren();
   byId("settings-database").textContent = "";
-  const results = await Promise.allSettled([
-    request("/settings",{signal}).then(paths => {
-      if (signal.aborted) return;
-      renderPaths(paths);
-      byId("save-paths").disabled = false;
-    }),
-    settingsEngines(signal), settingsEnvironment(signal)
-  ]);
-  if (!signal.aborted && results.some(result => result.status === "rejected")) settingsNote("部分配置未能读取。若刚更新工作台，请在下次启动后重新打开配置。");
+  const paths = await request("/settings",{signal});
+  if (signal.aborted) return;
+  renderPaths(paths);
+  byId("save-paths").disabled = false;
 }
 byId("save-paths").onclick = async event => {
   const save = event.currentTarget;
@@ -149,7 +142,7 @@ byId("save-paths").onclick = async event => {
     const paths = await request("/settings", {method:"PUT", body:{data_dir:byId("path-data_dir").value}});
     renderPaths(paths);
     settingsNote("目录已保存");
-    await settingsEnvironment();
+    loaded.delete("engines");
   } catch (error) { settingsNote(error.message); }
   finally { save.disabled = false; }
 };
@@ -205,11 +198,43 @@ async function storeMentionKey(chord) {
 }
 mentionSave.onclick = () => storeMentionKey(recordedChord);
 mentionReset.onclick = () => storeMentionKey(null);
-let settingsLoad;
-subscribeSettingsActivity(active => {
-  settingsLoad?.abort();
-  if (active) {
-    settingsLoad = new AbortController();
-    void loadSettings(settingsLoad.signal);
+// The drawer owns one load cycle. Engine detection also starts a release check per CLI.
+const READ_ERROR = "部分配置未能读取，请重新进入该分类重试。";
+let settingsLoad, currentCategory;
+function clearReadError() {
+  if (byId("settings-feedback")?.textContent === READ_ERROR) settingsNote("");
+}
+const loaded = new Set();
+subscribeSettingsActivity((active,category) => {
+  if (!active || currentCategory !== category) clearReadError();
+  currentCategory = active ? category : undefined;
+  if (!active) {
+    settingsLoad?.abort();
+    settingsLoad = undefined;
+    loaded.clear();
+    return;
   }
+  if (!settingsLoad) {
+    settingsLoad = new AbortController();
+    resetMentionRecorder();
+    settingsNote("");
+  }
+  if (loaded.has(category)) return;
+  const {signal} = settingsLoad;
+  const tasks = [];
+  if (category === "general") tasks.push(loadPaths(signal));
+  if (category === "engines") {
+    for (const id of ["settings-engines","settings-environment"]) byId(id).textContent = "正在检测…";
+    tasks.push(settingsEngines(signal),settingsEnvironment(signal));
+  }
+  if (!tasks.length) return;
+  loaded.add(category);
+  void Promise.allSettled(tasks).then(results=>{
+    if (signal.aborted) return;
+    const failed = results.some(result=>result.status==="rejected");
+    if (failed) loaded.delete(category);
+    if (currentCategory !== category) return;
+    if (failed) settingsNote(READ_ERROR);
+    else clearReadError();
+  });
 });
