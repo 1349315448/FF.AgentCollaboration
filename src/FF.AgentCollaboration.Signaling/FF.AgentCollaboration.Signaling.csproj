@@ -1,12 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <Version>1.0.11</Version>
+    <Version>1.0.12</Version>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="PortalAssets/*" />
+    <!-- Bundle only the public production UI, never a writable host directory. -->
+    <EmbeddedResource Include="../FF.AgentCollaboration/wwwroot/assets/*.js;../FF.AgentCollaboration/wwwroot/assets/*.css;../FF.AgentCollaboration/wwwroot/assets/*.webp;../FF.AgentCollaboration/wwwroot/assets/*.svg" LogicalName="PortalUI/assets/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../FF.AgentCollaboration/wwwroot/vendor/*.js;../FF.AgentCollaboration/wwwroot/vendor/*.css" LogicalName="PortalUI/vendor/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../FF.AgentCollaboration/wwwroot/index.html;../FF.AgentCollaboration/wwwroot/theme-bootstrap.js;../FF.AgentCollaboration/wwwroot/platform-mark.svg;../FF.AgentCollaboration/wwwroot/page-inactive.html" LogicalName="PortalUI/%(Filename)%(Extension)" />
     <Compile Include="../Shared/ManagedUpdates.cs" Link="Infrastructure/Updates/ManagedUpdates.cs" />
     <Compile Include="../Shared/UpdateSupervisor.cs" Link="Infrastructure/Updates/UpdateSupervisor.cs" />
   </ItemGroup>

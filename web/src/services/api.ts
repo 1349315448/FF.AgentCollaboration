@@ -31,7 +31,7 @@ export async function request<T = unknown>(path: string, { method = "GET", body,
   const direct=remoteWorkbench && method==="POST" && body instanceof FormData && portalAttachmentRoute(url)
     && new URLSearchParams(window.location.search).get("upload")==="1";
   if (!direct && body instanceof FormData) {
-    const controlled=typeof navigator!=="undefined" && navigator.serviceWorker?.controller;
+    const controlled=!remoteWorkbench && typeof navigator!=="undefined" && navigator.serviceWorker?.controller;
     const encoded=(remoteWorkbench || controlled) && smallForm(body) ? await encodeForm(body) : null;
     const type=encoded?.headers.get("Content-Type");
     if (encoded && type) {

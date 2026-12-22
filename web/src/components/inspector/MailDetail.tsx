@@ -1,3 +1,4 @@
+import {ApiDownload} from "../PortalMedia";
 import {useEffect,useState} from "react";
 import {request} from "../../services/api";
 import {copyText} from "../../services/clipboard";
@@ -36,7 +37,7 @@ export function MailDetail({reference}:{reference:string}){
   return <section className="mail-detail"><h3>{peerRoute??[local?.from??detail?.from,local?.to].filter(Boolean).join(" → ")}</h3>
     <small>{stamp?new Date(stamp).toLocaleString():""}　{state}</small><p style={{whiteSpace:"pre-wrap"}}>{text}</p>
     {attachments.length>0&&<ul aria-label="协作附件">{attachments.map(file=><li key={file.id}>
-      <a href={"/api/peers/mail/"+id+"/attachments/"+file.id} download={file.name}>{file.name}</a>
+      <ApiDownload href={"/api/peers/mail/"+id+"/attachments/"+file.id} download={file.name}>{file.name}</ApiDownload>
       <small>　{Math.ceil(file.bytes/1024)} KB</small></li>)}</ul>}
     {document&&<Markdown skipHtml remarkPlugins={[remarkGfm]} components={{img:({alt})=><span>{alt}</span>,a:({children})=><span>{children}</span>}}>{document}</Markdown>}
     <div className="preview-tools"><button disabled={busy||!text} onClick={()=>action(()=>copyText(text),"已复制")}>复制</button>

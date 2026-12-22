@@ -1,3 +1,4 @@
+import {ApiDownload} from "../PortalMedia";
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
 import type { FileView } from "./workspaceFiles";
@@ -34,7 +35,7 @@ export default function ChatFilePreview({selection}:{selection:ChatFileSelection
       <PreviewTitleBar path={displayPath} openFolderRoute={entry.route+"/open-folder"}>
         {entry.project&&entry.path&&<button type="button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",
           {detail:{project:entry.project,path:entry.path}}))}>在文件中定位</button>}
-        <a className="attachment-link" href={"/api"+entry.route} download={entry.name}>下载附件</a>
+        <ApiDownload className="attachment-link" href={"/api"+entry.route} download={entry.name}>下载附件</ApiDownload>
       </PreviewTitleBar>
       {!file?<p className="inspector-empty" role="status">{error||"正在打开附件…"}</p>:
        file.kind==="text"?(/\.md$/i.test(file.path)?<article className="markdown-preview"><MarkdownBody content={file.content??""}/></article>

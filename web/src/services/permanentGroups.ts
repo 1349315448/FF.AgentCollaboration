@@ -88,9 +88,9 @@ export function parseGroupShare(value:string) {
 
 export async function endGroupCollaboration(group:GroupCollaborationView) {
   const withdraw=canWithdrawGroupApplication(group);
-  const client=isOneWayClient(group);
-  const label=withdraw?"撤回申请":client?"移除接入":"停止开放";
-  const prompt=withdraw?"撤回这条协作申请？":client?"移除这个已接入的外部协作？":"停止向对方开放本组 Agent？";
+  const label=withdraw?"撤回申请":"解除连接";
+  const prompt=withdraw?"撤回这条协作申请？":isOneWayClient(group)?"解除后将无法使用对方开放的 Agent。":isOneWayProvider(group)?
+    "解除后对方将无法使用本组 Agent。":"解除双向连接后，双方都将停止协作。再次协作需要重新申请。";
   if (!await confirmAction(prompt,{title:label,confirmLabel:label,danger:true})) return false;
   await request("/peers/groups/"+group.id,{method:"PUT",body:{memberMode:group.memberMode,members:group.members,
     policy:{...group.policy,action:"revoke"}}});

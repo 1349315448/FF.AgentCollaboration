@@ -124,6 +124,8 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 首帧、重连、宿主换代或修订缺口触发完整快照和当前群聊同步。切回前台通过 `GET /api/events/revision` 核对，发现落后时重新订阅。旧服务端的 `state` 仍触发完整同步。隔离验证见 `tests/benchmark_state.py`、`tests/check_state_sync.py`、`tests/check_confirmations.py` 和 `tests/check_portal_initial_sync.cjs`。
 
+**无 Service Worker 的 Portal。** 安全上下文、WebCrypto、流式传输、WSS 和本地存储在配对前检查。正常浏览器以 /portal/app 走原 Worker。首次注册不可用时，/portal/bridge 使用信令编译时嵌入的工作台静态前端。iframe 禁止直接联网获取业务数据，受限 fetch 与事件流复用 Worker 的 proxy.js、MessagePort、原加密隧道和宿主远程鉴权。图片、文档及下载用临时 Blob URL。父页核对来源、当前子窗口和请求标识，换设备销毁旧帧。同设备重连只恢复订阅和读取，不重放写操作。
+
 **远程首屏。** Portal 在当前小组快照和最近消息都同步后撤下连接遮罩。读取消息时已收到更新通知，先补读最新消息。重连复用原页面和草稿，在新连接上重新订阅状态并同步首屏。
 
 **聊天模式与清理。** 聊天模式只切换浏览器布局，后台终端沿用原会话和收件流程。`StorageCleanupEndpoints` 将消息清理和缓存回收分成独立入口。消息清理只删除 SQLite 中的历史记录并保留在途投递。`WorkbenchStore.Cache` 在写事务内核对 `inbox` 和 `chat_post` 引用，保护尚未入库的上传，并通过目录句柄回收当前交接目录中的托管 Markdown 和数据目录内的群聊上传缓存。具有工作台控制权限的当前页面可操作缓存，归档、知识库、会话和项目产物保留。

@@ -156,3 +156,9 @@ openssl s_client -connect ffacp.cn:443 -servername ffacp.cn -verify_hostname ffa
 发起方发送 `{"type":"offer","sdp":"…"}`，加入方发送 `{"type":"answer","sdp":"…"}`。协议也支持 `{"type":"ice","candidate":{…}}` 与 `{"type":"ice-complete"}`。房间票据到期后，已经建立的直连和中继连接可继续传输。信令服务重启会断开内置中继，并清除内存中的房间。需要重新配对时，由提供方生成新分享链接。
 
 运行 `tests/check_signaling.ps1 -Dll <信令 DLL>` 可验证邀请与信令。运行 `tests/check_signaling_tls.ps1 -Dll <信令 DLL> -WorkbenchDll <工作台 DLL>` 可验证 TLS 续期及工作台指纹校验。
+
+### 微信等内置浏览器
+
+先在同一版本源码中运行 npm --prefix web run build，再构建信令和工作台。信令将公开的工作台入口、脚本、样式和图片嵌入程序集。更新工作台本身不会更新信令里的静态前端。反向代理需让 /portal、/portal/*、/assets/*、/vendor/*、/theme-bootstrap.js、/platform-mark.svg、/page-inactive.html 及既有 WSS 路径到达信令。不得把工作台业务 API 反代到公网。保留 HTTPS、WebSocket 升级、CSP 和不缓存策略。
+
+无 Service Worker 或注册被拒时自动使用 /portal/bridge。没有 WebRTC 时沿用加密 WSS 中继。微信需允许本地存储，浏览器限制下载时可先用附件预览。上线后用临时测试设备核对微信真机扫码、发送附件、切后台重连和吊销。

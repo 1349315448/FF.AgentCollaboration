@@ -1,12 +1,15 @@
+import {useMediaUrl} from "../PortalMedia";
 import { lazy, Suspense, useState, useCallback, useEffect, useRef, type PointerEvent } from "react";
 import type { FileView } from "./workspaceFiles";
 
 const OfficePreview=lazy(()=>import("./OfficePreview"));
 export default function RichPreview({file,url}:{file:FileView;url:string}) {
-  if(file.kind==="pdf") return <iframe className="document-frame" title={"PDF · "+file.path} src={url}/>;
+  const media=useMediaUrl(url,["image","pdf","video"].includes(file.kind),file.kind==="pdf");
+  if(!media)return <p className="inspector-empty">{media===""?"文件加载失败":"正在读取…"}</p>;
+  if(file.kind==="pdf") return <iframe className="document-frame" title={"PDF · "+file.path} src={media}/>;
   if(file.kind==="excel" || file.kind==="ppt") return <Suspense fallback={<p className="inspector-empty">正在加载文档…</p>}><OfficePreview kind={file.kind} url={url} path={file.path}/></Suspense>;
-  if(file.kind==="image") return <ImagePreview key={url} file={file} url={url}/>;
-  if(file.kind==="video") return <VideoPreview path={file.path} url={url}/>;
+  if(file.kind==="image") return <ImagePreview key={url} file={file} url={media}/>;
+  if(file.kind==="video") return <VideoPreview path={file.path} url={media}/>;
   return <p className="inspector-empty">{file.kind==="legacy-ppt"?"请将旧版 .ppt 另存为 .pptx 后预览":file.kind==="large"?"文件超过预览上限（文本 512 KiB，图片与办公文档 20 MiB，视频 100 MiB）":"此文件格式暂不支持预览"}</p>;
 }
 

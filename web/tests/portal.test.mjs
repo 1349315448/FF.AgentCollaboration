@@ -31,12 +31,13 @@ function loadGate(id, onRequest, saved = null) {
     } },
     window,
     navigator: { serviceWorker: { addEventListener: (type, receive) => listeners.set(type, receive) } },
-    crypto, TextEncoder, TextDecoder, btoa, atob,
+    crypto, URLSearchParams, TextEncoder, TextDecoder, btoa, atob,
     location, history: { replaceState: (_, __, url) => { location.hash = ""; replaced.push(url); } },
     localStorage: { getItem: () => saved },
     matchMedia: () => ({ matches: false }), fixtureRoute: onRequest, child
   });
   runInContext(clientSource, context);
+  runInContext("tab = newTab()", context);
   if (onRequest) runInContext("active = { route: fixtureRoute }", context);
   runInContext("iframe = { contentWindow:child }",context);
   return {
@@ -200,15 +201,20 @@ function loadWorker(clients) {
   const handlers = new Map();
   const upstream = [];
   // Real MessagePorts with an independent JS realm for each worker start.
-  runInContext(workerSource, createContext({
+  const scope=createContext({
     self: {
       location: { origin },
       clients: { get: async id => clients.find(client => client.id === id), matchAll: async () => clients },
       addEventListener: (type, handle) => handlers.set(type, handle)
     },
     fetch: async request => { upstream.push(request.url); return new Response(null, { status: 404 }); },
-    URL, Response, Headers, MessageChannel, ReadableStream, TextDecoder, clearTimeout, setTimeout
-  }));
+    URL, Response, Headers, MessageChannel, ReadableStream, TextDecoder, clearTimeout, setTimeout,
+    importScripts(path) {
+      assert.equal(path,"/portal/proxy.js");
+      runInContext(readFileSync(new URL("proxy.js",assets),"utf8"),scope);
+    }
+  });
+  runInContext(workerSource,scope);
   return {
     upstream,
     register(parent) { handlers.get("message")({ data: { type: "portal-tab", tab: parent.tab }, source: parent, ports: [] }); },

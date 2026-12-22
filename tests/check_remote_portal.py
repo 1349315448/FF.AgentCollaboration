@@ -308,7 +308,7 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
     key = new_id() * 2
     signal_host=forwarded_signals if forwarded else signals
     env={"LOCALAPPDATA":str(root / "local")}
-    native_fixture=check_protocol and os.name=="nt"
+    native_fixture=(check_protocol or "--terminal" in sys.argv) and os.name=="nt"
     if native_fixture:
         fixture_root=root / "terminal-fixture"
         fixture_root.mkdir()
@@ -328,7 +328,8 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
         fixture=fixture_bin / "terminal.cmd"
         fixture.write_text('@dotnet "%~dp0TerminalFixture.dll" %*\n',encoding="ascii")
         env.update(FF_CODEX_EXE=str(fixture),OPENAI_API_KEY="test")
-    with patch.dict(os.environ, env), signal_host(signaling, root, key) as (origin, pin), \
+    from functools import partial
+    with patch("check_workbench.http",partial(http,timeout=45)), patch.dict(os.environ, env), signal_host(signaling, root, key) as (origin, pin), \
             host(workbench, state, project, startup_timeout=45) as base:
         from urllib.request import urlopen
         with urlopen(origin+"/api/signaling/v1/status",context=ssl._create_unverified_context(),timeout=7) as server:
@@ -360,7 +361,7 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
         first = http(base,"/api/access/devices/key",{},**view)[1]
         second = http(base,"/api/access/devices/key",{},**view)[1]
         (root / "second.ffkey").write_text(json.dumps(second),encoding="utf-8")
-        script = Path(__file__).with_name("check_remote_portal.cjs")
+        script = Path(__file__).with_name("check_portal_bridge.cjs" if "--bridge" in sys.argv else "check_remote_portal.cjs")
         entry=["dotnet",workbench] if Path(workbench).suffix==".dll" else [workbench]
         config={"base":base,"origin":origin,"spki":b64encode(bytes.fromhex(pin)).decode("ascii"),
                 "first":first,"second":str(root / "second.ffkey"),"topic":topic,"window":window,
@@ -370,11 +371,12 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
             status,terminal=http(base,"/api/windows",{"engine":"codex","name":"local terminal","topic":topic,
                                 "terminalMode":"native","newSession":True})
             assert status==200,terminal
+            config["terminalId"]=terminal["id"]
             config["terminal"]=base.replace("http:","ws:")+f"/api/windows/{terminal['id']}/terminal?page={page}"
         if check_protocol:
             protocol(config,view)
         else:
-            subprocess.run(["node",str(script)],input=json.dumps(config),text=True,encoding="utf-8",check=True,timeout=145)
+            subprocess.run(["node",str(script)],input=json.dumps(config),text=True,encoding="utf-8",check=True,timeout=210)
 
 
 def verify_domain(signaling, workbench, root):

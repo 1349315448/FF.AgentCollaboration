@@ -52,32 +52,31 @@ const views=JSON.parse(fs.readFileSync(fixture,"utf8"));
       assert.equal(await quick.isChecked(),false);
       const dialog=page.locator("#group-collaboration-dialog[open]");
       await chat.locator(".chat-header-actions").getByRole("button",{name:/^协作/}).click();
-      await dialog.getByRole("button",{name:/^协作管理/}).click();
-      await dialog.getByRole("button",{name:/^我开放的/}).click();
-      await dialog.getByRole("button",{name:/^移动端/}).click();
-      const setting=dialog.getByRole("checkbox",{name:"指挥授权",exact:true});
+      const card=dialog.locator("#collab-"+link);
+      await card.getByRole("button",{name:"修改权限"}).click();
+      const setting=card.getByRole("checkbox",{name:"指挥授权",exact:true});
       assert.equal(await setting.count(),0);
-      await dialog.locator(".group-members-panel select").selectOption("all");
+      await card.locator(".group-members-panel select").selectOption("all");
       assert.equal(await setting.isChecked(),false);
       const getLinks=async()=> (await (await page.request.get(base+"/api/peers")).json()).groups;
       async function toggle(on) {
         await setting.setChecked(on);
         const saved=page.waitForResponse(r=>r.url().endsWith("/peers/groups/"+link)&&r.request().method()==="PUT");
-        await dialog.getByRole("button",{name:/^保存/}).click();
+        await card.getByRole("button",{name:"保存指挥授权"}).click();
         assert.equal((await saved).status(),204);
-        await dialog.getByText("已保存",{exact:true}).waitFor();
+        await setting.waitFor({state:on?"visible":"detached"});
         const links=await getLinks();
         assert.equal(links.find(row=>row.id===link).policy.commandAuthorized,on);
         assert.equal(links.find(row=>row.id===otherLink).policy.commandAuthorized,true);
         assert.equal(links.find(row=>row.id===link).configuredMembers.length,1);
       }
       await toggle(true);
-      await dialog.locator(".group-collab-summary .group-command-badge").waitFor();
+      await card.locator(".group-collab-summary .group-command-badge").waitFor();
       assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1 &&
         el.getBoundingClientRect().right<=innerWidth+1));
       await page.screenshot({path:path.join(output,width+"-指挥授权.png")});
       await toggle(false);
-      await dialog.locator(".group-collab-summary .group-command-badge").waitFor({state:"detached"});
+      await card.locator(".group-collab-summary .group-command-badge").waitFor({state:"detached"});
       await dialog.getByRole("button",{name:"关闭协作"}).click();
 
       const mobileState=page.locator('[data-mobile-agent="'+leader+'"] .mobile-agent-state');

@@ -1,3 +1,4 @@
+import {ApiImage, ApiDownload} from "../PortalMedia";
 import { useState } from "react";
 import { isOpenQuestion } from "./chatModel";
 import { activityLabels, chatReads, navigation, openChatRecipient } from "../../services/navigation";
@@ -305,13 +306,13 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
             if(expired) return <div className="ui-artifact chat-attachment" key={file.key}><span className="chat-attachment-name">{file.name} · 已过期</span></div>;
             return <div className="ui-artifact chat-attachment" key={file.key}>
               {raster.test(file.name)&&<button type="button" className="chat-image" aria-label={"预览 "+file.name}
-                onClick={()=>locate(post,file)}><img loading="lazy" src={"/api"+route+"?view=inline"} alt={file.name}/></button>}
+                onClick={()=>locate(post,file)}><ApiImage lazy src={"/api"+route+"?view=inline"} alt={file.name}/></button>}
               <button type="button" className="chat-attachment-name" title={file.path??file.name}
                 onClick={()=>locate(post,file)}><WorkspaceIcon name="docs"/><span>{file.name}</span></button>
               <div className="chat-attachment-tools">
                 <button type="button" className="attachment-link" onClick={()=>locate(post,file)}>立即查看</button>
                 {!remoteWorkbench&&<button type="button" className="attachment-link" onClick={()=>void request(route+"/open-folder",{method:"POST"}).catch(e=>notice((e as Error).message))}>打开文件夹</button>}
-                <a className="attachment-link" download={file.name} href={"/api"+route}>立即下载</a>
+                <ApiDownload className="attachment-link" download={file.name} href={"/api"+route}>立即下载</ApiDownload>
               </div>
             </div>;
           })}</div>}

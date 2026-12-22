@@ -10,8 +10,29 @@ const storageKey = "ff-portal-credential-v1";
 const chunks = 32 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-let tab = crypto.randomUUID();
-let active, iframe, frameCredential;
+const newTab=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
+let tab, bridge=false;
+let worker;
+try { worker=navigator.serviceWorker; } catch { /* Some WebViews deny access. */ }
+
+async function checkCapabilities() {
+  if (!window.isSecureContext || location.protocol!=="https:")
+    throw new Error("请用证书受信任的 HTTPS 地址打开远程工作台。");
+  if (!window.WebSocket || !window.MessageChannel || !window.ReadableStream || !window.AbortController ||
+      !window.Request || !window.Response || !DataView.prototype.setBigUint64)
+    throw new Error("当前浏览器缺少安全连接或流式传输能力，请在系统浏览器打开。");
+  try {
+    const bytes=crypto.getRandomValues(new Uint8Array(32));
+    const key=await crypto.subtle.importKey("raw",bytes,"HKDF",false,["deriveKey"]);
+    const aes=await crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt:bytes,info:bytes},
+      key,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+    const spec={name:"AES-GCM",iv:nonce(0n)};
+    await crypto.subtle.decrypt(spec,aes,await crypto.subtle.encrypt(spec,aes,bytes));
+  } catch { throw new Error("当前浏览器不支持所需的 WebCrypto 加密，请在系统浏览器打开。"); }
+  try { localStorage.setItem("ff-portal-check","1"); localStorage.removeItem("ff-portal-check"); }
+  catch { throw new Error("无法保存设备凭据，请允许此网站使用本地存储后再配对。"); }
+}
+let active, iframe, frameCredential, savedCredential;
 let opening = false;
 
 function reserveBrowserConnection() {
@@ -196,7 +217,7 @@ class Tunnel {
 }
 
 async function connect(ticket,relayOnly=false) {
-  if (!window.isSecureContext || !("serviceWorker" in navigator)) throw new Error("远程访问需要支持安全 HTTPS 的浏览器。");
+  await checkCapabilities();
   let room,secret;
   if (/^[a-f\d]{32}\.[a-f\d]{64}$/i.test(ticket)) {
     const [id,key]=ticket.toLowerCase().split(".");
@@ -214,15 +235,18 @@ async function connect(ticket,relayOnly=false) {
   for(let attempt=0;attempt<5;attempt++) {
     const address=new URL(`/api/portal/${room}/guest`,location.href);
     address.protocol="wss:";
-    const socket=new WebSocket(address,["ff-portal-v1",token]);
+    let socket;
+    try { socket=new WebSocket(address,["ff-portal-v1",token]); }
+    catch { throw new Error("当前浏览器无法建立 WSS 连接，请在系统浏览器打开。"); }
     const tunnel=new Tunnel(socket,secret,room);
     const response=await new Promise(resolve=>{
       const deadline=setTimeout(()=>socket.close(),6000);
       tunnel.accept=value=>{ clearTimeout(deadline); resolve(value); };
     });
     if (response?.credential) {
-      localStorage.setItem(storageKey,response.credential);
       socket.close();
+      savedCredential=response.credential;
+      localStorage.setItem(storageKey,savedCredential);
       return connect(response.credential,relayOnly);
     }
     if (response) {
@@ -240,7 +264,7 @@ function showWorkbench(credential) {
     iframe?.remove();
     iframe=document.createElement("iframe");
     iframe.title="FF 工作台";
-    iframe.src=`/portal/app?tab=${encodeURIComponent(tab)}&upload=1`;
+    iframe.src=`/portal/${bridge?"bridge":"app"}?tab=${encodeURIComponent(tab)}&upload=1`;
     iframe.referrerPolicy="no-referrer";
     document.body.append(iframe);
     frameCredential=credential;
@@ -281,7 +305,7 @@ function bindPortalWorker(signal) {
     }
     if (signal.aborted) { disconnect(); return; }
     signal.addEventListener("abort",disconnect,{once:true});
-    navigator.serviceWorker.register("/portal/worker.js",{scope:"/portal"}).then(registration=>{
+    worker.register("/portal/worker.js",{scope:"/portal"}).then(registration=>{
       if (finished) return;
       if (registration.active) { bind(registration.active); return; }
       installing=registration.installing ?? registration.waiting;
@@ -301,7 +325,7 @@ function waitForWorkbench(frame,signal,reused=false) {
         iframe=undefined;
         frameCredential=undefined;
       }
-      finish(new Error("工作台加载超时，请重新连接。"));
+      finish(new Error("工作台加载超时，请重新连接。若内置浏览器限制页面加载，请用系统浏览器打开。"));
     },30_000);
     const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
     function finish(error) {
@@ -336,6 +360,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
   const button=form.querySelector("button");
   button.disabled=true;
   gate.hidden=true;
+  loading.querySelector("span:last-child").textContent="正在连接工作台…";
   loading.hidden=false;
   let releaseBrowser,tunnel,credential,relayRetry;
   try {
@@ -345,16 +370,31 @@ async function open(ticket,relayOnly=false,heldBrowser) {
       iframe.remove();
       iframe=undefined;
       frameCredential=undefined;
-      tab=crypto.randomUUID();
+      tab=undefined;
     }
     active=tunnel;
     tunnel.releaseBrowser=releaseBrowser;
+    savedCredential=credential;
+    if(location.search==="?pair=1")history.replaceState(null,"",location.pathname);
     localStorage.setItem(storageKey,credential);
     forget.hidden=false;
     code.value="";
     code.required=false;
     code.placeholder="已绑定此浏览器";
-    await bindPortalWorker(tunnel.closed.signal);
+    if (!iframe) {
+      tab=newTab();
+      bridge=!worker?.register || !worker.addEventListener;
+    }
+    if (!bridge) {
+      try { await bindPortalWorker(tunnel.closed.signal); }
+      catch(error) {
+        if (tunnel.closed.signal.aborted) throw error;
+        if (iframe) throw new Error("浏览器服务已停用，请保留草稿并刷新远程入口。");
+        tab=newTab();
+        bridge=true;
+      }
+    }
+    if (bridge) loading.querySelector("span:last-child").textContent="正在通过加密通道加载工作台…";
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
     const reused=!!iframe && frameCredential===credential;
     const frame=showWorkbench(credential);
@@ -379,9 +419,9 @@ async function open(ticket,relayOnly=false,heldBrowser) {
   }
 }
 
-if("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message",event=>{
+worker?.addEventListener?.("message",event=>{
   const port = event.ports[0];
-  if (!port || event.data?.tab !== tab) return;
+  if (bridge || !tab || !port || event.data?.tab !== tab) return;
   if (event.data.type === "portal-locate") {
     port.postMessage(!!active);
     port.close();
@@ -394,7 +434,14 @@ window.addEventListener("message",event=>{
   const port=event.ports[0];
   if(event.origin!==location.origin || event.source!==iframe?.contentWindow || !port) return;
   const data=event.data;
-  if(data?.type==="portal-socket") {
+  if(data?.type==="portal-bridge") {
+    if (bridge && active && data.tab===tab && typeof data.path==="string" &&
+        /^\/api\//.test(data.path) && !/[\\#\r\n]/.test(data.path) &&
+        new URL(data.path,location.origin).pathname.startsWith("/api/") &&
+        ["GET","HEAD","POST","PUT","PATCH","DELETE"].includes(data.method))
+      active.route(data,port,false);
+    else port.postMessage({type:"error"});
+  } else if(data?.type==="portal-socket") {
     if(active) active.route(data,port,true);
     else port.postMessage({type:"error"});
   } else if(data?.type==="portal-attachment") {
@@ -417,8 +464,11 @@ gate.addEventListener("drop",event=>{
   event.preventDefault();
   if(event.dataTransfer.files[0]) void loadKey(event.dataTransfer.files[0]).catch(error=>{result.textContent=error.message;});
 });
-form.addEventListener("submit",event=>{event.preventDefault(); void open(code.value.trim()||localStorage.getItem(storageKey)||"");});
-forget.addEventListener("click",()=>{localStorage.removeItem(storageKey);location.reload();});
+form.addEventListener("submit",event=>{event.preventDefault(); void open(code.value.trim()||savedCredential||"");});
+forget.addEventListener("click",()=>{
+  if (localStorage.getItem(storageKey)===savedCredential) localStorage.removeItem(storageKey);
+  location.replace(location.pathname+"?pair=1");
+});
 name.value=matchMedia("(max-width: 767px)").matches?"手机":"副电脑";
 function openFromHash() {
   const fragment = location.hash.slice(1);
@@ -432,11 +482,11 @@ function openFromHash() {
 }
 window.addEventListener("hashchange",openFromHash);
 if (!openFromHash()) {
-  const saved = localStorage.getItem(storageKey);
-  if (saved) {
+  try { if(!new URLSearchParams(location.search).has("pair")) savedCredential=localStorage.getItem(storageKey); } catch { result.textContent="请允许本地存储后再配对。"; }
+  if (savedCredential) {
     code.required=false;
     code.placeholder="已绑定，可直接重连";
     forget.hidden=false;
-    void open(saved);
+    void open(savedCredential);
   }
 }

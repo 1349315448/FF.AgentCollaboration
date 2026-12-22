@@ -23,7 +23,7 @@ async function* multipart(form:FormData,boundary:string) {
 }
 
 export function uploadPortalForm(path:string,form:FormData,headers:Headers,signal?:AbortSignal):Promise<Response> {
-  const boundary="ff-"+crypto.randomUUID();
+  const boundary="ff-"+Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
   headers.set("Content-Type","multipart/form-data; boundary="+boundary);
   return new Promise((resolve,reject)=>{
     if (signal?.aborted) {reject(signal.reason);return;}
