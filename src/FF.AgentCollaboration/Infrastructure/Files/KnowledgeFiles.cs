@@ -79,12 +79,13 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
         string fullPath = FullMarkdownPath(path);
         var file = ReadText(fullPath);
         var (meta, body) = Parse(file.Text);
+        string updated = Time(Field(meta, "updated"), file.Modified);
         string title = Field(meta, "title") ?? body.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith("# "))?[2..]
             ?? Path.GetFileNameWithoutExtension(path);
         return new(path, file.Text, body, new(
             Field(meta, "id") ?? Convert.ToHexStringLower(SHA256.HashData(Utf8.GetBytes(path)).AsSpan(0, 12)),
             scope, topicId, agentId, title, Field(meta, "theme"), ReadKeywords(meta), Field(meta, "owner"), Field(meta, "status"),
-            Time(Field(meta, "updated"), file.Modified)), file.Version) { Modified = file.Modified, Size = file.Size };
+            updated, Time(Field(meta, "created") ?? updated, file.Modified), Field(meta, "task_id"), Field(meta, "reply_to")), file.Version) { Modified = file.Modified, Size = file.Size };
     }
 
     internal bool Exists(string path)
@@ -95,7 +96,7 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
     }
 
     internal KnowledgeDocument Write(string path, string scope, string? topicId, string? agentId, string? owner,
-        KnowledgeWrite input, bool onlyCreate = false)
+        KnowledgeWrite input, bool onlyCreate = false, (string Id, DateTimeOffset Time)? stamp = null)
     {
         string dest = FullMarkdownPath(path);
         string parent = Path.GetDirectoryName(dest)!;
@@ -103,11 +104,16 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
         using var guard = WorkspaceDirectoryGuard.Open(parent);
         TopicArchive.CheckPath(dest);
         var previous = File.Exists(dest) ? Read(path, scope, topicId, agentId) : null;
+        if (stamp != null && previous != null)
+            throw new WorkbenchError("记录文件名冲突，请重试", WorkbenchFailure.Conflict);
         if (onlyCreate && previous != null) return previous;
         if (input.ExpectedVersion != null && input.ExpectedVersion != previous?.Version)
             throw new WorkbenchError("知识库文档已更新，请重新读取后保存。草稿保留在编辑框中", WorkbenchFailure.Conflict);
         string content = input.Content ?? throw new WorkbenchError("请填写知识库正文");
         ValidateText(content);
+        if (stamp != null && (string.IsNullOrWhiteSpace(content) ||
+            content.TrimStart().TrimStart('\uFEFF').Split('\n', 2)[0].Trim() == "---"))
+            throw new WorkbenchError("请提供非空 Markdown 正文，不要填写 Frontmatter");
         var (meta, body) = Parse(content);
         string? theme = MetadataValue(input.Theme ?? Field(meta, "theme") ?? previous?.Frontmatter.Theme, 100);
         string? status = input.Status ?? Field(meta, "status") ?? previous?.Frontmatter.Status;
@@ -122,7 +128,12 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
         {
             if (value != null) fields.Add(key, new YamlScalarNode(value) { Style = ScalarStyle.DoubleQuoted });
         }
-        Add("id", previous?.Frontmatter.Id ?? Guid.NewGuid().ToString("N"));
+        if (previous == null) stamp ??= Ulid.Next();
+        string now = Timestamp(stamp?.Time ?? DateTimeOffset.UtcNow);
+        Add("id", previous?.Frontmatter.Id ?? stamp!.Value.Id);
+        Add("created", previous?.Frontmatter.Created ?? now);
+        Add("task_id", previous?.Frontmatter.TaskId ?? MetadataValue(input.TaskId, 128));
+        Add("reply_to", previous?.Frontmatter.ReplyTo ?? MetadataValue(input.ReplyTo, 128));
         Add("scope", scope);
         Add("topicId", topicId);
         Add("agentId", agentId);
@@ -131,7 +142,7 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
         Add("theme", theme);
         fields.Add("keywords", new YamlSequenceNode(keywords.Select(tag => new YamlScalarNode(tag) { Style = ScalarStyle.DoubleQuoted })));
         Add("status", status);
-        Add("updated", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+        Add("updated", now);
         using var yaml = new StringWriter(CultureInfo.InvariantCulture) { NewLine = "\n" };
         new YamlStream(new YamlDocument(fields)).Save(yaml, assignAnchors: false);
         string frontmatter = yaml.ToString().TrimEnd('\r', '\n');
@@ -145,9 +156,25 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
     private static string? MetadataValue(string? value, int limit) =>
         value == null ? null : WorkbenchInput.Text(value, "知识文档元数据", limit);
 
+    internal static string RecordName(DateTimeOffset time, string title)
+    {
+        var slug = new StringBuilder();
+        foreach (var rune in title.EnumerateRunes().Take(48))
+        {
+            if (Rune.IsLetterOrDigit(rune) || rune.Value == '_') slug.Append(rune);
+            else if (slug.Length > 0 && slug[^1] != '-') slug.Append('-');
+        }
+        string label = slug.ToString().TrimEnd('-');
+        return time.ToLocalTime().ToString("yyyy-MM-dd-HHmmss-", CultureInfo.InvariantCulture)
+            + (label.Length == 0 ? "记录" : label) + ".md";
+    }
+
+    private static string Timestamp(DateTimeOffset value) =>
+        value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+
     private static string Time(string? updated, DateTime fallback) =>
         DateTimeOffset.TryParse(updated, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
-            ? parsed.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) : fallback.ToString("O", CultureInfo.InvariantCulture);
+            ? Timestamp(parsed) : Timestamp(fallback);
 
     private static string? Field(YamlMappingNode? map, string key) =>
         map != null && map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? (value as YamlScalarNode)?.Value : null;

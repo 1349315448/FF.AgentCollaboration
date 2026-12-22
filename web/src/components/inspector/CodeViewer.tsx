@@ -9,7 +9,7 @@ import { FileTreeView } from "./FileTreeView";
 import { InspectorDivider } from "./InspectorDivider";
 import { useGitWorkspace } from "./gitWorkspace";
 import { PreviewTitleBar, formatLocalPath } from "./PreviewTitleBar";
-import { dirty, fileUrl, useEditor, workspaceUrl, type FileTab, type FileView } from "./workspaceFiles";
+import { dirty, fileUrl, useEditor, workspaceUrl, type FileTab } from "./workspaceFiles";
 
 const RichPreview = lazy(()=>import("./RichPreview"));
 const CodeText = lazy(()=>import("./CodeText"));
@@ -40,11 +40,11 @@ function normalizeEdit(text:string, previous:string) {
 }
 export default function CodeViewer({project,reveal}:{project:string;reveal?:{path:string;sequence:number;line?:number}}) {
   const git=useGitWorkspace();
-  const {tabs,active,session}=useEditor(project);
-  const tab=tabs.find(t=>t.path===active), file=tab?.file;
+  const {tab,session}=useEditor(project);
+  const active=tab?.path??"", file=tab?.file;
+  const [preview,setPreview]=useState(false);
   const [treeOpen,showTree]=useState(true), [notice,setNotice]=useState("");
   const [treeWidth,setTreeWidth]=useState(()=>Math.max(160,Math.min(480,Number(localStorage.getItem("ff-file-tree-width"))||248)));
-  const [located,setLocated]=useState("");
   const [selectedDir,setSelectedDir]=useState<string|null>(null);
   const [,setLayoutTick]=useState(0);
   useEffect(()=>{
@@ -56,29 +56,18 @@ export default function CodeViewer({project,reveal}:{project:string;reveal?:{pat
   },[]);
   const agent=currentAgent();
   const open=useCallback(async(path:string)=>{
-    try { setSelectedDir(null);setLocated("");setNotice(""); await session.open(path); }
-    catch(e){setNotice((e as Error).message);}
+    try {
+      if (!await session.open(path)) return;
+      setSelectedDir(null);
+      setNotice("");
+      setPreview(true);
+    } catch(e){setNotice((e as Error).message);}
   },[session]);
   useEffect(()=>{
-    if(!reveal)return;
+    if (!reveal) return;
     showTree(true);
-    setSelectedDir(null);
-    setLocated(reveal.path);
-    setNotice("");
-    const control=new AbortController();
-    async function preview(path:string) {
-      try {
-        const current=session.read().tabs.find(t=>t.path===path)?.file;
-        const file=current??await request<FileView>(fileUrl(project,path),{signal:control.signal});
-        if(control.signal.aborted)return;
-        if(["large","binary","legacy-ppt"].includes(file.kind)){
-          setNotice("已定位到 "+path+"，此文件不支持预览。");
-        }else await session.open(path,file);
-      } catch(error){if(!control.signal.aborted)setNotice((error as Error).message);}
-    }
-    void preview(reveal.path);
-    return ()=>control.abort();
-  },[reveal,session,project]);
+    void open(reveal.path);
+  },[reveal,open]);
   async function sendPath() {
     const target=currentAgent();
     if (!target?.online || !file) return;
@@ -96,26 +85,24 @@ export default function CodeViewer({project,reveal}:{project:string;reveal?:{pat
   const titleRelPath = selectedDir ?? (tab ? active : "");
   const titleFullPath = formatLocalPath(project, titleRelPath);
   const titleOpenRoute = workspaceUrl("open-folder", { project, path: titleRelPath });
-  return <div className="files-workbench" data-tree={treeOpen} style={{"--file-tree-width":treeWidth+"px"} as CSSProperties} onKeyDown={e=>{
+  return <div className="files-workbench" data-preview={preview} data-tree={treeOpen} style={{"--file-tree-width":treeWidth+"px"} as CSSProperties} onKeyDown={e=>{
     if (e.key.toLowerCase()==="s" && (e.ctrlKey||e.metaKey)) {e.preventDefault();if(tab && dirty(tab)) void session.save(tab).then(git.refresh);}
   }}>
-    {treeOpen && <FileTreeView {...{project,open,reveal}} onSelectDirectory={dir=>{setSelectedDir(dir);setNotice("");}} selectedDir={selectedDir} active={located||active} version={git.version}/>}
+    <FileTreeView {...{project,open,reveal}} onSelectDirectory={dir=>{setSelectedDir(dir);setNotice("");}} selectedDir={selectedDir} active={active} version={git.version}/>
+    {tab?.saving && <div className="file-notice file-saving" role="status">正在保存，请稍后再切换文件。</div>}
     {treeOpen && <InspectorDivider label="文件列表宽度" width={treeWidth} storageKey="ff-file-tree-width" onResize={setTreeWidth}/>}
-    <div className="code-workspace"><div className="file-tabbar">
-      <button className="inspector-icon" aria-label={treeOpen?"收起文件树":"展开文件树"} aria-expanded={treeOpen} title={treeOpen?"收起文件树":"展开文件树"} onClick={()=>showTree(v=>!v)}><WorkspaceIcon name="rail"/></button>
-      <div role="tablist" aria-label="已打开文件">{tabs.map(t=><div className="file-tab" key={t.path} data-active={active===t.path}
-        onMouseDown={e=>{if(e.button===1)e.preventDefault();}} onAuxClick={e=>{if(e.button===1){e.preventDefault();session.close(t.path);}}}>
-        <button type="button" role="tab" aria-selected={active===t.path} title={t.path} onClick={()=>{session.select(t.path);setSelectedDir(null);setLocated("");setNotice("");}}>{t.path.split("/").pop()}{dirty(t) && <i className="dirty-dot" aria-label="有未保存的修改"/>}</button>
-        <button type="button" aria-label={"关闭 "+t.path} disabled={t.saving} onClick={()=>session.close(t.path)}><WorkspaceIcon name="close"/></button>
-      </div>)}</div>
-    </div>
-    <PreviewTitleBar path={titleFullPath} openFolderRoute={titleOpenRoute} onError={setNotice}/>
+    <div className="code-workspace">
+    <button type="button" className="preview-back ui-button ui-button--ghost" onClick={()=>setPreview(false)}>← 返回文件</button>
+    <PreviewTitleBar path={titleFullPath} openFolderRoute={titleOpenRoute} onError={setNotice}
+      leading={<button className="inspector-icon tree-toggle" aria-label={treeOpen?"收起文件树":"展开文件树"} aria-expanded={treeOpen} title={treeOpen?"收起文件树":"展开文件树"} onClick={()=>showTree(v=>!v)}><WorkspaceIcon name="rail"/></button>}>
+      {tab && dirty(tab) && <span className="dirty-dot" aria-label="有未保存的修改"/>}
+    </PreviewTitleBar>
     {!tab?<p className="inspector-empty">选择项目文件以查看内容</p>:<>
       {tab.error && <div role="alert" className="file-error">{tab.error} <button onClick={()=>reload(tab)}>重新读取</button></div>}
       {!file?(!tab.error && <p className="inspector-empty">正在读取…</p>):file.kind==="text"?
         tab.draft!==undefined?<textarea aria-label="编辑文件内容" className="source-editor" spellCheck={false} value={tab.draft} disabled={tab.saving||tab.loading}
           onChange={e=>session.update(active,{draft:normalizeEdit(e.target.value,tab.draft??"")})}/>:
-        <Suspense fallback={<p className="inspector-empty">正在打开…</p>}>{located===active && /\.md$/i.test(active) && !reveal?.line
+        <Suspense fallback={<p className="inspector-empty">正在打开…</p>}>{/\.md$/i.test(active) && !(reveal?.path===active && reveal.line)
           ?<article className="markdown-preview"><MarkdownBody content={file.content??""}/></article>:<CodeText path={active} content={file.content??""} reveal={reveal?.path===active?reveal:undefined}/>}</Suspense>
         :<Suspense fallback={<p className="inspector-empty">正在加载预览…</p>}><RichPreview key={active+file.mtimeUtc} file={file} url={"/api"+fileUrl(project,active)+"&raw=true&v="+encodeURIComponent(file.mtimeUtc)}/></Suspense>}
       {file && <div className="file-actions">

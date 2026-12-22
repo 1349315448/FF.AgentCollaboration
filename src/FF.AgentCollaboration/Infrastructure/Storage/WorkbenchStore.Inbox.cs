@@ -384,7 +384,7 @@ internal sealed partial class WorkbenchStore
 
     internal string? NextNativeOffer(string grant) => NativeOffer(Caller(grant).Id,null);
 
-    internal InboxDelivery? TakeNativeMessage(string grant, string? messageId, bool fromChannel, bool activePull = false, bool batch=false)
+    internal InboxDelivery? TakeNativeMessage(string grant, string? messageId, bool activePull = false, bool batch=false)
     {
         InboxDelivery? delivery = null;
         Atomic(() =>
@@ -418,13 +418,11 @@ internal sealed partial class WorkbenchStore
                 if (combined.IsBatch || offered.DeliveryBatch!=null)
                 {
                     foreach(var item in combined.Items) SaveBatchClaim(item,combined.Id,pointer:false);
-                    if (fromChannel && !pointer) Exec("UPDATE windows SET channel_confirmed=1 WHERE id=$p0",window.Id);
                     delivery=combined;
                     return;
                 }
                 if (!pointer && !ClaimPending(offered)) return;
                 Exec("UPDATE inbox SET state='writing',native_offer='claimed',native_offered_at=unixepoch(),stalled_reason=NULL WHERE id=$p0",id);
-                if (fromChannel && !pointer) Exec("UPDATE windows SET channel_confirmed=1 WHERE id=$p0",window.Id);
                 delivery=new([offered]);
                 return;
             }
@@ -436,7 +434,7 @@ internal sealed partial class WorkbenchStore
     internal bool AwaitingCompatibility(string id) => Read("""
         SELECT 1 FROM inbox i JOIN windows w ON w.id=i.target WHERE i.id=$p0 AND i.state='pending'
         AND i.acknowledged=0 AND w.engine<>'dsh' AND COALESCE(w.active_terminal_mode,'native')<>'platform'
-        AND (w.engine='codebuddy' OR (w.channel_confirmed=0 AND i.native_offered_at<=unixepoch()-15))
+        AND (w.engine='codebuddy' OR i.native_offered_at<=unixepoch()-15)
         """, r=>r.GetInt32(0),id).Count != 0;
 
     internal bool ClaimMessage(string id, bool automatic, bool immediate = false, bool pointer = false)

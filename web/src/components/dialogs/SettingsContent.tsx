@@ -1,4 +1,8 @@
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { StorageCleanupSettings } from "./StorageCleanupSettings";
+import { FailedTurnRetrySettings } from "./FailedTurnRetrySettings";
+import { IdleSleepSettings } from "./IdleSleepSettings";
+import { useEffect, useState, lazy, Suspense, useSyncExternalStore } from "react";
+import { PanelLoading } from "../common/PanelLoading";
 import { NodePreferences } from "../federation/Federation";
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { setThemePreference, subscribeTheme, themePreference, type ThemePreference } from "../../services/theme";
@@ -8,47 +12,57 @@ import type { SettingsCategory } from "./MobileSettings";
 const SignalingPreferences = lazy(() => import("../federation/SignalingPreferences").then(m => ({ default: m.SignalingPreferences })));
 const LanAccessSettings = lazy(() => import("./LanAccessSettings").then(m => ({ default: m.LanAccessSettings })));
 const EmailReminderSettings = lazy(() => import("./EmailReminderSettings").then(m => ({ default: m.EmailReminderSettings })));
-const IdleSleepSettings = lazy(() => import("./IdleSleepSettings").then(m => ({ default: m.IdleSleepSettings })));
-const FailedTurnRetrySettings = lazy(() => import("./FailedTurnRetrySettings").then(m => ({ default: m.FailedTurnRetrySettings })));
 const RemoteDeviceSettings = lazy(() => import("./RemoteDeviceSettings").then(m => ({ default: m.RemoteDeviceSettings })));
 const ResourceManager = lazy(() => import("./ResourceManager").then(m => ({ default: m.ResourceManager })));
 const SecretSettings = lazy(() => import("./SecretSettings").then(m => ({ default: m.SecretSettings })));
 const PluginSettings = lazy(() => import("./PluginSettings").then(m => ({ default: m.PluginSettings })));
-const StorageCleanupSettings = lazy(() => import("./StorageCleanupSettings").then(m => ({ default: m.StorageCleanupSettings })));
 
 export function SettingsContent({category,active}:{category:SettingsCategory|null;active:boolean}) {
   const theme = useSyncExternalStore(subscribeTheme, themePreference);
+  // Keep only the general preferences while this drawer is open. Never cache secrets.
+  const [visited,setVisited]=useState(false);
+  const general=active && (category==="general" || visited);
+  useEffect(()=>{
+    if (!active) setVisited(false);
+    else if(category==="general") setVisited(true);
+  },[active,category]);
   const officeStyle = useOfficeStyle();
   return (
   <div className="settings-scroll" data-resource={category==="mcps"||category==="skills"}>
-    <Suspense fallback={null}>
+    <Suspense fallback={<PanelLoading/>}>
     <div id="settings-section-general" hidden={category!=="general"}>
-      <section>
+      <span className="general-progress" role="status">正在加载…</span>
+      <section className="ui-section">
         <h3>外观</h3>
-        <label className="ui-field theme-field" htmlFor="theme-preference">主题模式
-          <select id="theme-preference" value={theme} onChange={event=>setThemePreference(event.target.value as ThemePreference)}>
+        <label className="ui-row" htmlFor="theme-preference">主题模式
+          <select className="ui-select" id="theme-preference" value={theme} onChange={event=>setThemePreference(event.target.value as ThemePreference)}>
             <option value="system">跟随系统</option>
             <option value="dark">暗色 · 星穹青墨</option>
             <option value="light">浅色 · 晴空素瓷</option>
           </select>
         </label>
-        <label className="ui-field theme-field" htmlFor="office-style-preference">工作区风格
-          <select id="office-style-preference" value={officeStyle} onChange={event=>setOfficeStylePreference(event.target.value as OfficeStyle)}>
+        <label className="ui-row" htmlFor="office-style-preference">工作区风格
+          <select className="ui-select" id="office-style-preference" value={officeStyle} onChange={event=>setOfficeStylePreference(event.target.value as OfficeStyle)}>
             <option value="chibi">Q版工作区 · 2D 办公室</option>
             <option value="minimal">简约工作区 · 纯 SVG 等轴工位</option>
           </select>
         </label>
       </section>
-      {fullControlWorkbench && active && category==="general" && <><IdleSleepSettings/><FailedTurnRetrySettings/></>}
-      <section><h3>数据存储与交接目录</h3><div id="settings-paths"></div><p id="settings-database"></p>
-        <button type="button" className="button primary" id="save-paths">保存目录配置</button>
+      {fullControlWorkbench && general && <><IdleSleepSettings/><FailedTurnRetrySettings/></>}
+      <section className="ui-section">
+        <div className="ui-row">
+          <h3>数据存储与交接目录</h3>
+          <button type="button" className="ui-button ui-button--secondary" id="save-paths">保存目录配置</button>
+        </div>
+        <div id="settings-paths"></div>
+        <p id="settings-database"></p>
       </section>
-      {active && category==="general" && <StorageCleanupSettings/>}
+      {general && <StorageCleanupSettings/>}
     </div>
     <div id="settings-section-connection" hidden={category!=="connection"}>
-      <NodePreferences active={active} />
-      {fullControlWorkbench && category==="connection" && <SignalingPreferences active={active}/>}
-      {fullControlWorkbench && category==="connection" && <LanAccessSettings active={active}/>}
+      <NodePreferences active={active&&category==="connection"} />
+      {fullControlWorkbench && active && category==="connection" && <SignalingPreferences active={active}/>}
+      {fullControlWorkbench && active && category==="connection" && <LanAccessSettings active={active}/>}
     </div>
     <div id="settings-section-email" hidden={category!=="email"}>
       {category==="email" && <EmailReminderSettings />}

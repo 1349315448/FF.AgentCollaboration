@@ -13,7 +13,7 @@ export function EmojiPicker({choose}:{choose:(emoji:string)=>void}) {
 }
 
 interface MemberPickerProps {
-  id:string; marker:"@"|"#"; choices:ChatTarget[]; active:number;
+  id:string; marker:"@"|"#"|"/"; empty?:string; choices:ChatTarget[]; active:number;
   setActive:(index:number)=>void; choose:(member:ChatTarget)=>void;
   presentation?:"inline"|"keyboard"|"sheet";
   anchor?:RefObject<HTMLTextAreaElement|null>;
@@ -26,7 +26,7 @@ interface MemberPickerProps {
   footer?:ReactNode;
 }
 
-export function MemberPicker({id,marker,choices,active,setActive,choose,presentation="inline",anchor,close,hideKeyboard,title:customTitle,selectedKeys,maxSelected,disabled,footer}:MemberPickerProps) {
+export function MemberPicker({id,marker,empty,choices,active,setActive,choose,presentation="inline",anchor,close,hideKeyboard,title:customTitle,selectedKeys,maxSelected,disabled,footer}:MemberPickerProps) {
   const viewport=useRef<HTMLDivElement>(null);
   const dialog=useRef<HTMLDialogElement>(null);
   const hovered=useRef<number|null>(null);
@@ -34,6 +34,7 @@ export function MemberPicker({id,marker,choices,active,setActive,choose,presenta
   const [filter,setFilter]=useState("");
   const [position,setPosition]=useState<CSSProperties>();
   const multi=selectedKeys!==undefined;
+  const noun=marker==="/"?"技能":"成员";
   const title=customTitle??(marker==="@"?"选择收件人":"引用成员");
   const shown=presentation==="sheet" && filter.trim() ? choices.filter(member=>
     [member.name,member.engine,member.project,member.groupName,member.detail].join(" ").toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase())) : choices;
@@ -96,9 +97,9 @@ export function MemberPicker({id,marker,choices,active,setActive,choose,presenta
       <strong>{title}</strong>
       {presentation==="keyboard" && <button type="button" onMouseDown={e=>e.preventDefault()}
         onClick={hideKeyboard}>收起键盘</button>}
-      <button type="button" aria-label="关闭成员选择" disabled={disabled} onClick={closeSheet}><WorkspaceIcon name="close"/></button>
+      <button type="button" aria-label={"关闭"+noun+"选择"} disabled={disabled} onClick={closeSheet}><WorkspaceIcon name="close"/></button>
     </header>}
-    {presentation==="sheet" && <input className="chat-member-search" type="search" aria-label="搜索成员" placeholder="搜索成员"
+    {presentation==="sheet" && <input className="chat-member-search" type="search" aria-label={"搜索"+noun} placeholder={"搜索"+noun}
       value={filter} disabled={disabled} onChange={event=>{setFilter(event.currentTarget.value);setActive(0);}}/>}
     <div ref={viewport} className="chat-member-options" id={id} role={multi?"group":"listbox"}
       aria-label={title} onScroll={measure}>
@@ -140,9 +141,9 @@ export function MemberPicker({id,marker,choices,active,setActive,choose,presenta
             {member.activity&&<small className="chat-recipient-status">{member.status??activityLabels[member.activity]}</small>}
           </button>}
         </Fragment>;
-      }) : <p>{marker==="@"?"没有匹配的收件人":"没有匹配的成员"}</p>}
+      }) : <p>{empty??(marker==="@"?"没有匹配的收件人":"没有匹配的"+noun)}</p>}
     </div>
-    {more && <button type="button" className="chat-members-more" aria-label="查看更多成员"
+    {more && <button type="button" className="chat-members-more" aria-label={"查看更多"+noun}
       onMouseDown={e=>e.preventDefault()} onClick={()=>{const list=viewport.current!;list.scrollTop+=list.clientHeight;}}>
       <WorkspaceIcon name="down"/>
     </button>}

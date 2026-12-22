@@ -35,8 +35,8 @@ export function FailedTurnRetrySettings() {
     }
   }
 
-  return <section>
-    <label className="checkbox">
+  return <section className="ui-section" data-loading={enabled===undefined&&!notice}>
+    <label className="checkbox ui-row">
       <input type="checkbox" role="switch" {...{ switch: "" }} aria-describedby={hint}
         checked={enabled ?? false} disabled={enabled === undefined || saving}
         onChange={event => void save(event.currentTarget.checked)} />
@@ -45,6 +45,6 @@ export function FailedTurnRetrySettings() {
     <p id={hint}>默认关闭。开启后，平台终端只会对当前轮次中已关联原消息的失败续办一次，窗格需开启自动接收。</p>
     {enabled === undefined && notice && <button type="button" className="ui-button ui-button--secondary"
       onClick={() => { setNotice(""); setAttempt(value => value + 1); }}>重试</button>}
-    <p role="status">{saving ? "正在保存…" : notice || (enabled === undefined ? "正在加载…" : "")}</p>
+    <p role="status">{saving ? "正在保存…" : notice}</p>
   </section>;
 }

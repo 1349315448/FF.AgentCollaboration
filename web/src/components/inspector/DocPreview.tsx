@@ -9,6 +9,7 @@ import { fileUrl, workspaceUrl, type FileView } from "./workspaceFiles";
 interface Doc {id:string;name:string;path:string}
 const readme:Doc={id:"readme",name:"README.md",path:"README.md"};
 export default memo(function DocPreview({project,topic,revision,initial}:{project:string;topic?:string;revision?:string;initial:string}) {
+  const [preview,setPreview]=useState(!!initial);
   const [docs,setDocs]=useState<Doc[]>([]), [active,select]=useState(initial||"readme");
   const [body,setBody]=useState(""), [fullPath,setFullPath]=useState(""), [error,setError]=useState(""), [listError,setListError]=useState("");
   useEffect(()=>{
@@ -19,7 +20,7 @@ export default memo(function DocPreview({project,topic,revision,initial}:{projec
       .catch(e=>{if(!control.signal.aborted)setListError(e.message);});
     return ()=>control.abort();
   },[topic,revision]);
-  useEffect(()=>{if(initial) select(initial);},[initial]);
+  useEffect(()=>{if(initial) {select(initial);setPreview(true);}},[initial]);
   useEffect(()=>{
     const control=new AbortController();
     setBody("");setFullPath("");setError("");
@@ -37,9 +38,10 @@ export default memo(function DocPreview({project,topic,revision,initial}:{projec
   const activeDoc=[readme,...docs].find(d=>d.id===active);
   const displayPath=fullPath||(active==="readme"?formatLocalPath(project,"README.md"):activeDoc?.path||activeDoc?.name||"");
   const openRoute=active==="readme"?workspaceUrl("open-folder",{project,path:"README.md"}):workspaceUrl("documents/"+active+"/open-folder",{topic:topic??""});
-  return <div className="docs-workspace"><nav aria-label="话题文档">
-    {[readme,...docs].map(doc=><button key={doc.id} title={doc.path} aria-current={active===doc.id?"page":undefined} onClick={()=>select(doc.id)}><WorkspaceIcon name="docs"/><span>{doc.name}</span></button>)}
-  </nav>{listError && <p role="alert">{listError}</p>}<div className="code-workspace">
+  return <div data-preview={preview} className="docs-workspace"><nav aria-label="话题文档">
+    {[readme,...docs].map(doc=><button key={doc.id} title={doc.path} aria-current={active===doc.id?"page":undefined} onClick={()=>{select(doc.id);setPreview(true);}}><WorkspaceIcon name="docs"/><span>{doc.name}</span></button>)}
+  {listError && <p role="alert">{listError}</p>}</nav><div className="code-workspace">
+      <button type="button" className="preview-back ui-button ui-button--ghost" onClick={()=>setPreview(false)}>← 返回列表</button>
     {!isMail && !error && <PreviewTitleBar path={displayPath} openFolderRoute={openRoute}/>}
     <article className="markdown-preview" aria-label="文档预览">
       {isMail?<MailDetail key={active} reference={active}/>:error?<p role="status">{error}</p>:<MarkdownBody content={body}/>}

@@ -1,12 +1,15 @@
+import {useMediaUrl} from "../PortalMedia";
 import { lazy, Suspense, useState, useCallback, useEffect, useRef, type PointerEvent } from "react";
 import type { FileView } from "./workspaceFiles";
 
 const OfficePreview=lazy(()=>import("./OfficePreview"));
 export default function RichPreview({file,url}:{file:FileView;url:string}) {
-  if(file.kind==="pdf") return <iframe className="document-frame" title={"PDF · "+file.path} src={url}/>;
+  const media=useMediaUrl(url,["pdf","video"].includes(file.kind),file.kind==="pdf");
+  if(file.kind==="image") return <RetryImage key={url} file={file} url={url}/>;
+  if(!media)return <p className="inspector-empty">{media===""?"文件加载失败":"正在读取…"}</p>;
+  if(file.kind==="pdf") return <iframe className="document-frame" title={"PDF · "+file.path} src={media}/>;
   if(file.kind==="excel" || file.kind==="ppt") return <Suspense fallback={<p className="inspector-empty">正在加载文档…</p>}><OfficePreview kind={file.kind} url={url} path={file.path}/></Suspense>;
-  if(file.kind==="image") return <ImagePreview key={url} file={file} url={url}/>;
-  if(file.kind==="video") return <VideoPreview path={file.path} url={url}/>;
+  if(file.kind==="video") return <VideoPreview path={file.path} url={media}/>;
   return <p className="inspector-empty">{file.kind==="legacy-ppt"?"请将旧版 .ppt 另存为 .pptx 后预览":file.kind==="large"?"文件超过预览上限（文本 512 KiB，图片与办公文档 20 MiB，视频 100 MiB）":"此文件格式暂不支持预览"}</p>;
 }
 
@@ -17,7 +20,23 @@ function VideoPreview({path,url}:{path:string;url:string}) {
 }
 const centered = { x: 0, y: 0 };
 
-function ImagePreview({file,url}:{file:FileView;url:string}) {
+function RetryImage({file,url}:{file:FileView;url:string}) {
+  const [attempt,retry]=useState(0);
+  return <ImagePreview key={attempt} file={file} source={url} retry={()=>retry(n=>n+1)}/>;
+}
+
+function ImagePreview({file,source,retry}:{file:FileView;source:string;retry:()=>void}) {
+  const url=useMediaUrl(source);
+  const [failed,setFailed]=useState(false);
+  const error=failed || url==="";
+  const image=useRef<HTMLImageElement>(null);
+  const readSize=useCallback((img:HTMLImageElement)=>{
+    if (img.naturalWidth && img.naturalHeight) measure([img.naturalWidth,img.naturalHeight]);
+    else if (img.complete) setFailed(true);
+  },[]);
+  useEffect(()=>{
+    if (image.current?.complete) readSize(image.current);
+  },[url,readSize]);
   const [scale,setScale]=useState<number|null>(null),[turn,rotate]=useState(0),[dims,measure]=useState([0,0]);
   const [area,setArea]=useState([0,0]);
   const [dragging,setDragging]=useState(false);
@@ -75,8 +94,10 @@ function ImagePreview({file,url}:{file:FileView;url:string}) {
     <small>{width} × {height} · {Math.round(zoom*100)}% · {(file.size/1024).toFixed(1)} KiB</small></div>
     <div className="image-canvas" data-pannable={canPan||undefined} data-dragging={dragging||undefined}
       ref={watch} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onLostPointerCapture={endDrag}>
-      <div className="image-box" style={{width:boxW,height:boxH,translate:`calc(-50% + ${position.x}px) calc(-50% + ${position.y}px)`}}><img src={url} alt={file.path} draggable={false}
+      {error?<div className="image-status" role="alert">图片加载失败，请检查文件或网络。<button type="button" className="ui-button" onClick={retry}>重新加载</button></div>:
+        !width && <div className="image-status" role="status">正在加载图片…</div>}
+      {url && !error && <div hidden={!width} className="image-box" style={{width:boxW,height:boxH,translate:`calc(-50% + ${position.x}px) calc(-50% + ${position.y}px)`}}><img ref={image} src={url} alt={file.path} draggable={false}
         style={{width:width?width*zoom:undefined,height:height?height*zoom:undefined,transform:"translate(-50%, -50%) rotate("+turn*90+"deg)"}}
-        onLoad={e=>measure([e.currentTarget.naturalWidth,e.currentTarget.naturalHeight])}/></div>
+        onLoad={e=>readSize(e.currentTarget)} onError={()=>setFailed(true)}/></div>}
     </div></section>;
 }

@@ -71,24 +71,24 @@ def expect(reader, text):
 
 
 def verify(executable, root):
-    cli = root / "bin" / "claude"
+    cli = root / "bin" / "codebuddy"
     cli.parent.mkdir()
     cli.write_text(CLI)
     cli.chmod(0o700)
     project = root / "project with spaces"
     project.mkdir()
-    profile = root / "claude-profile"
+    profile = root / "codebuddy-profile"
     (profile / "projects").mkdir(parents=True)
     with patch.dict(os.environ, PATH=str(cli.parent) + os.pathsep + os.environ["PATH"],
-                    CLAUDE_CONFIG_DIR=str(profile)), host(executable, root / "data", project) as base:
+                    CODEBUDDY_API_KEY="fixture", CODEBUDDY_CONFIG_DIR=str(profile)), host(executable, root / "data", project) as base:
         query = "?" + urlencode({"project": str(project)})
-        installed = http(base, "/api/engines/claude/installed")
+        installed = http(base, "/api/engines/codebuddy/installed")
         assert installed == (200,{"ready": True}), installed
-        assert http(base, "/api/engines/claude/account" + query)[1]["status"] == "authenticated"
-        assert http(base, "/api/sessions/claude" + query)[0] == 200
+        assert http(base, "/api/engines/codebuddy/account" + query)[1]["status"] == "configured"
+        assert http(base, "/api/sessions/codebuddy" + query)[0] == 200
         topic = http(base, "/api/topics", {"name": "Unix PTY", "project": str(project)})[1]
         status, agent = http(base, "/api/windows", {
-            "name": "Unix Agent", "topic": topic["id"], "engine": "claude", "newSession": True
+            "name": "Unix Agent", "topic": topic["id"], "engine": "codebuddy", "terminalMode":"native", "newSession": True
         })
         assert status == 200, agent
         route = "/api/windows/" + agent["id"]

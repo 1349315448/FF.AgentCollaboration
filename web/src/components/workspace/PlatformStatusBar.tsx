@@ -1,3 +1,4 @@
+import { DshUsage } from "./DshUsage";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { toast } from "../../services/feedback";
@@ -114,6 +115,7 @@ export function PlatformStatusBar() {
         aria-busy={pending === "interrupt" || undefined} disabled={!!pending} title="停止当前正在执行的轮次"
         onClick={() => void control("interrupt")}>{pending === "interrupt" ? "停止中…" : "停止"}</button>}
     </span>
+    {pane.engineId==="dsh" && <DshUsage key={pane.id+platform.terminal} id={pane.id} running={running}/>}
     {recovery ? <div className="platform-controls">
       <button type="button" className="text-button save-progress" aria-busy={pending === "reconnect" || undefined}
         disabled={!!pending || reconnecting} onClick={() => void control("reconnect")}>{pending === "reconnect" ? "重连中…" : "重连会话"}</button>

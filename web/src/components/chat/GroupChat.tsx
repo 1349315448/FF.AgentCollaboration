@@ -1,8 +1,9 @@
-import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
 import { ChatActivity } from "./ChatActivity";
-import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
+import { ChatRecentNav } from "./ChatRecentNav";
+import { fullControlWorkbench, pageId, remoteWorkbench } from "../../services/workbenchPage";
 import { flushSync } from "react-dom";
 import { chatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
@@ -13,12 +14,14 @@ import { replaceText } from "./chatDraft";
 const ScheduleDialog = lazy(() => import("./ScheduleDialog").then(m => ({ default: m.ScheduleDialog })));
 import { TopicActions } from "../layout/TopicActions";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
-import { chatArrivals, chatTargets, groupLinks, mergePosts, position, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
+import { chatArrivals, chatTargets, groupLinks, mergePosts, position, recentRecipientKeys, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
 import { agentActivity } from "../workspace/agentSupervision";
 import { animateWorkstationArrivals } from "../workspace/workstationFx";
 import "../../styles/chat.css";
 
-export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplication?:{topic:string;id:string}}) {
+type Destination={topic:string;id:string};
+interface Jump { target?:Destination; clearTarget: (value:undefined)=>void }
+export function GroupChat({sentApplication,visible,target,clearTarget}:Jump & {visible:boolean;sentApplication?:{topic:string;id:string}}) {
   const {topic} = useWorkbench(), drafts=useRef(new Map<string,ChatDraft>());
   const wasVisible=useRef(visible);
   useLayoutEffect(()=>{
@@ -26,11 +29,12 @@ export function GroupChat({sentApplication,visible}:{visible:boolean;sentApplica
       void chatReads.get(topic.id)?.refresh(true);
     wasVisible.current=visible;
   },[visible,topic]);
-  return topic ? <Group key={topic.id} topic={topic} visible={visible} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
+  return topic ? <Group target={target?.topic===topic.id?target:undefined} clearTarget={clearTarget} key={topic.id} topic={topic} visible={visible} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
 }
 
-function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
+function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & {topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
   const [collapsed,setCollapsed]=useState(false);
+  const [recentDrawer,setRecentDrawer]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const {snapshot,rosters,selectedTopicId,switchingTopic,workspaceMode} = useWorkbench();
   const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
@@ -46,8 +50,9 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   const pendingArrivals=useRef<ChatArrival[]>([]);
   const displayedRef=useRef<ChatPost[]>([]);
   const route="/topics/"+topic.id+"/chat";
+  const viewHeaders=()=>pageId ? {"X-FF-View":pageId} : undefined;
   const sync=useCallback(async(signal?:AbortSignal)=>{
-    const data = await request<ChatPost[]>(route,{signal});
+    const data = await request<ChatPost[]>(route,{headers:viewHeaders(),signal});
     const earliest=data.at(-1);
     const older=data.length===40 && earliest ? displayedRef.current.filter(post=>position(post)<position(earliest)):[];
     const refresh=older.filter(post=>post.confirmation?.status==="pending" || post.confirmation?.status==="running" ||
@@ -56,7 +61,7 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
        ["queued","received","working","replying","need_info"].includes(r.work??"")))).map(post=>post.id);
     const batches:Promise<ChatPost[]>[]=[];
     for(let offset=0;offset<refresh.length;offset+=40)
-      batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{signal}));
+      batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{headers:viewHeaders(),signal}));
     const changed=new Map((await Promise.all(batches)).flat().map(post=>[post.id,post]));
     if(signal?.aborted) return;
     if(known.current){
@@ -94,8 +99,16 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   useLayoutEffect(()=>{
     const control = new AbortController();
     let task:Promise<boolean>|undefined, pending=false, scheduled:number|undefined;
-    let lastSuccess=false;
-    const read=(showIndicator=false)=>{
+    let lastSuccess=false, failures=0, manualPending=false, waiting=false;
+    let retry:number|undefined;
+    let retryable=false, showFailure=false;
+    const scheduleRetry=()=>{
+      if(retryable && !control.signal.aborted && retry===undefined)
+        retry=window.setTimeout(()=>void read(),3000);
+    };
+    const read=(showIndicator=false,manual=false)=>{
+      window.clearTimeout(retry);retry=undefined;
+      manualPending ||= manual;
       if(control.signal.aborted)return Promise.resolve(false);
       if(showIndicator) setSyncing(true);
       if(task){pending=true;return task;}
@@ -104,20 +117,32 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
         let success=false;
         do {
           pending=false;
+          const userRetry=manualPending;
+          manualPending=false;
           try {
             await sync(control.signal);
+            failures=0;
+            waiting=retryable=showFailure=false;
             if(!control.signal.aborted)setSyncError("");
             success=true;
           } catch(error) {
             success=false;
-            if(!control.signal.aborted)setSyncError((error as Error).message);
+            if(control.signal.aborted) break;
+            const failure=error as Error & {transientRead?:boolean;status?:number};
+            retryable=remoteWorkbench && (!!failure.transientRead || (failure.status??0)>=500);
+            failures=retryable ? failures+1 : 0;
+            showFailure=userRetry || !retryable || failures>=3;
+            waiting=!!failure.transientRead && !showFailure;
+            setSyncError(waiting ? "" : failure.transientRead ? "暂时无法同步" : failure.message);
           }
         } while(pending&&!control.signal.aborted);
         return success&&!control.signal.aborted;
       })().then(success=>{
         lastSuccess=success;
         if(!control.signal.aborted){
-          const finish=()=>{setSyncing(false);if(success)setSyncedOnce(true);};
+          // Startup retries are owned by syncPortal until the loading mask is released.
+          if(!document.body.hasAttribute("data-starting")) scheduleRetry();
+          const finish=()=>{setSyncing(waiting);if(success)setSyncedOnce(true);};
           if(document.body.hasAttribute("data-starting"))flushSync(finish);
           else finish();
         }
@@ -141,13 +166,13 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       }
       return lastSuccess && !control.signal.aborted;
     };
-    const reads={initial:read(true),refresh:read,settle};
+    const reads={initial:read(true),refresh:read,settle,get showFailure(){return showFailure;},scheduleRetry};
     chatReads.set(topic.id,reads);
     window.addEventListener("ff:state-changed",onStateChanged);
     document.addEventListener("visibilitychange",onResume);
     window.addEventListener("online",onOnline);
     return ()=>{
-      control.abort();window.clearTimeout(scheduled);
+      control.abort();window.clearTimeout(scheduled);window.clearTimeout(retry);
       if(chatReads.get(topic.id)===reads)chatReads.delete(topic.id);
       window.removeEventListener("ff:state-changed",onStateChanged);
       document.removeEventListener("visibilitychange",onResume);
@@ -171,11 +196,31 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:post}));
     animateWorkstationArrivals(pendingArrivals.current.splice(0));
   },[posts,history]);
+  useEffect(()=>{
+    if(!target || !syncedOnce || !visible) return;
+    const id=target.id;
+    const anchor=Array.from(list.current?.querySelectorAll<HTMLElement>("[data-message]")??[])
+      .find(el=>el.dataset.message===id || el.dataset.cards?.split(" ").includes(id));
+    if(anchor) {
+      atBottom.current=false;
+      jumpToPost(anchor.dataset.message!);
+      clearTarget(undefined);
+      return;
+    }
+    const ctrl=new AbortController();
+    void request<ChatPost[]>(route+"?refresh="+encodeURIComponent(id),{headers:viewHeaders(),signal:ctrl.signal})
+      .then(rows=>{
+        if(ctrl.signal.aborted)return;
+        if(rows.length && !displayed.some(p=>p.id===id))setHistory(prev=>[...prev.filter(p=>p.id!==id),...rows]);
+        else {setNotice("原消息已清理或不可见"); clearTarget(undefined);}
+      }).catch(e=>{if(!ctrl.signal.aborted){setNotice(e.message);clearTarget(undefined);}});
+    return ()=>ctrl.abort();
+  },[target,visible,syncedOnce,displayed,clearTarget]);
   async function loadOlder(){
     if(loading||!displayed[0])return;
     setLoading(true);
     try {
-      const data=await request<ChatPost[]>(route+"?before="+encodeURIComponent(position(displayed[0])));
+      const data=await request<ChatPost[]>(route+"?before="+encodeURIComponent(position(displayed[0])),{headers:viewHeaders()});
       if(list.current) restoreTop.current={height:list.current.scrollHeight,top:list.current.scrollTop};
       setHistory(old=>[...old,...data]);setMore(data.length===40);
     } catch(e){setNotice((e as Error).message);}
@@ -204,12 +249,30 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
   const active=topic.status==="active";
   const mobile=useMobileViewport();
   const chatMode=visible && (workspaceMode==="chat" || mobile);
+  const recentKeys=useMemo(()=>recentRecipientKeys(displayed,3),[displayed]);
   useLayoutEffect(()=>{
-    if(!chatMode)setDrawer(false);
+    if(!chatMode){setDrawer(false);setRecentDrawer(false);}
   },[chatMode]);
-  return <><section id="group-chat" aria-label="小组群聊">
+  useEffect(()=>{
+    if(!recentDrawer)return;
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape")setRecentDrawer(false);};
+    window.addEventListener("keydown",escape);
+    return ()=>window.removeEventListener("keydown",escape);
+  },[recentDrawer]);
+  function jumpToPost(postId:string) {
+    const el=list.current?.querySelector('[data-message="'+CSS.escape(postId)+'"]');
+    if (!el) return;
+    el.scrollIntoView({block:"center",behavior:"smooth"});
+    el.classList.remove("chat-message--pulse");
+    void (el as HTMLElement).offsetWidth;
+    el.classList.add("chat-message--pulse");
+  }
+  return <>{chatMode && !mobile && recentDrawer && <ChatRecentNav posts={displayed} close={()=>setRecentDrawer(false)} onSelect={jumpToPost}/>}
+  <section id="group-chat" aria-label="小组群聊">
     <header className="chat-header">
       <div className="chat-header-title" data-activity={topic.activity}>
+        {chatMode && !mobile && <button type="button" className="activity-toggle" aria-expanded={recentDrawer}
+          onClick={()=>{setDrawer(false);setRecentDrawer(true);}}>最近对话</button>}
         <span className="nav-dot" aria-hidden="true"/>
         <strong id="chat-anchor" title={topic.project+" / "+topic.name}>群聊</strong>
         <small>{onlineCount}/{totalCount} 在线</small>
@@ -227,8 +290,8 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
         </button>
         <TopicActions topic={topic}/>
         {chatMode && <>
-          <button className="activity-toggle activity-wide" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>群动态</button>
-          <button className="activity-toggle activity-small" aria-expanded={drawer} onClick={()=>setDrawer(true)}>群动态</button>
+          <button className="activity-toggle activity-wide" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>群概览</button>
+          <button className="activity-toggle activity-small" aria-expanded={drawer} onClick={()=>{setRecentDrawer(false);setDrawer(true);}}>群概览</button>
         </>}
       </div>
     </header>
@@ -241,9 +304,9 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       <span className="chat-sync-spinner" aria-hidden="true"/>正在同步最新消息…
     </div>}
     {syncError && !syncing && <div className="chat-sync-bar" role="alert">
-      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true)}>重新同步</button>
+      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>
     </div>}
-    <ChatThread topic={topic.id} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
+    <ChatThread topic={topic.id} visible={visible} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
       canReply={active&&!switchingTopic&&topic.id===selectedTopicId}
       loadOlder={()=>void loadOlder()} applications={applications} agentApplications={agentApplications}
       groupApplications={groupApplications} groupPresence={snapshot?.federation?.presence}
@@ -251,11 +314,11 @@ function Group({topic,visible,drafts,sentApplication}:{topic:Topic;visible:boole
       onScroll={()=>{const el=list.current;if(!el)return;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;if(atBottom.current)setUnread(0);}}/>
     {unread>0&&<button type="button" className="chat-jump button compact" onClick={bottom}>{unread} 条新消息 ↓</button>}
     <p className="chat-notice" role="status" hidden={!notice}>{notice}<button type="button" className="text-button" onClick={()=>setNotice("")}>知道了</button></p>
-    <ChatComposer topic={topic} targets={targets} archived={topic.status!=="active"}
+    <ChatComposer topic={topic} targets={targets} recentKeys={recentKeys} archived={topic.status!=="active"}
       switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
       update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
   </section>
-  {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} collapsed={collapsed} drawer={drawer}
+  {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} presence={presence} collapsed={collapsed} drawer={drawer}
     close={()=>setDrawer(false)} canSend={active&&!switchingTopic&&topic.id===selectedTopicId}
     notice={setNotice}/>}
   </>;

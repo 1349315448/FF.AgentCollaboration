@@ -3,39 +3,54 @@ import { request } from "../../services/api";
 import { copyText } from "../../services/clipboard";
 import { LazyMarkdownBody } from "../inspector/LazyMarkdownBody";
 import { SecretFileField } from "../common/SecretFileField";
+import { SecretValueInput } from "../common/SecretValueInput";
 import { secretFileSize,secretUpload } from "../../services/secrets";
 import { scheduleTime } from "../../services/schedules";
+import { findWebLinks } from "../../services/webLinks";
 import { confirmationStatus, type UserConfirmation } from "./chatModel";
 
-const urlPattern=/(https?:\/\/[^\s<>"'`）)。，、；！？]+)/g;
 function LinkText({text}:{text:string}) {
-  const parts=text.split(urlPattern);
-  return <>{parts.map((part,index)=>/^https?:\/\//.test(part)
-    ? <a key={index} href={part} target="_blank" rel="noopener noreferrer">{part}</a>
-    : <Fragment key={index}>{part}</Fragment>)}</>;
+  // Always show the actual destination on an approval, even for a labelled link.
+  let end=0;
+  const parts=findWebLinks(text).map(link=>{
+    const before=text.slice(end,link.start);
+    end=link.start+link.text.length;
+    return <Fragment key={link.start}>{before}{link.label && link.label+" "}
+      <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}</a></Fragment>;
+  });
+  return <>{parts}{text.slice(end)}</>;
 }
 
-export function UserConfirmationCard({topic, confirmation, notice}:{
+export function projectPreview(card:UserConfirmation) {
+  const path=card.request.operation?.projectFile;
+  if(card.request.kind!=="plugin_call" || !card.project || !path || /[:\\]/.test(path) ||
+     path.split("/").some(part=>!part || part==="." || part==="..")) return;
+  return path;
+}
+
+export function UserConfirmationCard({topic, confirmation, notice, onCustomReply, locked=false,reviewOnly=false}:{ onCustomReply?:()=>void;locked?:boolean;reviewOnly?:boolean;
   topic:string; confirmation:UserConfirmation; notice:(message:string)=>void;
 }) {
   const [card,setCard]=useState(confirmation);
   const [busy,setBusy]=useState(false);
   const [file,setFile]=useState<File|null>(null);
+  const [showSecret,setShowSecret]=useState(false);
   const secretInput=useRef<HTMLInputElement>(null);
-  useEffect(()=>setCard(confirmation),[confirmation]);
+  useEffect(()=>{setCard(confirmation);if(confirmation.status!=="pending") setShowSecret(false);},[confirmation]);
   const {request:action,result}=card;
   const secretCard=action.kind==="secret_create";
   const scheduleCard=action.kind==="schedule_create";
   const pluginCard=action.kind.startsWith("plugin_");
+  const rememberPluginCall=action.kind==="plugin_call" && action.canRemember===true;
   const pluginCommands=action.plugin?.commands;
   const pluginReadiness=result?.plugin ?? action.plugin;
   const fileCard=action.secretKind==="file";
   const route=`/topics/${topic}/confirmations/${card.id}`;
-  async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string) {
+  async function decide(decision:"confirm"|"reject"|"choose",choiceId?:string,remember?:boolean) {
     setBusy(true);
     try {
       setCard(await request<UserConfirmation>(route+"/decide",{
-        method:"POST",body:{decision,choiceId}
+        method:"POST",body:{decision,choiceId,...(remember?{remember:true}:{})}
       }));
     } catch (error) { notice((error as Error).message); }
     finally { setBusy(false); }
@@ -49,9 +64,10 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
           decision==="save"&&fileCard?file:null)
       }));
     } catch(error) {notice((error as Error).message);}
-    finally {if(field) {field.value="";field.setCustomValidity("");}setFile(null);setBusy(false);}
+    finally {if(field) {field.value="";field.setCustomValidity("");}setFile(null);setShowSecret(false);setBusy(false);}
   }
-  const working=card.status==="running" || busy;
+  const preview=projectPreview(card);
+  const working=locked || card.status==="running" || busy;
   return <section className="chat-confirmation" aria-label={action.title} aria-busy={working}>
     <div className="chat-confirmation-heading">
       <strong>{action.title}</strong>
@@ -60,12 +76,17 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
     <p><LinkText text={action.summary}/></p>
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
+    {preview && <button type="button" className="text-button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",
+      {detail:{project:card.project,path:preview}}))}>查看文件 · {preview.split("/").at(-1)}</button>}
     {action.details && !scheduleCard && <LazyMarkdownBody content={action.details}/>}
     {!!action.fields?.length && <dl>
-      {action.fields.map((field,index)=><Fragment key={index}>
+      {action.fields.filter(f=>action.kind!=="plugin_call" || f.role!=="audit").map((field,index)=><Fragment key={index}>
         <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : <LinkText text={field.value}/>}</dd>
       </Fragment>)}
     </dl>}
+    {action.kind==="plugin_call" && action.fields?.some(f=>f.role==="audit") && <details><summary>工作目录与插件校验</summary>
+      {action.fields?.filter(f=>f.role==="audit").map(f=><p key={f.label}>{f.label} · {f.value}</p>)}
+    </details>}
     {!!pluginCommands?.length && <details className="chat-plugin-commands" open>
       <summary>MCP 命令与参数</summary>
       {pluginCommands.map(({name,command,args})=><div key={name}>
@@ -95,23 +116,31 @@ export function UserConfirmationCard({topic, confirmation, notice}:{
       {!!pluginReadiness.missingSecrets?.length && <><dt>待补密钥</dt><dd>{pluginReadiness.missingSecrets.join("、")}</dd></>}
       {!!pluginReadiness.missingEnv?.length && <><dt>待补环境</dt><dd>{pluginReadiness.missingEnv.join("、")}</dd></>}
     </dl>}
-    {card.status==="pending" && (card.canDecide ? secretCard ? <form className="secret-form" autoComplete="off" onSubmit={event=>{
+    {!reviewOnly && card.status==="pending" && (card.canDecide ? secretCard ? <form className="secret-form" autoComplete="off" onSubmit={event=>{
       event.preventDefault();void decideSecret("save");
     }}>
       {fileCard ? <SecretFileField input={secretInput} file={file} update={setFile} required disabled={working}/> :
-        <label className="ui-field">文本密钥<input type="password" name="value" ref={secretInput} autoComplete="new-password"
-          required maxLength={16384} disabled={working}/></label>}
+        <SecretValueInput inputRef={secretInput} required disabled={working} revealed={showSecret} onRevealedChange={setShowSecret}
+          placeholder="输入密钥内容（仅显示本次输入）"/>}
       <div className="chat-confirmation-actions">
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decideSecret("reject")}>{action.rejectLabel}</button>
         <button className="ui-button ui-button--primary ui-button--compact" disabled={working}>{action.confirmLabel}</button>
       </div>
-    </form> : <div className="chat-confirmation-actions">
+    </form> : <>
+      {rememberPluginCall && <p className="chat-confirmation-hint">「始终允许此工具」仅限本项目、本窗口和当前配置。后续参数可变，预览和实际执行可能使用同一操作，可能写入或删除数据；可随时在「设置 → 插件管理」撤销。</p>}
+      <div className="chat-confirmation-actions">
+      {action.choices?.length && onCustomReply ? <button type="button" className="ui-button ui-button--ghost ui-button--compact"
+          disabled={working} onClick={onCustomReply}>自定义回复</button> : null}
       {action.choices?.length ? action.choices.map(choice=><button key={choice.id} type="button"
         className={`ui-button ui-button--compact ui-button--${choice.style==="default" || !choice.style ? "ghost" : choice.style}`}
-        disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : <>
+        disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : rememberPluginCall ? <>
+        <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>拒绝</button>
+        <button type="button" className="ui-button ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>仅允许本次</button>
+        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm",undefined,true)}>始终允许此工具</button>
+      </> : <>
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>
       </>}
-    </div> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":scheduleCard||pluginCard?"请在本机或已绑定的远程工作台确认":"请在本机工作台确认"}</p>)}
+    </div></> : <p>{secretCard?"请在本机或已绑定的远程工作台填写密钥":scheduleCard||pluginCard?"请在本机或已绑定的远程工作台确认":"请在本机工作台确认"}</p>)}
   </section>;
 }

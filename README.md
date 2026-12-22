@@ -1,10 +1,10 @@
 # FF.AgentCollaboration
 
-当前工作台版本 **Base v1.0.46**。
+当前工作台版本 **v1.3.0**。
 
-[下载 v1.0.46 工作台](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.46) · [信令服务历史下载](https://github.com/1349315448/FF.AgentCollaboration/releases/tag/v1.0.3)
+[下载最新版工作台（Windows、macOS、Linux）](https://github.com/1349315448/FF.AgentCollaboration/releases/latest) · [信令服务与历史版本](https://github.com/1349315448/FF.AgentCollaboration/releases)
 
-在一个浏览器窗口里，把多位原生 AI 终端（Codex、Claude Code、GitHub Copilot、DeepSeek 等）汇聚到同一间 **2D 办公室工位总览** 中协同工作：你可以让一个 Agent 写代码、另一个 Agent 审查，在同一页查看实时工位状态、群聊交接与文件差异。支持 **6 款可切换男女 Q 版角色形象**、人体工学椅背官方引擎 Logo、空闲看手机与工作中敲键盘帧动画、任务委派时的前台小秘书与成员走廊步行动画，以及不挤压主屏的 **右侧浮层覆盖文件预览抽屉**（支持 22%–90% 宽幅拖动）。工作台可部署到 Windows、Linux 或 macOS，各 CLI 沿用自己的账号、模型和审批方式。
+在一个浏览器窗口里，把多位原生 AI 终端（Codex、GitHub Copilot、DeepSeek 等）汇聚到同一间 **2D 办公室工位总览** 中协同工作：你可以让一个 Agent 写代码、另一个 Agent 审查，在同一页查看实时工位状态、群聊交接与文件差异。支持 **6 款可切换男女 Q 版角色形象**、人体工学椅背官方引擎 Logo、空闲看手机与工作中敲键盘帧动画、任务委派时的前台小秘书与成员走廊步行动画，以及不挤压主屏的 **右侧浮层覆盖文件预览抽屉**（支持 22%–90% 宽幅拖动）。工作台可部署到 Windows、Linux 或 macOS，各 CLI 沿用自己的账号、模型和审批方式。
 
 [操作指南](docs/usage.md) · [Agent CLI 手册](docs/agent-cli.md) · [前端 UI 规范](docs/ui-design-system.md)
 
@@ -41,7 +41,7 @@ chmod +x FF.AgentCollaboration FF.AgentCollaboration.Pty plugins/webrtc/FF.Agent
 ./FF.AgentCollaboration workbench
 ```
 
-工作台按本机 PATH 检测 CLI，也会检查常见用户安装目录。自定义安装可用 `FF_CODEX_EXE`、`FF_CLAUDE_EXE` 等变量指定完整路径。各引擎可用的系统与功能以实际安装的 CLI 版本为准。
+工作台按本机 PATH 检测 CLI，也会检查常见用户安装目录。自定义安装可用 `FF_CODEX_EXE`、`FF_CODEBUDDY_EXE` 等变量指定完整路径。各引擎可用的系统与功能以实际安装的 CLI 版本为准。
 
 ## 工作台里可以做什么
 
@@ -71,13 +71,13 @@ chmod +x FF.AgentCollaboration FF.AgentCollaboration.Pty plugins/webrtc/FF.Agent
 | --- | --- | --- | --- |
 | OpenAI Codex | `codex` | 腾讯 CodeBuddy Code | `codebuddy` |
 | GitHub Copilot CLI | `copilot` | 千问 Qwen Code | `qwen` |
-| Claude Code | `claude` | 智谱 ZCode | `zcode` |
+| MiniMax Code | `mcode` | 智谱 ZCode | `zcode` |
 | TRAE CLI 2 | `traecli` | Qoder CLI | `qodercli` |
 | OpenCode | `opencode` / `opencode2` | Cursor CLI | `agent` / `cursor-agent` |
-| Google Antigravity CLI | `agy` | DeepSeek CLI | `deepseek` |
+| Google Antigravity CLI | `agy` | DeepSeek Harness | `dsh` |
 
 在「工作台配置 → CLI 引擎」检测安装状态、查看版本和更新方式。会话分支、额度查询等选项按各引擎的支持情况显示。
 
-[图文使用指南](docs/usage.md) · [开发与架构](docs/architecture.md) · [Agent CLI 手册](docs/agent-cli.md) · [前端 UI 规范](docs/ui-design-system.md) · [Agent 协作手册](src/FF.AgentCollaboration/Skills/ff-agent-collab/SKILL.md)
+[图文使用指南](docs/usage.md) · [插件开发与流程指南](docs/plugins.md) · [开发与架构](docs/architecture.md) · [Agent CLI 手册](docs/agent-cli.md) · [前端 UI 规范](docs/ui-design-system.md) · [Agent 协作手册](src/FF.AgentCollaboration/Skills/ff-agent-collab/SKILL.md)
 
 项目自有代码采用 [Apache License 2.0](LICENSE)，第三方组件保留各自许可。

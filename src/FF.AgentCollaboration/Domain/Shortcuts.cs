@@ -15,8 +15,6 @@ internal static class ShortcutCommands
             new("/plan", "切换计划模式"), new("/ask", "切换只读问答模式"), new("/run-everything status", "查看自动运行设置")];
         if (engine is "qwen" or "codebuddy" or "traecli") return [new("/model", "选择模型"), new("/mcp", "查看 MCP 服务")];
         if (engine == "zcode") return [new("/help", "查看命令帮助"), new("/model", "选择模型")];
-        if (engine == "claude") return [new("/model", "选择模型"), new("/status", "查看状态"),
-            new("/plan", "计划模式"), new("/resume", "恢复会话"), new("/mcp", "查看 MCP 服务"), new("/compact", "压缩上下文")];
         return engine == "codex"
             ? [new("/model", "选择模型和推理档位"), new("/status", "查看会话配置和用量"), new("/plan", "切换到计划模式"),
                new("/resume", "恢复历史会话"), new("/mcp", "查看 MCP 工具"), new("/diff", "查看 Git 差异")]

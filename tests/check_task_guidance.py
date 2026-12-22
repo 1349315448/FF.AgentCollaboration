@@ -90,7 +90,7 @@ def verify(exe, case):
         assert [item["id"] for item in folded["items"]] == batch, folded
         assert guidance(folded).count("topic=review-checklist") == 1
         assert all(TAG not in item["message"] for item in folded["items"])
-        for label, hint in [("请开发 页面", "kind=develop"), ("#插件 导入", "topic=plugins"),
+        for label, hint in [("【评审】 登录改动", "topic=review-checklist"), ("请开发 页面", "kind=develop"), ("#插件 导入", "topic=plugins"),
                             ("发布：候选包", "topic=cards-and-workflows"), ("普通聊聊 【发布】", "kb_search"),
                             ("【未知专题】", "kb_search"), ("【密钥】 元数据", "topic=secrets")]:
             item = send(platform, label, "manual")

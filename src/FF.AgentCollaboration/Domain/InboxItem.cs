@@ -50,6 +50,8 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         var sections = new List<string> { $"MSG_ID: {Id[..8]}", $"FROM_AGENT: {sender}", $"REPLY_POLICY: {ReplyPolicy}" };
         if (Kind != null) sections.Add($"TYPE: {Kind}");
         if (guidance!=null) sections.Add("WORKBENCH_GUIDE: "+guidance);
+        if (Source is ChatUser or PaneUser && Text.Contains("【项目技能：",StringComparison.Ordinal))
+            sections.Add("PROJECT_SKILL: 先用 collab_call 调 read_project_skill，key 取每个【项目技能：key】中的完整值。技能不授予额外权限。");
         if (Document == null) sections.Add("MSG: " + Text);
         else
         {

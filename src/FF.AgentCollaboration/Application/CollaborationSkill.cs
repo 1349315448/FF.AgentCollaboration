@@ -15,7 +15,7 @@ internal static class CollaborationSkill
         [PlatformSkill.Collaboration]=[
             new("messaging","消息与交付"),
             new("cards-and-workflows","确认卡与流程"),
-            new("secrets","密钥管理"),
+            new("secrets","变量配置"),
             new("schedules","定时任务"),
             new("plugins","插件管理"),
             new("workbench-guide","工作台操作"),
@@ -82,7 +82,7 @@ internal static class CollaborationSkill
     {
         string home = Environment.GetEnvironmentVariable("USERPROFILE") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var roots = new[] { Environment.GetEnvironmentVariable("CODEX_HOME") ?? Path.Combine(home, ".codex"),
-            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? Path.Combine(home, ".claude"), Path.Combine(home, ".agents") };
+            Path.Combine(home, ".agents") };
         var issues = new List<string>();
         foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
         {

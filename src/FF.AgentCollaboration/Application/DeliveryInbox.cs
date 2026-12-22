@@ -13,7 +13,7 @@ internal static class DeliveryInbox
     internal const string HintHeader = "X-FF-Pending-Inbox";
 
     internal static bool IsTextCommand(string command) => command is CollaborationTools.ReadSkill or CollaborationTools.ReadKnowledgeSkill
-        or CollaborationTools.ReadTeamSkill or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadDocument;
+        or CollaborationTools.ReadTeamSkill or CollaborationTools.ReadDevelopmentSkill or CollaborationTools.ReadProjectSkill or CollaborationTools.ReadDocument;
 
     internal static AgentReply Describe(WorkbenchStore state,string window,string body,bool plainText=false)
     {
@@ -46,13 +46,11 @@ internal static class DeliveryInbox
     internal static string EncodeHint(string hint) => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(hint));
     internal static string DecodeHint(string hint) => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(hint));
 
-    internal static string Receipt(string grant,string id) => Convert.ToHexString(
-        System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(grant),System.Text.Encoding.UTF8.GetBytes(id)))[..24];
 
     internal static (string? Id,string Body) Receive(WorkbenchStore state,string grant,AgentWindow caller,JsonNode input,bool activePull)
     {
         string? id=(string?)input["messageId"];
-        var delivery=state.TakeNativeMessage(grant,id,id is {Length:32} && (string?)input["channelReceipt"]==Receipt(grant,id),
+        var delivery=state.TakeNativeMessage(grant,id,
             activePull,(bool?)input["batch"]==true);
         if (delivery==null) return (null,"null");
         string? guidance=TaskGuidance.ForReceipt(state,grant,caller,delivery);

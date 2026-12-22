@@ -117,7 +117,7 @@ internal sealed class CodeBuddyEngine(string cwd) : ConfiguredTerminalEngine
         var sessions = new List<HistorySession>();
         if (Directory.Exists(root))
         {
-            var active = ClaudeHistory.ActiveSessions(home);
+            var active = CodeBuddyHistory.ActiveSessions(home);
             foreach (var directory in Directory.EnumerateDirectories(root))
             {
                 ct.ThrowIfCancellationRequested();
@@ -126,7 +126,7 @@ internal sealed class CodeBuddyEngine(string cwd) : ConfiguredTerminalEngine
                 {
                     try
                     {
-                        if (ClaudeHistory.Read(file, cwd, ct) is { } item)
+                        if (CodeBuddyHistory.Read(file, cwd, ct) is { } item)
                             sessions.Add(item with { MayBeInUse = active.Contains(item.Id) });
                     }
                     catch (FileNotFoundException) { }

@@ -58,8 +58,8 @@ test("DeepSeek balance retains the currency and full top-up breakdown", () => {
 });
 
 test("loading, stale refresh, unavailable and invalid timestamps stay distinct", () => {
-  assert.equal(quotaPresentation({loading:true},"claude").value,"…");
-  assert.equal(quotaPresentation({loading:true,quota:{supported:true,primary:{remainingPercent:30}}},"claude").value,"30%");
+  assert.equal(quotaPresentation({loading:true},"codebuddy").value,"…");
+  assert.equal(quotaPresentation({loading:true,quota:{supported:true,primary:{remainingPercent:30}}},"codebuddy").value,"30%");
   const unavailable=quotaPresentation({quota:{supported:false,message:"请先登录",checkedAt:"bad"}},"antigravity");
   assert.equal(unavailable.value,"—");
   assert.match(unavailable.title,/请先登录/);

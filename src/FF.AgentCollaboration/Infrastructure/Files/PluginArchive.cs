@@ -138,6 +138,19 @@ internal static class PluginArchive
         return bytes;
     }
 
+    internal static void VerifyInstalled(string root,ManagedPlugin plugin)
+    {
+        var package=Inspect(Export(root,plugin));
+        foreach(var (relative,expected) in package.Files)
+        {
+            var path=Path.GetFullPath(Path.Combine(PackagePath(root,plugin),relative));
+            TopicArchive.CheckPath(path);
+            using var stream=ProjectFileBrowser.OpenVerified(path);
+            if(stream.Length!=expected.Length || !SHA256.HashData(stream).AsSpan().SequenceEqual(SHA256.HashData(expected)))
+                throw new WorkbenchError("插件程序已变化，请重新安装并核对权限",WorkbenchFailure.Conflict);
+        }
+    }
+
     internal static void RemoveSlot(string root,ManagedPlugin plugin) => Remove(Slot(root,plugin));
 
     internal static void Remove(string path)

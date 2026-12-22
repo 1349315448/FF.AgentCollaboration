@@ -100,7 +100,7 @@ else
     var plugin = (IDisposable)Call(runtime, "BeginPlugin", members["plugin"][0], members["plugin"][1])!;
     var transcript = Property(managed["transcript"].Terminal, "Transcript")!;
     Call(transcript, "Update", New("Domain.PlatformTranscriptEntry", 1L, "turn", null, null, null, null, 0L,
-        null, null, null, true, null, null, null, false, null, null));
+        null, null, null, true, null, null, null, false, 0, null, null));
     await Tick();
     clock.Advance(1195);
     await Tick();
@@ -117,8 +117,8 @@ else
 
     // The real group-chat handler uses this queue operation. Claim the wake, leaving the persisted session available to Start.
     string target = members["quiet"][0];
-    Call(store, "PostUserChat", topic, New("Domain.ChatInput", "wake from group chat", new[] { target }, null, true, null, false, null),
-        Array.CreateInstance(Type("Domain.ChatUpload"), 0), null);
+    Call(store, "PostUserChat", topic, New("Domain.ChatInput", "wake from group chat", new[] { target }, null, true, null, false, null, null, null, null, false),
+        Array.CreateInstance(Type("Domain.ChatUpload"), 0), null, null);
     Require(((IList)Call(store, "WakeTargets")!).Contains(target), "incoming mention did not request wake");
     Require(Call(store, "TakeWake", target) is true && Call(store, "TakeWake", target) is false, "wake claim was not atomic");
     Require(Property(Window("quiet"), "Session") as string == members["quiet"][2], "wake lost original session");
@@ -129,8 +129,8 @@ else
         "the scheduler treated an auto-sleeping window as manually offline");
     Require(((IList)Call(store, "WakeTargets")!).Contains(target) && Call(store, "TakeWake", target) is true,
         "scheduled group message did not request the same wake");
-    Call(store, "PostUserChat", args[6], New("Domain.ChatInput", "wake from a linked group", new[] { target }, null, true, null, false, null),
-        Array.CreateInstance(Type("Domain.ChatUpload"), 0), null);
+    Call(store, "PostUserChat", args[6], New("Domain.ChatInput", "wake from a linked group", new[] { target }, null, true, null, false, null, null, null, null, false),
+        Array.CreateInstance(Type("Domain.ChatUpload"), 0), null, null);
     Require(((IList)Call(store, "WakeTargets")!).Contains(target) && Call(store, "TakeWake", target) is true,
         "authorized linked group message did not request the same wake");
     Call(store, "StopWindow", target);

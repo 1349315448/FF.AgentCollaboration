@@ -25,6 +25,7 @@ coordinator.lock
 !/plugins/shared/
 !/plugins/workbench-release/
 !/plugins/signaling-updater/
+!/plugins/profiles-demo/
 /engine-profiles/
 /chat-uploads/
 /records/

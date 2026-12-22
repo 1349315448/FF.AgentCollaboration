@@ -3,7 +3,6 @@ import { readDshPrompt } from "./dshPrompt.js";
 import { foldedCodexChars } from "./codexPaste.js";
 import { isLayoutAnimating } from "./layout.js";
 import { isCopilotPlaceholder, matchesCopilotHint } from "./copilotPrompt.js";
-import { isClaudePlaceholder } from "./claudePrompt.js";
 import { readProviderPrompt } from "./providerPrompt.js";
 import { readCursorPrompt } from "./cursorPrompt.js";
 import { forgetTraeSuggestion, invalidateTraeDraft, readTraePrompt } from "./traePrompt.js";
@@ -32,9 +31,10 @@ function fitPane(pane) {
   if (isLayoutAnimating()) { pane.pendingFit = true; return; }
   const width = Math.min(pane.element.clientWidth, document.documentElement.clientWidth);
   if (width < 240) return;
-  const keepBottom = pane.view?.effectiveTerminalMode === "platform" && atTerminalBottom(pane.term);
+  const keepBottom = pane.scrollOnFit || (pane.view?.effectiveTerminalMode === "platform" && atTerminalBottom(pane.term));
   pane.fit.fit();
   if (keepBottom) pane.term.scrollToBottom();
+  pane.scrollOnFit = false;
   if (!pane.view?.agent.online || pane.socket?.readyState !== WebSocket.OPEN) return;
   const { cols, rows } = pane.term;
   const size = cols + "x" + rows;
@@ -205,8 +205,7 @@ function readNativePrompt(pane) {
   function controlScreen(rows) {
     const controls = codex ? (rows.findLast(line => blocking.test(line)) || "") : rows.join("\n");
     if (/(?:esc|ctrl\s*\+\s*c) (?:to )?interrupt|press esc to stop/i.test(controls)) return "running";
-    return blocking.test(controls) || (pane.agent.engine === "claude" &&
-      /do you want to (?:proceed|allow|make this edit)|yes,? (?:allow|accept)|enter to confirm/i.test(controls)) ? "blocked" : "unknown";
+    return blocking.test(controls) ? "blocked" : "unknown";
   }
   unknown.screen = controlScreen(screenBelow);
   const providerPrompt = readProviderPrompt(pane.agent.engine, term, lines);
@@ -305,20 +304,15 @@ function readNativePrompt(pane) {
   const cursorAtStart = buffer.cursorY === row && buffer.cursorX <= 4;
   const renderCursor = buffer.cursorX >= term.cols - 1 && buffer.cursorY >= last;
   const cursorBelow = buffer.cursorY > separator && buffer.cursorY >= last;
-  const draft = !!prompt && !(pane.agent.engine === "claude" ? isClaudePlaceholder(term, lines, row, separator) :
-    isCopilotPlaceholder(term, lines, row, separator));
+  const draft = !!prompt && !isCopilotPlaceholder(term,lines,row,separator);
   const clear = !draft && (cursorAtStart || renderCursor || cursorBelow);
   const statusLines = [...lines.slice(Math.max(0, row - 3), row - 1), ...lines.slice(separator + 1)].join("\n");
   const outside = [...lines.slice(Math.max(0,row-5),row), ...lines.slice(separator+1)];
   const screen = controlScreen(outside);
   const blocked = screen !== "unknown";
   const hasStatus = /\bSession:\s*[^\n]*\bAIC\s+used\b|\b(?:interactive|autopilot|plan)\s*·|shift\s*\+\s*tab|shortcuts|\? for help|\/\s*commands\b/i.test(statusLines);
-  const claudeFooter = pane.agent.engine === "claude" && /permissions|accept edits|plan mode|bypass permissions|for shortcuts/i.test(statusLines);
-  const interactive = (hasStatus || claudeFooter || last === separator) && !blocked;
-  const claude = pane.agent.engine === "claude";
-  const activeRun = claude
-    ? /^\s*[✻✢✳✶✽⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏].*(?:…|\.{3})/.test(lines.slice(0, row - 1).findLast(line => line.trim()) || "")
-    : /\bworking\b|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◎◉○]/i.test(statusLines);
+  const interactive = (hasStatus || last === separator) && !blocked;
+  const activeRun = /\bworking\b|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏◎◉○]/i.test(statusLines);
   const copilotScreen = blocked ? screen : activeRun ? "running" : draft ? "draft" : clear ? "clear" : "unknown";
   const approvalDialog = /enter (to )?select|allow this (command|tool)|would you like to run|do you (want to run|trust)|approval request|select model/i;
   const copilotBusy = pane.agent.engine === "copilot" && copilotScreen === "running" &&

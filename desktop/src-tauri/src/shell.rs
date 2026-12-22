@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use std::{io, path::{Path, PathBuf}};
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent,
     menu::{Menu, MenuItem}, tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState}};
@@ -11,19 +12,23 @@ pub fn show(app: &AppHandle) {
     }
 }
 
-pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
+pub fn install(window: &WebviewWindow, closing: Arc<AtomicBool>,
+               owner: Arc<Mutex<Option<crate::host::Host>>>) -> tauri::Result<()> {
     let app = window.app_handle();
     let open = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "彻底退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
+    let quitting = closing.clone();
     TrayIconBuilder::new()
         .icon(app.default_window_icon().expect("bundled app icon").clone())
         .tooltip("FF 工作台")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id.as_ref() {
+        .on_menu_event(move |app, event| match event.id.as_ref() {
             "show" => show(app),
-            "quit" => app.exit(0),
+            "quit" if !quitting.swap(true, Ordering::AcqRel) => {
+                shutdown(app, &quit, owner.clone());
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -37,13 +42,29 @@ pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let main = window.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            if main.hide().is_ok() { api.prevent_close(); }
+            if closing.load(Ordering::Acquire) || main.hide().is_ok() { api.prevent_close(); }
         }
         #[cfg(windows)]
         WindowEvent::ThemeChanged(theme) => caption(&main, *theme),
         _ => {}
     });
     Ok(())
+}
+
+fn shutdown(app: &AppHandle, quit: &MenuItem<tauri::Wry>, owner: Arc<Mutex<Option<crate::host::Host>>>) {
+    let _ = quit.set_enabled(false);
+    let _ = quit.set_text("正在关闭…");
+    show(app);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.set_title("FF 工作台 · 正在关闭…");
+        let _ = main.eval(include_str!("closing.js"));
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let host = owner.lock().unwrap().take();
+        drop(host);
+        app.exit(0);
+    });
 }
 
 // Keep native hit testing, snap layouts and window controls. Older DWM keeps system defaults.

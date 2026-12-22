@@ -159,7 +159,6 @@ internal static class AgentOperations
             name = CollaborationTools.Receive,
             description = "Receive a released message by its 8-hex MSG_ID or full messageId. Omit the ID to start at the oldest available message. Set batch=true to receive up to 10 compatible messages with separate IDs. Null means nothing to process.",
             inputSchema = new { type = "object", properties = new { messageId = new {type="string",description="8-hex MSG_ID or full ID. Optional when receiving the oldest available message."},
-                channelReceipt = new {type="string",description="Copy the receipt from the native channel notification when present."},
                 batch = new {type="boolean",description="Claim consecutive compatible messages together."} }, additionalProperties = false }
         },
         Mcp.Tool(CollaborationTools.FinishTopic, "Finish your current topic with a short completion summary.", "summary"),
@@ -179,6 +178,7 @@ internal static class AgentOperations
                 topic=new {type="string",@enum=CollaborationSkill.Topics(PlatformSkill.Collaboration).Select(item=>item.Id).ToArray()}
             },additionalProperties=false}
         },
+        Mcp.Tool(CollaborationTools.ReadProjectSkill, "Read a project or built-in SKILL.md for this window. Pass the exact key from 【项目技能：key】, including its source prefix.", "key"),
         Mcp.Tool(CollaborationTools.ReadKnowledgeSkill, "Read the ff-acp-knowledge skill for finding and preserving knowledge and requesting clarification."),
         Mcp.Tool(CollaborationTools.ReadTeamSkill, "Read this window's current leader or member guide for team assignments, shared and personal records, and leadership handover."),
         new
@@ -226,6 +226,17 @@ internal static class AgentOperations
         },
         new
         {
+            name = CollaborationTools.KnowledgeCreate,
+            description = "Create an ordered Markdown record. The host chooses path and timestamps. Defaults to your own topic records.",
+            inputSchema = new { type = "object", properties = new {
+                title = new { type = "string" }, content = new { type = "string" },
+                scope = new { type = "string", @enum = new[] {"topic","agent","project"} },
+                keywords = new { type = "array", items = new { type = "string" } },
+                status = new { type = "string", @enum = new[] {"planned","working","done","blocked"} },
+                theme = new { type = "string" }, taskId = new { type = "string" }, replyTo = new { type = "string" }
+            }, required = new[] { "title", "content" }, additionalProperties = false }
+        },
+        new {
             name = CollaborationTools.KnowledgeWrite,
             description = "Write Markdown in an authorized knowledge scope. Use a path relative to the selected scope or a knowledge-relative path returned by a tool.",
             inputSchema = new { type = "object", properties = new {
@@ -304,14 +315,17 @@ internal static class AgentOperations
             case CollaborationTools.RequestUserConfirmation:
                 var confirmation = input.Deserialize<UserConfirmationRequest>(KnowledgeJson)
                     ?? throw new WorkbenchError("缺少确认卡片参数");
+                // Kind-specific builders reconstruct the card. Preserve the same validated warning for all of them.
+                var riskNote = string.IsNullOrWhiteSpace(confirmation.RiskNote)
+                    ? null : WorkbenchInput.Text(confirmation.RiskNote,"风险说明",1000);
                 return JsonSerializer.Serialize(new
                 {
-                    id = state.RequestUserConfirmation(grant,(window,project,confirmationId)=>confirmation.Kind switch {
+                    id = state.RequestUserConfirmation(grant,(window,project,confirmationId)=>(confirmation.Kind switch {
                         "secret_create" => SecretVault.SecretCard(state,window,confirmation),
                         "schedule_create" => TaskSchedulerService.Card(state,window,confirmation),
                         "plugin_install" or "plugin_uninstall" or "plugin_grant" => PluginService.Card(state,window,confirmation,confirmationId),
                         _ => ConfirmationExecution.Validate(confirmation,project)
-                    }),
+                    }) with { RiskNote = riskNote }),
                     status = "pending"
                 });
             case CollaborationTools.ListSecrets:
@@ -380,6 +394,8 @@ internal static class AgentOperations
                 return JsonSerializer.Serialize(new {status});
             case CollaborationTools.ReadSkill:
                 return CollaborationSkill.Read((string?)input["topic"]);
+            case CollaborationTools.ReadProjectSkill:
+                return ProjectSkills.Read(state,caller,WorkbenchInput.Text((string?)input["key"],"项目技能",160));
             case CollaborationTools.ReadTeamSkill:
                 return CollaborationSkill.ReadTeam(caller.IsLeader);
             case CollaborationTools.ReadDevelopmentSkill:
@@ -392,6 +408,10 @@ internal static class AgentOperations
             case CollaborationTools.KnowledgeRead:
                 return JsonSerializer.Serialize(WorkbenchKnowledge.Read(state, state.LogicalProject(caller.Project),
                     WorkbenchInput.Text((string?)input["path"], "知识库路径", 512), caller), KnowledgeJson);
+            case CollaborationTools.KnowledgeCreate:
+                var record = WorkbenchKnowledge.Write(state, state.LogicalProject(caller.Project),
+                    input.Deserialize<KnowledgeWrite>(KnowledgeJson)!, caller, grant, createRecord: true);
+                return JsonSerializer.Serialize(new { record.Path, record.Frontmatter.Id, record.Frontmatter.Created, record.Version }, KnowledgeJson);
             case CollaborationTools.KnowledgeWrite:
                 return JsonSerializer.Serialize(WorkbenchKnowledge.Write(state, state.LogicalProject(caller.Project),
                     input.Deserialize<KnowledgeWrite>(KnowledgeJson)!, caller, grant), KnowledgeJson);
@@ -494,7 +514,7 @@ internal static class AgentOperations
     {
         if (port is int localPort)
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{localPort}/api/team/engine-catalog");
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{localPort}/api/agent/engine-catalog");
             request.Headers.Add("X-FF-Window-Grant", grant);
             try
             {

@@ -1,9 +1,11 @@
 import { lazy, Suspense } from "react";
 import { useWorkbench } from "../../store/workbenchStore";
+import { useCompactViewport } from "../../services/mobileViewport";
 import { navigation } from "../../services/navigation";
 import { localDesks, externalDesks } from "./deskMembers";
 import { WorkstationStrip } from "./WorkstationStrip";
 import { MobileAgentList } from "./MobileAgentList";
+import { PanelLoading } from "../common/PanelLoading";
 
 const WorkstationGrid = lazy(() => import("./WorkstationGrid").then(m => ({ default: m.WorkstationGrid })));
 
@@ -13,11 +15,13 @@ export function WorkspaceLayout({mobile}:{mobile:boolean}) {
   const external=topic && snapshot ? externalDesks(topic,snapshot,members) : [];
   const allMembers=[...members,...external];
   const canAdd=topic?.status==="active";
-  const overviewHidden=workspaceMode!=="workstation" || !!workstationFocusedId;
+  const compact=useCompactViewport();
+  const effectiveMode=compact && workspaceMode==="chat" ? "workstation" : workspaceMode;
+  const overviewHidden=effectiveMode!=="workstation" || !!workstationFocusedId;
   return (
-    <div id="workspace-layout" className="workspace-layout" hidden={!topic || workspaceMode==="chat"}>
+    <div id="workspace-layout" className="workspace-layout" hidden={!topic || effectiveMode==="chat"}>
       {mobile ? <MobileAgentList key={topic?.id} topic={topic} members={members} external={external} hidden={overviewHidden}/>
-        : !overviewHidden ? <Suspense fallback={null}><WorkstationGrid key={topic?.id} topic={topic} members={members} external={external} hidden={false}/></Suspense> : null}
+        : !overviewHidden ? <Suspense fallback={<PanelLoading/>}><WorkstationGrid key={topic?.id} topic={topic} members={members} external={external} hidden={false}/></Suspense> : null}
       <div id="workstation-focus" className="workstation-focus" hidden>
         <WorkstationStrip members={allMembers} focused={workstationFocusedId} topicId={topic?.id} canAdd={canAdd}/>
         <section id="primary-panes" className="primary-panes" aria-label="聚焦终端"></section>

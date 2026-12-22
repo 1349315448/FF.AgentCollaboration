@@ -3,6 +3,7 @@ import { usePane, usePaneView } from "./panePresentation";
 import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
 import { useWorkDuration } from "./workDuration";
+import { engineLogoSvg } from "../../services/engineLogos";
 import { useEngineQuota } from "../../services/engineQuota";
 
 export function PaneHeader() {
@@ -11,6 +12,7 @@ export function PaneHeader() {
   const quota = useEngineQuota(pane?.engineId ?? "", pane?.project, pane?.quotaModel);
   const duration = useWorkDuration(pane?.workingMs, pane?.workingSince);
   const engine = pane?.engine === "GitHub Copilot" ? "Copilot" : pane?.engine;
+  const logo = engineLogoSvg(pane?.engineId);
   const engineModel = [engine, pane?.model].filter(Boolean).join(" / ");
   const statusTitle = [pane?.statusDetail,pane?.badge?.detail,
     duration && (duration.paused ? "已工作（等待审批暂停）" : "已工作") + " " + duration.text].filter(Boolean).join(" · ");
@@ -20,7 +22,10 @@ export function PaneHeader() {
       <div className="pane-title-group">
         <button className="text-button toggle-collapse" type="button" aria-expanded="true" title="缩小到顶部">⤡ 缩小</button>
         <TerminalPowerButton />
-        <span className="nav-dot agent-light" aria-hidden="true"></span>
+        {logo ? <span className="engine-mini-badge engine-mini-badge--sm" aria-hidden="true">
+          <span className="engine-mini-logo" dangerouslySetInnerHTML={{__html:logo}}/>
+          <span className="nav-dot agent-light"></span>
+        </span> : <span className="nav-dot agent-light" aria-hidden="true"></span>}
         <span className="pane-name">
           <button type="button" className="tile-name agent-name terminal-title" title={pane?.name}>{pane && "@" + pane.name}</button>
           {pane?.isLeader && <LeaderFlag />}

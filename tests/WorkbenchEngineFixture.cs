@@ -159,7 +159,7 @@ class WorkbenchEngineFixture
         }
         if (Array.IndexOf(args, "--mcp-config") >= 0)
         {
-            File.WriteAllLines("claude-args.txt", args);
+            File.WriteAllLines("native-args.txt", args);
             string grant = Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT");
             if (!String.IsNullOrEmpty(grant) && grant == Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT"))
                 File.WriteAllText("grant-ready", "ok");
@@ -170,10 +170,9 @@ class WorkbenchEngineFixture
         {
             string local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
             File.AppendAllText(Path.Combine(local, "installs.txt"), string.Join(" ", args) + Environment.NewLine);
-            bool npm = args[2] == "@anthropic-ai/claude-code";
-            if (!npm && File.Exists(Path.Combine(local, "deny.fixture"))) return 23;
+            if (File.Exists(Path.Combine(local, "deny.fixture"))) return 23;
             string binary = args[2] == "GitHub.Copilot" ? Path.Combine(local, "GitHubCopilotCLI", "copilot.exe")
-                : Path.Combine(local, "Microsoft", "WinGet", "Links", npm || args[2] == "Anthropic.ClaudeCode" ? "claude.exe" : "codex.exe");
+                : Path.Combine(local, "Microsoft", "WinGet", "Links", "codex.exe");
             Directory.CreateDirectory(Path.GetDirectoryName(binary));
             File.Copy(Process.GetCurrentProcess().MainModule.FileName, binary);
             return 0;

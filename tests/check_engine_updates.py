@@ -84,11 +84,11 @@ def verify(exe, case):
     tools.mkdir()
     for binary in ("node.exe", "npm.exe", "winget.exe"):
         shutil.copyfile(cli, tools / binary)
-    machine_cli = case / "Program Files/WinGet/Packages/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe"
+    machine_cli = case / "Program Files/WinGet/Packages/OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe/codex.exe"
     machine_cli.parent.mkdir(parents=True)
     shutil.copyfile(cli, machine_cli)
     route = "/api/engines/codebuddy"
-    with patch.dict(os.environ, FF_CODEBUDDY_EXE=str(cli), FF_QWEN_EXE=str(shim), FF_CLAUDE_EXE=str(machine_cli),
+    with patch.dict(os.environ, FF_CODEBUDDY_EXE=str(cli), FF_QWEN_EXE=str(shim), FF_CODEX_EXE=str(machine_cli),
                     LOCALAPPDATA=str(case / "local"), ProgramFiles=str(case / "Program Files"), ProgramW6432=str(case / "Program Files"),
                     FF_TEST_ENGINE_VERSION_FILE=str(version), CODEBUDDY_API_KEY="local-update-test",
                     PATH=str(tools) + os.pathsep + os.environ["PATH"]), host(exe, case / "state") as url:
@@ -102,11 +102,11 @@ def verify(exe, case):
         (case / "version.package").write_text(json.dumps({"name":"@qwen-code/qwen-code","version":qwen["latestVersion"]}))
         assert http(url, "/api/engines/qwen/update", method="POST")[0] == 204
         assert (case / "version.npm-call").read_text() == "@qwen-code/qwen-code@" + qwen["latestVersion"]
-        claude = http(url, "/api/engines/claude/release")[1]
-        (case / "version.next").write_text(claude["latestVersion"])
-        response = http(url, "/api/engines/claude/update", method="POST")
-        assert response[0] == 204, (claude, response)
-        assert (case / "version.winget").read_text().splitlines()[:8] == ["upgrade","--id","Anthropic.ClaudeCode","--exact","--source","winget","--scope","machine"]
+        codex = http(url, "/api/engines/codex/release")[1]
+        (case / "version.next").write_text(codex["latestVersion"])
+        response = http(url, "/api/engines/codex/update", method="POST")
+        assert response[0] == 204, (codex, response)
+        assert (case / "version.winget").read_text().splitlines()[:8] == ["upgrade","--id","OpenAI.Codex","--exact","--source","winget","--scope","machine"]
         version.write_text("0.0.1")
         topic = http(url, "/api/topics", {"name":"fixture", "project":str(case)})[1]
         agent = http(url, "/api/windows", {"topic":topic["id"],"engine":"codebuddy","name":"fixture","newSession":True})[1]

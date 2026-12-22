@@ -50,8 +50,7 @@ internal static class ConfirmationExecution
             "local_command" => request with
             {
                 Command = WorkbenchInput.Text(input.Command, "命令", 12000),
-                WorkingDirectory = ProjectPath(project, project, input.WorkingDirectory ?? project, directory: true),
-                RiskNote = Optional(input.RiskNote, "风险说明", 1000)
+                WorkingDirectory = ProjectPath(project, project, input.WorkingDirectory ?? project, directory: true)
             },
             "release_sign" => request with
             {

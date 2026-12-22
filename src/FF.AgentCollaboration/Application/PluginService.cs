@@ -76,8 +76,8 @@ internal sealed partial class PluginService : IDisposable
             string previewId=NewId();
             Expire();
             if(previews.Count>=8) throw new WorkbenchError("插件预览过多，请稍后重试",WorkbenchFailure.Conflict);
+            var initial=prior==null?[DefaultBinding]:Retained(prior,package.Manifest);
             previews.Add(previewId,new(page!.Value,DateTimeOffset.UtcNow.AddMinutes(5),archive,id,digest,prior?.Revision));
-            var initial=prior?.Bindings??[DefaultBinding];
             return new
             {
                 previewId,sha256=digest,manifest=package.Manifest,skillNames=package.Skills.Select(s=>s.Name).ToArray(),
@@ -123,7 +123,7 @@ internal sealed partial class PluginService : IDisposable
             using var db=new WorkbenchStore(startup.Root);
             var prior=Find(db,id);
             CheckRevision(prior,edit.Revision);
-            var binding=ValidateBinding(db,prior.Manifest,edit.Binding);
+            var binding=ValidateBinding(db,prior.Manifest,edit.Binding,prior.Bindings);
             var plugin=prior with {Revision=NewId(),Bindings=ReplaceBinding(prior.Bindings,binding)};
             var skills=InstalledSkills(db,id);
             db.ChangePlugin(()=>Save(db,plugin,prior,skills));
@@ -202,8 +202,8 @@ internal sealed partial class PluginService : IDisposable
 
     private static ManagedPlugin PrepareInstall(WorkbenchStore db,PluginPackage package,string digest,ManagedPlugin? prior,PluginBinding? requested)
     {
-        var bindings=(prior?.Bindings??[]).Select(binding=>RetainBindings(binding,package.Manifest)).ToArray();
-        if(requested!=null) bindings=ReplaceBinding(bindings,ValidateBinding(db,package.Manifest,requested));
+        var bindings=prior==null?[]:Retained(prior,package.Manifest);
+        if(requested!=null) bindings=ReplaceBinding(bindings,ValidateBinding(db,package.Manifest,requested,prior?.Bindings));
         CheckMcpNames(db,package.Manifest);
         return new(package.Manifest,NewId(),NewId(),digest,bindings);
     }
@@ -255,11 +255,12 @@ internal sealed partial class PluginService : IDisposable
         }).ToArray()
     };
 
-    private static PluginBinding ValidateBinding(WorkbenchStore db,PluginManifest manifest,PluginBinding binding)
+    private static PluginBinding ValidateBinding(WorkbenchStore db,PluginManifest manifest,PluginBinding binding,PluginBinding[]? previous)
     {
         if(binding==null || binding.Scope is not ("global" or "project") || binding.Secrets==null || binding.Environment==null)
             throw new WorkbenchError("插件配置缺少作用域或绑定");
         string? project=binding.Scope=="project"?db.RegisteredProject(binding.ProjectPath??""):null;
+        if(manifest.Profiles!=null && project==null) throw new WorkbenchError("请在项目内添加配置");
         if(binding.Secrets.Count>32 || binding.Secrets.Any(p=>
             !manifest.RequiredSecrets!.Any(item=>item.Name==p.Key) || SecretReference.Name(p.Value)!=p.Value) ||
             binding.Environment.Count>32 || binding.Environment.Any(p=>!manifest.RequiredEnv!.Any(item=>item.Name==p.Key) ||
@@ -274,7 +275,24 @@ internal sealed partial class PluginService : IDisposable
             if(project!=null && !ProjectFolders.Same(db.LogicalProject(window.Project),project))
                 throw new WorkbenchError("不能授权作用域之外的窗口",WorkbenchFailure.Forbidden);
         }
-        return binding with {ProjectPath=project,AllowedWindows=allowed,McpRevision=NewId()};
+        var saved=previous?.FirstOrDefault(b=>b.Scope=="project" && ProjectFolders.Same(b.ProjectPath,project));
+        var profiles=PluginProfiles.Validate(db,manifest,project,binding.Profiles,allowed,saved?.Profiles);
+        return binding with {ProjectPath=project,AllowedWindows=allowed,McpRevision=NewId(),Profiles=profiles};
+    }
+
+    private static PluginBinding[] Retained(ManagedPlugin prior,PluginManifest next)
+    {
+        if(next.Profiles!=null && prior.Manifest.Profiles==null) return [];
+        foreach(var row in prior.Bindings.SelectMany(b=>b.Profiles??[]))
+        {
+            if(next.Profiles==null || prior.Manifest.Profiles==null ||
+                row.Values.Keys.Any(key=>!next.Profiles.Fields.Any(f=>f.Name==key &&
+                    prior.Manifest.Profiles.Fields.Any(old=>old.Name==key && old.Type==f.Type && old.SecretKind==f.SecretKind &&
+                        (old.Public || !f.Public)))))
+                throw new WorkbenchError("新插件与已有配置的字段或公开范围不兼容，请先检查配置");
+            PluginProfiles.ValidateValues(next.Profiles,row);
+        }
+        return prior.Bindings.Select(binding=>RetainBindings(binding,next)).ToArray();
     }
 
     private static PluginBinding RetainBindings(PluginBinding binding,PluginManifest next) => binding with

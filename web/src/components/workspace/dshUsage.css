@@ -1,0 +1,21 @@
+.platform-status-bar:has(> .dsh-meter) {container:dsh-status / inline-size}
+@container dsh-status (max-width: 300px) {
+  .platform-status-meta .platform-status-usage {display:none}
+}
+.platform-status-bar .dsh-meter {flex:none;font-size:inherit;white-space:nowrap;padding:2px 3px}
+.dsh-alert {display:inline-block;width:1.1em;line-height:1.1;text-align:center;border-radius:50%;margin-right:3px;background:#f5bb47;color:#392500;font-weight:700}
+dialog.dsh-report {margin:auto;width:min(680px,94vw);max-height:88dvh;padding:0;color:var(--text);background:var(--raised);font-variant-numeric:tabular-nums}
+dialog.dsh-report[open] {display:flex;flex-direction:column}
+.dsh-report header,.dsh-row {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dsh-report header {padding:12px 16px;border-bottom:1px solid var(--line)}
+.dsh-scroll {padding:16px;overflow:auto;line-height:1.7;font-size:13px;overflow-wrap:anywhere}
+.dsh-scroll p,.dsh-bars small {color:var(--muted)}
+.dsh-scroll h3 {font-size:14px;margin:16px 0 6px}
+.dsh-totals {display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+.dsh-totals section {padding:10px;border:1px solid var(--line);border-radius:8px}
+.dsh-bars {display:flex;align-items:flex-end;gap:6px;overflow-x:auto}
+.dsh-bars div {flex:1;text-align:center;min-width:24px}
+.dsh-bars span {display:block;background:var(--accent);border-radius:3px}
+.dsh-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.dsh-controls input {width:72px}
+.dsh-row b {white-space:nowrap}

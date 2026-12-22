@@ -11,6 +11,11 @@ const { chromium } = require("playwright");
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
       try {
+        const reads=[];
+        page.on("request",req=>{
+          const path=new URL(req.url()).pathname;
+          if (req.method()==="GET" && /^\/api\/settings\/(idle-sleep|failed-turn-retry|cache|logs)$/.test(path)) reads.push(path);
+        });
         await page.goto(base);
         if (width >= 600) {
           await page.locator("#open-settings").click();
@@ -25,6 +30,17 @@ const { chromium } = require("playwright");
         await input.waitFor();
         await page.locator("#idle-sleep-minutes:enabled").waitFor();
         assert.equal(await input.inputValue(), width >= 600 ? "0" : "20");
+        if(width>=768) {
+          await input.fill("35");
+          await page.locator("#settings-category-shortcuts").click();
+          await page.locator("#settings-category-general").click();
+          assert.equal(await input.inputValue(),"35");
+          assert.equal(reads.filter(path=>path.endsWith("/idle-sleep")).length,1);
+          assert.equal(await page.locator("#settings-dialog").evaluate(el=>el.getBoundingClientRect().right),width);
+          await page.locator("#settings-wide").click();
+          assert.equal(await page.locator("#settings-dialog").evaluate(el=>el.offsetWidth),900);
+          await page.locator("#settings-wide").click();
+        }
         await input.fill("4");
         await save.click();
         assert.equal(await input.getAttribute("aria-invalid"), "true");

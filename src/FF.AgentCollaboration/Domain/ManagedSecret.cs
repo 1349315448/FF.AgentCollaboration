@@ -3,13 +3,13 @@ using System.Text.RegularExpressions;
 namespace FF.AgentCollaboration.Domain;
 
 internal sealed record SecretMetadata(string Id, string Name, string? ProjectPath, string? Description, string Revision,
-    string Kind = "text", string? FileName = null, string? ContentType = null, long? ByteSize = null)
+    string Kind = "text", string? FileName = null, string? ContentType = null, long? ByteSize = null, bool Plain = false)
 {
     public string Scope => ProjectPath is null ? "global" : "project";
 }
 
 internal sealed record SecretWrite(string? Name, string? Scope, string? ProjectPath, string? Description, string? Value,
-    string? Revision = null, string? Kind = null);
+    string? Revision = null, string? Kind = null, bool? Plain = null);
 internal sealed record SecretPermissions(bool AllowSecretManage, bool AllowSecretAccess);
 internal sealed record SecretCardDecision(string? Decision, string? Value);
 

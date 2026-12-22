@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activeTerminal, terminalTiles, workspacePreferences } from "../src/runtime/workspaceModes.js";
+import { activeTerminal, restoredWorkstation, terminalTiles, workspacePreferences } from "../src/runtime/workspaceModes.js";
 import { foldedCodexChars } from "../src/runtime/codexPaste.js";
 
 test("migrate legacy modes and preserve saved layout and preview width", () => {
@@ -16,6 +16,16 @@ test("migrate legacy modes and preserve saved layout and preview width", () => {
     assert.equal(workspacePreferences({workspaceMode}).workspaceMode,"workstation");
   assert.deepEqual(workspacePreferences({workspaceMode:"tiles",tilesChatHidden:true,workspaceSurface:"terminal",agentInspectorOpen:true}),
     {workspaceMode:"tiles",tilesChatHidden:true,workspaceSurface:"terminal",agentInspectorOpen:true,agentInspectorRatio:.32});
+});
+test("restore only a focused desk belonging to this topic, never infer one from the active tile", () => {
+  const desk={workspaceMode:"workstation",activeWindowId:"a",workstationFocusedId:"b"};
+  assert.equal(restoredWorkstation(desk,["a","b"]),"b");
+  assert.equal(restoredWorkstation(desk,["a"]),null);
+  assert.equal(restoredWorkstation({...desk,workstationFocusedId:null},["a","b"]),null);
+  assert.equal(restoredWorkstation({workspaceMode:"workstation",activeWindowId:"a"},["a"]),null);
+  for (const workspaceMode of ["tiles","chat"])
+    assert.equal(restoredWorkstation({...desk,workspaceMode},["a","b"]),null);
+  assert.equal(restoredWorkstation(null,[]),null);
 });
 test("the active terminal follows an explicit focus without changing open tiles", () => {
   const tiles={activeWindowId:"b",openedIds:["a","b"]};

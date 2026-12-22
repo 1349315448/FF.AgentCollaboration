@@ -91,10 +91,10 @@ export function StorageCleanupSettings() {
   }
 
   return <>
-    {fullControlWorkbench && <section>
+    {fullControlWorkbench && <section className="ui-section" data-loading={!cache&&!cacheError}>
       <h3>工作台缓存清理</h3>
       <p>清理已无消息引用的临时交接文件和群聊附件。</p>
-      <p>{cacheError ? "未能统计缓存" : cache ? `可清理 ${cacheQuantity(cache)}${skippedNotice(cache.skipped)}` : "正在统计缓存…"}</p>
+      <p>{cacheError ? "未能统计缓存" : cache ? `可清理 ${cacheQuantity(cache)}${skippedNotice(cache.skipped)}` : ""}</p>
       <div className="storage-cleanup-actions">
         {cacheError ? <button type="button" className="ui-button ui-button--secondary" onClick={reloadCache}>重试缓存统计</button> :
           <button type="button" className="ui-button ui-button--secondary"
@@ -103,10 +103,10 @@ export function StorageCleanupSettings() {
       </div>
       <small role="status">{cacheNotice || cacheError}</small>
     </section>}
-    <section>
+    <section className="ui-section" data-loading={logTotal===undefined&&!logError}>
       <h3>群聊与协作消息清理</h3>
       <p>仅清理群聊历史与 Agent 收发流水，保留 Agent 会话记忆、知识库和归档文档。</p>
-      <small>{logError ? "未能统计消息" : logTotal === undefined ? "正在统计消息…" : `当前共 ${logTotal} 条消息记录`}</small>
+      <small>{logError ? "未能统计消息" : logTotal === undefined ? "" : `当前共 ${logTotal} 条消息记录`}</small>
       {logError ?
         <button type="button" className="ui-button ui-button--secondary" onClick={() => {
           setLogError("");

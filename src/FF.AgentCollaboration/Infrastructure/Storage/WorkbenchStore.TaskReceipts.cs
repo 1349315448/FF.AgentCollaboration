@@ -47,6 +47,7 @@ internal sealed partial class WorkbenchStore
             ConfirmTaskDelivered(task.Id);
             if (task.ExpectsReply && status=="completed") throw new WorkbenchError("这条任务要求回信，请关联原消息发送最终结果");
             SetTaskState(task.Id,status);
+            if (status=="completed" && task.Source==InboxItem.ChatUser) RecordCompletion(task.Id);
         });
         return status;
     }

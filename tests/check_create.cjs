@@ -12,7 +12,7 @@ const [base, , root] = process.argv.slice(2);
       return res.status() === 204 ? null : res.json();
     };
     const topic = await post("/topics", {name:"建窗响应",project:path.join(root,"one")});
-    for (let i=0; i<4; i++) await post("/windows", {topic:topic.id, name:"终端"+i, engine:"claude",newSession:true});
+    for (let i=0; i<4; i++) await post("/windows", {topic:topic.id, name:"终端"+i, engine:"codebuddy",newSession:true});
     await page.goto(base);
     await page.waitForFunction(() => window.panes?.size === 4 && [...panes.values()].every(p => p.view.inputReady));
     const [source, target] = await page.evaluate(()=>[...panes.values()].slice(0,2).map(p=>({id:p.agent.id,gen:p.generation})));
@@ -74,7 +74,7 @@ const [base, , root] = process.argv.slice(2);
     await page.bringToFront();
     await page.waitForFunction(id=>window.panes?.get?.(id)?.view.inputReady,source.id);
     assert.equal(await page.evaluate(id=>panes.get(id).generation,source.id),source.gen);
-    const spare = await post("/windows",{topic:topic.id,name:"临时来源",engine:"claude",newSession:true});
+    const spare = await post("/windows",{topic:topic.id,name:"临时来源",engine:"codebuddy",newSession:true});
     await page.waitForFunction(id=>panes.get(id)?.view.inputReady,spare.id);
     await page.evaluate(id=>openPeers(panes.get(id)),spare.id);
     await pick.waitFor();
@@ -282,7 +282,7 @@ const [base, , root] = process.argv.slice(2);
     await create.getByRole("button",{name:"安装指南 OpenCode",exact:true}).waitFor();
     await create.getByRole("button",{name:"安装指南 Cursor CLI",exact:true}).waitFor();
     assert.deepEqual(await page.locator("#agent-engine input").evaluateAll(items => items.map(item => item.value)),
-      ["codex", "copilot", "claude", "codebuddy", "traecli", "zcode", "qwen", "qoder", "opencode", "cursor"]);
+      ["codex", "copilot", "codebuddy", "traecli", "zcode", "qwen", "qoder", "opencode", "cursor", "antigravity", "dsh", "minimax"]);
     const engineLayout = () => create.evaluate(dialog => {
       const group = dialog.querySelector("#agent-engine");
       const session = dialog.querySelector("#session-source");

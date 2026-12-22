@@ -51,8 +51,8 @@ internal sealed partial class Workbench : BackgroundService
     private readonly SemaphoreSlim lifecycle = new(1);
     private int disposed;
 
-    internal WorkbenchView Snapshot(string? topicId, int recent = 6) =>
-        WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow);
+    internal WorkbenchView Snapshot(string? topicId, int recent = 6, bool alerts = false) =>
+        WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow,alerts);
 
     private WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
         bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task)
@@ -479,7 +479,7 @@ internal sealed partial class Workbench : BackgroundService
         }
         var grant = WorkbenchStore.NewGrant();
         using var secretLaunch=secretMcps.Begin(window,grant);
-        var mcp = new EngineMcp(Root, "workbench-mcp", grant, window.Engine is "claude" or "codebuddy" ? [CollaborationTools.Receive] : [], events.NotifyPort);
+        var mcp = new EngineMcp(Root, "workbench-mcp", grant, window.Engine=="codebuddy" ? [CollaborationTools.Receive] : [], events.NotifyPort);
         using var launchTimeout = SessionCatalog.Deadline(ct);
         var forLaunch = applyModel || mode=="platform" ? window : window with { Model = null, Effort = null };
         if (window.Approval != null && window.Engine is not ("copilot" or "cursor" or MiniMaxEngine.Id) && StartupApproval.For(window.Engine) is { } policy)
@@ -487,7 +487,6 @@ internal sealed partial class Workbench : BackgroundService
             forLaunch = forLaunch with { Mode = window.Approval == "ask" ? policy.Ask : policy.Auto };
         }
         bool reopeningEmpty = reopening && newTitle == null && window.Session != null && window.Engine switch {
-            "claude" => restartingForSettings && !ClaudeHistory.HasConversation(window.Project, window.Session, ct),
             "qoder" => !(await engine.ListSessions(launchTimeout.Token, false)).Any(s => s.Id == window.Session),
             _ => false
         };
@@ -503,13 +502,11 @@ internal sealed partial class Workbench : BackgroundService
         long revision = state.McpRevisions().GetValueOrDefault(window.Id);
         if (!reader)
         {
-            if(window.Engine is "claude" or "zcode")
+            if(window.Engine=="zcode")
             {
-                bool claude=window.Engine=="claude";
-                string extra=claude?EngineSkillRoots.ClaudeOverlay(Root,window.Project):EngineSkillRoots.ZCodeGlobal(Root);
+                string extra=EngineSkillRoots.ZCodeGlobal(Root);
                 if(Directory.Exists(extra) && state.Skills().Any(s=>s.Enabled && (s.Engines.Length==0 || s.Engines.Contains(window.Engine)) &&
-                    (claude ? ProjectFolders.Same(s.ProjectPath,window.Project) || s.PluginId!=null && state.SkillTargets(s.Id)
-                        .Any(target=>target.Target.Engine=="claude" && ProjectFolders.Same(target.Target.Project,window.Project)) : s.Scope=="global")))
+                    s.Scope=="global"))
                 {
                     TopicArchive.CheckPath(extra);
                     mcp=mcp with {ExtraSkillRoot=extra};

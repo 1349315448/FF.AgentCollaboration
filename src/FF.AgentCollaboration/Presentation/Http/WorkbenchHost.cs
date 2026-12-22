@@ -271,7 +271,14 @@ internal static class WorkbenchHost
             await next(context);
         });
         app.UseDefaultFiles();
-        app.UseStaticFiles();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse=asset=>{
+                // 受管更新后资源文件名会变，入口页不能复用上一版本的脚本地址。
+                if(asset.File.Name.Equals("index.html",StringComparison.OrdinalIgnoreCase))
+                    asset.Context.Response.Headers.CacheControl="no-store";
+            }
+        });
 
         app.MapPost("/api/page", (HttpRequest request,PrivacyLock privacy) =>
         {

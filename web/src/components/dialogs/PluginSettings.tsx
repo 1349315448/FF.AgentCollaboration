@@ -3,10 +3,13 @@ import { useWorkbench, type Agent, type Topic } from "../../store/workbenchStore
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { projectKey } from "../../services/navigation";
 import {
-  configurePlugin, exportPlugin, installPlugin, pluginCatalog, previewPlugin, requestPluginSecret, uninstallPlugin,
-  type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary,
+  configurePlugin, exportPlugin, installPlugin, pluginCatalog, pluginToolGrants, previewPlugin, requestPluginSecret, revokePluginToolGrant, uninstallPlugin,
+  type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary, type PluginToolGrant,
 } from "../../services/plugins";
 import "./plugins.css";
+import { PluginOperations } from "./PluginOperations";
+import { PanelLoading } from "../common/PanelLoading";
+import { PluginProfiles } from "./PluginProfiles";
 
 type EditorState = {plugin:PluginSummary; preview?:PluginPreview; remove?:boolean};
 const emptyBinding=(projectPath:string|null):PluginBinding=>({
@@ -22,6 +25,8 @@ export function PluginSettings() {
   const topic=snapshot?.topics.find(t=>t.id===selectedTopicId && t.status==="active");
   const project=topic?.project;
   const [catalog,setCatalog]=useState<PluginCatalog>();
+  const [grants,setGrants]=useState<PluginToolGrant[]>();
+  const [grantsError,setGrantsError]=useState("");
   const [editor,setEditor]=useState<EditorState>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -33,9 +38,13 @@ export function PluginSettings() {
     if(!fullControlWorkbench) return;
     const controller=new AbortController();
     setError("");
+    setGrantsError("");
     void pluginCatalog(project,controller.signal).then(data=>{
       if(!controller.signal.aborted) setCatalog(data);
     },failure=>{if(!controller.signal.aborted) setError(failure.message);});
+    void pluginToolGrants(controller.signal).then(rows=>{
+      if(!controller.signal.aborted) setGrants(rows);
+    },failure=>{if(!controller.signal.aborted) setGrantsError(failure.message);});
     return ()=>controller.abort();
   },[project,refresh]);
 
@@ -47,6 +56,7 @@ export function PluginSettings() {
   }
 
   if(!fullControlWorkbench) return <p>请在本机或已绑定的远程工作台管理插件。</p>;
+  if(!catalog) return <PanelLoading error={error} retry={()=>{setRefresh(n=>n+1);}}/>;
   return <section className="plugin-settings">
     <header className="plugin-heading">
       <div>
@@ -104,8 +114,39 @@ export function PluginSettings() {
             <small>{binding.enabled?"启用":"停用"}{binding.enabled&&!entryStatus.ready?` · 待补全 ${missing.join("、")}`:""}</small>
           </li>;
         })}</ul>}
+        {!!manifest.mcps.length && <PluginOperations key={[plugin.revision,project,grants?.map(g=>g.id)].join(":")}
+          plugin={plugin} project={project} saved={()=>{setNote("操作授权已保存");setRefresh(n=>n+1);}}/>}
       </article>;
     })}
+    {catalog && <section className="plugin-grants" aria-label="长期工具授权">
+      <header className="plugin-grants-head">
+        <h4>长期工具授权</h4>
+        <p className="plugin-subtitle">按窗口查看或撤销。修改项目策略请展开插件的「操作授权」。</p>
+      </header>
+      {grantsError && <p role="alert" className="form-error">{grantsError}</p>}
+      {!grants && !grantsError && <p role="status" className="plugin-status-note">正在读取长期授权…</p>}
+      {grants?.length===0 && <p className="plugin-grants-empty">暂无长期授权的工具</p>}
+      {!!grants?.length && <ul className="plugin-grants-list">
+        {grants.map(grant=><li key={grant.id} className="plugin-grant-row">
+          <div className="plugin-grant-main">
+            <div className="plugin-title-group">
+              <strong>{grant.tool}</strong>
+              <code className="plugin-version">{grant.server}</code>
+              <span className="plugin-badge">{grant.pluginId}</span>
+            </div>
+            <small className="plugin-grant-scope" title={grant.project}>
+              {grant.windowName || grant.windowId} · {shortProject(grant.project)} · {grant.profile||"默认配置"} · {grant.enabled?"始终允许":"总开关已关"}
+            </small>
+          </div>
+          <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy}
+            onClick={()=>void run(async ()=>{
+              await revokePluginToolGrant(grant.id);
+              setGrants(current=>current?.filter(item=>item.id!==grant.id));
+              setNote(`已撤销 ${grant.windowName || grant.windowId} 对 ${grant.tool} 的长期授权`);
+            })}>撤销</button>
+        </li>)}
+      </ul>}
+    </section>}
     {editor && catalog && <PluginDialog editor={editor} catalog={catalog} topic={topic}
       agents={snapshot?.windows.map(view=>view.agent)??[]} dismiss={()=>setEditor(undefined)}
       changed={issues=>{
@@ -163,7 +204,11 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
   function save(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void run(async ()=>{
-      const clean={...binding,allowedWindows:ids?.filter(id=>localAgents.some(agent=>agent.id===id))??null,secrets:Object.fromEntries(Object.entries(binding.secrets).filter(([key])=>
+      const validWindow=(id:string)=>localAgents.some(agent=>agent.id===id);
+      const clean={...binding,allowedWindows:ids?.filter(validWindow)??null,
+        profiles:manifest.profiles?binding.profiles?.map(row=>({
+          ...row,allowedWindows:row.allowedWindows.filter(id=>validWindow(id) && (ids===null || ids.includes(id))),
+        })):undefined,secrets:Object.fromEntries(Object.entries(binding.secrets).filter(([key])=>
         manifest.requiredSecrets.some(item=>item.name===key))),environment:Object.fromEntries(Object.entries(binding.environment)
         .filter(([key])=>manifest.requiredEnv.some(item=>item.name===key)))};
       const result=remove ? await uninstallPlugin(manifest.id,revision,deleteData) : preview ?
@@ -188,6 +233,7 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
           {preview && <section>
             <p>{manifest.version}{manifest.description && " · "+manifest.description}</p>
             {preview.upgrade && <p>覆盖升级会保留插件数据和其他作用域配置。</p>}
+            {manifest.profiles && <p>{manifest.profiles.label}按项目配置，每次调用仅注入选中项。</p>}
             <small className="plugin-digest" title={preview.sha256}>SHA-256 {preview.sha256}</small>
             {!!manifest.skills.length && <p>Skills · {preview.skillNames.join("、")}</p>}
             {!enableOnInstall && !!manifest.requiredSecrets.length && <p>所需密钥 · {manifest.requiredSecrets.map(item=>
@@ -211,7 +257,7 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
           <label className="ui-field">{preview?"启用项目":"项目配置"}
             <select autoFocus={!preview} value={binding.projectPath??""} onChange={event=>selectScope(event.target.value||null)}>
               {catalog.projects.map(project=><option key={project} value={project}>{projectLabel(project)}</option>)}
-              {!preview && <option value="">全局配置（可选）</option>}
+              {!preview && !manifest.profiles && <option value="">全局配置（可选）</option>}
             </select>
           </label>
           {!preview && <label className="plugin-check"><input type="checkbox" checked={binding.enabled}
@@ -274,6 +320,11 @@ function PluginDialog({editor,catalog,topic,agents,dismiss,changed}:{
             </div>}
             {ids?.length===0 && <small>当前未授权 MCP 使用窗口。</small>}
           </fieldset>}
+          {manifest.profiles && binding.projectPath && <PluginProfiles key={binding.projectPath} schema={manifest.profiles}
+            rows={binding.profiles??[]}
+            agents={localAgents.filter(agent=>ids===null || ids.includes(agent.id))}
+            secrets={options.filter(item=>effectiveSecret(item.name)?.id===item.id)}
+            change={profiles=>setBinding({...binding,profiles})}/>}
           </>}
         </>}
         {error && <p className="form-error" role="alert">{error}</p>}

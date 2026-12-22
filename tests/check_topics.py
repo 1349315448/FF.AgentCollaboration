@@ -43,11 +43,11 @@ def verify(exe, case):
     (existing / "PLAN.md").write_bytes(b"original plan\r\n")
     vault = case / "zcode-test-credentials.json"
     vault.write_text('{"oauth:active_provider":"zai","oauth:zai:access_token":"test"}')
-    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_COPILOT_EXE=str(fixture), FF_CLAUDE_EXE=str(fixture),
+    with patch.dict(os.environ, FF_CODEX_EXE=str(fixture), FF_COPILOT_EXE=str(fixture),
                     OPENAI_API_KEY="test", CODEBUDDY_API_KEY="", CODEBUDDY_AUTH_TOKEN="", CODEBUDDY_CONFIG_DIR=str(case / "codebuddy-profile"),
                     ZCODE_CREDENTIALS_FILE=str(vault),
                     FF_QWEN_EXE=str(fixture), FF_CODEBUDDY_EXE=str(fixture), FF_ZCODE_EXE=str(fixture), FF_QODER_EXE=str(fixture),
-                    FF_TRAECLI_EXE=str(fixture), CLAUDE_CONFIG_DIR=str(case / "claude"),
+                    FF_TRAECLI_EXE=str(fixture),
                     FF_TEST_WORKBENCH_EXE=str(exe), FF_TEST_WORKBENCH_STATE=str(state)):
         create_test = "--create" in sys.argv
         delivery_test = "--phase13" in sys.argv or "--native-steering" in sys.argv

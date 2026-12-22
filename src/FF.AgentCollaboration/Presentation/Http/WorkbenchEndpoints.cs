@@ -33,8 +33,10 @@ internal static class WorkbenchEndpoints
             startup.Initialize(paths);
             return Results.NoContent();
         });
-        app.MapGet("/api/state", (string? topic, int? recent, Workbench workbench) =>
-            workbench.Snapshot(topic == null ? null : WorkbenchInput.Id(topic), Math.Clamp(recent ?? 6, 1, 30)));
+        app.MapGet("/api/state", (string? topic, int? recent, Workbench workbench, HttpContext http, WorkbenchEvents events) =>
+            workbench.Snapshot(topic == null ? null : WorkbenchInput.Id(topic), Math.Clamp(recent ?? 6, 1, 30),
+                !http.Request.Headers.ContainsKey("X-FF-Window-Grant") && SecretEndpoints.Page(http) is { } page &&
+                events.ActivePage(page.Id,page.Device)));
         app.MapGet("/api/windows/{id}/delivery", (string id, Workbench workbench) => workbench.DeliveryStatus(WorkbenchInput.Id(id)));
         app.MapPost("/api/windows/{id}/inbox/{messageId}/retry", (string id,string messageId,WorkbenchEvents events)=>
         {
@@ -318,6 +320,10 @@ internal static class WorkbenchEndpoints
             await workbench.PlatformTerminals.PlatformAction(WorkbenchInput.Id(id),input.Terminal,input.Action,input.Id,input.Value,ct,input.Model,input.Effort);
             return Results.NoContent();
         }).RequirePage("请从工作台页面操作终端");
+        app.MapPut("/api/windows/{id}/dsh-controls",(string id,DshControls input)=>
+            Results.Json(input.Save(startup.Root,WorkbenchInput.Id(id)))).RequireFullControlPage();
+        app.MapGet("/api/windows/{id}/dsh-usage",(string id)=>
+            Results.Json(DshUsage.Read(startup.Root,WorkbenchInput.Id(id)))).RequireFullControlPage();
         app.MapGet("/api/windows/{id}/platform-options",(string id,Workbench workbench)=>
             Results.Json(workbench.PlatformTerminals.PlatformOptions(WorkbenchInput.Id(id))));
         app.MapGet("/api/windows/{id}/platform-transcript",(string id,Workbench workbench)=>

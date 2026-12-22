@@ -83,7 +83,7 @@ internal sealed class PlatformTranscriptWriter
             string tail=turn.ThoughtTail+text;
             return turn with {Thought=Append(turn.Thought,text,16000),ThoughtMs=ThinkingTime(),
                 ThoughtTail=tail.Length>300?tail[^300..]:tail,ThoughtAfterAnswer=true};
-        });
+        },output:text.Length>0);
     }
 
     internal void Answer(string text)
@@ -98,17 +98,21 @@ internal sealed class PlatformTranscriptWriter
             text=gap+text.TrimStart('\r','\n');
             pendingBreak=Break.None;
         }
-        Change(turn=>turn with {Answer=Append(turn.Answer,text,48000),ThoughtMs=thoughtMs,ThoughtAfterAnswer=false});
+        Change(turn=>turn with {Answer=Append(turn.Answer,text,48000),ThoughtMs=thoughtMs,ThoughtAfterAnswer=false},output:true);
     }
 
     internal void Approval(string text)
     {
         Separate();
-        Change(turn=>turn with {Approvals=[..(turn.Approvals??[]).TakeLast(15),Limit(text,600)]},true);
+        Change(turn=>turn with {Approvals=[..(turn.Approvals??[]).TakeLast(15),Limit(text,600)]},true,output:true);
     }
 
     internal void ErrorNotice(PlatformTurnNotice notice) =>
-        Change(turn=>turn with {Notices=[..(turn.Notices??[]).TakeLast(PlatformTranscriptEntry.NoticeLimit-1),notice]},true);
+        Change(turn=>turn with {
+            Notices=[..(turn.Notices??[]).TakeLast(PlatformTranscriptEntry.NoticeLimit-1),notice],
+            NoticesBeforeOutput=turn.Notices?.Length==PlatformTranscriptEntry.NoticeLimit
+                ? Math.Max(0,turn.NoticesBeforeOutput-1) : turn.NoticesBeforeOutput
+        },true);
 
     internal void Finish(string? error=null)
     {
@@ -138,7 +142,7 @@ internal sealed class PlatformTranscriptWriter
             Limit(input??prior?.Input??"",2000),Limit(output??prior?.Output??"",3000),state,
             state=="running" ? null : (long)Stopwatch.GetElapsedTime(toolStarts[id]).TotalMilliseconds);
         tools[id]=next;
-        Change(turn=>turn with {Tools=tools.Values.ToArray(),ThoughtMs=thoughtMs},prior?.Status!=state);
+        Change(turn=>turn with {Tools=tools.Values.ToArray(),ThoughtMs=thoughtMs},prior?.Status!=state,output:true);
     }
 
     private static (string Category,string Target) Classify(string name,string? kind,string? server,JsonNode? input)
@@ -160,10 +164,13 @@ internal sealed class PlatformTranscriptWriter
         return ("other",target);
     }
 
-    private void Change(Func<PlatformTranscriptEntry,PlatformTranscriptEntry> change,bool urgent=false)
+    private void Change(Func<PlatformTranscriptEntry,PlatformTranscriptEntry> change,bool urgent=false,bool output=false)
     {
         if (current==null) return;
         current=change(current);
+        // Preserve the boundary even when several changes share a single transcript batch.
+        if (output && current.Notices is {Length:var count} && current.NoticesBeforeOutput<count)
+            current=current with {NoticesBeforeOutput=count};
         Save(urgent);
     }
 

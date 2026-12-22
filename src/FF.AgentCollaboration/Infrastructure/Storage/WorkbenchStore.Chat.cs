@@ -36,6 +36,9 @@ internal sealed partial class WorkbenchStore
         if (!Read("PRAGMA table_info(chat_post)",row=>row.GetString(1)).Contains("forwarded_from"))
             Exec("ALTER TABLE chat_post ADD COLUMN forwarded_from TEXT");
         Exec("CREATE UNIQUE INDEX IF NOT EXISTS chat_post_request ON chat_post(topic,source,request_id) WHERE request_id IS NOT NULL");
+        if (!Read("PRAGMA table_info(chat_post)",row=>row.GetString(1)).Contains("dispatch_request"))
+            Exec("ALTER TABLE chat_post ADD COLUMN dispatch_request TEXT");
+        InitializeAlerts();
         InitializeChatLinkMembers();
         InitializePeerChat();
     }
@@ -150,7 +153,7 @@ internal sealed partial class WorkbenchStore
         return item.Id;
     }
 
-    internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null)
+    internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null,long? reusedExpiry=null)
     {
         string body = forwarded?.Text ?? (string.IsNullOrWhiteSpace(input.Text) && ((input.Files?.Length ?? 0) + uploads.Length > 0)
             ? "发送了附件" : WorkbenchInput.Text(input.Text,"消息",120_000));
@@ -180,30 +183,17 @@ internal sealed partial class WorkbenchStore
                 if (topic.Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
                 var source = new ChatOrigin(InboxItem.ChatUser,"工作台用户",topic.Id,RegisteredProject(topic.Project));
                 string[] attachments = files.Select(file => ProjectFolders.Attachment(source.Project,file)).Distinct(ProjectFolders.Comparer).ToArray();
-                var remotes = RemoteCapsules().Where(r => r.TopicId == topicId && r.Status == "approved").ToDictionary(r => r.Id);
-                var groups=GroupRecipients(topicId).ToDictionary(member=>member.Key);
-                var local = targets.Where(id => !remotes.ContainsKey(id) && !groups.ContainsKey(id)).Select(Window).ToArray();
-                foreach (var agent in local)
-                    if (!GroupRoute(topic,null,agent))
-                        throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
-                if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploads.Length != 0 || body.Length > 8000))
-                    throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
+                if (reusedExpiry<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()) throw MissingChatFile();
                 if (forwarded?.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                     throw new WorkbenchError("原消息的临时附件已过期",WorkbenchFailure.Conflict);
-                SaveChat(post,source,body,[..attachments,..uploaded],requestId:requestId,forwardedFrom:forwarded?.Id);
+                if (input.ReplyTo is string parent && !ChatRecords(topicId,null,parent,1).Any())
+                    throw new WorkbenchError("原消息不在当前小组",WorkbenchFailure.Forbidden);
+                SaveChat(post,source,body,[..attachments,..uploaded],replyTo:input.ReplyTo,requestId:requestId,forwardedFrom:forwarded?.Id);
                 if (input.Temporary && uploads.Length>0)
-                    SetSetting("chat_temp."+post,(forwarded?.ExpiresAt??DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds())
+                    SetSetting("chat_temp."+post,(forwarded?.ExpiresAt??reusedExpiry??DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds())
                         .ToString(System.Globalization.CultureInfo.InvariantCulture));
-                string? hint = input.RequestReply
-                    ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
-                    : null;
-                foreach (var agent in local)
-                    DeliverLocalChat(post,source,agent,body,attachments,hint,created,uploaded);
-                foreach (var remote in targets.Where(remotes.ContainsKey).Select(id => remotes[id]))
-                    QueueChatRemote(post,topic,remote,body,input.RequestReply,[..attachments,..uploaded],input.Temporary);
-                foreach (string id in targets.Where(groups.ContainsKey))
-                    QueueGroupMessage(groups[id],source,post,body,[..attachments,..uploaded],expectsReply:input.RequestReply,temporary:input.Temporary);
-                if (input.HumanPeer != null) QueueHumanChat(post,topic,input.HumanPeer,body);
+                var deliveryBody=input.AnswerChoice ? AnswerQuestion(topicId,input,targets,body) : body;
+                DispatchRecipients(topic,post,source,input,targets,deliveryBody,attachments,uploaded,created);
             });
             retained=duplicate==null;
             return duplicate??post;
@@ -347,6 +337,7 @@ internal sealed partial class WorkbenchStore
             var attachment = files.Select(file => ProjectFolders.Attachment(source.Project,file)).ToArray();
             var origin = ChatOrigin.From(source);
             SaveChat(post,origin,body,path == null ? attachment : [path,..attachment],replyPost);
+            RecordAlert(post,"reply",source.Name);
             if (destination != topic.Id)
                 LinkChat(post,post,destination,InboxItem.ChatUser,"我");
             if (task != null)

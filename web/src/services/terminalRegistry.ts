@@ -4,11 +4,14 @@ import { createElement } from "react";
 import type { PanePresentation } from "../components/workspace/panePresentation";
 import { AgentPane } from "../components/workspace/AgentPane";
 import { subscribeTheme, terminalTheme } from "./theme";
+import { terminalFont } from "./terminalFont";
 
 interface TerminalHandle { dispose(): void; open(element: HTMLElement): void; loadAddon(addon: FitHandle): void; options: { cursorBlink: boolean; theme: Record<string, string> } }
 interface FitHandle { fit(): void }
 interface PaneHost {
   root: Root; element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation;
+  revealId?: number;
+  scrollOnFit?: boolean;
 }
 interface PaneRuntime extends PaneHost {
   term: TerminalHandle; observer: ResizeObserver;
@@ -30,8 +33,7 @@ export function mountTerminal(container: HTMLElement) {
   const host = { root, element, slot: container };
   renderPane(host);
   const term = new Terminal({
-    fontFamily: '"Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace',
-    fontSize: 13, cursorBlink: true, scrollback: 4000, minimumContrastRatio: 4.5,
+    ...terminalFont, cursorBlink: true, scrollback: 4000, minimumContrastRatio: 4.5,
     theme: terminalTheme(),
     windowsPty: { backend: "conpty" }
   });
@@ -43,11 +45,16 @@ export function mountTerminal(container: HTMLElement) {
 }
 
 function renderPane(host: PaneHost) {
-  const { element, slot, presentation } = host;
-  flushSync(() => host.root.render(createElement(AgentPane, {element, slot, presentation})));
+  const { element, slot, presentation, revealId } = host;
+  flushSync(() => host.root.render(createElement(AgentPane, {element, slot, presentation, revealId})));
 }
-export function movePane(host: PaneHost, slot: HTMLElement) {
-  if (host.slot === slot) return;
+export function movePane(host: PaneHost, slot: HTMLElement, entering: boolean) {
+  if (host.slot === slot && !entering) return;
+  // A project switch may only hide the element, leaving its slot and both renderers mounted.
+  if (entering) {
+    host.revealId = (host.revealId ?? 0) + 1;
+    host.scrollOnFit = true;
+  }
   host.slot = slot;
   renderPane(host);
 }

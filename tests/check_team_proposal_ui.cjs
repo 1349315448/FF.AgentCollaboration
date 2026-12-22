@@ -16,6 +16,9 @@ async function verify() {
   try {
     const page = await browser.newPage({viewport:{width:1440,height:900}});
     const state = async ()=>await (await page.request.get(base+"/api/state")).json();
+    await page.route("**/api/models/codebuddy*",r=>r.fulfill({json:[
+      {id:"fixture-high",name:"Fixture",isDefault:true,efforts:["high"]}
+    ]}));
     await page.goto(base);
     await page.locator('#connection[data-state="online"]').waitFor();
     await page.locator(".topic-choice[data-topic='"+topicId+"'] .topic-label").click();
@@ -25,7 +28,7 @@ async function verify() {
     const startMembers = (await state()).windows.filter(window=>window.agent.topicId===topicId);
     const members = [
       { name:"前端实现", role:"使用现有组件完成实现", taskSummary:"实现视觉与交互", suggestedEngine:"codex" },
-      { name:"辅助审阅", role:"核对功能边界", taskSummary:"复核实现结果", suggestedEngine:"claude" }
+      { name:"辅助审阅", role:"核对功能边界", taskSummary:"复核实现结果", suggestedEngine:"codebuddy" }
     ];
     const dialog = page.getByRole("dialog",{name:"团队组建确认"});
     propose("待替换方案",members);
@@ -41,8 +44,8 @@ async function verify() {
 
     await dialog.getByLabel("前端实现的成员名称",{exact:true}).fill("实现负责人");
     await dialog.getByLabel("前端实现的身份提示词",{exact:true}).fill("实现交互并维护可访问性");
-    await dialog.getByLabel("前端实现的引擎",{exact:true}).selectOption("claude");
-    await dialog.getByLabel("前端实现的模型",{exact:true}).selectOption("sonnet");
+    await dialog.getByLabel("前端实现的引擎",{exact:true}).selectOption("codebuddy");
+    await dialog.getByLabel("前端实现的模型",{exact:true}).selectOption("fixture-high");
     await dialog.getByLabel("前端实现的推理档位",{exact:true}).selectOption("high");
     await dialog.getByLabel("前端实现的审批权限",{exact:true}).selectOption("ask");
     await dialog.getByRole("checkbox",{name:"创建 辅助审阅"}).uncheck();
@@ -52,7 +55,7 @@ async function verify() {
     const result = await pending;
     assert(result.ok(),await result.text());
     assert.deepEqual(result.request().postDataJSON(),{members:[{
-      index:0,name:"实现负责人",role:"实现交互并维护可访问性",engine:"claude",model:"sonnet",effort:"high",mode:null,approval:"ask"
+      index:0,name:"实现负责人",role:"实现交互并维护可访问性",engine:"codebuddy",model:"fixture-high",effort:"high",mode:null,approval:"ask"
     }]});
     const resultBody = await result.json();
     assert.equal(resultBody.status,"created");
@@ -62,7 +65,7 @@ async function verify() {
     const finished = (await state()).windows.filter(window=>window.agent.topicId===topicId);
     assert.equal(finished.length,startMembers.length+1);
     const created = finished.find(window=>window.agent.id===resultBody.members[0].windowId);
-    assert.deepEqual([created.agent.name,created.agent.role,created.agent.engine],["实现负责人","实现交互并维护可访问性","claude"]);
+    assert.deepEqual([created.agent.name,created.agent.role,created.agent.engine],["实现负责人","实现交互并维护可访问性","codebuddy"]);
     assert(created.agent.online);
     await dialog.getByRole("button",{name:"关闭",exact:true}).click();
 

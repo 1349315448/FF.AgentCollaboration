@@ -16,7 +16,6 @@ internal static partial class PlatformTerminalHost
             "dsh" => "DeepSeek Harness 通过平台终端运行。",
             MiniMaxEngine.Id => "MiniMax Code 通过 ACP 平台终端运行。",
             "cursor" => "此引擎仅提供原生终端。",
-            "claude" => "通过 Claude stream-json 运行，可切回原生终端。",
             _ => "使用已安装引擎的结构化协议。版本不兼容时可使用原生终端。"
         }
     };
@@ -34,8 +33,7 @@ internal static partial class PlatformTerminalHost
     {
         bool codexPolicy=window.Engine is "codex" or "traecli" && window.Mode is "never" or "on-request";
         bool copilotAutopilot = window.Engine == "copilot" && window.Mode == "autopilot";
-        bool claudeMode=window.Engine=="claude" && window.Mode is "acceptEdits" or "plan";
-        if (!codexPolicy && !copilotAutopilot && !claudeMode && !PlatformAcpMode.CanNegotiate(window.Engine, window.Mode) &&
+        if (!codexPolicy && !copilotAutopilot && !PlatformAcpMode.CanNegotiate(window.Engine, window.Mode) &&
             window.Mode is not (null or "default" or "agent" or "ask"))
             return $"{window.Engine} 的 {window.Mode} 运行模式需要原生终端。";
         using var boot=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -49,8 +47,7 @@ internal static partial class PlatformTerminalHost
             if (ProtocolProbes.TryGetValue(window.Engine,out var probe) && probe.Path==executable.FullName &&
                 probe.Updated==updated && probe.Length==length && probe.Expires>DateTime.UtcNow)
                 return null;
-            if (window.Engine=="claude") await ClaudeRpcDriver.Probe(window.Project,boot.Token);
-            else using (await ConnectDriver(window.Engine,window.Project,null,boot.Token)) { }
+            using (await ConnectDriver(window.Engine,window.Project,null,boot.Token)) { }
             ProtocolProbes[window.Engine]=(executable.FullName,updated,length,DateTime.UtcNow.AddMinutes(5));
             return null;
         }
@@ -67,7 +64,6 @@ internal static partial class PlatformTerminalHost
         engine switch {
             "codex" or "traecli"=>CodexRpcDriver.Open(engine,cwd,ct),
             "zcode"=>ZCodeRpcDriver.Open(cwd,ct),
-            "claude"=>Task.FromResult<IPlatformTerminalDriver>(new ClaudeRpcDriver(cwd)),
             _=>StandardAcpDriver.Open(engine,cwd,session,ct)
         };
 
@@ -78,15 +74,13 @@ internal static partial class PlatformTerminalHost
         env[PlatformAcpMode.LaunchVariable] = (window.Approval == null || window.Engine == MiniMaxEngine.Id) &&
             PlatformAcpMode.CanNegotiate(window.Engine, window.Mode)
             ? window.Mode! : "";
-        if (window.Engine is not ("codex" or "traecli" or "zcode" or "claude"))
+        if (window.Engine is not ("codex" or "traecli" or "zcode"))
         {
             var servers=JsonSerializer.Serialize(McpConfig.AcpServers(mcp,window.Project));
             if (OperatingSystem.IsWindows() && servers.Length>=32_767)
                 throw new WorkbenchError("平台终端 MCP 配置超过 Windows 环境变量长度限制");
             env[DeepSeekEngine.McpLaunchEnvironment]=servers;
         }
-        if (window.Engine=="claude")
-            env[ClaudeRpcDriver.OptionsVariable]=JsonSerializer.Serialize(ClaudeEngine.SessionOptions(window,mcp));
         if (window.Engine is "codex" or "traecli")
         {
             List<string> overrides=[];

@@ -14,7 +14,7 @@ internal sealed class KnowledgeIndex : IDisposable
         CREATE TABLE IF NOT EXISTS documents(
             path TEXT NOT NULL UNIQUE, modified INTEGER NOT NULL, size INTEGER NOT NULL, scope TEXT NOT NULL,
             topic_id TEXT, agent_id TEXT, title TEXT NOT NULL, theme TEXT, keywords TEXT NOT NULL,
-            owner TEXT, status TEXT, updated_at TEXT NOT NULL
+            owner TEXT, status TEXT, updated_at TEXT NOT NULL, created_at TEXT, document_id TEXT
         );
         CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(title, theme, keywords, owner, body, tokenize='trigram');
         """;
@@ -39,6 +39,17 @@ internal sealed class KnowledgeIndex : IDisposable
             }
             using var command = Command(Schema);
             command.ExecuteNonQuery();
+            using var columns = Command("SELECT 1 FROM pragma_table_info('documents') WHERE name='created_at'");
+            if (columns.ExecuteScalar() == null)
+                Transaction(() =>
+                {
+                    using var migrate = Command("""
+                        ALTER TABLE documents ADD COLUMN created_at TEXT;
+                        ALTER TABLE documents ADD COLUMN document_id TEXT;
+                        UPDATE documents SET modified=-1;
+                        """);
+                    migrate.ExecuteNonQuery();
+                });
             using var verify = Command("SELECT rowid FROM knowledge_fts LIMIT 1");
             verify.ExecuteScalar();
         }
@@ -175,13 +186,14 @@ internal sealed class KnowledgeIndex : IDisposable
         var meta = doc.Frontmatter;
         Remove(doc.Path);
         using var command = Command("""
-            INSERT INTO documents(path,modified,size,scope,topic_id,agent_id,title,theme,keywords,owner,status,updated_at)
-            VALUES($path,$modified,$size,$scope,$topic,$agent,$title,$theme,$keywords,$owner,$status,$updated);
+            INSERT INTO documents(path,modified,size,scope,topic_id,agent_id,title,theme,keywords,owner,status,updated_at,created_at,document_id)
+            VALUES($path,$modified,$size,$scope,$topic,$agent,$title,$theme,$keywords,$owner,$status,$updated,$created,$id);
             INSERT INTO knowledge_fts(rowid,title,theme,keywords,owner,body)
             VALUES(last_insert_rowid(),$title,$theme,$terms,$owner,$body)
             """, ("$path", doc.Path), ("$modified", doc.Modified.Ticks), ("$size", doc.Size), ("$scope", meta.Scope), ("$topic", meta.TopicId),
             ("$agent", meta.AgentId), ("$title", meta.Title), ("$theme", meta.Theme), ("$keywords", JsonSerializer.Serialize(meta.Keywords)),
-            ("$owner", meta.Owner), ("$status", meta.Status), ("$updated", meta.Updated), ("$terms", string.Join(' ', meta.Keywords)), ("$body", doc.Body));
+            ("$owner", meta.Owner), ("$status", meta.Status), ("$updated", meta.Updated),
+            ("$created", meta.Created), ("$id", meta.Id), ("$terms", string.Join(' ', meta.Keywords)), ("$body", doc.Body));
         command.ExecuteNonQuery();
     }
 
@@ -227,7 +239,7 @@ internal sealed class KnowledgeIndex : IDisposable
 
         string fragment = fts.Length == 0 ? "substr(f.body,1,240)" : "snippet(knowledge_fts,-1,'','',' … ',20)";
         string order = fts.Length == 0 ? "" : "bm25(knowledge_fts),";
-        if (recordsPrefix == null) order += "d.updated_at DESC,";
+        order += recordsPrefix == null ? "d.updated_at DESC," : "d.created_at DESC,d.document_id DESC,";
         using var command = Command($"""
             SELECT d.path,d.scope,d.topic_id,d.agent_id,d.title,d.theme,d.keywords,d.owner,d.status,{fragment},d.updated_at
             FROM documents d JOIN knowledge_fts f ON f.rowid=d.rowid

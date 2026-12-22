@@ -88,7 +88,7 @@ export function ManagedMcps() {
     back={back} diagnostics={diagnostics} notice={notice}
     actions={platform && <><button className="button" type="button" disabled={busy} onClick={()=>edit(blank())}>新增 MCP</button>
       <button className="button" type="button" disabled={busy} onClick={()=>edit(blank(),true)}>导入 JSON</button></>}>
-    {bridge?<div className="native-config"><p>工作台通过本机 CLI 查找 Agent、发信和读取交接文档。支持原生频道的 Claude Code 和 CodeBuddy 使用此 MCP 接收来信通知，并可通过它领取消息。</p>
+    {bridge?<div className="native-config"><p>工作台通过本机 CLI 查找 Agent、发信和读取交接文档。Agent 可通过此 MCP 领取消息。</p>
       <dl><dt>名称</dt><dd>ff_collab</dd><dt>传输</dt><dd>stdio</dd><dt>来源</dt><dd>工作台窗口</dd></dl></div>:
     nativeItem?<div className="native-config"><dl><dt>引擎</dt><dd>{labels[section]}</dd><dt>配置文件</dt><dd>{nativeItem.path}</dd>
       <dt>窗口配置</dt><dd>{nativeItem.activeInWindow?"原生配置优先":"此用户配置位于窗口隔离目录之外"}</dd></dl>

@@ -16,9 +16,8 @@ internal static class HostCommand
 
     internal static string? OnUnixPath(params string[] names)
     {
-        foreach (string directory in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        foreach (string directory in UnixCommandPath.Directories(Environment.GetEnvironmentVariable("PATH")))
         {
-            if (!Path.IsPathFullyQualified(directory)) continue;
             foreach (string name in names)
             {
                 string file = Path.Combine(directory, name);
@@ -36,6 +35,7 @@ internal static class HostCommand
     {
         if (OperatingSystem.IsWindows()) return WindowsCommand.Resolve(executable, arguments);
         var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        start.Environment["PATH"] = string.Join(':', UnixCommandPath.Directories(Environment.GetEnvironmentVariable("PATH")));
         foreach (string argument in arguments) start.ArgumentList.Add(argument);
         return start;
     }

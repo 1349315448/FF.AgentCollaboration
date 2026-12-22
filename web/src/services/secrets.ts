@@ -2,7 +2,7 @@ import { request } from "./api";
 import { pageId } from "./workbenchPage";
 
 export interface SecretMetadata {
-  id:string; name:string; kind:SecretKind; scope:"global"|"project";
+  id:string; name:string; plain?:boolean; kind:SecretKind; scope:"global"|"project";
   projectPath?:string|null; description?:string|null; revision:string;
   fileName?:string|null; contentType?:string|null; byteSize?:number|null;
 }
@@ -25,5 +25,5 @@ export function secretUpload(metadata:unknown,file:File|null) {
 }
 
 export function secretCatalog(signal:AbortSignal) {
-  return request<{secrets:SecretMetadata[];projects:string[]}>("/secrets",{signal,headers:{"X-FF-View":pageId}});
+  return request<{secrets:SecretMetadata[];projects:string[];plainValues:Record<string,string>}>("/secrets",{signal,headers:{"X-FF-View":pageId}});
 }

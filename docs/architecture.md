@@ -13,9 +13,11 @@
 | **Domain（领域核心）** | `Domain/` | 实体、值对象、输入校验（`WorkbenchInput`）、错误语义（`WorkbenchError`）、纯状态与业务规则 | SQL、HTTP、`Process`、文件系统、框架依赖 |
 | **Protocols（底层协议）** | 协议模块（独立于业务，后续逐步收口至 `Protocols/`） | 纯协议编解码与通道：ACP/JSON-RPC（`RpcPipe`）、远程 E2EE 帧与隧道代理（`RemoteFrames`/`RemoteWorkbenchProxy`）、`SmtpMail`、`RtcWorker` 边车协议 | SQLite 查询、业务权限判断、话题/窗格规则 |
 | **Storage（存储与文件）** | `Infrastructure/Storage/`、`Infrastructure/Files/` | SQLite 领域仓储、统一键值配置与泛型加密读写（取代把非联邦配置塞进 `FedSetting`）、版本化 Schema 迁移、安全文件访问与知识库索引 | 业务编排、HTTP 状态码、直接启停引擎或推 SSE |
-| **Engines（AI 引擎适配）** | `Engines/` | 引擎能力声明、统一注册与协议驱动（`IPlatformTerminalDriver`：ACP / Codex-RPC / Claude-Stream / ZCode-RPC）、平台终端运行器（拆分为连接恢复、TUI 交互、宿主上报） | 猜测第三方 CLI 私有 `.env`/多层内部配置；多处复制参数表 |
+| **Engines（AI 引擎适配）** | `Engines/` | 引擎能力声明、统一注册与协议驱动（`IPlatformTerminalDriver`：ACP / Codex-RPC / ZCode-RPC）、平台终端运行器（拆分为连接恢复、TUI 交互、宿主上报） | 猜测第三方 CLI 私有 `.env`/多层内部配置；多处复制参数表 |
 | **Application（业务应用）** | `Application/` | 按业务子域组织的用例服务：窗口生命周期、投递与回执、跨 Agent 协作与确认、联邦协作、访问控制/锁屏/远程设备、离线通知编排 | 底层帧编解码、原生 SQL、Win32/POSIX 细节、HTTP Header 拼装 |
 | **Presentation（接入层）** | `Presentation/{Http,Mcp,Cli}/` | 薄路由、参数反序列化、声明式访问权限 Filter、MCP stdio 与 CLI 参数解析，调用 `Application` 返回结果 | 写跨表 SQL、手写分散权限 `if`、吞异常 |
+
+**项目与平台技能引用。** 全控页面按需请求 `GET /api/topics/{id}/project-skills`。宿主用小组确定项目，复用 `EngineSkillRoots` 的项目目录扫描并合并已启用的项目托管技能。平台内置项复用设置页的 `PlatformSkill.All`，只返回名称、标题等元数据。群聊与平台窗格共享选择器。信封只携带引用及读取提示。Agent 从 `collab_call` 或 CLI 调用 `read_project_skill` 时，`ProjectSkills` 以窗口凭据重新限定项目与引擎，按目录键精确匹配。原生文件走受保护读取，托管项从技能包取主文档。`platform/<名称>` 仅精确匹配公开清单，复用 `CollaborationSkill.ReadPlatform`。同名项目技能不会覆盖平台项，身份专用规则不进入清单。输入键不拼入磁盘路径。
 
 ### 1.2 前端四层架构（`web/src/`）
 
@@ -28,6 +30,7 @@
 
 ### 1.3 跨平台与跨端边界
 
+- Unix 的环境检查与引擎探测复用 UnixCommandPath。按继承顺序查找绝对路径，再检查常用安装位置。每次重新探测，不执行用户 shell 启动脚本。HostCommand.Resolve 和 Unix PTY 都给子进程补齐搜索路径，不修改宿主全局环境。
 - **跨 OS（Windows / macOS / Linux）**：伪终端通过 `ITerminalProcess` 隔离（Windows ConPTY + JobObject，macOS/Linux Go `FF.AgentCollaboration.Pty` 边车）；命令/路径解析统一走 `HostCommand` / `ProjectFolders`；本地凭据加密统一走 `IDataProtectionProvider`；发布布局统一走 `Shared/PluginLayout.cs`。
 - **跨终端（本机浏览器 / 远程电脑 / 远程手机 PWA / 局域网端）**：后端中间件与前端页面上下文统一派生会话能力（本机独占、全权工作台、配对受限端），业务路由与 UI **只检查能力语义，不散写 `location.hostname === "127.0.0.1"` 或拼装多个 Header 判断**。
 
@@ -66,7 +69,7 @@
 
 引擎通过 `Engine.SubmissionReceipts` 为已绑定的会话提供可选回执。投递前，`ISubmissionReceiptSource.Begin` 记录该会话日志的读取起点。投递后只检查新增的原生用户消息，核对消息 ID 和完整正文。Codex 与 CodeBuddy 已接入。能够读取权威记录时，单纯的屏幕重绘不能确认送达。Codex 兼容投递中，原生队列显示消息编号后继续等待会话日志确认。
 
-窗口的自动接收开关和收件方式独立保存。默认等待空闲。选「立即发送」时，Codex 工作中且原生编辑器确认可追加，工作台优先通过输入框提交；无法安全追加时使用可用的原生队列。频道型引擎立即获得收件通知，兼容终端按可用输入画面投递。手工草稿和审批界面阻止自动写入编辑器。收件等待、原生提交与任务执行完成分别判断。
+窗口的自动接收开关和收件方式独立保存。默认等待空闲。选「立即发送」时，Codex 工作中且原生编辑器确认可追加，工作台优先通过输入框提交；无法安全追加时使用可用的原生队列。兼容终端按可用输入画面投递。手工草稿和审批界面阻止自动写入编辑器。收件等待、原生提交与任务执行完成分别判断。
 
 ## 从功能定位代码
 
@@ -91,9 +94,11 @@
 
 工作台通过 `GET /api/engines/capabilities` 读取各引擎的模式、会话操作、模型与推理选项支持。适配器声明能力，建窗表单和会话抽屉使用同一份清单。动态模型、历史和额度仍通过各自接口读取。额度的 `status` 区分可用、无限额、不支持和暂时不可读。
 
-**打开窗口。** HTTP 接收建窗请求，工作台服务验证项目、话题和历史绑定。对应引擎生成新会话或分支的原生参数并注入窗口 MCP 授权。终端层启动进程，浏览器通过 WebSocket 重连同一窗格。Codex 与 TRAE CLI 2 共用 app-server 协议。Copilot 使用 ACP，Claude 和 CodeBuddy 读取项目会话文件，千问使用 `qwen sessions`。ZCode 使用自己的 app-server 协议创建、命名和查询会话，再用 `--resume` 打开终端。
+**打开窗口。** HTTP 接收建窗请求，工作台服务验证项目、话题和历史绑定。对应引擎生成新会话或分支的原生参数并注入窗口 MCP 授权。终端层启动进程，浏览器通过 WebSocket 重连同一窗格。Codex 与 TRAE CLI 2 共用 app-server 协议。Copilot 使用 ACP，CodeBuddy 读取项目会话文件，千问使用 `qwen sessions`。ZCode 使用自己的 app-server 协议创建、命名和查询会话，再用 `--resume` 打开终端。
 
 **平台终端错误。** 协议驱动通过 `EngineProtocolError` 保留引擎返回的错误文本和代码，失败请求由 `EngineRpcError` 带回，运行中的错误通知由 `EngineErrorNotice` 带回。宿主统一脱敏，按轮次或窗格沿用现有对话流和启动状态展示。只有引擎明确报告重试时才标记重试，最终失败保留已生成内容。协议接单回执与本轮结果各自记录。订阅额度、余额和其他错误使用同一套处理。
+
+同一轮中，`noticesBeforeOutput` 记录已有后续输出的错误提示条数，旧数据默认 0。回答、思考、工具或审批有新进展时推进计数，提示队列淘汰旧项时同步扣减。页面把这些提示放在本轮过程与回答之前，仅当轮次仍在进行且最新提示仍待重试时显示重试状态。
 
 **平台终端配置。** Codex 切换模型或推理档位时，按同一线程的读回结果确认后再更新配置。切换期间和未确认后收到的设置通知不能覆盖已确认配置。平台终端在上报和保存前校验模型、档位标识，错误说明和选项显示名经过脱敏。
 
@@ -104,6 +109,8 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 **发送交接。** MCP 从进程环境取窗口授权，应用服务校验收件地址、正文、摘要和重发参数。存储层在同一事务中核对身份、解析目标、登记附件和消息。写终端前先把消息从 `pending` 认领为 `writing`，再根据原生输入状态记录结果。只有仍处于 `pending` 的消息可重新认领。若宿主在提交期间退出，下次启动将其标为待核对。首次看到新消息时，页面播放一次交接动画。信封从发件方指尖沿弧线旋转，水平滑入收件方邮箱。
 
 **首次运行。** 工作台先检查已有数据库和可迁移的旧库。全新安装只开放初始化状态和目录浏览。用户确认三个目录后，服务在目标目录中准备临时 SQLite、保存目录设置、发布数据库，再开放工作台 API 并唤醒投递循环。普通启动直接打开已有数据库。引导配置记录下次启动要使用的位置。
+
+**知识建档。** `kb_create_record` 和 CLI `kb-create-record` 共用宿主建档入口。在项目互斥和窗口复验内生成本机时间文件名。新文档用 26 位 ULID，同一宿主毫秒内递增。UTC 时间写入 `created`、`updated`，更新保留编号和创建时间。可选 `task_id`、`reply_to` 只记录关联，不参与授权。成员任务记录默认按创建时间、编号倒序分页，界面保留成员分组。旧索引首次写入补列，下次同步从 Markdown 重建排序值。旧记录缺创建时间时依次使用更新时间和文件修改时间，读取不会改写原件。
 
 **知识库索引。** Markdown 是原始数据，`knowledge.db` 可从文档重建。在 macOS 上，工作台完成数据库文件的路径校验后释放验证句柄，再由 SQLite 管理索引文件锁。索引所在的工作台数据目录在操作期间继续保有目录句柄。
 
@@ -118,6 +125,8 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 普通授权卡的确认、拒绝或选择在一次事务内完成认领、结案和回执入箱。业务层和确认路由只唤醒监听器，由数据库变更跟踪统一通知页面。命令执行等慢操作分两次提交，页面可先显示处理中，再显示结果。读取途中收到新修订仍需补读。
 
 首帧、重连、宿主换代或修订缺口触发完整快照和当前群聊同步。切回前台通过 `GET /api/events/revision` 核对，发现落后时重新订阅。旧服务端的 `state` 仍触发完整同步。隔离验证见 `tests/benchmark_state.py`、`tests/check_state_sync.py`、`tests/check_confirmations.py` 和 `tests/check_portal_initial_sync.cjs`。
+
+**无 Service Worker 的 Portal。** 安全上下文、WebCrypto、流式传输、WSS 和本地存储在配对前检查。正常浏览器以 /portal/app 走原 Worker。首次注册不可用时，/portal/bridge 使用信令编译时嵌入的工作台静态前端。iframe 禁止直接联网获取业务数据，受限 fetch 与事件流复用 Worker 的 proxy.js、MessagePort、原加密隧道和宿主远程鉴权。图片、文档及下载用临时 Blob URL。父页核对来源、当前子窗口和请求标识，换设备销毁旧帧。同设备重连只恢复订阅和读取，不重放写操作。
 
 **远程首屏。** Portal 在当前小组快照和最近消息都同步后撤下连接遮罩。读取消息时已收到更新通知，先补读最新消息。重连复用原页面和草稿，在新连接上重新订阅状态并同步首屏。
 
@@ -138,7 +147,7 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 - `tests/check_workbench.py` 覆盖首次建库、旧库迁移、窗口授权、消息重发、原生投递、进程释放和额度。
 - `tests/check_recovery.py` 检查 CLI 协作丢失确认时的恢复。
 - `tests/check_topics.py` 与 `--create` 分别验证工作台交互与建窗流程。在 Windows 安装 Python、Node.js、Playwright 和 Chromium 后运行。可用 `CHROME_PATH` 指定浏览器。
-- `tests/check_session_history.py` 使用已安装的 CLI 和临时会话。`tests/check_claude_fork.py` 使用本地模拟模型端点验证 Claude 分支。
+- `tests/check_session_history.py` 使用已安装的 CLI 和临时会话。
 - `tests/check_signaling_tls.ps1` 检查信令证书续期和指纹校验。`tests/check_signaling_settings.py` 检查加密配置、邀请签发和可选的 Chromium 界面验证。`tests/check_webrtc_federation.py` 使用两套独立工作台验证 WebRTC 收发和跨端附件授权。
 
 ## 群聊驱动的申请与审批
@@ -159,7 +168,11 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 `PluginService` 管理项目绑定和页面授权。`PluginToolGateway` 依窗口身份计算 `PluginProjection`，调用 `Protocols/StdioMcpClient`，通过 `SecretMcpLaunches` 注入密钥和清理进程。高风险调用复用群聊确认卡和一次性领取，执行快照只留在本次宿主内存。重启后原卡需重新发起。项目绑定变化只回收受影响项目的调用，升级或卸载回收该插件的全部调用。全局启用是项目默认值，项目可单独停用。插件 Skill 仍通过 `ManagedSkill` 发布到适用的已登记项目。
 
-### 文本、文件密钥与受信 MCP
+### 变量配置与受信 MCP
+
+`managed_secrets.plain` 默认 0。既有文本密钥和群聊创建的文本密钥保持加密密钥类型。明文变量也加密落库，区别在于活跃全控页的 `GET /api/secrets` 用独立 `plainValues` 按 ID 返回明文变量值。元数据、卡片回执和 Agent 接口都不带值。
+
+仅本机或已解锁全控远程页面能用 `POST /api/secrets/{id}/reveal` 临时查看加密文本。宿主核对活跃 `X-FF-View` 和设备，校验 `code`，再复核页面、类型及传入的 `revision`。复用 `PrivacyLock` 的锁屏码和限频。未设置时拒绝，连续 5 次错误后等待 30 秒。响应禁止缓存。弹窗在关闭、切页或 30 秒后清空，丢弃迟到的响应。MCP 和 CLI 不提供此操作。
 
 `Domain/ManagedSecret.cs` 定义带类型的密钥元数据。`WorkbenchStore.Secrets.cs` 以可空列保存文件名、类型和字节数，旧文本记录直接兼容。`Application/SecretVault.cs` 使用分离的 Data Protection purpose。文件上传通过限长 multipart 请求流读入内存，应用在加密后擦除自己的明文缓冲，框架表单磁盘缓冲不参与。页面读写均校验当前页面和设备。Agent 按窗口权限查询元数据或发起卡片，卡片保存将申请者校验、密文和元数据回执放在同一事务。
 
@@ -169,8 +182,64 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 - 审批沿用原权限和状态校验。需要设置限制时从申请消息打开表单，确认后生效。能以既定规则确认的流程可直接在消息上处理。
 - 申请通过唯一编号与业务记录关联。审批结果更新原消息，并在申请方群聊记录结果。通知与状态变更一起保存，刷新页面、重复轮询和断线重连都复用同一记录。
 
+### 开放与接入
+
+本机小组关联不走联邦网络。外部成员沿用小组协议，旧单 Agent 和双向小组连接保留。新接入省略 selection 时使用 client 模式。它允许发起任务，只接受同一连接内与已发消息的收发双方对应的回信。对端不能借回信要求另行派单。接入方明确选择 open 才转换为主动开放，普通配置和恢复连接不会提升权限。
+
+分享模板用稳定编号关联 fed_group_share 的子凭据摘要，保留用途、连接方式、参与范围和策略。RTC 邀请领取期限和协作截止时间分开。重新签发先确认组长、成员和权限，成功后在同一事务替换旧子邀请。并发停用或重发时核对原摘要，不覆盖别人的操作。停用邀请不会轮换父凭据或拆除已批准的连接。旧邀请未记录的用途和方式不推断。
+
+### 群聊选择题
+
+仅带 `choices` 的待确认 `approval` 支持自定义回复和关闭。自定义回复复用群聊发送接口，传 `answerChoice: true` 和完整 `replyTo`，仅投递给同话题的原提问人。宿主核对活跃全控页面，在发帖事务内认领问题、结案并投递一条带引用的用户消息。投递失败时整笔回滚。关闭复用决定接口的 `decision: "close"`，只发送一次关闭回执。两条路径与选择选项共用条件认领，只有一种决定能成功。为兼容旧客户端，状态沿用 `rejected`，用 `result.resolution` 区分 `replied` 和 `closed`，均不产生授权或 `choiceId`。
+
+### 群聊批量确认
+
+前端只合并已加载、可决定的 pending 卡。ConfirmationBatch 按话题、项目、发起窗口、类型和风险分组。插件调用由宿主下发 `operation.batchKey`，隔离包、服务、授权版本、配置、风险和长期授权资格。不同操作按工具名拆分。缺少分组键或要求独立确认时单卡处理。项目文件入口使用宿主校验的 `projectFile`，前端无需解析中文字段或推断文件类型。密钥与选择题不合并。
+
+群聊与右侧复核抽屉共享同一份选择。按话题在当前标签页的 sessionStorage 仅记录确认 ID 与勾选状态，卡片结束后移除。首项办结、刷新或重新排序不改变余项选择。提交时固定 ID 顺序，复用单卡 decide 接口和逐项回执。宿主逐次校验页面权限、pending 状态和工具快照。失败即停，不对多项承诺原子回滚。插件网关每窗口最多 16 项，工作台合计 32 项。重复请求沿用原卡。
+
+### 插件多套配置
+
+`PluginProfileSchema` 校验插件清单中可选的 `profiles`。每个插件只绑定一个 stdio 服务。项目通过 `managed_plugins.bindings` 保存 `PluginBinding.profiles`，每套包含别名、字段值和授权窗口。密钥字段仅存 ID。导出 ZIP 不含配置。升级只沿用符合声明的通用配置。旧版数据库专用连接不迁移，升级后由用户重新配置并授权。
+
+`PluginToolGateway` 先核对项目、窗口和插件权限。`PluginProfiles.List` 只返回该窗口获权的别名、可用性和公开枚举，不启动进程。工具发现不注入任何一套配置。实际调用在申请和启动时都验证别名、窗口授权交集、字段类型、密钥 ID 与版本。密钥被删除或被同名项目项遮蔽时，仅该项不可用。保存其他配置时允许原样保留失效项，禁止扩大其授权。
+
+`PluginProfiles.Select` 只构造所选配置的环境，密钥仍交给 `SecretMcpLaunches` 在进程启动时解析。`FF_PROFILE_SCOPE` 绑定项目、窗口、授权代次、插件、配置与密钥版本，插件据此限制预览票据。改绑或撤权后旧卡与旧票据失效。操作授权按配置隔离。示例见 [插件手册](plugins.md#多套配置)。
+
+### 插件工具长期授权
+
+PluginToolGateway 统一处理群聊和终端调用。POST /api/plugins/{id}/operations/discover 仅由活跃全控页发起，复用授权窗口运行 tools/list。配置别名列表属于宿主元数据，不启动工具。PUT /api/plugins/{id}/operations 只接受十分钟内的一次性清单，事务中复核项目、配置、可用窗口和版本。新规则按窗口写入 plugin_operations，旧 plugin_tool_grants 仍按原窗口查询。plugin_operation_switch 只决定该项目此插件是否应用授权，默认启用但无匹配项仍询问。卡片 remember 仅在该窗口调用成功后保存。工具执行前重查授权、包文件、身份、绑定、变量版本与目标。风险提示与引擎审批不参与是否询问的判断。
+
+ToolProgress 供群聊与平台终端复用。列表独立滚动，显示五行，用户上翻时保留位置。群聊只对可见轮次展示动态，失败定位使用已脱敏详情，待确认定位到本话题已加载卡片。
+
+### 用户群聊补投与撤回
+
+追加消息的 replyTo 使用当前小组可见的完整原消息 ID。POST /api/topics/{id}/chat/{postId}/dispatch 仅对自己在本组发出的无收件人普通消息生效。事务内检查原帖、写入补投请求号并复用正常投递。相同请求重试返回原帖 ID，不同请求竞争返回 409。没有新帖子，不改变原发送时间。
+
+全员撤回后的重新编辑仍发送新帖。reuseFrom 和 attachmentKeys 只能引用本人已全撤原帖中的有效附件，服务端重新打开并复制，不延长临时文件期限。补投和附件复用均要求活跃的全控页面。没有收件人的旧请求仍可单独发群聊。
+
+在活跃全控页面带 `X-FF-View` 调用 `POST /api/topics/{topicId}/chat/{postId}/cancel`。只接受原话题中由工作台用户发出的普通消息。按帖子和投递 ID 定位，兼容同机关联小组。
+
+`WorkbenchStore.ChatCancellation` 在一个立即写事务内更新本机未认领的 pending 和跨端小组未取包的出站 pending（checked=0），移除已撤回的待发附件引用，复用群聊回执查询。跨端取包也必须成功更新仍为 pending 的行，已取包允许重试发送。不得按显示标签判断是否可撤。响应含本次撤回数、跳过原因和最新回执。部分成功及全撤后重试返回 200，没有可撤收件人返回 409。
+
 ### 群聊回执与平台终端
+
+live 表示内存可读，running 表示仍在执行。活跃页面通过 X-FF-View 读取运行中回执的 latestLine 和 latestKind。工具只显示分类，不带参数或输出。文字先脱敏再取末行，最多 120 字符。终端结束、失效或混入私聊、其他话题后不提供动态。startedAtUtc、completedAtUtc 取自内存轮次，前端自行计时。
 
 - 平台终端确认收件后，按完整回执 ID 关联窗口、终端代次与轮次。合批和追加共享一轮。历史回放不绑定，混入私聊、跨话题或归属不明时隐藏详情。
 - 只有本机与全控 Portal 的群聊 HTTP 页面按页批查回执摘要。查看详情时另发 `GET /api/topics/{topicId}/chat/{postId}/receipts/{receiptId}/trace`，带当前活跃页面的 `X-FF-View`。联邦、转发、邮件和 Agent 历史不附加轨迹。
 - `ChatTraceService` 仅在绑定变更与轮次结束时写库并通知话题。在线同代次的内存记录可展示脱敏过程和工具步骤。持久化仅保留耗时、分类统计、失败数和最多 64 KiB 的脱敏终稿。清理聊天记录时，最后一条回执引用消失才回收快照。
+
+## 工作台本地更新
+
+LocalUpdateEndpoints 只接受本机活跃页面，按页面绑定一次性预览，五分钟失效。OfflineArchive 从 ZIP 注释或 gzip 扩展字段还原原包，使用安装目录受信公钥校验 ff-offline-v1 清单，匹配产品、架构、版本与 SHA-256。预览持有排他临时文件，用户确认后交 ManagedUpdates 复核摘要并走既有安装、重启和 UpdateSupervisor 回滚流程。在线清单另签整包，两种签名不能混用。更新后的首页禁用缓存，避免引用旧脚本。
+
+### DSH 平台终端用量
+
+DeepSeekEngine 仅在工作台会话的 ACP 补丁中挂载内置 Cordis 插件 usage.mjs。它只观察当前会话。sessionProjections 的 tokenUsage 提供累计值，session/event 提供结算序号与缓存字段是否存在。requestContext() 提供跨步骤及恢复后的有效模型。首轮之前的历史仅参与会话累计，不回填今日。统计不发送模型请求，不干预压缩和投递。
+
+工作台数据目录的 dsh-usage.sqlite 只记录用量元数据。按会话及序号去重，轮次、步骤与重试代次相同的修正覆盖旧值。Infrastructure 的 DshLedger 只读同一事务快照。Application 的 DshUsage 以窗口绑定会话为准汇总。GET /api/windows/{id}/dsh-usage 复用全控页面校验，不进入 /api/state 或联邦同步。状态栏与弹窗共用一个请求，后台暂停。费用按 2026 年 12 月的公开价估算，范围见使用指南。
+
+DSH 的 PrepareTerminal 给 dsh-pane 传入窗口 ID，--patch 将其交给 usage.mjs。全控页通过 PUT /api/windows/{id}/dsh-controls 保存模式和步数。DshControls 原子替换 dsh-controls/<窗口编号>.json。无配置时使用标准模式。economy.mjs 用公开 systemPrompt.section 在组装时读取窗口设置，标准返回空文本，开启后加入短规则和固定阈值。状态栏按本轮已结算步骤提醒，无硬中断，不改变压缩、审批或投递。通用执行与停止条件只写在按需读取的 ff-agent-collab 手册。
+
+contextBreakdown 投影只留最新的三项估算。tool/call 和 tool/result 按会话与事件序号去重，仅记录轮次、时间和内容序列化字节数。不记录参数、回包或提示正文。GET dsh-usage 单独返回本轮工具数、已结算步骤与当前估算。引擎目录使用仅回环 /api/agent/engine-catalog，复核窗口授权与专用审阅限制。

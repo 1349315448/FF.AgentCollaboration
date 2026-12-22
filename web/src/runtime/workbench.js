@@ -1,7 +1,7 @@
 import { animateGroupHandoffs } from "./activity.js";
 import { animateWorkstationSnapshot } from "../components/workspace/workstationFx";
 import { request } from "../services/api";
-import { pageRetired, remoteWorkbench } from "../services/workbenchPage";
+import { pageId, pageRetired, remoteWorkbench } from "../services/workbenchPage";
 import { chatReads } from "../services/navigation";
 import { byId, feedback, setBusy } from "./dom.js";
 import { attachLayoutControls, renderLayout } from "./layout.js";
@@ -16,6 +16,7 @@ import { attachTopicControls, renderTopics } from "./topics.js";
 let refreshing;
 let nextRefresh;
 let retrySnapshot;
+let stateFailures = 0;
 let retryPortalSync;
 let portalSyncVersion = 0;
 let workbenchStarted = false;
@@ -26,13 +27,18 @@ window.addEventListener("ff:page-retired", () => {
   removeMissingWindows(new Set());
   if (byId("engine-login-dialog")?.open) byId("engine-login-dialog").close();
 }, {once:true});
+function showSnapshotRetry(message = "") {
+  byId("connection-retry-text").textContent = message;
+  byId("connection-retry").hidden = !message;
+}
+
 function refresh() {
   const connection = byId("connection");
   if (pageRetired || !connection) return Promise.resolve();
   if (!refreshing) {
     const requestedTopic = selectedTopicId;
     const query = selectedTopicId ? "?topic=" + encodeURIComponent(selectedTopicId) + "&recent=30" : "";
-    refreshing = request("/state" + query).then(data => {
+    refreshing = request("/state" + query, {headers:pageId ? {"X-FF-View":pageId} : undefined}).then(data => {
       if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
       const formOpen = isDialogOpen("new-dialog");
       const samePanes = data.windows.length === panes.size && data.windows.every(w => {
@@ -52,6 +58,8 @@ function refresh() {
       }
       animateGroupHandoffs(data, previous?.recentHandoffs);
       animateWorkstationSnapshot(data,previous,requestedTopic);
+      stateFailures = 0;
+      showSnapshotRetry();
       connection.textContent = "已连接";
       connection.title = "已连接";
       connection.setAttribute("aria-label", "已连接");
@@ -61,11 +69,17 @@ function refresh() {
       return data;
     }).catch(error => {
       if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
-      connection.textContent = "连接中断";
-      connection.title = "连接中断";
-      connection.setAttribute("aria-label", "连接中断");
-      connection.dataset.state = "offline";
-      feedback("connection-error", error.message);
+      const retrying = remoteWorkbench && error.transientRead;
+      stateFailures = retrying ? stateFailures + 1 : 0;
+      const label = retrying ? "重连中" : "连接中断";
+      connection.textContent = label;
+      connection.title = label;
+      connection.setAttribute("aria-label", label);
+      connection.dataset.state = retrying ? "connecting" : "offline";
+      const delayed = stateFailures >= 3;
+      showSnapshotRetry(delayed ? "暂未连上主电脑，正在重试…" : "");
+      if (!retrying) feedback("connection-error", error.message);
+      if (remoteWorkbench && (!retrying || delayed)) document.body.removeAttribute("data-starting");
       clearTimeout(retrySnapshot);
       if (!remoteWorkbench || !document.body.hasAttribute("data-starting"))
         retrySnapshot = setTimeout(refresh, 3000);
@@ -95,8 +109,11 @@ async function syncPortal(reconnect = false) {
   const settled = synced && (!pendingState || await pendingState) &&
     (!topic || (reads === chatReads.get(topic) && await reads.settle()));
   if (!current()) return;
-  if (settled && selectedTopicId === topic) document.body.removeAttribute("data-starting");
-  else retryPortalSync = setTimeout(() => { void syncPortal(true); }, 3000);
+  if (selectedTopicId === topic && (settled || (state && reads?.showFailure && reads===chatReads.get(topic)))) {
+    document.body.removeAttribute("data-starting");
+    if (!settled) reads.scheduleRetry();
+  }
+  else if (document.body.hasAttribute("data-starting")) retryPortalSync = setTimeout(() => { void syncPortal(true); }, 3000);
 }
 
 function normalizeActivities(data) {
@@ -171,6 +188,10 @@ function startWorkbench() {
   attachLayoutControls();
   listenForChanges();
   if (remoteWorkbench) {
+    byId("connection-retry-button").addEventListener("click", () => {
+      clearTimeout(retrySnapshot);
+      void refresh();
+    });
     window.addEventListener("ff:portal-resync", () => { void syncPortal(true); });
     void syncPortal();
   } else {

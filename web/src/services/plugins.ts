@@ -3,13 +3,25 @@ import type { SecretKind, SecretMetadata } from "./secrets";
 import { pageId } from "./workbenchPage";
 
 export interface PluginManifest {
+  profiles?:ProfileSchema;
   id:string; name:string; version:string; description?:string;
   requiredSecrets: {name:string; kind:SecretKind; description?:string}[];
   requiredEnv: {name:string; description?:string; defaultValue?:string; optional?:boolean}[];
   skills: {path:string}[];
   mcps: {name:string; command:string; args:string[]; env:Record<string,string>}[];
 }
+export interface ProfileField {
+  name:string; label:string; type:"text"|"select"|"boolean"|"secret"; required:boolean;
+  options?:string[]; secretKind?:SecretKind; hint?:string;
+}
+export interface ProfileSchema {
+  label:string; argument:string; listTool:string; fields:ProfileField[];
+}
+export interface PluginProfile {
+  alias:string; values:Record<string,string|boolean>; allowedWindows:string[];
+}
 export interface PluginBinding {
+  profiles?:PluginProfile[];
   scope:"global"|"project"; projectPath:string|null; enabled:boolean;
   secrets:Record<string,string>; environment:Record<string,string>; allowedWindows:string[]|null;
 }
@@ -19,6 +31,10 @@ export interface PluginSummary {
   bindings:{binding:PluginBinding; status:PluginStatus}[];
 }
 export interface PluginCatalog { plugins:PluginSummary[]; projects:string[]; secrets:SecretMetadata[] }
+export interface PluginToolGrant {
+  id:string; project:string; profile:string; enabled:boolean; windowId:string; windowName:string;
+  pluginId:string; server:string; tool:string;
+}
 export interface PluginPreview {previewId:string; sha256:string; manifest:PluginManifest; upgrade:boolean; skillNames:string[]; catalog:PluginSummary}
 interface PluginChange {plugin:PluginSummary; issues:string[]}
 
@@ -44,6 +60,10 @@ export const requestPluginSecret=(id:string,revision:string,topic:string,project
   });
 export const uninstallPlugin=(id:string,revision:string,deleteData:boolean)=>
   request<{issues:string[]}>("/plugins/"+id+"?"+new URLSearchParams({revision,deleteData:String(deleteData)}),{method:"DELETE"});
+export const pluginToolGrants=(signal?:AbortSignal)=>
+  request<PluginToolGrant[]>("/plugins/tool-grants",{headers:viewHeaders(),signal});
+export const revokePluginToolGrant=(id:string)=>
+  request<void>("/plugins/tool-grants/"+encodeURIComponent(id),{method:"DELETE",headers:viewHeaders()});
 
 export async function exportPlugin(id:string) {
   const response=await fetch("/api/plugins/"+id+"/export",{headers:viewHeaders()});
@@ -58,3 +78,13 @@ export async function exportPlugin(id:string) {
   link.click();
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
+
+export type Operation = {server:string;tool:string;selected:string[]};
+export interface OperationCatalog {
+  version:string; enabled:boolean; tools:Operation[]; windows:{id:string;name:string}[];
+}
+export const discoverOperations=(id:string,project:string,profile:string,signal:AbortSignal)=>
+  request<OperationCatalog>("/plugins/"+id+"/operations/discover",{method:"POST",body:{project,profile},headers:viewHeaders(),signal});
+export const saveOperations=(id:string,project:string,profile:string,version:string,enabled:boolean,
+  changes:{server:string;tool:string;allow:boolean}[])=>
+  request<void>("/plugins/"+id+"/operations",{method:"PUT",headers:viewHeaders(),body:{project,profile,version,enabled,changes}});

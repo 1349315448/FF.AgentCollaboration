@@ -1,6 +1,6 @@
 #federation-dialog { width:min(440px,92vw); }
 #peer-mailbox-icon,.remote-capsule { display:inline-flex; position:relative; }
-#federation-dialog fieldset { border:0; margin:0; max-height:70vh; overflow:auto; min-width:0; }
+#federation-dialog fieldset { border:0; margin:0; padding:0; min-width:0; }
 #federation-dialog[data-provider=true] { width:min(620px,92vw); }
 .fed-invitation,.fed-authorization-list { display:grid; gap:8px; border-top:1px solid var(--line); padding-top:10px; }
 .fed-authorization-list table { width:100%; border-collapse:collapse; }

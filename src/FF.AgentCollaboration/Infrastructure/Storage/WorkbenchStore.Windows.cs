@@ -20,7 +20,7 @@ internal sealed partial class WorkbenchStore
         row.GetString(3), Optional(row, 4), Optional(row, 5), Optional(row, 6), Optional(row, 7), row.GetBoolean(8), row.GetBoolean(9), row.GetString(10))
         { SessionTitle = Optional(row, 11), Approval = Optional(row, 12), ReceiveMode = row.GetString(13), Role = Optional(row,14), NewSessionPending = row.GetBoolean(15), IsLeader = row.GetBoolean(16), LaunchModelPending = row.GetBoolean(17), AutoStart = row.GetBoolean(18), AllowPlatformUpdate = row.GetBoolean(19), DedicatedReadOnly = row.GetBoolean(20), SessionModel = Optional(row,21), TerminalMode = Optional(row,22), ActiveTerminalMode = Optional(row,23), AutoBatch = row.GetBoolean(24), AllowSecretManage = !row.GetBoolean(20) && row.GetBoolean(25), AllowSecretAccess = !row.GetBoolean(20) && row.GetBoolean(26) };
 
-    // Copilot 旧表沿用原 ID。Claude 用独立前缀以免两个引擎碰巧使用相同 UUID。
+    // Copilot 旧表沿用原 ID。
     internal HashSet<string> ArchivedSessions(string engine)
     {
         string prefix = engine == "copilot" ? "" : engine + ":";
@@ -44,7 +44,7 @@ internal sealed partial class WorkbenchStore
             SELECT $p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,id,$p9,$p10,$p11,$p12,$p13,$p14,$p15 FROM topics WHERE id=$p8 AND status='active'
             """, agent.Id, agent.Name, agent.Engine, agent.Project, agent.Model, agent.Session, agent.Effort, agent.Mode, agent.TopicId, agent.AutoReceive, agent.Role,
             agent.Approval, agent.NewSessionPending, agent.LaunchModelPending, agent.TerminalMode,
-            (agent.TerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine)) == "platform" && agent.Engine is "codex" or "traecli" or "zcode" or "claude" ? "immediate" : "queued") == 0)
+            (agent.TerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine)) == "platform" && agent.Engine is "codex" or "traecli" or "zcode" ? "immediate" : "queued") == 0)
             throw new WorkbenchError("请先重新打开这个话题", WorkbenchFailure.Conflict);
     }
     internal void RenameWindow(string id, string name)
@@ -89,7 +89,7 @@ internal sealed partial class WorkbenchStore
         Exec("""
             UPDATE inbox SET native_offer=CASE WHEN native_offer='manual' THEN 'manual' END,native_offered_at=unixepoch()
             WHERE target=$p0 AND state='pending' AND native_offer IS NOT NULL;
-            UPDATE windows SET grant_hash=$p1,online=1,idle_sleeping=0,new_session_pending=0,launch_model_pending=0,channel_confirmed=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4,interrupt_takeover_at=0 WHERE id=$p0 AND closed=0
+            UPDATE windows SET grant_hash=$p1,online=1,idle_sleeping=0,new_session_pending=0,launch_model_pending=0,active_terminal_mode=$p5,session_model=NULL,session=$p2,session_title=$p3,approval=$p4,interrupt_takeover_at=0 WHERE id=$p0 AND closed=0
             """,
             window.Id, Hash(grant), window.Session, window.SessionTitle, window.Approval, window.ActiveTerminalMode);
     internal void RestoreSession(AgentWindow previous) =>

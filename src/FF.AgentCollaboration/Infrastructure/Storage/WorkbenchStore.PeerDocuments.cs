@@ -11,7 +11,14 @@ internal sealed partial class WorkbenchStore
     internal const int PeerFileLimit = 1024 * 1024;
     internal const int PeerBinaryLimit = 20 * 1024 * 1024;
     private static readonly HashSet<string> PeerExtensions = new(
-        [".md", ".txt", ".xls", ".xlsx", ".ppt", ".pptx", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".pdf", ".mp4", ".webm", ".mov", ".zip", ".gz"],
+        [
+            ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".rtf", ".odt", ".ods", ".odp", ".wps", ".et", ".dps",
+            ".md", ".txt", ".csv", ".tsv", ".log", ".json", ".yaml", ".yml", ".xml",
+            ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".heif", ".avif", ".tif", ".tiff",
+            ".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus", ".amr",
+            ".mp4", ".webm", ".mov", ".mkv", ".avi", ".m4v", ".mpeg", ".mpg",
+            ".zip", ".gz", ".tar", ".tgz", ".rar", ".7z", ".bz2", ".xz"
+        ],
         StringComparer.OrdinalIgnoreCase);
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private string PeerDirectory => Path.Combine(root, "federation-inbox");
@@ -46,10 +53,18 @@ internal sealed partial class WorkbenchStore
         catch (DecoderFallbackException) { throw new FederationException(415, "invalid_markdown"); }
     }
 
-    internal static string SafePeerName(string value)
+    internal static string SafePeerName(string value, bool outgoing = false)
     {
         string ext = Path.GetExtension(value);
-        if (value.Length > 255 || !PeerExtensions.Contains(ext)) throw new FederationException(415, "file_type_not_allowed");
+        if (value.Length > 255 || !PeerExtensions.Contains(ext))
+        {
+            // 对端协议保留稳定错误码。本地发送失败时告诉用户应移除哪份附件。
+            const string code = "file_type_not_allowed";
+            if (!outgoing) throw new FederationException(415, code);
+            string error = value.Length > 255 ? "跨端附件文件名超过 255 个字符，请缩短后重试"
+                : $"跨端协作不支持「{Path.GetFileName(value)}」的文件格式，请移除该附件或转换格式后再发送";
+            throw new FederationException(415, code, new { error, code });
+        }
         string leaf = value.Replace('\\', '/').Split('/')[^1][..^ext.Length];
         string stem = Regex.Replace(leaf, @"[^\p{L}\p{Nd}_-]", "_");
         if (stem.Length > 48) stem = stem[..48];

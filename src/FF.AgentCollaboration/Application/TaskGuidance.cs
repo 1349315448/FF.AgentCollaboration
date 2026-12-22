@@ -19,7 +19,7 @@ internal static partial class TaskGuidance
     {
         ["开发"]=Develop, ["develop"]=Develop, ["修改"]=Develop with {Search=true},
         ["排查"]=Diagnose, ["修复"]=Diagnose, ["debug"]=Diagnose,
-        ["审核"]=Review, ["代码审核"]=Review, ["review"]=Review,
+        ["审核"]=Review, ["代码审核"]=Review, ["评审"]=Review, ["代码评审"]=Review, ["review"]=Review,
         ["发布"]=Release, ["发版"]=Release, ["release"]=Release,
         ["确认卡"]=new("read_collaboration_skill(topic=cards-and-workflows)"),
         ["消息"]=new("read_collaboration_skill(topic=messaging)"),

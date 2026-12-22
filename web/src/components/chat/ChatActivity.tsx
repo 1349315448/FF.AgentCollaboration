@@ -1,30 +1,32 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { request } from "../../services/api";
 import { openChatRecipient } from "../../services/navigation";
+import { engineLogoSvg } from "../../services/engineLogos";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
-import { WorkstationCubicle } from "../workspace/WorkstationCubicle";
+import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { supervisionByActivity, supervisionStatus } from "../workspace/agentSupervision";
-import type { ChatPost, ChatTarget } from "./chatModel";
+import { isOpenQuestion, type ChatPost, type ChatPresence, type ChatTarget } from "./chatModel";
+import { chatOverview, type OverviewEntry } from "./chatOverview";
 
-type Entry = { post:ChatPost; label:string };
+function memberInitial(name:string) {
+  const clean=name.replace(/^@/,"").trim();
+  return clean ? Array.from(clean)[0] : "A";
+}
 
-export function ChatActivity({topic,posts,targets,collapsed,drawer,close,canSend,notice}:{
-  topic:Topic; posts:ChatPost[]; targets:ChatTarget[]; collapsed:boolean; drawer:boolean;
+export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,close,canSend,notice}:{
+  topic:Topic; posts:ChatPost[]; targets:ChatTarget[]; presence:Map<string,ChatPresence>; collapsed:boolean; drawer:boolean;
   close:()=>void; canSend:boolean; notice:(message:string)=>void;
 }) {
   const {rosters,snapshot}=useWorkbench();
   const members=rosters.get(topic.id)?.members??[];
   const people=targets.filter(t=>t.kind==="agent" && t.groupId===topic.id+"/members")
     .sort((a,b)=>Number(b.key===topic.leaderWindowId)-Number(a.key===topic.leaderWindowId));
-  const pending:Entry[]=[], tasks:Entry[]=[], files:Entry[]=[];
-  for(const post of [...posts].reverse()){
-    if(post.confirmation?.status==="pending") pending.push({post,label:post.confirmation.request.title});
-    for(const auth of post.authorizations??[])
-      if(auth.status==="pending") pending.push({post,label:auth.name});
-    if(post.receipts.some(r=>!r.acknowledged && (r.work==="working" || r.work==="replying")))
-      tasks.push({post,label:post.text || post.sender});
-    for(const file of post.attachments)
-      if(files.length<5) files.push({post,label:file.name});
-  }
+  const online=people.filter(person=>{
+    const member=members.find(w=>w.agent.id===person.key);
+    return member ? member.agent.online : person.activity && !["offline","finished"].includes(person.activity);
+  }).length;
+  const {pending,liveTasks,files}=chatOverview(posts,presence);
+
   useEffect(()=>{
     if(!drawer)return;
     const escape=(event:KeyboardEvent)=>{if(event.key==="Escape")close();};
@@ -32,40 +34,63 @@ export function ChatActivity({topic,posts,targets,collapsed,drawer,close,canSend
     return ()=>window.removeEventListener("keydown",escape);
   },[drawer,close]);
 
-  function section(title:string,entries:Entry[]){
+  const [closing,setClosing]=useState<string>();
+  async function closeQuestion(id:string) {
+    setClosing(id);
+    try {
+      await request("/topics/"+topic.id+"/confirmations/"+id+"/decide",{method:"POST",body:{decision:"close"}});
+    } catch(error) { notice((error as Error).message); }
+    finally { setClosing(undefined); }
+  }
+
+  function section(title:string,entries:OverviewEntry[],isFiles=false){
     if(!entries.length)return null;
     return <section><h3>{title} <small>{entries.length}</small></h3>
-      {entries.map(({post,label},index)=><button key={post.id+":"+index} title={label} onClick={()=>{
+      {entries.map(({post,label,meta},index)=><div key={post.id+":"+index} className="chat-overview-row">
+      <button type="button" title={label+" · "+meta} onClick={()=>{
         close();
         document.querySelector('#group-chat [data-message="'+CSS.escape(post.id)+'"]')?.scrollIntoView({block:"center"});
-      }}><span>{label}</span><small>{post.sender}</small></button>)}
+      }}>
+        {isFiles && <span className="chat-activity-file-icon" aria-hidden="true"><WorkspaceIcon name="docs"/></span>}
+        <span>{label}</span><small>{meta}</small>
+      </button>
+      {entries===pending && canSend && isOpenQuestion(post.confirmation) && <button type="button"
+        className="chat-close-question" aria-label={"关闭问题："+label} title="关闭问题并通知提问人，不选择任何选项"
+        disabled={!!closing} onClick={()=>void closeQuestion(post.id)}>{closing===post.id?"…":"×"}</button>}
+      </div>)}
     </section>;
   }
 
   return <>
-    {drawer && <button className="activity-shade" aria-label="收起群动态" onClick={close}/>}
-    <aside className="chat-activity" aria-label="群动态" data-collapsed={collapsed} data-drawer={drawer}>
-      <header>群动态<button className="activity-small" onClick={close} aria-label="关闭群动态">×</button></header>
-      {people.length>0 && <section><h3>工位 <small>{people.length}</small></h3>
+    {drawer && <button className="activity-shade" aria-label="收起群概览" onClick={close}/>}
+    <aside className="chat-activity" aria-label="群概览" data-collapsed={collapsed} data-drawer={drawer}>
+      <header>群概览<button className="activity-small" onClick={close} aria-label="关闭群概览">×</button></header>
+      {people.length>0 && <details className="overview-members">
+        <summary>成员 · {online}/{people.length} 在线</summary>
         {people.map(person=>{
           const view=members.find(w=>w.agent.id===person.key);
           const {supervision,status}=view ? supervisionStatus(view,snapshot) :
             {supervision:supervisionByActivity[person.activity??"offline"],status:person.status};
           const leader=person.key===topic.leaderWindowId;
-          return <button key={person.key} disabled={!canSend || person.referenceOnly} title={person.name}
+          const logo=engineLogoSvg(view?.agent.engine);
+          return <button key={person.key} className="chat-activity-member" disabled={!canSend || person.referenceOnly} title={person.name}
             onClick={()=>{
               close();
               void openChatRecipient(topic.id,[person.key],()=>notice("该 Agent 当前不可联系"));
             }}>
-            <WorkstationCubicle agentId={person.key} engineId={view?.agent.engine} state={supervision} leader={leader} styleMode="minimal"/>
-            <span>{person.name}</span><small data-status={supervision}>{status}</small>
+            <span className="chat-activity-avatar" data-status={supervision} data-leader={leader||undefined} data-logo={logo?"true":undefined} aria-hidden="true">
+              {logo ? <span className="chat-activity-logo" dangerouslySetInnerHTML={{__html:logo}}/> : memberInitial(person.name)}
+              <i className="chat-activity-dot"/>
+            </span>
+            <span className="chat-activity-name">{person.name}</span>
+            <small className="chat-activity-state" data-status={supervision}>{status}</small>
           </button>;
         })}
-      </section>}
-      {section("待处理",pending)}
-      {section("进行中",tasks)}
-      {section("最近文件",files)}
-      {!people.length && !pending.length && !tasks.length && !files.length && <p>暂无群动态</p>}
+      </details>}
+      {section("需要你处理",pending)}
+      {section("正在处理",liveTasks)}
+      {!pending.length && !liveTasks.length && <p className="overview-empty">暂无待办或进行中的任务</p>}
+      {section("最近文件",files,true)}
     </aside>
   </>;
 }

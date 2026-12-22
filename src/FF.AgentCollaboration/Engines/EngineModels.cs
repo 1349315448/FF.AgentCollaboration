@@ -10,7 +10,7 @@ internal sealed record StartupApproval(string Ask, string Auto, string Descripti
     {
         "codex" or "traecli" => new("on-request", "never", "在已有沙箱权限内执行，超出权限的操作会被拒绝。"),
         "copilot" => new("default", "--allow-all-tools", "允许工具自动运行，保留路径、URL 和组织策略的限制。"),
-        "claude" or "codebuddy" or "qoder" => new("default", "auto", "使用 CLI 的自动审批策略，高风险操作仍可能被阻止或要求确认。"),
+        "codebuddy" or "qoder" => new("default", "auto", "使用 CLI 的自动审批策略，高风险操作仍可能被阻止或要求确认。"),
         "qwen" => new("default", "auto", "使用千问自动审批策略；仅支持旧模式的版本会自动接受编辑，其他操作仍需确认。"),
         "zcode" => new("build", "yolo", "YOLO 模式自动批准工具操作，包括写文件和执行命令。"),
         "cursor" => new("default", "--force", "Cursor 自动放行命令，显式禁止的命令仍会被拒绝。"),

@@ -52,13 +52,6 @@ internal static class WindowsCommand
                 return command;
             }
         }
-        if (Path.GetFileName(executable).Equals("claude.cmd", StringComparison.OrdinalIgnoreCase))
-        {
-            string package = Path.Combine(directory, "node_modules", "@anthropic-ai", "claude-code");
-            string binary = Path.Combine(package, "bin", "claude.exe"), js = Path.Combine(package, "cli.js");
-            if (File.Exists(binary)) executable = binary;
-            else if (File.Exists(js)) executable = js;
-        }
         if (Path.GetExtension(executable).ToLowerInvariant() is ".js" or ".mjs" or ".cjs")
         {
             args.Insert(0, executable);

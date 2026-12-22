@@ -9,7 +9,74 @@ internal sealed partial class WorkbenchStore
         CREATE TABLE IF NOT EXISTS managed_plugins(
             id TEXT PRIMARY KEY, revision TEXT NOT NULL, manifest TEXT NOT NULL,
             package TEXT NOT NULL, sha256 TEXT NOT NULL, bindings TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS plugin_tool_grants(
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, window_id TEXT NOT NULL,
+            plugin TEXT NOT NULL, server TEXT NOT NULL, tool TEXT NOT NULL, scope_hash TEXT NOT NULL,
+            UNIQUE(project,window_id,plugin,server,tool));
+        CREATE TRIGGER IF NOT EXISTS forget_plugin_tools AFTER DELETE ON managed_plugins
+            BEGIN DELETE FROM plugin_tool_grants WHERE plugin=OLD.id; END;
+        CREATE TRIGGER IF NOT EXISTS forget_window_tools AFTER UPDATE OF access ON secret_permissions WHEN NEW.access=0
+            BEGIN DELETE FROM plugin_tool_grants WHERE window_id=NEW.window_id; END;
+        CREATE TABLE IF NOT EXISTS plugin_operation_switch(
+            project TEXT,plugin TEXT,enabled INTEGER NOT NULL,PRIMARY KEY(project,plugin));
+        CREATE TABLE IF NOT EXISTS plugin_operations(
+            id TEXT PRIMARY KEY,project TEXT,window_id TEXT,plugin TEXT,server TEXT,tool TEXT,scope_hash TEXT UNIQUE,profile TEXT,
+            UNIQUE(project,window_id,plugin,profile,server,tool));
+        CREATE TRIGGER IF NOT EXISTS remove_plugin_operations AFTER DELETE ON managed_plugins BEGIN
+            DELETE FROM plugin_operations WHERE plugin=OLD.id;
+            DELETE FROM plugin_operation_switch WHERE plugin=OLD.id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS remove_window_operations AFTER UPDATE OF access ON secret_permissions WHEN NEW.access=0
+            BEGIN DELETE FROM plugin_operations WHERE window_id=NEW.window_id; END;
+        CREATE TABLE IF NOT EXISTS plugin_access_epochs(window_id TEXT PRIMARY KEY, revision TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS revoke_plugin_previews AFTER UPDATE OF access ON secret_permissions
+            WHEN OLD.access=1 AND NEW.access=0 BEGIN
+                INSERT OR REPLACE INTO plugin_access_epochs VALUES(NEW.window_id,hex(randomblob(16)));
+            END;
         """);
+
+    internal string? SecretAccessRevision(string id) => Read(
+        "SELECT revision FROM plugin_access_epochs WHERE window_id=$p0",row=>row.GetString(0),id).SingleOrDefault();
+
+    internal sealed record ToolGrant(string Id,string Project,string WindowId,string WindowName,string PluginId,
+        string Server,string Tool,[property:System.Text.Json.Serialization.JsonIgnore] string ScopeHash,string Profile,bool Enabled);
+
+    internal bool OperationsEnabled(string project,string plugin) => Read(
+        "SELECT enabled FROM plugin_operation_switch WHERE project=$p0 AND plugin=$p1",r=>r.GetBoolean(0),project,plugin)
+        .DefaultIfEmpty(true).Single();
+
+    internal void SetOperations(string project,string plugin,bool enabled) =>
+        Exec("INSERT OR REPLACE INTO plugin_operation_switch VALUES($p0,$p1,$p2)",project,plugin,enabled?1:0);
+
+    // Old grants stay scoped to their original window.
+    private const string AllGrants="WITH grants AS (SELECT *,'' AS profile FROM plugin_tool_grants UNION ALL SELECT * FROM plugin_operations) ";
+
+
+    internal ToolGrant[] ToolGrants() => Read(AllGrants+"""
+        SELECT g.id,g.project,g.window_id,w.name,g.plugin,g.server,g.tool,g.scope_hash,g.profile,coalesce(s.enabled,1)
+        FROM grants g JOIN windows w ON w.id=g.window_id LEFT JOIN plugin_operation_switch s
+        ON s.project=g.project AND s.plugin=g.plugin WHERE w.closed=0 ORDER BY g.id
+        """,r=>new ToolGrant(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),
+            r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetBoolean(9))).ToArray();
+
+    internal string? GrantedTool(string hash) => Read(AllGrants+"""
+        SELECT g.id FROM grants g LEFT JOIN plugin_operation_switch s ON s.project=g.project AND s.plugin=g.plugin
+        WHERE g.scope_hash=$p0 AND coalesce(s.enabled,1)=1
+        """,r=>r.GetString(0),hash).SingleOrDefault();
+
+    internal void RememberTool(string project,string window,string plugin,string profile,string server,string tool,string hash)
+    {
+        if(profile=="") Exec("DELETE FROM plugin_tool_grants WHERE project=$p0 AND window_id=$p1 AND plugin=$p2 AND server=$p3 AND tool=$p4",
+            project,window,plugin,server,tool);
+        Exec("INSERT OR REPLACE INTO plugin_operations VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)",
+            Guid.NewGuid().ToString("N"),project,window,plugin,server,tool,hash,profile);
+    }
+
+    internal void ForgetTool(string id)
+    {
+        Exec("DELETE FROM plugin_tool_grants WHERE id=$p0",id);
+        Exec("DELETE FROM plugin_operations WHERE id=$p0",id);
+    }
 
     private const string PluginColumns="revision,manifest,package,sha256,bindings";
 

@@ -70,10 +70,10 @@ async function run() {
     console.log("PASS Chromium knowledge modes for old and newly registered projects; Git excludes and Markdown preserved");
 
     const topic=await post("/topics",{name:"知识库验收",project});
-    const first=await post("/windows",{topic:topic.id,name:"领航",engine:"claude",newSession:true});
-    const second=await post("/windows",{topic:topic.id,name:"实现",engine:"claude",newSession:true});
+    const first=await post("/windows",{topic:topic.id,name:"领航",engine:"codebuddy",newSession:true});
+    const second=await post("/windows",{topic:topic.id,name:"实现",engine:"codebuddy",newSession:true});
     const configure=async payload=>page.request.put(base+"/api/windows/"+first.id+"/config",{data:{
-      name:"领航",engine:"claude",...payload
+      name:"领航",engine:"codebuddy",...payload
     }});
     const view=async()=> (await state()).windows.find(window=>window.agent.id===first.id);
     const initial=await view();

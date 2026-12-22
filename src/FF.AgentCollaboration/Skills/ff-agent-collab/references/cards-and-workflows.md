@@ -17,6 +17,10 @@
 
 ## 怎么发
 
+独立的同类请求可在同一窗口分别发卡。用 riskNote 说明风险（最多 1000 字），带风险说明的卡单独分组，默认不选。用户可以在群聊或「抽屉复核」一次处理选中项。新到项默认不选。每项独立回执，失败即停。先核对剩余项，别重发成功项。后一步依赖前一步时，等上一步成功再申请。
+
+不同插件、配置、操作和风险分组。每项默认每次询问，用户可选始终允许。只在返回 awaiting_user 时等待。密钥、选择题和待确认的脚本执行单独处理。插件工具同时待批上限为每窗口 16 项、工作台 32 项。达到上限等用户处理，别连续重试。
+
 用 `request_user_confirmation`，CLI 用 `request-user-confirmation --stdin`。都填 `kind`、`title`、`summary`。完整字段可查 `collab_help` 或命令的 `--help`。
 
 两种入口都在当前工作台创建待确认卡片。若引擎在发卡前因工具审批拦截 MCP，改用 CLI 发卡，再由用户在群聊处理。若已返回卡片 ID，沿用该卡片。
@@ -24,6 +28,7 @@
 - `fields: [{label, value, code?}]` 可展示最多 12 项。`code: true` 用代码样式。
 - `approval` 可传 2 至 6 个 `choices: [{id, label, style?}]`。ID 必须唯一。样式可用 `default`、`primary`、`secondary`、`danger`。
 - 用户选择后返回 `result.choiceId`。省略 `choices` 时沿用确认与拒绝。按钮文案可通过 `confirmLabel`、`rejectLabel` 设置。
+- 用户点「自定义回复」并发送后，你只会收到一条引用原问题的群聊消息。用户从群概览关闭问题时，你会收到 `status: "rejected"`、`result.resolution: "closed"` 的回执。两种情况均无 `choiceId`，不要当作授权或自动重发原卡。
 
 ```json
 {"kind":"approval","title":"验证范围","summary":"请选择回归范围","choices":[{"id":"smoke","label":"基础"},{"id":"full","label":"完整"}]}

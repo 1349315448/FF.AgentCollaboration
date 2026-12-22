@@ -22,7 +22,7 @@ internal static class UpdateEndpoints
             return db.PendingRestartTasks();
         }
 
-        string Start(UpdateRequest input,Workbench workbench,string? agent=null,UpdateAuthorization? approval=null)
+        string Start(UpdateRequest input,Workbench workbench,string? agent=null,UpdateAuthorization? approval=null,LocalUpdate? package=null)
         {
             var selected=(input.Tasks??[]).Select(WorkbenchInput.Id).ToArray();
             return updates.Schedule(input with {Tasks=selected},workbench.IdleForUpdate,(operation,ids)=>
@@ -38,7 +38,7 @@ internal static class UpdateEndpoints
                 using var db=new WorkbenchStore(startup.Root);
                 db.FailUpdateApproval(approval.Id,operation,status);
                 app.Services.GetService<WorkbenchEvents>()?.Changed();
-            });
+            },package);
         }
 
         IResult Schedule(UpdateRequest input,Workbench workbench,string? agent=null)
@@ -79,6 +79,8 @@ internal static class UpdateEndpoints
             }
         }
 
+        LocalUpdateEndpoints.Map(local,updates,()=>Tasks().Where(t=>!t.Assigned).Select(t=>t.Id).ToArray(),
+            (workbench,package,ids)=>Start(new("apply",package.Version,"now",ids),workbench,package:package));
         local.MapGet("",async (CancellationToken ct)=>new {release=await updates.Check(ct),tasks=Tasks()});
         local.MapGet("/progress",()=>new {release=updates.Status,tasks=Tasks()});
         local.MapPost("",(UpdateRequest input,Workbench workbench)=>Schedule(input,workbench))

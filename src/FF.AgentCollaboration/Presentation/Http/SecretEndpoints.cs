@@ -12,6 +12,7 @@ namespace FF.AgentCollaboration.Presentation.Http;
 
 internal static class SecretEndpoints
 {
+    private sealed record RevealInput(string? Code,string? Revision);
     private const int MetadataLimit=32*1024;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
 
@@ -26,6 +27,12 @@ internal static class SecretEndpoints
     {
         var vault=app.MapGroup("/api/secrets");
         vault.MapGet("",(HttpContext http,SecretVault secrets)=>secrets.Catalog(Page(http)));
+        vault.MapPost("/{id}/reveal",(HttpContext http,string id,SecretVault secrets,PrivacyLock privacy,RevealInput input)=>
+        {
+            if(http.Request.Headers.ContainsKey("X-FF-Access"))
+                throw new WorkbenchError("请从工作台页面查看",WorkbenchFailure.Forbidden);
+            return secrets.Reveal(Page(http),privacy,WorkbenchInput.Id(id),input.Code,input.Revision);
+        }).RequireFullControlPage();
         vault.MapPost("",async (HttpContext http,SecretVault secrets)=>{
             var (input,file)=await Read<SecretWrite>(http,secrets);
             using(file) return secrets.Create(Page(http),input,file);

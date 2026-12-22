@@ -9,7 +9,9 @@ import python from "highlight.js/lib/languages/python";
 import bash from "highlight.js/lib/languages/bash";
 import powershell from "highlight.js/lib/languages/powershell";
 
-const grammars={csharp,typescript,javascript,json,css,xml,python,bash,powershell};
+import sql from "highlight.js/lib/languages/sql";
+
+const grammars={csharp,typescript,javascript,json,css,xml,python,bash,powershell,sql};
 Object.entries(grammars).forEach(([id,language])=>hljs.registerLanguage(id,language));
 const aliases:Record<string,string>={cs:"csharp",js:"javascript",jsx:"javascript",mjs:"javascript",ts:"typescript",tsx:"typescript",
   html:"xml",csproj:"xml",py:"python",sh:"bash",ps1:"powershell"};

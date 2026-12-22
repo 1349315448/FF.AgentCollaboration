@@ -15,16 +15,19 @@ export function PreviewTitleBar({
   path,
   openFolderRoute,
   onError,
+  leading,
   children,
 }: {
   path?: string;
   openFolderRoute?: string;
   onError?: (message: string) => void;
+  leading?: ReactNode;
   children?: ReactNode;
 }) {
   if (!path && !openFolderRoute && !children) return null;
   return (
     <div className="file-caption preview-titlebar">
+      {leading}
       <span className="preview-titlebar-path" title={path || undefined}>{path || ""}</span>
       <div className="preview-titlebar-actions">
         {children}

@@ -13,7 +13,6 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 from check_dsh_tui import NoInbox, interrupt
-from check_claude_platform import FIXTURE as CLAUDE_FIXTURE, verify as verify_claude
 from check_workbench import host, http
 
 FIXTURE = r"""#!/usr/bin/env node
@@ -486,7 +485,7 @@ def verify(dll, case, port, engine, archive_only=False, mcp_only=False):
 def verify_steer(executable,case,engine):
     case.mkdir()
     script=case/"fixture.mjs"
-    script.write_text(CLAUDE_FIXTURE if engine=="claude" else FIXTURE,encoding="utf-8")
+    script.write_text(FIXTURE,encoding="utf-8")
     launcher=script
     if os.name=="nt":
         launcher=case/"fixture.cmd"
@@ -497,7 +496,7 @@ def verify_steer(executable,case,engine):
     proof=case/"steer-ack"
     state=case/"state"
     overrides={f"FF_{engine.upper()}_EXE":str(launcher),"TEST_DRIVER":engine,"TEST_SESSION":session,
-               "TEST_PLATFORM_STEER":str(proof),"CLAUDE_CONFIG_DIR":str(case/"claude-home")}
+               "TEST_PLATFORM_STEER":str(proof)}
     with patch.dict(os.environ,overrides), host(executable,state,case) as base, closing(sqlite3.connect(state/"workbench.sqlite")) as db:
         def api(route,body=None,method=None):
             status,data=http(base,"/api/"+route,body,method=method)
@@ -512,12 +511,6 @@ def verify_steer(executable,case,engine):
         def view():
             return next(row for row in api("state")["windows"] if row["agent"]["id"]==wid)
         topic=api("topics",{"name":engine+" steer","project":str(case)})["id"]
-        if engine=="claude":
-            import json
-            import re
-            case_project=case/"claude-home"/"projects"/re.sub(r"[^a-zA-Z0-9]","-",str(case))
-            case_project.mkdir(parents=True)
-            (case_project/(session+".jsonl")).write_text(json.dumps({"type":"user","sessionId":session,"cwd":str(case),"message":{"content":"old prompt"}})+"\n")
         db.execute("""INSERT INTO windows(id,name,engine,project,session,session_title,topic_id,receive_mode,auto_receive)
                       VALUES(?,?,?,?,?,'Steer',?,'queued',1)""",(wid,engine+" steer",engine,str(case),session,topic))
         db.commit()
@@ -648,9 +641,8 @@ if __name__=="__main__":
                 sys.exit(0)
             with ThreadPoolExecutor(max_workers=3) as pool:
                 print("PASS",", ".join(pool.map(lambda engine:verify(dll,Path(tmp),server.server_port,engine),engines)))
-            verify_claude(dll,Path(tmp)/"claude")
             if os.name=="nt": verify_codex_late_ack(dll,Path(tmp)/"codex-late-ack")
-            for engine in ("codex","traecli","zcode","claude"):
+            for engine in ("codex","traecli","zcode"):
                 verify_steer(dll,Path(tmp)/("steer-"+engine),engine)
         finally:
             server.shutdown()

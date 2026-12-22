@@ -38,30 +38,45 @@ internal sealed class PrivacyLock(WorkbenchStartup startup, WorkbenchEvents even
         lock (gate)
         {
             if (!events.LocalLocked) return true;
-            if (retryAfter > DateTimeOffset.UtcNow) return false;
-            using var db = new WorkbenchStore(startup.Root);
-            var stored = db.Setting(CodeKey)?.Split('.');
-            if (stored is not { Length: 2 }) return false;
-            var expected = Convert.FromHexString(stored[1]);
-            var actual = Rfc2898DeriveBytes.Pbkdf2(value,Convert.FromHexString(stored[0]),Iterations,HashAlgorithmName.SHA256,32);
-            if (!CryptographicOperations.FixedTimeEquals(expected, actual))
-            {
-                if (++failures >= 5) { failures = 0; retryAfter = DateTimeOffset.UtcNow.AddSeconds(30); }
-                return false;
-            }
-            failures = 0;
-            retryAfter = default;
+            if (!Verify(value)) return false;
             events.SetLocalLock(false);
             return true;
         }
+    }
+
+    // 查看密钥不借用已解锁状态，也不解锁任何设备。两种口令验证共用失败次数。
+    internal void RequireCode(string? code)
+    {
+        lock (gate)
+        {
+            if (!Configured) throw new WorkbenchError("请先在「设置 → 远程与设备」设置锁屏码",WorkbenchFailure.Conflict);
+            if (!Verify(Validate(code)))
+                throw new WorkbenchError(retryAfter>DateTimeOffset.UtcNow?"尝试过于频繁，请 30 秒后再试":"锁屏码不正确",WorkbenchFailure.Forbidden);
+        }
+    }
+
+    private bool Verify(string value)
+    {
+        if (retryAfter > DateTimeOffset.UtcNow) return false;
+        using var db = new WorkbenchStore(startup.Root);
+        var stored = db.Setting(CodeKey)?.Split('.');
+        if (stored is not { Length: 2 }) return false;
+        var expected = Convert.FromHexString(stored[1]);
+        var actual = Rfc2898DeriveBytes.Pbkdf2(value,Convert.FromHexString(stored[0]),Iterations,HashAlgorithmName.SHA256,32);
+        if (!CryptographicOperations.FixedTimeEquals(expected, actual))
+        {
+            if (++failures >= 5) { failures = 0; retryAfter = DateTimeOffset.UtcNow.AddSeconds(30); }
+            return false;
+        }
+        failures = 0;
+        retryAfter = default;
+        return true;
     }
 
     internal void Unlock()
     {
         lock (gate)
         {
-            failures = 0;
-            retryAfter = default;
             events.SetLocalLock(false);
         }
     }

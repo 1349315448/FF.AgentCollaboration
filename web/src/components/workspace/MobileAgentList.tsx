@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { engineLogoSvg } from "../../services/engineLogos";
 import { navigation } from "../../services/navigation";
 import type { Topic } from "../../store/workbenchStore";
 import { LeaderFlag } from "../layout/LeaderFlag";
@@ -12,12 +13,16 @@ function AgentCard({member}:{member:DeskMember}) {
   const [busy,setBusy]=useState(false);
   const duration=useWorkDuration(member.workingMs,member.workingSince);
   const model=[member.engine,member.model].filter(Boolean).join(" · ");
+  const logo=engineLogoSvg(member.engineId);
   const powerLabel=member.online?"关闭终端":"打开终端";
   return <li className="mobile-topic-card mobile-agent-card" data-mobile-agent={member.id} data-supervision={member.supervision}>
     <button type="button" className="mobile-agent-open" onClick={member.open}>
       <span className="mobile-topic-title">
         {member.leader && !member.external && <LeaderFlag/>}
-        <span className="nav-dot agent-light" aria-hidden="true"/>
+        {logo ? <span className="engine-mini-badge" aria-hidden="true">
+          <span className="engine-mini-logo" dangerouslySetInnerHTML={{__html:logo}}/>
+          <span className="nav-dot agent-light"/>
+        </span> : <span className="nav-dot agent-light" aria-hidden="true"/>}
         <strong>@{member.name}</strong>
         {!!member.inboxCount && <span className="tag-inbox" title={member.inboxCount+" 条待处理"}>{member.inboxCount}</span>}
       </span>

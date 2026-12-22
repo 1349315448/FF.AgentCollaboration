@@ -30,6 +30,8 @@ internal sealed class UnixTerminalProcess : ITerminalProcess
         foreach (string arg in cli.ArgumentList) start.ArgumentList.Add(arg);
         if (environment != null)
             foreach (var (key,value) in environment) start.Environment[key] = value;
+        start.Environment["PATH"] = environment != null && environment.TryGetValue("PATH", out var path)
+            ? string.Join(':', UnixCommandPath.Directories(path)) : cli.Environment["PATH"];
         start.Environment["TERM"] = "xterm-256color";
         start.Environment["FF_P0_WINDOW_GRANT"] = grant;
         bridge = Process.Start(start) ?? throw new WorkbenchError("无法启动 Unix PTY");

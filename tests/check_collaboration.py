@@ -49,7 +49,7 @@ def verify(exe, case):
     with host(exe, root, project) as url, closing(sqlite3.connect(root / "workbench.sqlite")) as db:
         topic = http(url, "/api/topics", {"name": "协作测试", "project": str(project)})[1]["id"]
         sender, peer, third = (new_id() for _ in range(3))
-        for ident, name, engine in ((sender, "CTO", "copilot"), (peer, "Dev", "codex"), (third, "QA", "claude")):
+        for ident, name, engine in ((sender, "CTO", "copilot"), (peer, "Dev", "codex"), (third, "QA", "codebuddy")):
             db.execute("INSERT INTO windows(id,name,engine,project,grant_hash,online,topic_id) VALUES(?,?,?,?,?,1,?)",
                        (ident, name, engine, str(project), hashlib.sha256(ident.encode()).hexdigest().upper(), topic))
         db.commit()
@@ -198,7 +198,7 @@ def verify(exe, case):
         assert db.execute("SELECT state FROM inbox WHERE id=?", (locked,)).fetchone() == ("writing",)
 
         skill_files = [case / "cli-user" / folder / "skills/ff-agent-collab/SKILL.md"
-                       for folder in (".codex", ".claude", ".agents")]
+                       for folder in (".codex", ".agents")]
         assert not any(p.exists() for p in skill_files)
         canonical = (Path(__file__).resolve().parents[1] / "src/FF.AgentCollaboration/Skills/ff-agent-collab/SKILL.md").read_text(encoding="utf8")
         assert (exe.parent / "plugins/skills/ff-agent-collab/SKILL.md").read_text(encoding="utf8") == canonical

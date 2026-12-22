@@ -2,7 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace FF.AgentCollaboration.Domain;
 
-internal sealed record ConfirmationField(string Label, string Value, bool? Code = null);
+internal sealed record ConfirmationField(string Label, string Value, bool? Code = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Role=null);
+internal sealed record PluginOperation(string Tool,string? BatchKey,bool Review,string? ProjectFile);
 internal sealed record ConfirmationChoice(string Id, string Label, string? Style = null);
 
 internal sealed record UserConfirmationRequest(string? Kind, string? Title, string? Summary,
@@ -22,6 +24,10 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetWindowId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmation? Plugin = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CanRemember { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PluginOperation? Operation { get; init; }
     // 旧签名卡不必迁移。显示项始终取自实际用于签名的参数。
     internal UserConfirmationRequest WithDisplayFields()
     {
@@ -54,9 +60,10 @@ internal sealed record UserConfirmationResult(string Summary, int? ExitCode = nu
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChoiceId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SecretMetadata? Secret = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScheduleCreated? Schedule = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmationResult? Plugin = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmationResult? Plugin = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Resolution = null);
 
-internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null)
+internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null,bool Remember=false)
 {
     internal ConfirmationChoice? Resolve(UserConfirmationRequest request)
     {

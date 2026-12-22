@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, type RefObject } from "react";
+import { engineLogoSvg } from "../../services/engineLogos";
 import { navigation } from "../../services/navigation";
 import { LeaderFlag } from "../layout/LeaderFlag";
 import { PaneActions } from "./PaneActions";
@@ -34,7 +35,10 @@ function WorkstationStripChip({
       title={title}
       aria-label={(member.external?"联系 @":"@")+member.name+(leader?" · 组长":"")+" · "+member.status+(duration?" "+duration.text:"")+(tileHint?" · "+tileHint:"")} onClick={member.open}>
       {leader && <LeaderFlag />}
-      <span className="nav-dot agent-light" aria-hidden="true"/>
+      {engineLogoSvg(member.engineId) ? <span className="engine-mini-badge engine-mini-badge--xs" aria-hidden="true">
+        <span className="engine-mini-logo" dangerouslySetInnerHTML={{__html:engineLogoSvg(member.engineId)!}}/>
+        <span className="nav-dot agent-light"/>
+      </span> : <span className="nav-dot agent-light" aria-hidden="true"/>}
       <span className="workstation-chip-name">@{member.name}</span>
       {!member.external && duration && <span className="workstation-chip-duration" data-long={duration.long || undefined} data-paused={duration.paused || undefined}>{duration.text}</span>}
     </button>

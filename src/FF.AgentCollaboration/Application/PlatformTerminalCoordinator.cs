@@ -91,6 +91,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
                 entry.SteeredInputs?.Any(EntryInputTooLong)==true ||
                 entry.Thought?.Length>16000 || entry.ThoughtTail?.Length>300 || entry.Answer?.Length>48000 ||
                 entry.Error?.Length>PlatformTranscriptEntry.ErrorLimit ||
+                entry.NoticesBeforeOutput<0 || entry.NoticesBeforeOutput>(entry.Notices?.Length??0) ||
                 entry.Notices is { } notices && (entry.Kind!="turn" || notices.Length>PlatformTranscriptEntry.NoticeLimit ||
                     notices.Any(notice=>notice?.Text?.Length is not (>0 and <=PlatformTranscriptEntry.ErrorLimit))) ||
                 entry.Approvals?.Length>16 || entry.Approvals?.Any(note=>note?.Length>600)==true ||

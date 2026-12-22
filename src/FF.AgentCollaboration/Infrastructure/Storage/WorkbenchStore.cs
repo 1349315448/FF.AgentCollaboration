@@ -124,8 +124,6 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeTaskGuidance();
             InitializeInterrupts();
             InitializeIdleSleep(columns);
-            if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("channel_confirmed"))
-                Exec("ALTER TABLE windows ADD COLUMN channel_confirmed INTEGER NOT NULL DEFAULT 0");
             Exec("UPDATE inbox SET native_offer=NULL WHERE state='pending' AND native_offer IN ('queued','immediate')");
         });
         Exec("CREATE TABLE IF NOT EXISTS released_sessions(window_id TEXT PRIMARY KEY,session TEXT NOT NULL)");

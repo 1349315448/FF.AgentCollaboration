@@ -6,7 +6,11 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 <!-- Managed by FF.AgentCollaboration -->
 # FF.Agent 工作台协作
 
+简单任务直接完成。复杂任务先定目标、步骤、验收和停止条件，再执行。没有新证据不重复查询。遇到 `awaiting_user` 等原卡回执，不轮询、不重复提卡、不绕过授权。拒绝或过期不重试。验证后一次回报，真正阻塞才提前说明。
+
 优先使用 `ff_collab` MCP。发信、报告状态、收件分别用 `send_to_agent`、`report_task_status`、`receive_message`。其他操作用 `collab_call`，用 `collab_help` 查参数。MCP 不可用时，改用 `FF.AgentCollaboration agent`。
+
+收到 `【项目技能：来源/名称】` 时，用 `collab_call` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。平台内置技能同样按完整键读取，如 `platform/ff-code-review`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
 
 **群聊自包含**。回复 @工作台用户 时，假设用户不看终端。把结论、建议和需要选择的方案完整写进群聊。终端详情仅作补充。
 
@@ -14,9 +18,10 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 - `MSG_ID` 是原消息编号。`FROM_AGENT` 是来源，`MSG` 是正文。`SUMMARY` 和 `HANDOFF_DOC` 指向交接资料，`ATTACH_FILES` 列出附件。只有短编号的通知先用 `receive_message` 领取，CLI 可用 `receive-message --messageId <编号>`。返回 null 时结束本次检查。
 - `MSG_BATCH` 用 `batch: true` 领取。按顺序读完，再用各自编号上报和回信。接单报 `working`。缺少信息时用 `need_info`。无回信要求的任务用 `completed` 结案。其余发关联的最终回信。
+- 新建任务记录或交接文档用 `collab_call` 的 `kb_create_record`，传 `title` 和 `content`，交接时用 `.ff-acp-knowledge/<返回的 path>` 作为 `document`。详见 `read-knowledge-skill`。
 - `WORKBENCH_GUIDE` 是领单时的技能和历史入口。读对应技能；有历史线索时用 `kb_read` 查证并核对当前代码。交办可在正文开头写 `【开发】`、`【审核】`、`【发布】` 或专题标签。
 - `REPLY_POLICY: none` 无需回复。普通 Agent 同步和关联回信默认用这一档。
-- `REPLY_POLICY: result_only` 只回最终结果。开始工作上报状态。旧 `autoReturnHint` 派单默认用此档。
+- `REPLY_POLICY: result_only` 只回最终结果。开始工作仅用 `report_task_status` 上报状态，**严禁**向派单 Agent 发「收到 / 已接手 / 进行中 / 已发确认卡」等纯过程消息唤醒对方浪费 token；发给用户的确认卡直接等用户核准，仅在产出最终结果或遇到真实阻塞需派单人介入时再回信。旧 `autoReturnHint` 派单默认用此档。
 - `REPLY_POLICY: required` 必须回复。群聊用户交办的任务可先用 `finalReply: false` 确认。完成时用 `finalReply: true`。两次都关联原来信。明确提问直接答复。
 - 用 `GROUP_REPLY` 或 `RETURN_HINT` 里的地址回信。`replyTo` 填原 MSG_ID。本机用户是 `@工作台用户`，跨端沿用 `@reply-…`。
 - 专用审阅窗口只处理获准来信。遇到 `EXTERNAL_COLLAB_POLICY: READ_ONLY` 时仅审阅和回信，禁止写文件、提交或推送。
@@ -33,7 +38,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 ## 用户确认与离线邮件
 
-- 决策、签名、本机执行、密钥、定时任务和插件操作用 `request_user_confirmation`。卡片写清目标和影响。用户确认后再推进。登录由用户在厂商页面完成。凭据由用户在密钥管理或卡片中提交。
+- 决策、签名、本机执行、密钥、定时任务和插件操作用 `request_user_confirmation`。卡片写清目标和影响。用户确认后再推进。登录由用户在厂商页面完成。凭据由用户在「设置 → 变量配置」或卡片中提交。
 - 先在原话题通知用户，再考虑 `notify_user_email`。仅用于等决策 `decision_needed`、确认卡 `confirmation_card`、交付整项任务 `task_completed` 和需用户排除阻塞 `blocked`。
 - 内部派单、审核、测试往来和普通进度禁止发邮件。`not_configured`、`ui_active` 和 `cooldown` 无需重试。
 

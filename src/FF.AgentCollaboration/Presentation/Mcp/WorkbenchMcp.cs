@@ -30,7 +30,6 @@ internal static class WorkbenchMcp
     internal static Task Serve(string root, int? port)
     {
         string grant = Mcp.WindowGrant();
-        bool channel=false;
         string? receipt = null;
         string? inboxHint = null;
         return Mcp.Serve(Tools, (name, input) =>
@@ -59,7 +58,7 @@ internal static class WorkbenchMcp
                 receipt=delivered.Id;
                 reply=DeliveryInbox.Describe(store,caller.Id,delivered.Body);
             }
-            else if (name is CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail or
+            else if (name is CollaborationTools.KnowledgeCreate or CollaborationTools.FinishTopic or CollaborationTools.NotifyUserEmail or
                 CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool or CollaborationTools.RequestUserConfirmation ||
                 (port!=null && Environment.GetEnvironmentVariable("FF_DESKTOP_NOTICES")=="1" && DesktopNotices.CompletesTask(name,input)))
                 reply=CallHost(port,grant,name,input);
@@ -70,7 +69,6 @@ internal static class WorkbenchMcp
         {
             using var state=new WorkbenchStore(root);
             var caller=AgentOperations.Caller(state,grant);
-            channel=!caller.PlatformInbox && caller.Engine=="claude";
             string identity = caller.Role == null ? "" : $"当前窗口身份：{caller.Role}。";
             if (state.DedicatedReader(caller.Id)) identity += "当前是专用审阅会话。按来信授权审阅并回信。";
             if (caller.DedicatedReadOnly && caller.Engine=="copilot") identity += "使用 ff_agent_command 执行本机 CLI；扩展启用与首次运行由用户在原生界面确认。";
@@ -79,7 +77,7 @@ internal static class WorkbenchMcp
                 + "协作优先使用 ff_collab 工具，其他操作用 collab_call，查参数用 collab_help。MCP 不可用时使用 FF.AgentCollaboration agent --help。"
                 + "收到通知先领取；用 collab_call 按需读技能或查 kb_search。组长和组员职责见 read-team-skill。";
         },
-        contextUpdate: () => inboxHint, channelEnabled: () => channel, channel: ct => NotifyInbox(root,grant,ct), responseWritten: written =>
+        contextUpdate: () => inboxHint, responseWritten: written =>
         {
             if (receipt == null) return;
             using var store = new WorkbenchStore(root);
@@ -104,34 +102,4 @@ internal static class WorkbenchMcp
         return new(body,response.Headers.TryGetValues(DeliveryInbox.HintHeader,out var hints)
             ? DeliveryInbox.DecodeHint(hints.Single()) : null);
     }
-
-    private static string Notice(string id,bool batch) =>
-        $"收到工作台消息。使用 ff_collab receive_message{(batch?" 传入 batch=true":"")} 领取，或运行 FF.AgentCollaboration agent receive-message --messageId {id}"+
-        (batch?" --batch true":"");
-
-    private static async Task NotifyInbox(string root, string grant, CancellationToken ct)
-    {
-        using var state = new WorkbenchStore(root);
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
-        string? notified = null;
-        long version = -1;
-        do
-        {
-            var current = state.DataVersion;
-            if (current == version) continue;
-            version = current;
-            var offer=(Id:(string?)null,Attempt:0,Batch:false);
-            try { offer = state.NextChannelNotice(grant); }
-            catch (WorkbenchError e) when (e.Failure == WorkbenchFailure.Forbidden) { return; }
-            string? notification=offer.Id == null ? null : offer.Id+":"+offer.Attempt;
-            if (offer.Id is { } id && notification != notified)
-            {
-                Console.WriteLine(JsonSerializer.Serialize(new {jsonrpc="2.0", method="notifications/claude/channel",
-                    @params=new {content=Notice(id,offer.Batch) + " --channelReceipt " + DeliveryInbox.Receipt(grant,id),meta=new {message_id=id}}}));
-                Console.Out.Flush();
-            }
-            notified = notification;
-        } while (await timer.WaitForNextTickAsync(ct));
-    }
-
 }

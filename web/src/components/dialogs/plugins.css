@@ -70,4 +70,36 @@ dialog.ui-dialog.plugin-dialog { --ui-dialog-width: 620px; max-block-size: calc(
 }
 .plugin-agent-list { display: grid; gap: 6px; padding-block: 6px; }
 .plugin-check { display: flex; gap: 6px; align-items: baseline; }
+.plugin-profile { min-width: 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.plugin-profile summary { cursor: pointer; font-size: 13px; line-height: 1.6; }
+.plugin-profile summary small { margin-inline-start: 8px; color: var(--muted); }
+.plugin-profile-edit { display: grid; gap: 9px; padding: 10px 0 4px; }
+.plugin-profile-edit .ui-field,.plugin-profile-field { min-width: 0; overflow-wrap:anywhere; }
+.plugin-profile summary {overflow-wrap:anywhere;}
+.plugin-profile-edit .plugin-agent-list { display: flex; flex-wrap: wrap; column-gap: 18px; }
+.plugin-profile-edit .ui-button { justify-self: start; }
+.plugin-profile-edit small { font-size: 12px; line-height: 1.6; color: var(--muted); }
 .plugin-digest { display: block; font-size: 11px; color: var(--muted); font-family: var(--font-mono); }
+.plugin-grants {
+  display: grid; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+}
+.plugin-grants-head h4 { margin: 0 0 2px; font-size: 13px; }
+.plugin-grants-empty { margin: 0; font-size: 12px; color: var(--muted); }
+.plugin-grants-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.plugin-grant-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--elevated);
+}
+.plugin-grant-main { display: grid; gap: 2px; min-inline-size: 0; flex: 1 1 200px; }
+.plugin-grant-scope { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+
+.operation-settings,.operation-edit {display:grid;gap:9px;min-width:0;overflow-wrap:anywhere}
+.operation-edit {border:1px solid var(--line);border-radius:8px;padding:10px;margin:0}
+.operation-settings button {justify-self:start}
+.operation-settings small {display:block;color:var(--muted)}
+.operation-settings :is(input,select){min-width:0;max-width:100%}
+.operation-line {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.operation-line>div {flex:1;min-width:90px}
+.operation-list {max-height:32vh;overflow:auto;overscroll-behavior:contain}
+.operation-list .operation-line {border-bottom:1px solid var(--line);padding:7px 0}

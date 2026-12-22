@@ -5,6 +5,7 @@ import { approvedGroupRecipients } from "../../services/permanentGroups";
 import { mentionShortcut, useWorkbench } from "../../store/workbenchStore";
 import { ChatMarkedText, findChatTextMarks } from "../chat/ChatMarkedText";
 import { chatTargets, groupLinks, type ChatTarget } from "../chat/chatModel";
+import { useProjectSkills } from "../chat/ProjectSkillPicker";
 import { EmojiPicker, MemberPicker } from "../chat/ComposerPicker";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { usePane, usePaneView } from "./panePresentation";
@@ -59,6 +60,9 @@ export function PaneComposer() {
   const view = snapshot?.windows.find(item=>item.agent.id===pane?.id);
   const agent = view?.agent;
   const topic = snapshot?.topics.find(item=>item.id===agent?.topicId);
+  const skills=useProjectSkills({topic,field:editor,mobile,recipients:pane?[pane.id]:[],
+    disabled:!platformView || sending || !!agent?.dedicatedReadOnly,insert,error:setError,
+    closeOthers:()=>{setEmojiOpen(false);closeMembers();}});
   const token = !dismissed && !emojiOpen && /(?:^|\s)#([^#\s]*)$/u.exec(text.slice(0,caret));
   const memberOpen=!!token || mobile && memberSheet;
   const suggestions = topic && memberOpen ? chatTargets(snapshot,topic,groupLinks(snapshot,topic))
@@ -152,6 +156,7 @@ export function PaneComposer() {
   },[pane?.id,agent?.dedicatedReadOnly]);
 
   function changed() {
+    skills.close();
     requestId.current="";
     setError(""); setChoice(0); setDismissed(false); setEmojiOpen(false); setMemberSheet(false);
   }
@@ -194,7 +199,9 @@ export function PaneComposer() {
     if (!pane?.online || pending.current || queuePending.current || (!text.trim() && !attachments.length)) return;
     pending.current=true; setSending(true); setError(""); setDismissed(true); setEmojiOpen(false); setMemberSheet(false);
     try {
+      skills.close();
       const command=text.trim();
+      if (text.includes("【项目技能：")) await skills.validate(text);
       if (platformView?.conversation && !attachments.length && /^\/(?:model|effort|approval|reconnect)(?: |$)/i.test(command)) {
         await request(`/windows/${pane.id}/platform-control`,{method:"POST",
           body:{terminal:pane.platform?.terminal,action:"command",value:command}});
@@ -202,6 +209,7 @@ export function PaneComposer() {
         setText(""); setInsertedMentions([]); setCaret(0); selection.current={start:0,end:0}; requestId.current="";
         return;
       }
+      if (!editor.current?.isConnected) return;
       if (!requestId.current) requestId.current=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
       const form=new FormData();
       form.append("id",requestId.current); form.append("text",text);
@@ -319,16 +327,17 @@ export function PaneComposer() {
           <ChatMarkedText text={text} marks={marks}/>
           {text.endsWith("\n")&&"\u200b"}
         </div>
-        <textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"}
-        aria-expanded={memberOpen} aria-controls={memberOpen?"pane-members-"+pane.id:undefined}
+        <textarea rows={1} ref={editor} value={text} readOnly={sending} aria-label="发送给当前 CLI" placeholder={"发给 "+pane.name+" · # 引用成员"+(platformView?" · / 引用技能":"")}
+        aria-expanded={memberOpen || skills.open} aria-controls={skills.open?skills.id:memberOpen?"pane-members-"+pane.id:undefined}
         onCompositionStart={()=>setComposing(true)}
         onCompositionEnd={()=>setComposing(false)}
         onScroll={e=>{if(highlight.current)highlight.current.scrollTop=e.currentTarget.scrollTop;}}
-        onSelect={e=>{selection.current={start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd}; setCaret(e.currentTarget.selectionStart);}}
-        onChange={e=>{changed(); setText(e.target.value); selection.current={start:e.target.selectionStart,end:e.target.selectionEnd}; setCaret(e.target.selectionStart);}}
+        onSelect={e=>{skills.selectionChanged(e.currentTarget);selection.current={start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd}; setCaret(e.currentTarget.selectionStart);}}
+        onChange={e=>{changed(); if (platformView) skills.change(e.currentTarget); setText(e.target.value); selection.current={start:e.target.selectionStart,end:e.target.selectionEnd}; setCaret(e.target.selectionStart);}}
         onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault(); add(Array.from(e.clipboardData.files));}}}
         onKeyDown={e=>{
           if(e.nativeEvent.isComposing || e.nativeEvent.keyCode===229) return;
+          if(skills.onKey(e)) return;
           const chord=shortcutChord(e.nativeEvent);
           if(chord===mentionShortcut){
             e.preventDefault();
@@ -346,8 +355,9 @@ export function PaneComposer() {
             if(e.key==="ArrowDown" || e.key==="ArrowUp"){e.preventDefault(); setChoice((choice+(e.key==="ArrowDown"?1:-1)+suggestions.length)%suggestions.length); return;}
             if(e.key==="Tab" || (e.key==="Enter" && !e.shiftKey)){e.preventDefault(); select(suggestions[Math.min(choice,suggestions.length-1)]); return;}
           }
-          if(e.key==="Enter" && !e.shiftKey){e.preventDefault(); void send();}
+          if(e.key==="Enter" && !e.shiftKey){e.preventDefault(); if (!e.repeat) void send();}
         }}/></div>
+      {skills.panel}
       {memberOpen && <MemberPicker key={token ? token[1] : ""} id={"pane-members-"+pane.id} marker="#" choices={suggestions}
         active={choice} setActive={setChoice} choose={select} presentation={mobile ? memberSheet ? "sheet" : "keyboard" : "inline"}
         anchor={editor} close={closeMembers} hideKeyboard={()=>{editor.current?.blur();setMemberSheet(true);}}/>}
@@ -364,6 +374,7 @@ export function PaneComposer() {
             const start=editor.current?.selectionStart??caret;
             insert(start>0 && !/\s/.test(text[start-1])?" #":"#",start,editor.current?.selectionEnd??caret);
           }}>#</button>
+        {platformView && skills.button}
         <input type="file" ref={picker} hidden multiple onChange={e=>{add(Array.from(e.target.files??[])); e.target.value="";}}/>
         <button type="submit" className="button compact chat-send" disabled={!pane.online||sending||!!queueAction||(!text.trim()&&!attachments.length)}
           aria-label="发送给此终端" title="回车发送 · Shift+回车换行">{sending?"发送中…":"发送"}</button>

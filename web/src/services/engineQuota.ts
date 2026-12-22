@@ -6,7 +6,7 @@ const entries=new Map<string,QuotaEntry>();
 const listeners=new Set<()=>void>();
 function subscribe(listener:()=>void) {listeners.add(listener);return ()=>{listeners.delete(listener);};}
 export function quotaKey(engine:string,project?:string|null) {
-  return (engine==="dsh" || engine==="claude") && project ? engine+"|"+project : engine;
+  return engine==="dsh" && project ? engine+"|"+project : engine;
 }
 export function useEngineQuota(engine:string,project?:string|null,model?:string|null) {
   const entry=useSyncExternalStore(subscribe,()=>entries.get(quotaKey(engine,project)));

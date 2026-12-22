@@ -25,9 +25,9 @@ export function AgentSecretPermissions({id}:{id:string}) {
   return <fieldset className="secret-permissions" disabled={agent.dedicatedReadOnly||busy}>
     <legend>密钥权限</legend>
     <label><input type="checkbox" checked={permissions.allowSecretManage}
-      onChange={event=>setPermissions({...permissions,allowSecretManage:event.target.checked})}/> 允许操作密钥管理器（查名称、申请创建）</label>
+      onChange={event=>setPermissions({...permissions,allowSecretManage:event.target.checked})}/> 允许操作变量配置（查名称、申请创建）</label>
     <label><input type="checkbox" checked={permissions.allowSecretAccess}
-      onChange={event=>setPermissions({...permissions,allowSecretAccess:event.target.checked})}/> 允许访问密钥管理器（供受信 MCP 使用）</label>
+      onChange={event=>setPermissions({...permissions,allowSecretAccess:event.target.checked})}/> 允许访问变量配置（供受信 MCP 使用）</label>
     <button type="button" className="ui-button ui-button--secondary ui-button--compact" onClick={()=>void save()}
       disabled={permissions.allowSecretManage===manage&&permissions.allowSecretAccess===access}>保存密钥权限</button>
     {agent.dedicatedReadOnly ? <small>专用审阅窗格禁用密钥权限</small> : <small role="status">{notice}</small>}

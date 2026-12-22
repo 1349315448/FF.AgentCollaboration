@@ -1,3 +1,4 @@
+import {ApiImage} from "../PortalMedia";
 import { useEffect, useMemo, useState } from "react";
 import { request } from "../../services/api";
 import { fileUrl, type FileView } from "./workspaceFiles";
@@ -35,7 +36,7 @@ export function DiffViewer({project,path,diff,error,version}:{project:string;pat
       <button aria-pressed={original} onClick={()=>toggle(true)}>原文件</button>
     </div></div>
     {original ? <div className="diff-scroll" tabIndex={0} aria-label="当前磁盘文件">{readError?<p className="inspector-empty">{readError}</p>:
-      file?.kind==="text"?<pre>{file.content}</pre>:file?.kind==="image"?<div className="file-image"><img src={"/api"+fileUrl(project,path)+"&image=true"} alt={path}/></div>:
+      file?.kind==="text"?<pre>{file.content}</pre>:file?.kind==="image"?<div className="file-image"><ApiImage src={"/api"+fileUrl(project,path)+"&image=true"} alt={path}/></div>:
       <p className="inspector-empty">{file?"文件类型或大小超出预览范围":"正在读取…"}</p>}</div>:
       error?<p className="inspector-empty" role="alert">{error}</p>:!diff?.text?<p className="inspector-empty">{diff?"文件没有文本差异":"正在读取 Diff…"}</p>:
       <div className="diff-scroll" aria-label="统一差异" tabIndex={0}>

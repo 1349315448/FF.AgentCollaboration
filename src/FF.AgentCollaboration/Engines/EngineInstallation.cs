@@ -14,12 +14,12 @@ internal static class EngineInstallation
     {
         "codex" => "OpenAI.Codex",
         "copilot" => "GitHub.Copilot",
-        "claude" => "Anthropic.ClaudeCode",
         _ => throw new WorkbenchError("不支持的引擎")
     };
 
     internal static async Task Install(string name, CancellationToken cancellation)
     {
+        EngineNames.Require(name);
         await InstallationLock.WaitAsync(cancellation);
         try
         {
@@ -134,7 +134,7 @@ internal static class EngineInstallation
             return HostCommand.Npm is { } npm
                 ? (npm, ["install", "--global", "--prefix", prefix, EngineReleases.NpmPackage(name) + "@" + latest]) : null;
         }
-        if (OperatingSystem.IsWindows() && name is ("codex" or "copilot" or "claude"))
+        if (OperatingSystem.IsWindows() && name is ("codex" or "copilot"))
         {
             string target;
             try { target = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path; }
@@ -153,7 +153,7 @@ internal static class EngineInstallation
         return name switch
         {
             "traecli" => (path, ["update", "--version", latest]),
-            "claude" or "codebuddy" or "copilot" or MiniMaxEngine.Id => (path, ["update"]),
+            "codebuddy" or "copilot" or MiniMaxEngine.Id => (path, ["update"]),
             "qwen" when EngineReleases.Compare(local, "0.23.0") is "current" or "ahead" => (path, ["update", "--target-version", latest]),
             _ => null
         };

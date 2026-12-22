@@ -50,7 +50,7 @@ def stdio():
 
 
 @contextmanager
-def mock_model_and_mcp():
+def mock_model_and_mcp(usage_probe=False, economy_probe=None):
     first, proceed, finish = threading.Event(), threading.Event(), threading.Event()
     calls, errors = queue.Queue(), queue.Queue()
 
@@ -94,8 +94,19 @@ def mock_model_and_mcp():
             tool_results = [block for block in blocks[index+1:] if block["type"] == "tool_result"]
             since_message = json.dumps(tool_results, ensure_ascii=False)
             status, tool = "end_turn", None
-            if "dsh-regression-first" in envelope:
-                assert "ff_collab" in envelope and "collab_help" in envelope
+            if economy_probe is not None and "usage-probe" in envelope:
+                # Same synthetic lookup, deterministic model chooses whether to repeat it.
+                prompt=json.dumps(req.get("system"),ensure_ascii=False)
+                saving="DSH 节流已开启" in prompt
+                economy_probe.append((saving,"达到 1 步" in prompt))
+                if len(tool_results)<(1 if saving else 2):
+                    tool=("mcp__lx-tools__check",{})
+            elif usage_probe and "usage-probe" in envelope and len(tool_results)<2:
+                tool=("mcp__fixture_http__check",{})
+            elif "dsh-regression-first" in envelope:
+                if os.environ.get("TEST_DSH_CONTROLS"):
+                    assert "DSH 节流已开启" in json.dumps(req.get("system"),ensure_ascii=False), "missing economy rule"
+                assert "ff_collab" in envelope and "collab_call" in envelope and "ff_agent_command" in envelope
                 assert "mcp__fixture_stdio__check" in tools and "mcp__fixture_http__check" in tools, tools
                 assert "ff_agent_command" in tools, tools
                 assert "mcp__ff_collab__collab_call" in tools, tools
@@ -104,14 +115,15 @@ def mock_model_and_mcp():
                     assert proceed.wait(80)
                     tool = ("skill", {"name": "ff-agent-collab"})
                 elif len(tool_results) == 1:
-                    assert "回答用户如何操作工作台" in since_message, since_message[:180]
+                    assert "references/workbench-guide.md" in since_message and "collab_help" in since_message, since_message[:180]
                     tool = ("skill", {"name": "ff-dsh-probe"})
                 elif len(tool_results) == 2:
                     assert "DSH_PROJECT_SKILL_OK" in since_message, since_message[-300:]
                     tool = ("mcp__ff_collab__collab_call", {"command": "list-windows", "args": {"detail": True}})
                 elif len(tool_results) == 3:
                     result = tool_results[-1]
-                    peers = json.loads(result["content"][0]["text"])
+                    # The workbench may append an inbox reminder after the JSON array.
+                    peers, _ = json.JSONDecoder().raw_decode(result["content"][0]["text"])
                     assert not result.get("is_error") and [peer["name"] for peer in peers] == ["@Same topic"], result
                     tool = ("mcp__fixture_stdio__check", {})
                 elif len(tool_results) == 4:
@@ -135,6 +147,8 @@ def mock_model_and_mcp():
             def event(kind, **fields):
                 chunks.append(f"event: {kind}\ndata: {json.dumps(dict(type=kind, **fields))}\n\n")
             usage = {"input_tokens": 10, "output_tokens": 1}
+            if usage_probe:
+                usage.update(cache_read_input_tokens=30,cache_creation_input_tokens=2)
             event("message_start", message={"id": f"msg_{time.time_ns()}", "type": "message", "role": "assistant",
                   "model": req["model"], "content": [], "stop_reason": None, "stop_sequence": None, "usage": usage})
             if tool:
@@ -189,7 +203,7 @@ def verify(exe, case, dsh, pipes=False):
     project = case / "project"
     project.mkdir()
     root = case / "state"
-    with mock_model_and_mcp() as (model, first, proceed, finish, calls, errors), patch.dict(os.environ, {
+    with patch.dict(os.environ, TEST_DSH_CONTROLS="yes" if pipes else ""), mock_model_and_mcp() as (model, first, proceed, finish, calls, errors), patch.dict(os.environ, {
             "FF_DSH_EXE": dsh, "DSH_HOME": str(case / "dsh"), "DSH_AGENTS_HOME": str(case / "agents"),
             "DSH_BUNDLED_SKILL_DIR": "", "DEEPSEEK_BASE_URL": model, "DEEPSEEK_API_KEY": "dsh-test-key",
             "DSH_TELEMETRY_MODE": "DISABLED", "TEMP": str(case), "TMP": str(case)}), host(exe, root, project, startup_timeout=60) as url, ExitStack() as cleanup:
@@ -230,8 +244,18 @@ def verify(exe, case, dsh, pipes=False):
                          VALUES(?,?,?,?,?,?,1,?,1,'queued')""",
                        (id,"dsh fixture","dsh",str(project),session,hashlib.sha256(grant.encode()).hexdigest().upper(),topic))
             db.commit()
+            fixture=case/"launch"
+            fixture.mkdir()
+            shutil.copyfile(Path(__file__).with_name("DshLaunchFixture.cs"),fixture/"Program.cs")
+            (fixture/"launch.csproj").write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup></Project>')
+            subprocess.run(["dotnet","build","-m:1","-v:q","-p:NuGetAudit=false"],cwd=fixture,check=True)
+            launch=json.loads(subprocess.check_output(["dotnet",fixture/"bin/Debug/net10.0/launch.dll",exe.with_suffix(".dll"),
+                id,project,session,topic,root],text=True,encoding="utf8"))
+            (root/"dsh-controls").mkdir(exist_ok=True)
+            (root/"dsh-controls"/(id+".json")).write_text('{"mode":"economy","steps":8}')
+            print("PASS DeepSeekEngine.PrepareTerminal → dsh-pane environment",flush=True)
             env = dict(os.environ, FF_AGENT_PORT=str(urlsplit(url).port), FF_P0_WINDOW_GRANT=grant,
-                       DSH_BUNDLED_SKILL_DIR=str(exe.parent / "plugins/skills"), FF_DSH_WORKBENCH_ROOT=str(root),
+                       DSH_BUNDLED_SKILL_DIR=str(exe.parent / "plugins/skills"), **launch["env"],
                        PATH=str(exe.parent) + os.pathsep + os.environ["PATH"],
                        FF_DSH_MCP_SERVERS=json.dumps([
                            {"name":"ff_collab","command":shutil.which("dotnet") if exe.suffix==".dll" else str(exe),
@@ -246,7 +270,7 @@ def verify(exe, case, dsh, pipes=False):
             entry = ["dotnet", exe] if exe.suffix == ".dll" else [exe]
             def pane():
                 log = cleanup.enter_context((case / "pane.log").open("ab"))
-                child = cleanup.enter_context(subprocess.Popen([*entry,"dsh-pane",session], cwd=project, env=env,
+                child = cleanup.enter_context(subprocess.Popen([*entry,*launch["command"]], cwd=project, env=env,
                                                stdin=subprocess.PIPE, stdout=log, stderr=log))
                 def stop():
                     proceed.set()

@@ -1,3 +1,5 @@
+import { ToolProgress } from "../common/ToolProgress";
+import { useWorkbench } from "../../store/workbenchStore";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LazyMarkdownBody } from "../inspector/LazyMarkdownBody";
 
@@ -11,6 +13,7 @@ interface Entry {
   thought?:string; thoughtTail?:string; thoughtMs:number; tools?:ToolStep[]; approvals?:string[]; answer?:string; inProgress:boolean; error?:string;
   thoughtAfterAnswer?:boolean;
   notices?: {text:string; willRetry:boolean}[];
+  noticesBeforeOutput?:number;
   startedAtUtc?:string; completedAtUtc?:string;
 }
 interface TranscriptBatch {revision:number; firstId:number; reset:boolean; entries:Entry[]}
@@ -79,28 +82,17 @@ function Input({input,added=false,timing}:{input:TurnInput;added?:boolean;timing
   </div>;
 }
 
-function ToolRow({tool,details}:{tool:ToolStep;details:boolean}) {
-  return <li className="platform-step" data-status={tool.status}>
-    <div className="platform-step-line">
-      <span className="platform-step-kind">{actionNames[tool.category]}</span>
-      <span className="platform-step-target" title={tool.target||tool.name}>{tool.target||tool.name}</span>
-      <span className="platform-step-status">{tool.status==="failed"?"✗ ":tool.status==="completed"?"✓ ":""}{toolStates[tool.status]}
-        {tool.elapsedMs!=null && " · "+seconds(tool.elapsedMs)}
-      </span>
-    </div>
-    {details && <div className="platform-step-detail">
-      {tool.target && <small>{tool.name}</small>}
-      {tool.input && <><small>参数</small><pre>{tool.input}</pre></>}
-      {tool.output && <><small>输出</small><pre>{tool.output}</pre></>}
-    </div>}
-  </li>;
+function ToolDetail({tool}:{tool:ToolStep}) {
+  return <div className="platform-step-detail">
+    <small>{tool.name}</small>
+    {tool.input && <><small>参数</small><pre>{tool.input}</pre></>}
+    {tool.output && <><small>输出</small><pre>{tool.output}</pre></>}
+  </div>;
 }
 
-function Steps({entry,live}:{entry:Entry;live:boolean}) {
+function Steps({entry,live,windowId,waiting}:{entry:Entry;live:boolean;windowId:string;waiting:boolean}) {
   const [choice,setChoice]=useState<boolean>();
-  const bodyRef=useRef<HTMLDivElement>(null);
-  const followBody=useRef(true);
-  const lastBodyScroll=useRef(0);
+  const [locate,setLocate]=useState(0);
   const latestSource=useRef<{thought:string;toolKey:string;prefer:"thought"|"tool"}>({thought:"",toolKey:"",prefer:"thought"});
   const tools=entry.tools??[], approvals=entry.approvals??[];
   const reads=tools.filter(tool=>tool.category==="read").length, failures=tools.filter(tool=>tool.status==="failed").length;
@@ -108,22 +100,15 @@ function Steps({entry,live}:{entry:Entry;live:boolean}) {
   const wasLive=useRef(live);
   useEffect(()=>{
     if (wasLive.current && !live) setChoice(undefined);
-    if (!wasLive.current && live) followBody.current=true;
     wasLive.current=live;
   },[live]);
-  const open=choice??live, details=!live;
+  const open=choice??live;
   const latest=(entry.thoughtTail??entry.thought)?.trim().split(/[。！？\n]+/).filter(Boolean).at(-1)?.slice(-200);
   const lastTool=tools.at(-1);
   const thoughtKey=(entry.thoughtTail??entry.thought??"").slice(-240);
   const toolKey=lastTool ? `${lastTool.id}:${lastTool.status}:${lastTool.output.length}` : "";
   if (thoughtKey!==latestSource.current.thought) latestSource.current={thought:thoughtKey,toolKey,prefer:"thought"};
   else if (toolKey!==latestSource.current.toolKey) latestSource.current={thought:thoughtKey,toolKey,prefer:"tool"};
-  useLayoutEffect(()=>{
-    const box=bodyRef.current;
-    if (!open || !live || !box || !followBody.current) return;
-    box.scrollTop=box.scrollHeight;
-    lastBodyScroll.current=box.scrollTop;
-  },[open,live,tools.length,toolKey,thoughtKey]);
   if (!entry.thought && !tools.length && !approvals.length && !live) return null;
   const summary=[entry.thought && (entry.thoughtMs?`思考 ${seconds(entry.thoughtMs)}`:"思考"),
     reads>0 && `探索 ${reads} 次`,writes>0 && `修改 ${writes} 处`,commands>0 && `命令 ${commands} 次`,
@@ -140,57 +125,62 @@ function Steps({entry,live}:{entry:Entry;live:boolean}) {
   return <section className="platform-steps" data-live={live||undefined}>
     <button type="button" className="platform-steps-toggle" aria-expanded={open} onClick={()=>{
       const next=!open;
-      if (next && live) followBody.current=true;
+
       setChoice(next);
     }}>
       <span aria-hidden="true">{open?"▾":"▸"}</span>
       {live && <span className="platform-status-spin" aria-hidden="true"/>}
       <span className="platform-steps-label">{live?"执行进度":summary.join(" · ")||"执行步骤"}</span>
       {showPreview && <span className="platform-steps-preview" title={preview}>{preview}</span>}
-      {failures>0 && <strong className="platform-step-failure">✗ {failures} 项失败</strong>}
     </button>
-    {open && <div className="platform-steps-body" ref={bodyRef} onScroll={()=>{
-      const box=bodyRef.current;
-      if (!box || !box.clientHeight) return;
-      const gap=box.scrollHeight-box.clientHeight-box.scrollTop;
-      if (gap<=24) followBody.current=true;
-      else if (box.scrollTop<lastBodyScroll.current-1) followBody.current=false;
-      lastBodyScroll.current=box.scrollTop;
-    }}>
-      {latest && <div className="platform-thought" data-summary={!details||undefined}>{details ? entry.thought : latest}</div>}
+    {(failures>0||waiting)&&<div className="progress-alerts">
+      {failures>0 && <button type="button" className="text-button" data-failed onClick={()=>{setChoice(true);setLocate(n=>n+1);}}>失败 {failures} · 定位</button>}
+      {waiting && <button type="button" className="text-button" onClick={()=>{
+        const node=document.getElementById("platform-approval-"+windowId);
+        node?.scrollIntoView({block:"nearest"});node?.focus({preventScroll:true});
+      }}>待确认 1 · 查看</button>}
+    </div>}
+    {open && <div className="platform-steps-body">
+      {latest && <details><summary>思考摘要</summary><div className="platform-thought">{entry.thought||latest}</div></details>}
       {live && !latest && !tools.length && <small>等待模型响应…</small>}
-      {!!tools.length && <ul>{tools.map(tool=><ToolRow key={tool.id} tool={tool} details={details}/>)}</ul>}
+      {!!tools.length && <ToolProgress tools={tools} locate={locate} detail={live?undefined:tool=><ToolDetail tool={tool}/>}/>}
       {!!approvals.length && <ul className="platform-step-approvals">{approvals.map((value,index)=><li key={index}>{value}</li>)}</ul>}
     </div>}
   </section>;
 }
 
-const ConversationEntry=memo(function ConversationEntry({entry,project}:{entry:Entry;project:string}) {
+const ConversationEntry=memo(function ConversationEntry({entry,project,windowId,waiting}:{entry:Entry;project:string;windowId:string;waiting:boolean}) {
   if (entry.kind==="error") return <EngineError title="引擎错误" text={entry.text}/>;
   if (entry.kind!=="turn") return <div className={`platform-transcript-${entry.kind}`}>{entry.text}</div>;
   const notices=entry.notices??[];
+  const history=entry.noticesBeforeOutput??0;
+  const messages=notices.map((notice,index)=>notice.text===entry.error ? null : <EngineError key={index}
+    historical={index<history}
+    title={notice.willRetry ? (index>=history && entry.inProgress && index===notices.length-1 ? "引擎正在重试" : "引擎重试提示") : "引擎错误"}
+    text={notice.text}/>);
   const liveSteps=entry.inProgress && Boolean(!entry.answer || entry.thoughtAfterAnswer || entry.tools?.some(tool=>tool.status==="running"));
   const timing=entry.startedAtUtc ? {startedAtUtc:entry.startedAtUtc,completedAtUtc:entry.completedAtUtc,inProgress:entry.inProgress} : undefined;
   return <article className="platform-turn">
     {entry.input ? <Input input={entry.input} timing={timing}/> : timing && <div className="platform-turn-time-row"><TurnTiming {...timing}/></div>}
     {entry.steeredInputs?.map((input,index)=><Input key={input.shortId??index} input={input} added/>)}
-    <Steps entry={entry} live={liveSteps}/>
+    {messages.slice(0,history)}
+    <Steps waiting={waiting} windowId={windowId} entry={entry} live={liveSteps}/>
     {entry.answer && <div className="platform-answer markdown-preview"><LazyMarkdownBody content={entry.answer} project={project}/></div>}
     {entry.inProgress && !liveSteps && <div className="platform-answer-progress" role="status">
       <span className="platform-status-spin" aria-hidden="true"/>继续处理中…
     </div>}
-    {notices.map((notice,index)=>notice.text===entry.error ? null : <EngineError key={index}
-      title={notice.willRetry ? (entry.inProgress && index===notices.length-1 ? "引擎正在重试" : "引擎重试提示") : "引擎错误"}
-      text={notice.text}/>)}
+    {messages.slice(history)}
     {entry.error && <EngineError title="本轮未完成" text={entry.error}/>}
   </article>;
 });
 
-function EngineError({title,text}:{title:string;text?:string}) {
-  return <div className="platform-turn-error" role="status"><strong>{title}</strong><div>{text}</div></div>;
+function EngineError({title,text,historical}:{title:string;text?:string;historical?:boolean}) {
+  return <div className="platform-turn-error" data-history={historical||undefined} role={historical?undefined:"status"}><strong>{title}</strong><div>{text}</div></div>;
 }
 
-export function PlatformRichView({id,project,active,booting=false}:{id:string;project:string;active:boolean;booting?:boolean}) {
+export function PlatformRichView({id,project,active,booting=false,revealId}:{id:string;project:string;active:boolean;booting?:boolean;revealId?:number}) {
+  const {snapshot}=useWorkbench();
+  const waiting=!!snapshot?.windows.find(v=>v.agent.id===id)?.platformStatus?.pendingApproval;
   const region=useRef<HTMLDivElement>(null);
   const scroller=useRef<HTMLDivElement>(null);
   const contents=useRef<HTMLDivElement>(null);
@@ -236,7 +226,16 @@ export function PlatformRichView({id,project,active,booting=false}:{id:string;pr
     node.scrollTop=node.scrollHeight;
     lastScrollTop.current=node.scrollTop;
   };
-  useLayoutEffect(followEnd,[entries,active,visible]);
+  // Re-entering a pane starts at the latest turn. Stream updates and tab visibility
+  // changes alone must never pull a reader away from history.
+  useLayoutEffect(()=>{
+    if (!active) return;
+    following.current=true;
+    lastScrollTop.current=0;
+    setAway(false);
+    followEnd();
+  },[active,revealId]);
+  useLayoutEffect(followEnd,[entries,visible]);
   useEffect(()=>{
     if (!contents.current || !scroller.current) return;
     const observer=new ResizeObserver(followEnd);
@@ -264,7 +263,7 @@ export function PlatformRichView({id,project,active,booting=false}:{id:string;pr
       <div className="platform-transcript-content" ref={contents}>
         {!entries.length && !booting && <p className="platform-transcript-empty">{connected?"输入消息开始对话":"正在连接对话…"}</p>}
         {!!entries.length && !connected && <p className="platform-transcript-notice" role="status">正在重新连接对话…</p>}
-        {entries.map(entry=><ConversationEntry key={entry.id} entry={entry} project={project}/>)}
+        {entries.map(entry=><ConversationEntry waiting={waiting&&entry.inProgress} windowId={id} key={entry.id} entry={entry} project={project}/>)}
       </div>
     </div>
     {away && <button type="button" className="button compact platform-bottom" onClick={()=>{

@@ -8,7 +8,8 @@ namespace FF.AgentCollaboration.Domain;
 internal sealed record ManagedPlugin(PluginManifest Manifest,string Revision,string Package,string Sha256,PluginBinding[] Bindings);
 internal sealed record PluginBinding(string Scope,string? ProjectPath,bool Enabled,
     Dictionary<string,string> Secrets,Dictionary<string,string> Environment,string[]? AllowedWindows,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? McpRevision=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? McpRevision=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] PluginProfile[]? Profiles=null);
 internal sealed record PluginEdit(string? Revision,PluginBinding Binding);
 internal sealed record PluginInstall(string PreviewId,PluginBinding? Binding);
 internal sealed record PluginSecretRequest(string Topic,string? ProjectPath,string Name,string Revision);
@@ -17,7 +18,8 @@ internal sealed record PluginEnvironment(string Name,string? Description,string?
     [property: JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool Optional=false);
 internal sealed record PluginSkill(string Path);
 internal sealed record PluginManifest(string Id,string Name,string Version,string? Description,
-    PluginSecret[]? RequiredSecrets,PluginEnvironment[]? RequiredEnv,PluginSkill[]? Skills,ManagedMcp[]? Mcps,JsonElement? Ui)
+    PluginSecret[]? RequiredSecrets,PluginEnvironment[]? RequiredEnv,PluginSkill[]? Skills,ManagedMcp[]? Mcps,JsonElement? Ui,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] PluginProfileSchema? Profiles=null)
 {
     internal static string ValidateId(string? id) =>
         id!=null && Regex.IsMatch(id,@"\A[a-z0-9][a-z0-9_-]{1,63}\z") && !WindowsFileNames.IsDeviceName(id) ? id : throw new WorkbenchError("插件 ID 无效");
@@ -59,6 +61,7 @@ internal sealed record PluginManifest(string Id,string Name,string Version,strin
             }
             validatedMcps.Add(validated);
         }
+        Profiles?.Validate(validatedMcps,secrets);
         return this with {Name=name,Version=version,RequiredSecrets=secrets,RequiredEnv=env,Skills=skills,Mcps=validatedMcps.ToArray()};
 
         void ValidateTemplate(string value,bool environment)

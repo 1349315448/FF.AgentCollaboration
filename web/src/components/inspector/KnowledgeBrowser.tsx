@@ -34,6 +34,7 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
   const [more,setMore]=useState(false);
   const recordsOnly=!!topic && recordTopic===topic;
   const [entries,setEntries]=useState<Entry[]>([]);
+  const [preview,setPreview]=useState(false);
   const [selection,select]=useState("");
   const [document,setDocument]=useState<KnowledgeDocument>();
   const [draft,setDraft]=useState<string>();
@@ -79,17 +80,20 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
   const dirty=draft!==undefined && draft!==document?.content;
   const isTopicPlan=!!topic && document?.frontmatter?.topicId===topic && /^topics\/[^/]+\/plan\.md$/i.test(document.path);
   function showTasks() {
+    setPreview(false);
     setRecordTopic(topic);setOffset(0);setQuery("");setRevision(value=>value+1);
   }
   const discard=()=>!dirty || confirmAction("放弃未保存的知识库修改？", {confirmLabel:"放弃", danger:true});
   async function open(path:string) {
     if (path===selection) {
+      setPreview(true);
       if (!document && documentError) reloadDocument(value=>value+1);
       return;
     }
     if (saving || !await discard()) return;
     setDraft(undefined);
     select(path);
+    setPreview(true);
   }
   async function save() {
     if (!document || !dirty || saving) return;
@@ -137,7 +141,7 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
       <summary>{folder}/</summary>{group(child,depth+1)}
     </details>)}</>;
   }
-  return <div className="docs-workspace knowledge-workspace">
+  return <div data-preview={preview} className="docs-workspace knowledge-workspace">
     <nav aria-label="知识库目录">
       <label className="tree-search"><WorkspaceIcon name="search"/><input type="search" value={query} maxLength={200}
         aria-label="搜索知识库" placeholder="搜索关键词或主题" onChange={event=>{setQuery(event.target.value);setOffset(0);}}/></label>
@@ -163,6 +167,7 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
       </div>
     </nav>
     <section className="code-workspace" aria-label="知识库文档">
+      <button type="button" className="preview-back ui-button ui-button--ghost" onClick={()=>setPreview(false)}>← 返回列表</button>
       {document && <PreviewTitleBar path={document.fullPath??document.path}
         openFolderRoute={"/knowledge/open-folder?"+new URLSearchParams({project,path:document.path})} onError={setDocumentError}/>}
       {documentError && <p className="file-error" role="alert">{documentError}</p>}

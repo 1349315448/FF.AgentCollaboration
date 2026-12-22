@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { engineNames, installGuides, traeAccountNotice } from "../../services/engines";
 import { request } from "../../services/api";
 import { navigation } from "../../services/navigation";
-import { openGroupCollaboration } from "../../services/permanentGroups";
+import { openGroupCollaboration, parseGroupShare } from "../../services/permanentGroups";
 
 export function NewAgentDialog() {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -21,17 +21,16 @@ export function NewAgentDialog() {
     const form=new FormData(event.currentTarget);
     const topicId=dialog.current?.dataset.topic;
     const link=String(form.get("link")??"").trim();
-    const purpose=String(form.get("purpose")??"").trim();
-    if (!topicId || !link || !purpose) {setFeedback("请填写分享链接和用途。");return;}
+    if (!topicId || !link) {setFeedback("请粘贴分享链接。");return;}
     setSending(true);
     setFeedback("");
     try {
-      if (new URL(link).searchParams.has("ffGroup")) {
+      if (parseGroupShare(link)) {
         dialog.current?.close();
         openGroupCollaboration(undefined,"external",undefined,{topicId,action:"join",link});
         return;
       }
-      await request("/peers/remotes",{method:"POST",body:{topicId,link,purpose}});
+      await request("/peers/remotes",{method:"POST",body:{topicId,link,purpose:"协作接入"}});
       dialog.current?.close();
       await navigation.switchTopic(topicId);
     } catch(error) {setFeedback((error as Error).message);}
@@ -116,13 +115,12 @@ export function NewAgentDialog() {
       </form>
       {external&&<form onSubmit={event=>void apply(event)}>
         <div className="dialog-body">
-          <label className="field">Agent 分享链接<input name="link" required maxLength={1500} autoComplete="off" placeholder="粘贴对方给你的分享链接"/></label>
-          <label className="field">申请用途<input name="purpose" required maxLength={300}/></label>
-          <p className="field-hint">对方会在群聊中收到协作申请，你也会在群聊看到结果。</p>
+          <label className="field">外部 Agent 分享链接<input name="link" required maxLength={1500} autoComplete="off" placeholder="粘贴对方发给你的分享链接（ffcp://…）"/></label>
+          <p className="field-hint">粘贴后将进入「接入外部 Agent」确认申请，默认单向使用，不会反向开放你的 Agent。</p>
           {feedback&&<p className="form-error" role="alert">{feedback}</p>}
         </div>
         <footer className="dialog-footer"><button className="button" data-dialog-cancel type="button" onClick={()=>dialog.current?.close()}>取消</button>
-          <button className="button primary" type="submit" disabled={sending}>发送 Agent 协作申请</button></footer>
+          <button className="button primary" type="submit" disabled={sending}>下一步：接入外部 Agent</button></footer>
       </form>}
     </dialog>
     <dialog id="engine-login-dialog" aria-labelledby="engine-login-title">

@@ -3,7 +3,7 @@ import { usePane, usePaneView } from "./panePresentation";
 import { PlatformRichView } from "./PlatformRichView";
 import { useWorkbench } from "../../store/workbenchStore";
 
-export function TerminalMount() {
+export function TerminalMount({revealId}:{revealId?:number}) {
   const pane = usePane();
   const conversation=usePaneView()?.conversation;
   const view = useWorkbench().snapshot?.windows.find(item => item.agent.id === pane?.id);
@@ -12,7 +12,8 @@ export function TerminalMount() {
   const booting = !!pane?.online && !starting && (waking || view?.activity === "starting");
   return <div className="terminal-surface" data-conversation={conversation||undefined} tabIndex={-1} role="region" aria-label="终端历史">
     <div className="terminal-viewport" aria-hidden={conversation||undefined} inert={conversation||undefined} aria-label={pane && pane.name + " 原生终端"} />
-    {pane?.platform?.terminal && <PlatformRichView key={pane.platform.terminal} id={pane.id} project={pane.project} active={!!conversation} booting={booting} />}
+    {pane?.platform?.terminal && <PlatformRichView key={pane.platform.terminal} id={pane.id} project={pane.project}
+      active={!!conversation} booting={booting} revealId={revealId} />}
     {booting && <div className="terminal-booting" role="status" aria-live="polite">
       <span className="terminal-booting-pill">
         <span className="platform-status-spin terminal-booting-spin" aria-hidden="true" />

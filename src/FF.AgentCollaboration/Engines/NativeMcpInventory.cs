@@ -79,7 +79,7 @@ internal static class NativeMcpInventory
                 }
                 else if(root.TryGetProperty("mcpServers",out var direct) && !localOverridesOnly) Collect(direct);
                 else if(engine=="copilot") Collect(root);
-                if(engine is "claude" or "codebuddy" && project!=null && root.TryGetProperty("projects",out var projects) && projects.ValueKind==JsonValueKind.Object)
+                if(engine=="codebuddy" && project!=null && root.TryGetProperty("projects",out var projects) && projects.ValueKind==JsonValueKind.Object)
                     foreach(var entry in projects.EnumerateObject())
                         if(entry.Name.Replace('\\','/').Equals(project.Replace('\\','/'),StringComparison.OrdinalIgnoreCase) &&
                             entry.Value.ValueKind==JsonValueKind.Object && entry.Value.TryGetProperty("mcpServers",out var scoped)) Collect(scoped);
@@ -94,14 +94,6 @@ internal static class NativeMcpInventory
     {
         string home=Environment.GetEnvironmentVariable("USERPROFILE")??Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string UserDir(string variable,string fallback)=>Environment.GetEnvironmentVariable(variable)??Path.Combine(home,fallback);
-        string ClaudeUserConfig()
-        {
-            string? custom=Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
-            string legacy=Path.Combine(custom??Path.Combine(home,".claude"),".config.json");
-            if(File.Exists(legacy)) return legacy;
-            string file=string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CLAUDE_CODE_CUSTOM_OAUTH_URL"))?".claude.json":".claude-custom-oauth.json";
-            return Path.Combine(custom??home,file);
-        }
         string QwenPath(string variable,string fallback) {
             string value=Environment.GetEnvironmentVariable(variable)??fallback;
             if(value=="~") return home;
@@ -116,7 +108,6 @@ internal static class NativeMcpInventory
         string[] user=engine switch {
             "codex"=>[Path.Combine(UserDir("CODEX_HOME",".codex"),"config.toml")],
             "traecli"=>[Path.Combine(UserDir("TRAE_HOME",".trae"),"traecli.toml")],
-            "claude"=>[ClaudeUserConfig()],
             "copilot"=>[Path.Combine(UserDir("COPILOT_HOME",".copilot"),"mcp-config.json")],
             "codebuddy"=>[Path.Combine(UserDir("CODEBUDDY_CONFIG_DIR",".codebuddy"),".mcp.json"),Path.Combine(UserDir("CODEBUDDY_CONFIG_DIR",".codebuddy"),"mcp.json"),Path.Combine(home,".codebuddy.json")],
             "qwen"=>[Path.Combine(QwenPath("QWEN_HOME",Path.Combine(home,".qwen")),"settings.json")],
@@ -128,7 +119,7 @@ internal static class NativeMcpInventory
         if(project==null) yield break;
         if(engine=="codebuddy") yield return Path.Combine(home,".codebuddy.json");
         string[] relative=engine switch {
-            "codex"=>[".codex/config.toml"],"traecli"=>[".trae/traecli.toml"],"claude"=>[".mcp.json"],
+            "codex"=>[".codex/config.toml"],"traecli"=>[".trae/traecli.toml"],
             "copilot"=>[".mcp.json",".github/mcp.json"],"codebuddy"=>[".mcp.json","mcp.json"],
             "qwen"=>[".qwen/settings.json"],"qoder"=>[".qoder/settings.json",".qoder/settings.local.json",".mcp.json"],
             "cursor"=>[".cursor/mcp.json"],

@@ -21,7 +21,7 @@ export function PlatformApprovalCard({windowId,terminal,approval}:{windowId:stri
     } finally { busy.current=false; setPending(""); }
   }
   const actions=[["y","允许本次"],...(approval.canAllowAlways && !approval.requiresExplicitConsent ? [["a","始终允许"]] : []),["n","拒绝"]];
-  return <section className="platform-approval-card" aria-label="工具审批">
+  return <section tabIndex={-1} id={"platform-approval-"+windowId} className="platform-approval-card" aria-label="工具审批">
     <div className="platform-approval-head">
       <strong title={approval.tool}>审批 · {approval.tool}</strong>
       <div className="platform-controls">
