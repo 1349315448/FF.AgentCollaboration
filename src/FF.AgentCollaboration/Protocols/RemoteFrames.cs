@@ -35,10 +35,15 @@ internal sealed class RemoteFrames(WebSocket socket, byte[] incoming, byte[] out
             HKDF.DeriveKey(HashAlgorithmName.SHA256,secret,32,salt,Encoding.ASCII.GetBytes(prefix+"host")));
     }
 
-    internal async Task<T> Receive<T>(CancellationToken ct)
+    // One reader. Timing out negotiation must not abort the WebSocket or consume
+    // the first relay frame. The proxy resumes the same read before decrypting.
+    private Task<byte[]>? pendingRead;
+
+    internal async Task<T> Receive<T>(CancellationToken ct, CancellationToken waitLimit=default)
     {
-        var packet = peer==null ? await Read(socket,ct) :
+        var packet = peer==null ? await (pendingRead ??= Read(socket,ct)).WaitAsync(waitLimit) :
             (await peer.Read(ct,132_000)).GetProperty("frame").GetBytesFromBase64();
+        pendingRead=null;
         if (packet.Length <= TagLength) throw new IOException("无效的远程数据包");
         var message = new byte[packet.Length - TagLength];
         decrypt.Decrypt(Nonce(++readCounter),packet.AsSpan(0,message.Length),packet.AsSpan(message.Length),message);

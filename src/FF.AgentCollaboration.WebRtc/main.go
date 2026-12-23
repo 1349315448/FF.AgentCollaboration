@@ -49,7 +49,10 @@ func run(input io.Reader, output io.Writer, policy webrtc.ICETransportPolicy) er
 		return serveTurnRoom(request.Password, input, writer)
 	}
 	if request.Role == "portal" && request.Offer != "" {
-		return servePortal(decoder, writer, request)
+		if err := servePortal(decoder, writer, request); err != nil {
+			return errors.New("portal worker failed")
+		}
+		return nil
 	}
 	provider := request.Role == "provider"
 	if (provider && (request.FederationPort < 1 || request.FederationPort > 65535)) ||

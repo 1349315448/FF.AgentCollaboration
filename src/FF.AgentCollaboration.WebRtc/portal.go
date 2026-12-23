@@ -57,7 +57,7 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 	if err != nil {
 		return err
 	}
-	if err := publishDescription(ctx, peer, answer, writer); err != nil {
+	if ok, err := publishPortal(ctx, peer, answer, request.Offer, writer); !ok || err != nil {
 		return err
 	}
 	var channel *webrtc.DataChannel
@@ -69,7 +69,8 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 		return errors.New("remote device ICE negotiation timed out")
 	}
 	write.Lock()
-	err = writer.Encode(map[string]bool{"ready": true, "directLan": directLan(peer)})
+	pair, _ := peer.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
+	err = writer.Encode(map[string]any{"ready": true, "transport": portalPath(pair)})
 	write.Unlock()
 	if err != nil {
 		return err

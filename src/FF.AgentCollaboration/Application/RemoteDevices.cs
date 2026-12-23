@@ -20,7 +20,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
     private sealed record Device(Guid Room, byte[] Secret, string Signal, DateTimeOffset? Expires, string? Name = null,
         string? Kind = null, DateTimeOffset? Active = null);
     private sealed record Hello(string? Type,string? Name,string? Kind);
-    private sealed record TransportOffer(string? Type,string? Offer,bool Switch);
+    private sealed record TransportOffer(string? Type,string? Offer,bool Switch,string? Reason);
     private sealed class Connection
     {
         internal readonly CancellationTokenSource Lifetime = new();
@@ -28,7 +28,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
         internal DateTimeOffset? LastSeen => Volatile.Read(ref lastSeen) is > 0 and var value ? DateTimeOffset.FromUnixTimeSeconds(value) : null;
         internal void Touch() => Volatile.Write(ref lastSeen,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         internal volatile bool Authenticated;
-        internal volatile string Transport="encrypted-relay";
+        internal volatile PortalDiagnostic? Diagnostic;
     }
 
     private readonly IDataProtector vault = protection.CreateProtector("FF.AgentCollaboration.RemoteDevice.v1");
@@ -53,7 +53,8 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
         var records = Read().Where(item=>item.Value.Name != null);
         return new {devices=records.Select(item=>new {id=item.Value.Room,name=item.Value.Name,kind=item.Value.Kind,
             online=events.DeviceOnline(Scope(item.Value.Room)),lastActive=connections.GetValueOrDefault(item.Value.Room)?.LastSeen ?? item.Value.Active,
-            transport=connections.GetValueOrDefault(item.Value.Room)?.Transport ?? "encrypted-relay"}).ToArray()};
+            transport=connections.GetValueOrDefault(item.Value.Room)?.Diagnostic?.Transport ?? "unknown",
+            diagnostic=connections.GetValueOrDefault(item.Value.Room)?.Diagnostic}).ToArray()};
     }
 
     internal async Task<object> Issue(CancellationToken ct)
@@ -189,9 +190,14 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             IEnumerable<RtcIceServer> servers=settings.Read().Values.Servers;
             if (trust.PortalStunUrl(socket) is { } stun && !servers.Any(server=>server.Url==stun))
                 servers=servers.Append(new RtcIceServer(stun,null,null));
-            var ice=servers.Select(server=>new {urls=new[]{server.Url},username=server.Username,credential=server.Credential}).ToArray();
-            await wire.Send(new {type="connected",rtc=bridge!=null,iceServers=bridge==null?null:ice},lifetime.Token);
-            using var rtc=bridge==null?null:await Negotiate(wire,bridge,ice,connection,lifetime.Token);
+            // Pion rejects a present but null username on anonymous STUN entries.
+            var ice=servers.Select(server=>server.Username==null && server.Credential==null
+                ? (object)new {urls=new[]{server.Url}}
+                : new {urls=new[]{server.Url},username=server.Username,credential=server.Credential}).ToArray();
+            var traceId=Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+            if(bridge==null) Record(connection,new PortalDiagnostic(traceId,"init","unavailable"));
+            await wire.Send(new {type="connected",rtc=bridge!=null,iceServers=bridge==null?null:ice,diagnostic=connection.Diagnostic},lifetime.Token);
+            using var rtc=bridge==null?null:await Negotiate(wire,bridge,ice,connection,traceId,lifetime.Token);
             await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,lifetime.Token);
         }
         catch (Exception error) when (error is WorkbenchError or IOException or CryptographicException or WebSocketException or
@@ -218,38 +224,90 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
         }
     }
 
-    private async Task<RtcWorker?> Negotiate(RemoteFrames wire,string executable,object ice,Connection connection,CancellationToken ct)
+    private void Record(Connection connection,PortalDiagnostic diagnostic)
     {
+        connection.Diagnostic=diagnostic;
+        logger.LogInformation("Portal negotiation {Diagnostic}",JsonSerializer.Serialize(diagnostic,RemoteFrames.Json));
+    }
+
+    private async Task<RtcWorker?> Negotiate(RemoteFrames wire,string executable,object ice,Connection connection,string traceId,CancellationToken ct)
+    {
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        var diagnostic=new PortalDiagnostic(traceId,"offer","worker_error");
         RtcWorker? worker=null;
-        bool ready=false;
+        bool upgraded=false,ready=false;
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(17));
         try
         {
-            using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
-            limit.CancelAfter(TimeSpan.FromSeconds(17));
-            var offer=await wire.Receive<TransportOffer>(limit.Token);
-            if(offer is {Type:"transport", Offer.Length:>0 and <=32_000})
+            try
             {
-                worker=new RtcWorker(executable);
-                await worker.Write(new {role="portal",offer=offer.Offer,iceServers=ice},limit.Token);
-                var answer=await worker.Read(limit.Token);
-                await wire.Send(new {type="transport-answer",sdp=answer.GetProperty("sdp").GetString()},limit.Token);
-                if(await wire.Receive<TransportOffer>(limit.Token) is {Type:"transport",Switch:true})
+                var offer=await wire.Receive<TransportOffer>(ct,limit.Token);
+                if(offer is {Type:"transport", Offer.Length:>0 and <=32_000})
                 {
-                    await worker.Ready(limit.Token);
-                    ready=true;
+                    long start=clock.ElapsedMilliseconds;
+                    diagnostic=diagnostic with {Stage="answer"};
+                    worker=new RtcWorker(executable);
+                    await worker.Write(new {role="portal",offer=offer.Offer,iceServers=ice},limit.Token);
+                    string? sdp=null;
+                    // Keep enough time to complete the WSS selection even if the worker stalls before ICE.
+                    using var answerLimit=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+                    answerLimit.CancelAfter(TimeSpan.FromSeconds(6));
+                    try
+                    {
+                        var answer=await worker.Read(answerLimit.Token);
+                        diagnostic=diagnostic.Answer(answer,clock.ElapsedMilliseconds-start);
+                        sdp=answer.TryGetProperty("sdp",out var description)?description.GetString():null;
+                    }
+                    catch(OperationCanceledException) when(!limit.IsCancellationRequested)
+                    {
+                        diagnostic=diagnostic with {Reason="answer_timeout",AnswerMs=clock.ElapsedMilliseconds-start};
+                    }
+                    catch(IOException)
+                    {
+                        diagnostic=diagnostic with {Reason="worker_error",AnswerMs=clock.ElapsedMilliseconds-start};
+                    }
+                    limit.Token.ThrowIfCancellationRequested();
+                    await wire.Send(new {type="transport-answer",sdp},ct);
+                    start=clock.ElapsedMilliseconds;
+                    TransportOffer choice;
+                    try { choice=await wire.Receive<TransportOffer>(ct,limit.Token); }
+                    catch(OperationCanceledException) when(!ct.IsCancellationRequested)
+                    {
+                        diagnostic=diagnostic with {Stage="channel",ChannelMs=clock.ElapsedMilliseconds-start};
+                        throw;
+                    }
+                    if(sdp!=null && choice is {Type:"transport",Switch:true})
+                    {
+                        diagnostic=diagnostic with {Stage="channel",Reason="worker_error"};
+                        var result=await worker.Read(limit.Token);
+                        if(result.TryGetProperty("ready",out var flag) && flag.ValueKind==JsonValueKind.True)
+                        {
+                            diagnostic=diagnostic.Selected(result);
+                            ready=true;
+                        }
+                    }
+                    else if(sdp!=null) diagnostic=diagnostic.Fallback(choice.Reason);
+                    diagnostic=diagnostic with {ChannelMs=clock.ElapsedMilliseconds-start};
                 }
+                else diagnostic=diagnostic.Fallback(offer.Reason);
             }
+            catch(Exception error) when (!ct.IsCancellationRequested && error is IOException or JsonException or InvalidOperationException or
+                System.ComponentModel.Win32Exception or OperationCanceledException or KeyNotFoundException)
+            {
+                diagnostic=diagnostic with {Reason=limit.IsCancellationRequested ?
+                    diagnostic.Stage=="answer"?"answer_timeout":"channel_timeout" : "worker_error"};
+                ready=false;
+            }
+            diagnostic=diagnostic with {TotalMs=clock.ElapsedMilliseconds};
+            Record(connection,diagnostic);
+            await wire.Send(new {type="transport-ready",rtc=ready,diagnostic},ct);
+            if(!ready)return null;
+            wire.Upgrade(worker!);
+            upgraded=true;
+            return worker;
         }
-        catch(Exception error) when (!ct.IsCancellationRequested && error is IOException or JsonException or InvalidOperationException or
-            System.ComponentModel.Win32Exception or OperationCanceledException or KeyNotFoundException)
-        { logger.LogDebug("Remote device RTC negotiation did not complete: {ErrorType}",error.GetType().Name); }
-        finally { if(!ready)worker?.Dispose(); }
-        try { await wire.Send(new {type="transport-ready",rtc=ready},ct); }
-        catch {worker?.Dispose();throw;}
-        if(!ready)return null;
-        connection.Transport=worker!.DirectLan?"direct-lan":"webrtc";
-        wire.Upgrade(worker);
-        return worker;
+        finally { if(!upgraded)worker?.Dispose(); }
     }
 
     private (SignalingTrust Trust,string Issuer) Signal()

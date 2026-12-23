@@ -57,14 +57,26 @@ async function stopPortalWorker(page, origin) {
     const errors=[];
     phone.on("pageerror",error=>errors.push(error.message));
     phone.on("console",message=>{if(message.type()==="error") errors.push(message.text());});
+    if(process.env.FF_RTC_PROBE){
+      await phone.addInitScript(()=>{
+        if(window!==top)return;
+        document.addEventListener("DOMContentLoaded",()=>{
+          const label=document.querySelector("#loading span:last-child");
+          if(label)new MutationObserver(()=>console.log("gate-step",label.textContent)).observe(label,{childList:true});
+        });
+      });
+      phone.on("console",m=>{if(m.text().startsWith("gate-step"))console.log(m.text());});
+    }
     await phone.goto(origin+"/portal");
     assert.equal((await phone.request.get(origin+"/portal/app")).status(),401);
     assert.equal((await phone.request.get(origin+"/api/state")).status(),401);
     const phoneView=phone.waitForResponse(response=>response.url()===origin+"/api/page" && response.request().method()==="POST");
+    // Preserve the original gate failure if teardown also rejects the pending page request.
+    phoneView.catch(()=>{});
     await phone.goto(origin+"/portal#"+first.code);
     let phoneApp;
     try { phoneApp=await openWorkbench(phone); }
-    catch(error){ throw new Error(error.message+"\n"+await phone.locator("#result").textContent()+"\n"+errors.join("\n")); }
+    catch(error){ throw new Error("Portal failed: "+await phone.locator("#result").textContent()+"; browser errors: "+errors.length); }
     await phoneApp.getByRole("navigation",{name:"手机工作区"}).waitFor();
     const input=phoneApp.locator("#group-chat-input");
     assert.equal(new URL(await phone.locator("iframe").getAttribute("src"),origin).pathname,"/portal/app");
@@ -119,6 +131,7 @@ async function stopPortalWorker(page, origin) {
 
     const computer=await browser.newPage({ignoreHTTPSErrors:true});
     const remoteView=computer.waitForResponse(response=>response.url()===origin+"/api/page" && response.request().method()==="POST");
+    remoteView.catch(()=>{});
     await computer.goto(origin+"/portal");
     await computer.locator("#file").setInputFiles(second);
     await computer.waitForFunction(()=>document.getElementById("code").value.length>20);
@@ -128,6 +141,29 @@ async function stopPortalWorker(page, origin) {
     await computerApp.locator("#settings-category-connection").click();
     await computerApp.getByText("信令服务器",{exact:true}).first().waitFor();
     await computerApp.locator("#settings-category-devices").click();
+    if(process.env.FF_RTC_PROBE){
+      const details=computerApp.locator(".remote-device-row details").first();
+      await details.locator("summary").click();
+      const route=await details.evaluate(async element=>{
+        const devices=(await (await fetch("/api/access/devices")).json()).devices;
+        return devices.filter(d=>d.online).map(d=>d.diagnostic);
+      });
+      assert(route.length>=1);
+      for(const d of route){
+        assert.match(d.traceId,/^[a-f0-9]{8}$/i);
+        assert.match(d.transport,/^(direct-lan|direct-wan|turn-relay|unknown|encrypted-relay)$/);
+        assert.doesNotMatch(JSON.stringify(d),/candidate:|[.]local|[0-9]+[.][0-9]+[.]|password|token|credential|sdp/i);
+        assert(!["worker_error","unavailable"].includes(d.reason));
+        assert(d.counts || ["unsupported_rtc","relay_only","no_candidates","gather_timeout"].includes(d.reason));
+        if(d.counts)assert(d.gatherMs<=5500 && d.answerMs>=d.gatherMs);
+        console.log("Portal diagnostic",JSON.stringify(d));
+      }
+      for(const colorScheme of ["light","dark"]){
+        await computer.emulateMedia({colorScheme});
+        await computer.waitForTimeout(400);
+        await computer.screenshot({path:require("node:path").join(process.env.FF_RTC_PROBE,"devices-"+colorScheme+".png")});
+      }
+    }
     await computerApp.getByRole("button",{name:"生成一次性钥匙"}).click();
     await computerApp.getByRole("img",{name:"扫描二维码绑定远程设备"}).waitFor();
     await computerApp.getByRole("button",{name:"导出 .ffkey"}).waitFor();

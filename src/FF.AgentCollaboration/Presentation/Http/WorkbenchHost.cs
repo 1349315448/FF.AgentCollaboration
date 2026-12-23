@@ -92,6 +92,7 @@ internal static class WorkbenchHost
             server.Limits.MaxRequestBodySize = 300_000;
         });
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        builder.Logging.AddFilter(typeof(RemoteDevices).FullName,LogLevel.Information);
         var keyDirectory = new DirectoryInfo(Path.Combine(WorkbenchLocation.LocalData, "FF.AgentCollaboration", "signaling-keys"));
         var protection = builder.Services.AddDataProtection().SetApplicationName("FF.AgentCollaboration")
             .PersistKeysToFileSystem(keyDirectory);

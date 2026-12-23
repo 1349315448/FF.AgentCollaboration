@@ -161,6 +161,6 @@ openssl s_client -connect ffacp.cn:443 -servername ffacp.cn -verify_hostname ffa
 
 请使用支持 Service Worker 的系统浏览器。信令只提供门禁页面、Worker 和加密中继。反向代理保留 /portal、/portal/* 和既有 WSS 路径，使用受信任的 HTTPS，保留 WebSocket 升级、CSP 和不缓存策略。不得将工作台业务 API 反代到公网。
 
-门禁页底部可查看备案号。连接时按实际握手、凭证验证和传输协商显示进度。加载工作台时显示最终通道（WebRTC 直连或加密中继）。直连中断后会尝试通过加密中继重连，失败后按页面提示检查并点「重新连接」。
+门禁页底部可查看备案号。连接时按实际握手、凭证验证和传输协商显示进度。加载工作台时显示实际通道与协商结果。双端 host/prflx 且均为私网、ULA 或链路本地地址显示「内网直连」。全球 IPv6 或 srflx 等非中继路径显示「WebRTC 公网直连」。任一端使用 relay 显示「TURN 中继」。未取得选中候选对显示「未知」。未切换到 RTC 时显示「加密信令通道」。直连中断后会尝试通过加密中继重连，失败后按页面提示检查并点「重新连接」。
 
 Service Worker 将 /portal/app 及页面资源请求经加密隧道交给当前连接的工作台。共用信令的工作台各自提供前端，更新工作台无需同步更新信令前端包。没有 WebRTC 时使用加密 WSS 中继。若微信等内置浏览器缺少 Service Worker 或禁止注册，请在 Safari、Chrome 或 Edge 中打开并配对。

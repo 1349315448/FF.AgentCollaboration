@@ -130,6 +130,8 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 首帧、重连、宿主换代或修订缺口触发完整快照和当前群聊同步。切回前台通过 `GET /api/events/revision` 核对，发现落后时重新订阅。旧服务端的 `state` 仍触发完整同步。隔离验证见 `tests/benchmark_state.py`、`tests/check_state_sync.py`、`tests/check_confirmations.py` 和 `tests/check_portal_initial_sync.cjs`。
 
+**Portal 通道协商。** 浏览器收集最多 2 秒，宿主的 Portal 组件收集最多 5 秒，收齐提前发，有部分候选仍应答，无候选返回 no_candidates。浏览器等应答 7 秒、等数据通道 6.5 秒，宿主总限 17 秒、浏览器总限 19 秒。联邦收集仍为 12 秒。按选中的 ICE 候选对标识实际路径，每轮仅切换一次，未选中的进程释放。诊断按 8 位随机号关联，统计 offer 与 answer 的候选行，仅记录枚举、计数、mDNS 标志及耗时，不记录 SDP、地址、凭据和子进程原始输出。
+
 **Portal 远程前端。** 配对前检查 HTTPS、Service Worker、WebCrypto、流式传输、WSS 和本地存储。Worker 按标签页绑定门禁，通过加密隧道向对应工作台请求 /portal/app 的首页、静态资源和业务数据。信令只内嵌门禁资源，不提供工作台前端。直接访问信令的 /portal/app 返回 401。浏览器不支持或无法注册 Worker 时提示使用系统浏览器。换设备销毁旧帧，同设备重连仅恢复订阅和读取，不重放写操作。
 
 **远程首屏。** Portal 在当前小组快照和最近消息都同步后撤下连接遮罩。读取消息时已收到更新通知，先补读最新消息。重连复用原页面和草稿，在新连接上重新订阅状态并同步首屏。

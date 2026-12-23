@@ -5,7 +5,21 @@ import { request } from "../../services/api";
 import { PanelLoading } from "../common/PanelLoading";
 import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
 
-interface Device { id:string; name:string; kind:string; online:boolean; lastActive:string|null; transport:string }
+const paths:Record<string,string>={"direct-lan":"内网直连","direct-wan":"WebRTC 公网直连","turn-relay":"TURN 中继","encrypted-relay":"加密信令通道","unknown":"未知"};
+const reasons:Record<string,string>={"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"};
+interface Diagnostic {
+  traceId:string; stage:string; reason:string; totalMs:number; gatherMs:number; answerMs:number; channelMs:number;
+  counts?:{host:number;srflx:number;prflx:number;relay:number;v4:number;v6:number;mdnsSeen:boolean}|null;
+}
+function RouteDetails({info}:{info:Diagnostic}) {
+  const c=info.counts;
+  return <details>
+    <summary>连接详情 · {info.traceId}</summary>
+    <small>阶段 {info.stage} · 共 {info.totalMs} ms · 收集 {info.gatherMs} ms · 应答（含收集）{info.answerMs} ms · 通道 {info.channelMs} ms</small>
+    {c && <div><small>host {c.host} · srflx {c.srflx} · prflx {c.prflx} · relay {c.relay} · IPv4 {c.v4} · IPv6 {c.v6} · mDNS {c.mdnsSeen?"有":"无"}</small></div>}
+  </details>;
+}
+interface Device { diagnostic?:Diagnostic; id:string; name:string; kind:string; online:boolean; lastActive:string|null; transport:string }
 interface PairKey { format:string; portal:string; code:string; expiresAt:string }
 interface Privacy { configured:boolean; locked:boolean; remote:boolean; others:number }
 
@@ -152,13 +166,14 @@ export function RemoteDeviceSettings() {
           <small className="device-badge" data-online={device.online}>{device.online?"在线":"离线"}</small>
         </div>
         <div className="device-heading">
-          <small>{device.online ? ({"direct-lan":"内网直连",webrtc:"WebRTC 连接","encrypted-relay":"加密信令通道"})[device.transport] :
+          <small>{device.online ? (paths[device.transport]??"未知") + (device.diagnostic?" · "+(reasons[device.diagnostic.reason]??"原因未知"):"") :
             device.lastActive ? "上次活动 "+new Date(device.lastActive).toLocaleString():"暂无活动记录"}</small>
           <div className="remote-device-controls">
             <button type="button" className="ui-button ui-button--compact" disabled={busy||!device.online} onClick={()=>void perform(()=>disconnect(device,false))}>断开</button>
             <button type="button" className="ui-button ui-button--compact ui-button--danger" disabled={busy} onClick={()=>setRevoke(device)}>吊销</button>
           </div>
         </div>
+        {device.online && device.diagnostic && <RouteDetails info={device.diagnostic}/>}
         {revoke?.id===device.id && <div className="device-revoke device-heading" role="alert">
           <span>吊销「{device.name}」后，需重新配对。</span>
           <div className="remote-device-controls">

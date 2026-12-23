@@ -102,7 +102,7 @@ def forwarded_signals(dll, root, key, hostname="127.0.0.1", stun_port=None, serv
 
 
 class Device:
-    def __init__(self, origin, credential, name, attempts=9):
+    def __init__(self, origin, credential, name, attempts=9, *, stall=False):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from cryptography.hazmat.primitives.hashes import SHA256
         from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -138,9 +138,24 @@ class Device:
         assert hello["type"]=="connected",hello
         self.credential=hello.get("credential")
         self.ice_servers=[] if self.credential else hello["iceServers"]
-        if not self.credential and hello.get("rtc"):
-            self.send({"type":"transport"})
-            assert self.receive()=={"type":"transport-ready","rtc":False}
+        if stall:
+            assert hello.get("rtc") and not self.credential
+            self.socket.settimeout(24)
+            started=time.monotonic()
+            self.send({"type":"transport","offer":"invalid-test-offer"})
+            assert self.receive()["type"]=="transport-answer"
+            # Withhold the selection until the host's real negotiation deadline.
+            selected=self.receive()
+            assert selected["type"]=="transport-ready" and selected["rtc"] is False
+            diag=selected["diagnostic"]
+            assert diag["reason"]=="channel_timeout" and diag["transport"]=="encrypted-relay"
+            assert 16 <= time.monotonic()-started < 24
+            self.send({"type":"transport","switch":True})
+        elif not self.credential and hello.get("rtc"):
+            self.send({"type":"transport","reason":"relay_only"})
+            selected=self.receive()
+            assert selected["type"]=="transport-ready" and selected["rtc"] is False
+            assert selected["diagnostic"]["reason"]=="relay_only"
 
     def close(self):
         self.socket.close(timeout=.2)
@@ -381,7 +396,14 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
             assert status==200,terminal
             config["terminalId"]=terminal["id"]
             config["terminal"]=base.replace("http:","ws:")+f"/api/windows/{terminal['id']}/terminal?page={page}"
-        if check_protocol:
+        if "--negotiation-timeout" in sys.argv:
+            with closing(Device(origin,first["code"],"Timeout")) as enrollment:
+                key=enrollment.credential
+            with closing(Device(origin,key,"Timeout",stall=True)) as device:
+                assert b"platform-mark.svg" in device.request("/")[1]
+                assert device.request("/api/page","POST",headers={"X-FF-Page":"open"})[0]==200
+            print("PASS 17s transport-ready rtc=false channel_timeout, late switch ignored, same WSS GET and POST")
+        elif check_protocol:
             protocol(config,view)
         else:
             subprocess.run(["node",str(script)],input=json.dumps(config),text=True,encoding="utf-8",check=True,timeout=210)
@@ -432,7 +454,7 @@ def verify_domain(signaling, workbench, root):
             credential=enrollment.credential
             assert credential
         with closing(Device(origin,credential,"Domain fixture")) as device:
-            assert device.ice_servers==[{"urls":[f"stun:localhost:{stun_port}"],"username":None,"credential":None}],device.ice_servers
+            assert device.ice_servers==[{"urls":[f"stun:localhost:{stun_port}"]}],device.ice_servers
             assert device.request("/api/state")[0]==200
         print("PASS domain and pin errors, refused issuer without stored key, immediate Portal pairing and independent STUN port")
 

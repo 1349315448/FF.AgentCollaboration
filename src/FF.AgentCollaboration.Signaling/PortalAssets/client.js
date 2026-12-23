@@ -9,6 +9,14 @@ function progress(text) {
   const label=loading.querySelector("span:last-child");
   if (label.textContent!==text) label.textContent=text;
 }
+const paths=new Map(Object.entries({"direct-lan":"内网直连","direct-wan":"WebRTC 公网直连","turn-relay":"TURN 中继","encrypted-relay":"加密信令通道","unknown":"未知"}));
+const reasons=new Map(Object.entries({"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"}));
+function connectionLabel(tunnel) {
+  const d=tunnel.diagnostic;
+  const path=tunnel.rtcChannel ? paths.get(d?.transport)??"未知" : "加密信令通道";
+  const reason=reasons.get(d?.reason)??(tunnel.rtcChannel?"数据通道已建立":"未提供协商详情");
+  return path+" · "+reason;
+}
 const relayHint="WebRTC 未连通，正在切换加密中继…";
 const forget = document.getElementById("forget");
 const storageKey = "ff-portal-credential-v1";
@@ -129,7 +137,7 @@ class Tunnel {
 
   send(message) {
     this.outgoing=this.outgoing.then(async()=>{
-      const channel=this.rtcChannel?.readyState==="open" ? this.rtcChannel : this.socket;
+      const channel=this.rtcChannel ?? this.socket;
       while (this.socket.readyState===WebSocket.OPEN && channel.bufferedAmount>128*1024)
         await new Promise(resolve=>setTimeout(resolve,12));
       if (this.socket.readyState!==WebSocket.OPEN) throw new Error("连接已断开");
@@ -151,52 +159,78 @@ class Tunnel {
     const ready=this.waitFor("transport-ready",19000);
     if (relayOnly || !globalThis.RTCPeerConnection) {
       if (!relayOnly) progress(relayHint);
-      await this.send({type:"transport",switch:false});
-      if (!await ready) throw new Error("加密中继未就绪，请重新连接。");
+      await this.send({type:"transport",switch:false,reason:relayOnly?"relay_only":"unsupported_rtc"});
+      const selected=await ready;
+      this.diagnostic=selected?.diagnostic;
+      if (!selected) throw new Error("加密中继未就绪，请重新连接。");
       return;
     }
-    let peer,channel,offered=false,opened=false;
+    let peer,channel,opened=false,reason="ice_failed",decided=false;
+    ready.then(()=>{decided=true;});
     try {
       progress("正在建立 WebRTC 连接…");
       peer=new RTCPeerConnection({iceServers});
       channel=peer.createDataChannel("ff-portal-v1",{ordered:true});
       channel.binaryType="arraybuffer";
-      channel.onmessage=event=>this.onPacket(event);
+      channel.onmessage=event=>{if (this.rtcChannel===channel) this.onPacket(event);};
       // Bound browser SDP calls by the same transport deadline as the handshake.
       const untilReady=operation=>Promise.race([operation,ready.then(()=>{throw new Error("协商已结束");})]);
       const offer=await untilReady(peer.createOffer());
       await untilReady(peer.setLocalDescription(offer));
-      await new Promise(resolve=>{
-        const finish=()=>{clearTimeout(timer);peer.removeEventListener("icegatheringstatechange",changed);resolve();};
+      const complete=await new Promise(resolve=>{
+        const finish=()=>{clearTimeout(timer);peer.removeEventListener("icegatheringstatechange",changed);resolve(peer.iceGatheringState==="complete");};
         const changed=()=>{if(peer.iceGatheringState==="complete")finish();};
         const timer=setTimeout(finish,2000);
         peer.addEventListener("icegatheringstatechange",changed);
         changed();
       });
-      const answer=this.waitFor("transport-answer",6500);
-      await this.send({type:"transport",offer:peer.localDescription.sdp});
-      offered=true;
-      const response=await Promise.race([answer,ready.then(()=>null)]);
-      if(response?.sdp) {
-        await untilReady(peer.setRemoteDescription({type:"answer",sdp:response.sdp}));
-        opened=await new Promise(resolve=>{
-          const timer=setTimeout(()=>resolve(false),6500);
-          if(channel.readyState==="open") {clearTimeout(timer);resolve(true);}
-          else channel.onopen=()=>{clearTimeout(timer);resolve(true);};
-        });
+      const sdp=peer.localDescription.sdp;
+      if(!/^a=candidate:/m.test(sdp)) reason=complete?"no_candidates":"gather_timeout";
+      else {
+        const answer=this.waitFor("transport-answer",7000);
+        await this.send({type:"transport",offer:sdp});
+        const response=await Promise.race([answer,ready.then(()=>null)]);
+        if(!response?.sdp) reason=response?"no_candidates":"answer_timeout";
+        else {
+          await untilReady(peer.setRemoteDescription({type:"answer",sdp:response.sdp}));
+          reason=await new Promise(resolve=>{
+            let settled=false;
+            const finish=value=>{
+              if(settled)return;
+              settled=true;
+              clearTimeout(timer);
+              channel.onopen=channel.onclose=peer.oniceconnectionstatechange=null;
+              resolve(value);
+            };
+            const timer=setTimeout(()=>finish("channel_timeout"),6500);
+            channel.onopen=()=>finish("ok");
+            channel.onclose=()=>finish("ice_failed");
+            peer.oniceconnectionstatechange=()=>{if(peer.iceConnectionState==="failed")finish("ice_failed");};
+            if(channel.readyState==="open") finish("ok");
+            else if(channel.readyState==="closed" || peer.iceConnectionState==="failed") finish("ice_failed");
+            ready.then(()=>finish("channel_timeout"));
+          });
+          opened=reason==="ok" && channel.readyState==="open";
+        }
       }
-    } catch { /* 继续使用已加密的信令连接。 */ }
+    } catch { reason="ice_failed"; }
     if (!opened) progress(relayHint);
     let selected;
     try {
-      await this.send({type:"transport",switch:offered && opened});
+      if(!decided) await this.send({type:"transport",switch:opened,reason});
       selected=await ready;
       if (!selected) throw new Error("传输协商超时，请重新连接。");
     } catch (error) {
       peer?.close();
       throw error;
     }
-    if(selected?.rtc && opened) {
+    this.diagnostic=selected.diagnostic;
+    if(selected.rtc && (!opened || channel.readyState!=="open")){
+      peer?.close();
+      this.socket.close();
+      throw new Error("数据通道已断开，请重新连接。");
+    }
+    if(selected.rtc) {
       this.rtcPeer=peer;
       this.rtcChannel=channel;
       channel.onclose=()=>{
@@ -206,6 +240,7 @@ class Tunnel {
       };
     } else {
       progress(relayHint);
+      if(channel) channel.onmessage=null;
       peer?.close();
     }
   }
@@ -278,6 +313,7 @@ async function connect(ticket,relayOnly=false) {
       return connect(response.credential,relayOnly);
     }
     if (response) {
+      tunnel.diagnostic=response.diagnostic;
       if(response.rtc) {
         try { await tunnel.negotiate(response.iceServers || [],relayOnly); }
         catch (error) { socket.close(); throw error; }
@@ -420,7 +456,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
       if (tunnel.closed.signal.aborted) throw error;
       throw new Error("安全后台代理启动失败，请允许 Service Worker 后重新连接，或在系统浏览器（Safari / Chrome / Edge）中打开远程工作台。");
     }
-    progress(tunnel.rtcChannel ? "正在加载工作台（WebRTC 直连）…" : "正在加载工作台（加密中继）…");
+    progress("正在加载工作台（"+connectionLabel(tunnel)+"）…");
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
     const reused=!!iframe && frameCredential===credential;
     const frame=showWorkbench(credential);

@@ -8,7 +8,7 @@ const csp="default-src 'self'; connect-src 'self' wss:; frame-ancestors 'self'; 
 
 function mockHost(mode) {
   if(window!==top)return;
-  window.steps=[];
+  window.steps=[];window.choices=[];
   const encoder=new TextEncoder();
   Object.defineProperty(navigator,"serviceWorker",{value:mode==="missing"?undefined:{
     addEventListener(){},
@@ -37,21 +37,26 @@ function mockHost(mode) {
         const key=await crypto.subtle.importKey("raw",new Uint8Array(32),"HKDF",false,["deriveKey"]);
         this.key=await crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt,
           info:encoder.encode("ff-portal-v1/"+"0".repeat(32)+"/host")},key,{name:"AES-GCM",length:256},false,["encrypt"]);
+        this.guest=await crypto.subtle.deriveKey({name:"HKDF",hash:"SHA-256",salt,
+          info:encoder.encode("ff-portal-v1/"+"0".repeat(32)+"/guest")},key,{name:"AES-GCM",length:256},false,["decrypt"]);
         this.onmessage({data:salt.slice(32).buffer});
         return;
       }
       const iv=new Uint8Array(12);
       new DataView(iv.buffer).setBigUint64(4,BigInt(++this.count));
-      const msg=this.count===1?{type:"connected",rtc:true}:window.direct&&this.count===2?
-        {type:"transport-answer",sdp:"fixture"}:{type:"transport-ready",rtc:window.direct};
+      const request=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv},this.guest,data)));
+      if(request.type==="transport" && !request.offer)choices.push([request.switch,request.reason]);
+      const msg=this.count===1?{type:"connected",rtc:true}:request.offer?
+        {type:"transport-answer",sdp:"fixture"}:{type:"transport-ready",rtc:request.switch,
+          diagnostic:{transport:request.switch?window.path:"encrypted-relay",reason:request.reason,extra:"secret.local 10.0.0.1 token=unsafe"}};
       const packet=await crypto.subtle.encrypt({name:"AES-GCM",iv},this.key,encoder.encode(JSON.stringify(msg)));
-      setTimeout(()=>this.onmessage({data:packet}),100);
+      setTimeout(()=>this.onmessage({data:packet}),request.offer && window.path==="turn-relay"?5300:100);
     }
   };
   window.RTCPeerConnection=class extends EventTarget {
     iceGatheringState="complete";
-    createDataChannel(){return window.channel={readyState:"open"};}
-    async createOffer(){if(!window.direct)throw Error("fixture");return {sdp:"offer"};}
+    createDataChannel(){return window.channel={readyState:window.path==="late"?"connecting":"open"};}
+    async createOffer(){return {sdp:window.path==="empty"?"v=0":"a=candidate:1 1 udp 1 secret.local 123 typ host"};}
     async setLocalDescription(d){this.localDescription=d;}
     async setRemoteDescription(){}
     close(){}
@@ -80,8 +85,11 @@ function mockHost(mode) {
       await page.screenshot({path:path.join(out,mode+".png")});
       await page.close();
     }
-    for(const direct of [true,false]){
+    for(const [routeKind,label] of [["direct-lan","内网直连"],["direct-wan","WebRTC 公网直连"],["turn-relay","TURN 中继"],["empty","加密信令通道"],["late","加密信令通道"]]){
+      const direct=routeKind!=="empty" && routeKind!=="late";
       const theme=direct?"dark":"light";
+      const expected="正在加载工作台（"+label+" · "+(direct?"数据通道已建立":routeKind==="empty"?"未找到可用候选":"数据通道建立超时")+"）…";
+      const relay="正在加载工作台（加密信令通道 · 本次仅使用信令通道）…";
       const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -105,7 +113,7 @@ function mockHost(mode) {
       assert.equal(await footer.getAttribute("href"),"https://beian.miit.gov.cn/");
       assert.equal(await footer.getAttribute("rel"),"noopener noreferrer");
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.querySelector("footer").getBoundingClientRect().bottom<=innerHeight));
-      const shot=name=>page.screenshot({path:path.join(out,theme+"-"+name+".png")});
+      const shot=name=>page.screenshot({path:path.join(out,routeKind+"-"+theme+"-"+name+".png")});
       await shot("gate");
       const submit=page.locator("#pair button");
       await page.fill("#code","invalid");
@@ -113,7 +121,7 @@ function mockHost(mode) {
       await page.getByText("配对码格式不正确。").waitFor();
       assert.equal(await submit.innerText(),"重新连接");
       await shot("retry");
-      await page.evaluate(v=>window.direct=v,direct);
+      await page.evaluate(v=>window.path=v,routeKind);
       await page.fill("#code","0".repeat(32)+"."+"0".repeat(64));
       await submit.click();
       try {
@@ -121,7 +129,7 @@ function mockHost(mode) {
         assert.match(await page.locator("iframe").getAttribute("src"),/^\/portal\/app\?tab=/);
         const loading=page.locator("#loading");
         assert.ok(await loading.isVisible());
-        assert.equal((await loading.innerText()).trim(),direct?"正在加载工作台（WebRTC 直连）…":"正在加载工作台（加密中继）…");
+        assert.equal((await loading.innerText()).trim(),expected);
         const colors=await loading.evaluate(el=>{
           const style=getComputedStyle(el);
           return [style.backgroundColor,style.color,getComputedStyle(document.querySelector("iframe")).backgroundColor];
@@ -137,19 +145,23 @@ function mockHost(mode) {
       } finally { releaseApp(); }
       await page.locator("#loading").waitFor({state:"hidden"});
       assert.ok(!await footer.isVisible());
+      if(routeKind==="late")await page.evaluate(()=>{channel.readyState="open";channel.onopen?.();});
+      assert.deepEqual(await page.evaluate(()=>choices),[[direct,direct?"ok":routeKind==="empty"?"no_candidates":"channel_timeout"]]);
       if(direct){
-        await page.evaluate(()=>{window.direct=false;window.channel.onclose();});
-        await page.locator("#loading").getByText("正在加载工作台（加密中继）…").waitFor({state:"attached",timeout:5000});
+        await page.evaluate(()=>window.channel.onclose());
+        await page.locator("#loading").getByText(relay).waitFor({state:"attached",timeout:5000});
         await page.locator("#loading").waitFor({state:"hidden"});
       }
       const steps=await page.evaluate(()=>window.steps);
-      console.log(theme,steps);
-      for(const step of ["正在连接信令服务器…","正在验证配对凭证…","正在建立 WebRTC 连接…","正在加载工作台（加密中继）…",
-        ...(direct?["正在加载工作台（WebRTC 直连）…","连接波动，正在重连加密中继…"]:[])])assert.ok(steps.includes(step),step);
+      assert.doesNotMatch(steps.join(" "),/secret|10\.0\.0\.1|token|unsafe|candidate:/);
+      assert.equal(await page.evaluate(()=>choices.length),direct?2:1);
+      console.log(routeKind,steps);
+      for(const step of ["正在连接信令服务器…","正在验证配对凭证…","正在建立 WebRTC 连接…",expected,
+        ...(direct?[relay,"连接波动，正在重连加密中继…"]:[])])assert.ok(steps.includes(step),step);
       const fallback="WebRTC 未连通，正在切换加密中继…";
       if(direct){
         const reconnect=steps.slice(steps.indexOf("连接波动，正在重连加密中继…"));
-        if(reconnect.length!==2 || reconnect[1]!=="正在加载工作台（加密中继）…") failures.push("relay reconnect regressed");
+        if(reconnect.length!==2 || reconnect[1]!==relay) failures.push("relay reconnect regressed");
       }else assert.ok(steps.includes(fallback));
       assert.deepEqual(errors,[]);
       await page.close();
