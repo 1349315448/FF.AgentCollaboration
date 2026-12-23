@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -23,8 +25,16 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 		return err
 	}
 	defer peer.Close()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	peer.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
+		switch state {
+		case webrtc.ICEConnectionStateFailed:
+			cancel(errors.New("ice_failed"))
+		case webrtc.ICEConnectionStateClosed:
+			cancel(errors.New("rtc_closed"))
+		}
+	})
 	opened := make(chan *webrtc.DataChannel, 1)
 	var write sync.Mutex
 	var claimed sync.Once
@@ -37,7 +47,7 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 			_ = channel.Close()
 			return
 		}
-		channel.OnClose(cancel)
+		channel.OnClose(func() { cancel(errors.New("rtc_closed")) })
 		channel.OnOpen(func() {
 			select {
 			case opened <- channel:
@@ -50,7 +60,7 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 			data := message.Data
 			if message.IsString || len(data) < 2 || len(data) > portalPart+1 || data[0] > 1 ||
 				(data[0] == 1 && len(data) != portalPart+1) || len(pending)+len(data)-1 > portalMax {
-				cancel()
+				cancel(errors.New("dc_fragment_error"))
 				return
 			}
 			if data[0] == 1 {
@@ -68,7 +78,7 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 			}{frame})
 			write.Unlock()
 			if err != nil {
-				cancel()
+				cancel(errors.New("pipe_closed"))
 			}
 		})
 	})
@@ -98,16 +108,20 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 		return err
 	}
 	go func() {
-		defer cancel()
+		defer cancel(errors.New("pipe_closed"))
 		for ctx.Err() == nil {
 			var input struct{ Frame []byte }
 			if decoder.Decode(&input) != nil || len(input.Frame) == 0 || len(input.Frame) > portalMax {
 				return
 			}
 			for len(input.Frame) > 0 {
-				deadline := time.Now().Add(3 * time.Second)
-				for channel.BufferedAmount() > 128*1024 {
-					if ctx.Err() != nil || time.Now().After(deadline) {
+				deadline := time.Now().Add(10 * time.Second)
+				for channel.BufferedAmount() > 256*1024 {
+					if time.Now().After(deadline) {
+						cancel(errors.New("dc_backpressure"))
+						return
+					}
+					if ctx.Err() != nil {
 						return
 					}
 					time.Sleep(10 * time.Millisecond)
@@ -120,11 +134,14 @@ func servePortal(decoder *json.Decoder, writer *json.Encoder, request startReque
 					part[0] = 1
 				}
 				if ctx.Err() != nil || channel.Send(part) != nil {
+					cancel(errors.New("dc_send_error"))
 					return
 				}
 			}
 		}
 	}()
 	<-ctx.Done()
+	// Only fixed local causes, never peer text or the JSON frame stream.
+	fmt.Fprintln(os.Stderr, "portal_closed", context.Cause(ctx))
 	return nil
 }

@@ -270,7 +270,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
           <span className="chat-sender-status" data-activity={sender?.activity} title={status}><span className="nav-dot"/></span>
           <strong>{senderName} → {destination}</strong><span className="fold-summary">{followupSummary}</span>
           {post.attachments.length>0&&<small>附件 {post.attachments.length}</small>}
-          <time dateTime={post.createdAt}>{time(post.createdAt)}</time><span>展开</span>
+          <time dateTime={post.createdAt}>{time(post.createdAt)}</time><span className="fold-control">展开</span>
         </button>
       </article>;
       function beginReply(answerChoice=false) {
@@ -284,7 +284,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       }
       return <article className="chat-message" key={post.id} data-message={post.id} data-cards={groupCards?.map(c=>c.id).join(" ")} data-mine={mine} data-to-me={toMe} data-system={system} data-withdrawn={withdrawn||undefined}>
         <div className="chat-message-body">
-          <header>{foldable&&<button className="text-button" type="button" aria-expanded="true" onClick={toggle}>收起</button>}{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
+          <header>{sender&&<span className="chat-sender-status" data-activity={sender.activity} title={status} role="img" aria-label={status}><span className="nav-dot"/></span>}
             <strong>{senderName}</strong>{destination&&<span className="chat-destination" title={"发给 "+destination}>
               → <span className={destination.startsWith("@")?"chat-address":undefined}>{destination}</span></span>}
             {toMe&&<span className="chat-role-badge" data-role="to-me">回我</span>}
@@ -298,6 +298,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
               <button className="text-button" type="button" title="复制消息" aria-label="复制消息"
                 onClick={()=>void copyText(post.text).then(()=>toast("已复制消息","success"),e=>notice(e.message))}>复制</button>
             </div>}
+            {foldable&&<button className="text-button fold-control" type="button" aria-expanded="true" onClick={toggle}>收起</button>}
           </header>
           {withdrawn ? <div className="chat-withdrawn-notice" role="status">已撤回此消息</div> : <>
           {reply?<button className="chat-quote" type="button" title={replyShortId?"跳转到原消息 #"+replyShortId:undefined} onClick={()=>listRef.current?.querySelector(

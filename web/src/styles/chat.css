@@ -95,7 +95,14 @@
 .chat-fold strong {max-width:32%;color:var(--text)}
 .chat-fold small,.chat-fold time,.chat-fold button>span:last-child {flex:none;font-size:11px}
 .fold-summary {flex:1}
-.chat-fold button>span:last-child {color:var(--accent-text)}
+.chat-fold time {white-space:nowrap}
+.chat-fold .fold-control,.chat-message-body header .fold-control {
+  margin-left:auto;flex:none;white-space:nowrap;color:var(--accent-text);font-size:12px;
+  padding:0 0 0 6px;min-height:22px;line-height:22px
+}
+.chat-message-body header .fold-control {position:absolute;right:9px;top:7px}
+.chat-message-body header:has(.fold-control) {position:relative;padding:6px 45px 6px 0;min-height:36px}
+.chat-message-body header:has(.fold-control) .chat-message-actions {margin-left:auto}
 @media(prefers-reduced-motion:no-preference) {
   .chat-message:has(button[aria-expanded=true].text-button) .chat-message-body {animation:unfold-message .2s ease-out}
   @keyframes unfold-message {from {opacity:.5;transform:translateY(-3px)}}

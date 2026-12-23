@@ -62,8 +62,8 @@ app.Use(async (context, next) =>
 });
 app.UseWebSockets(new WebSocketOptions
 {
-    KeepAliveInterval = TimeSpan.FromSeconds(25),
-    KeepAliveTimeout = TimeSpan.FromSeconds(12)
+    KeepAliveInterval = TimeSpan.FromSeconds(10),
+    KeepAliveTimeout = TimeSpan.FromSeconds(20)
 });
 new Portal(issuerHash,origin,stun,app.Lifetime.ApplicationStopping).Map(app);
 

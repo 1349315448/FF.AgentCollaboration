@@ -44,6 +44,10 @@
 .builtin-skill-content pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .mcp-fields>div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:4px;margin-bottom:4px}
 .mcp-restart,.native-config em {color:var(--amber);font-size:var(--font-caption)}
+.skill-cleanup {display:grid;gap:10px;overflow-wrap:anywhere}
+.skill-cleanup select {display:block;width:100%;margin-top:5px}
+.skill-cleanup>div:not(.mcp-actions) {border-top:1px solid var(--line-soft);padding-top:10px}
+.skill-cleanup p {margin:0;line-height:1.55;color:var(--muted)}
 .skill-status,.skill-path {display:block;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);margin:6px 0}
 @media(max-width:650px) {
   .mcp-manager {grid-template-columns:clamp(96px,25vw,150px) minmax(0,1fr)}

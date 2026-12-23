@@ -11,6 +11,7 @@ namespace FF.AgentCollaboration.Presentation.Http;
 
 internal static class ManagedSkillEndpoints
 {
+    private sealed record Cleanup(string Project,string Version);
     private sealed record NativeRemoval(string? ConfirmName,string? Revision);
     internal static void Map(WebApplication app,WorkbenchStartup startup)
     {
@@ -20,6 +21,8 @@ internal static class ManagedSkillEndpoints
             return ProjectSkills.List(db,db.Topic(WorkbenchInput.Id(id)).Project);
         }).RequireFullControlPage();
         ManagedSkills Manager()=>new(startup.Root);
+        group.MapGet("/unused",(string project)=>Manager().PreviewUnused(project)).RequireFullControlPage();
+        group.MapPost("/unused",(Cleanup input)=>Manager().RemoveUnused(input.Project,input.Version)).RequireFullControlPage();
         group.MapGet("",(string? project)=>Manager().Catalog(project));
         group.MapGet("/platform/{name}",(string name,string? topic)=>CollaborationSkill.ReadPlatform(name,topic));
         group.MapGet("/{id}",(string id)=>Manager().Detail(WorkbenchInput.Id(id)));

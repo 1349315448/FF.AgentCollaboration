@@ -7,7 +7,7 @@ using FF.AgentCollaboration.Transport;
 
 namespace FF.AgentCollaboration.Protocols;
 
-internal sealed class RemoteFrames(WebSocket socket, byte[] incoming, byte[] outgoing) : IDisposable
+internal sealed class RemoteFrames(WebSocket socket, byte[] incoming, byte[] outgoing, CancellationToken connection) : IDisposable
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const int TagLength = 16;
@@ -37,7 +37,7 @@ internal sealed class RemoteFrames(WebSocket socket, byte[] incoming, byte[] out
         string prefix = "ff-portal-v1/" + room.ToString("N") + "/";
         return new(socket,
             HKDF.DeriveKey(HashAlgorithmName.SHA256,secret,32,salt,Encoding.ASCII.GetBytes(prefix+"guest")),
-            HKDF.DeriveKey(HashAlgorithmName.SHA256,secret,32,salt,Encoding.ASCII.GetBytes(prefix+"host")));
+            HKDF.DeriveKey(HashAlgorithmName.SHA256,secret,32,salt,Encoding.ASCII.GetBytes(prefix+"host")),ct);
     }
 
     // One reader. Timing out negotiation must not abort the WebSocket or consume
@@ -62,10 +62,12 @@ internal sealed class RemoteFrames(WebSocket socket, byte[] incoming, byte[] out
         await writer.WaitAsync(ct);
         try
         {
+            // A request can cancel before reserving a nonce, never halfway through its frame.
+            ct.ThrowIfCancellationRequested();
             var packet = new byte[plaintext.Length + TagLength];
             encrypt.Encrypt(Nonce(++writeCounter),plaintext,packet.AsSpan(0,plaintext.Length),packet.AsSpan(plaintext.Length));
-            if(peer==null) await socket.SendAsync(packet.AsMemory(),WebSocketMessageType.Binary,true,ct);
-            else await peer.Write(new {frame=packet},ct);
+            if(peer==null) await socket.SendAsync(packet.AsMemory(),WebSocketMessageType.Binary,true,connection);
+            else await peer.Write(new {frame=packet},connection);
         }
         finally { writer.Release(); }
     }

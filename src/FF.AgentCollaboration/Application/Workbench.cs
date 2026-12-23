@@ -420,6 +420,7 @@ internal sealed partial class Workbench : BackgroundService
         using var engine = Engine.Create(window.Engine, window.Project);
         RequireSessionOperation(window, engine.Capabilities, forkSource != null ? "fork" : window.Session == null ? "new" : "resume");
         // 原生终端只接收一次显式启动选项，之后继续使用其会话的设置。
+        new ManagedSkills(Root).PrepareWindow(state,window);
         bool applyModel = window.LaunchModelPending;
         bool reader = state.DedicatedReader(window.Id);
         if (shareOnRestart != null) reader = shareOnRestart.RestrictedTerminal(reader);

@@ -120,7 +120,7 @@ def verify(exe, case):
             print("PASS full development suite via the local catalog and authorized MCP")
             all_item=call("",dict(document,scope="global",engines=[],content=markdown.replace(name,"all-engines")),"POST")
             assert not all_item["issues"], all_item["issues"]
-            paths=[home/e/"skills"/"all-engines" for e in (".codex",".copilot",".codebuddy",".trae",".qwen",".qoder")]
+            paths=[home/e/"skills"/"all-engines" for e in (".codex",".copilot",".codebuddy",".trae",".qwen",".qoder",".cursor")]
             paths.append(state/"engine-profiles"/"skill-roots"/"zcode"/"skills"/"all-engines")
             assert all((p/".ff-managed").is_file() for p in paths)
             if os.environ.get("FF_TEST_NATIVE_CODEX"):

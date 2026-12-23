@@ -22,6 +22,15 @@ internal sealed partial class WorkbenchStore
         if(!columns.Contains("plugin_id")) Exec("ALTER TABLE managed_skills ADD COLUMN plugin_id TEXT");
     }
 
+    internal string[] ProjectSkillEngines(string project) => Read("""
+        SELECT DISTINCT w.engine,coalesce(t.project,w.project) FROM windows w
+        LEFT JOIN task_workspaces t ON t.path=w.project WHERE w.closed=0
+        """, r=>(Engine:r.GetString(0),Project:r.GetString(1)))
+        .Where(row=>Infrastructure.Files.ProjectFolders.Same(project,row.Project) && EngineNames.Supports(row.Engine))
+        .Select(row=>row.Engine).Distinct().ToArray();
+
+    internal void ApplySkillCleanup(Action action)=>Atomic(action);
+
     internal List<ManagedSkill> Skills(bool includeDeleted=false) => Read("""
         SELECT id,name,description,scope,project_path,engines,enabled,revision,deleted,plugin_id FROM managed_skills
         WHERE deleted=0 OR $p0=1 ORDER BY name

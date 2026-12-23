@@ -152,6 +152,8 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
 
     private async Task Run(Guid room,SignalingTrust trust,Connection connection,CancellationToken stopping,SignalingTrust.Connection? registered)
     {
+        var traceId=Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
+        var started=System.Diagnostics.Stopwatch.StartNew();
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stopping,connection.Lifetime.Token);
         try
         {
@@ -184,6 +186,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
                 return;
             }
             connection.Touch();
+            started.Restart();
             connection.Authenticated=true;
             privacy.LockForRemote();
             string? bridge=RtcTransport.Executable(configuration);
@@ -194,15 +197,26 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             var ice=servers.Select(server=>server.Username==null && server.Credential==null
                 ? (object)new {urls=new[]{server.Url}}
                 : new {urls=new[]{server.Url},username=server.Username,credential=server.Credential}).ToArray();
-            var traceId=Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
             if(bridge==null) Record(connection,new PortalDiagnostic(traceId,"init","unavailable"));
             await wire.Send(new {type="connected",rtc=bridge!=null,compact=true,iceServers=bridge==null?null:ice,diagnostic=connection.Diagnostic},lifetime.Token);
             using var rtc=bridge==null?null:await Negotiate(wire,bridge,ice,connection,traceId,lifetime.Token);
-            await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,lifetime.Token);
+            var signal=rtc==null ? Task.CompletedTask : WatchSignal(socket,lifetime);
+            using var stopWorker=rtc==null ? default : lifetime.Token.Register(rtc.Dispose);
+            try { await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,lifetime.Token); }
+            finally
+            {
+                await lifetime.CancelAsync();
+                await signal;
+            }
         }
         catch (Exception error) when (error is WorkbenchError or IOException or CryptographicException or WebSocketException or
-            JsonException or OperationCanceledException or HttpRequestException or Microsoft.Data.Sqlite.SqliteException)
-        { logger.LogDebug("Remote device stream closed: {ErrorType}",error.GetType().Name); }
+            JsonException or OperationCanceledException or HttpRequestException or Microsoft.Data.Sqlite.SqliteException or
+            InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            if(connection.Authenticated)
+                logger.LogInformation("Remote device stream closed: {TraceId} {LifetimeSeconds}s {Transport} {ErrorType}",
+                    traceId,(long)started.Elapsed.TotalSeconds,connection.Diagnostic?.Transport??"unknown",error.GetType().Name);
+        }
         finally
         {
             registered?.Dispose();
@@ -221,6 +235,24 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
                 { logger.LogDebug("Device activity could not be saved: {ErrorType}",error.GetType().Name); }
             }
             connections.TryRemove(new KeyValuePair<Guid,Connection>(room,connection));
+        }
+    }
+
+    // After upgrade the proxy reads RTC exclusively. Keep a single WebSocket receive
+    // outstanding so ClientWebSocket handles Ping/Pong. No application frames are valid here.
+    private static async Task WatchSignal(WebSocket socket,CancellationTokenSource lifetime)
+    {
+        try
+        {
+            var frame=await socket.ReceiveAsync(new byte[1].AsMemory(),lifetime.Token);
+            if(frame.MessageType!=WebSocketMessageType.Close) throw new WebSocketException(WebSocketError.InvalidMessageType);
+            throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
+        }
+        catch(Exception error) when(error is OperationCanceledException or WebSocketException or IOException)
+        {
+            if(lifetime.IsCancellationRequested)return;
+            await lifetime.CancelAsync();
+            throw;
         }
     }
 

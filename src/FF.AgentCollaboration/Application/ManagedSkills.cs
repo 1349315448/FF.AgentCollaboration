@@ -5,19 +5,39 @@ using FF.AgentCollaboration.Infrastructure.Storage;
 
 namespace FF.AgentCollaboration.Application;
 
-internal sealed class ManagedSkills(string data)
+internal sealed partial class ManagedSkills(string data)
 {
     private static readonly object Gate=new();
 
-    private static SkillTarget[] Targets(WorkbenchStore db,ManagedSkill s)
+    private static string[] Projects(WorkbenchStore db,ManagedSkill s) =>
+        s.PluginId==null ? [s.ProjectPath??""] : db.FindPlugin(s.PluginId) is { } plugin
+            ? db.ProjectList().Paths.Where(project=>PluginProjection.Binding(plugin,project)?.Enabled==true).ToArray() : [];
+
+    private static SkillTarget[] Targets(WorkbenchStore db,ManagedSkill s,string[] projects)
     {
         if(s.Deleted) return [];
         var library=new SkillTarget("library","",s.Id);
         if(!s.Enabled) return [library];
-        string[] projects=s.PluginId==null ? [s.ProjectPath??""] : db.FindPlugin(s.PluginId) is { } plugin
-            ? db.ProjectList().Paths.Where(project=>PluginProjection.Binding(plugin,project)?.Enabled==true).ToArray() : [];
-        return [library,..(s.Engines.Length==0?EngineNames.All:s.Engines)
-            .SelectMany(e=>projects.Select(project=>new SkillTarget(e,project,s.Name)))];
+        string[] Engines(string project)=>s.Engines.Length>0?s.Engines:
+            project.Length==0?EngineNames.All:db.ProjectSkillEngines(project);
+        return [library,..projects.SelectMany(project=>Engines(project).Select(e=>new SkillTarget(e,project,s.Name)))];
+    }
+
+    // 编辑时新引擎可能尚未写回 windows。只补当前目标，不重发其他项目和全局副本。
+    internal void PrepareWindow(WorkbenchStore db,AgentWindow window)
+    {
+        lock(Gate)
+        {
+            var project=db.LogicalProject(window.Project);
+            foreach(var skill in db.Skills().Where(s=>s.Enabled && s.Engines.Length==0))
+            {
+                var path=Projects(db,skill).FirstOrDefault(p=>p.Length>0 && ProjectFolders.Same(p,project));
+                if(path==null) continue;
+                var target=new SkillTarget(window.Engine,path,skill.Name);
+                var result=Reconcile(db,skill,db.SkillPackage(skill.Id),target);
+                foreach(var issue in result.Issues) Console.Error.WriteLine("Skill · "+issue);
+            }
+        }
     }
 
     internal object Catalog(string? project)
@@ -142,12 +162,14 @@ internal sealed class ManagedSkills(string data)
         }
     }
     // 提交期望状态和目标清单后再发布。更新被拒的目录留给用户，进程中断后可按清单继续。
-    private SkillResult Reconcile(WorkbenchStore db,ManagedSkill s,Dictionary<string,byte[]> package)
+    private SkillResult Reconcile(WorkbenchStore db,ManagedSkill s,Dictionary<string,byte[]> package,SkillTarget? only=null)
     {
         List<string> issues=[];
         var desired=new Dictionary<SkillTarget,string>();
         var tracked=db.SkillTargets(s.Id);
-        foreach(var t in Targets(db,s))
+        string[] projects=only==null && s.Enabled && !s.Deleted?Projects(db,s):[];
+        SkillTarget[] targets=only==null?Targets(db,s,projects):[only];
+        foreach(var t in targets)
         {
             try
             {
@@ -159,6 +181,10 @@ internal sealed class ManagedSkills(string data)
         }
         foreach(var (target,root,owner) in db.SkillTargets(s.Id))
         {
+            if(only!=null && target!=only) continue;
+            // 引擎暂时不用时保留旧副本，等用户预览确认。停用、改名、切换范围仍按原规则撤回。
+            if(only==null && s.Engines.Length==0 && target.Project.Length>0 && target.Name==s.Name &&
+                projects.Contains(target.Project) && !desired.ContainsKey(target)) continue;
             bool publish=desired.TryGetValue(target,out var current) && ProjectFolders.Same(current,root);
             try
             {

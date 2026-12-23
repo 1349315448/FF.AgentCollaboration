@@ -29,7 +29,7 @@ function mockHost(mode) {
     readyState=1;
     count=0;
     constructor(){window.ws=this;window.connected=true;setTimeout(()=>this.onopen(),80);}
-    close(){this.readyState=3;this.onclose();}
+    close(){this.readyState=3;this.onclose({code:1006,reason:"unsafe token=private"});}
     async send(data){
       const salt=new Uint8Array(64);
       if(!this.key){
@@ -61,7 +61,7 @@ function mockHost(mode) {
   };
   window.RTCPeerConnection=class extends EventTarget {
     iceGatheringState="complete";
-    createDataChannel(){return window.channel={bufferedAmount:window.path==="stuck"?200000:0,send(data){
+    createDataChannel(){window.peer=this;return window.channel={bufferedAmount:window.path==="stuck"?300000:256*1024,send(data){
       if(window.path==="silent")return;
       if(window.path==="throws")throw new Error("send failed");
       void window.ws.send(data.slice(1));
@@ -99,7 +99,8 @@ function mockHost(mode) {
       const direct=routeKind!=="empty" && routeKind!=="late";
       const theme=routeKind==="silent"?"light":direct?"dark":"light";
       const expected="正在加载工作台（"+label+" · "+(direct?"数据通道已建立":routeKind==="empty"?"未找到可用候选":"数据通道建立超时")+"）…";
-      const relay="正在加载工作台（加密信令通道 · 本次仅使用信令通道）…";
+      const cause=routeKind==="direct-wan"?"数据通道持续拥塞":routeKind==="turn-relay"?"网络连通性检查失败":"数据通道断开";
+      const relay="正在加载工作台（加密信令通道 · "+cause+"）…";
       const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -145,10 +146,8 @@ function mockHost(mode) {
         await page.frameLocator("iframe").locator("#root").waitFor();
         const elapsed=Date.now()-started;
         const decisions=await page.evaluate(()=>choices);
-        // The probe timer and the bufferedAmount deadline both expire at 2.5s.
         const reason=decisions[1][1];
-        if(routeKind==="stuck")assert(["dc_send_error","dc_probe_timeout"].includes(reason));
-        else assert.equal(reason,fault);
+        assert.equal(reason,fault);
         assert.deepEqual(decisions,[[true,"ok"],[false,reason]]);
         console.log(routeKind,reason,elapsed,"ms");
         if(routeKind==="silent")assert(elapsed>=2500 && elapsed<6000);
@@ -186,8 +185,20 @@ function mockHost(mode) {
       if(routeKind==="late")await page.evaluate(()=>{channel.readyState="open";channel.onopen?.();});
       assert.deepEqual(await page.evaluate(()=>choices),[[direct,direct?"ok":routeKind==="empty"?"no_candidates":"channel_timeout"]]);
       if(direct){
-        await page.evaluate(()=>window.channel.onclose());
-        await page.locator("#loading").getByText(relay).waitFor({state:"attached",timeout:5000});
+        const start=Date.now();
+        if(routeKind==="direct-wan"){
+          await page.evaluate(()=>channel.bufferedAmount=256*1024+1);
+          await page.frameLocator("iframe").locator("#root").evaluate(()=>{
+            const m=new MessageChannel();
+            parent.postMessage({type:"portal-socket",path:"/test"},location.origin,[m.port1]);
+          });
+        }else if(routeKind==="turn-relay"){
+          await page.evaluate(()=>{peer.iceConnectionState="failed";peer.oniceconnectionstatechange();});
+        }else await page.evaluate(()=>window.channel.onclose());
+        await page.locator("#loading").getByText(relay).waitFor({state:"attached",timeout:16000});
+        assert.match(await page.locator("#result").textContent(),new RegExp(cause));
+        if(routeKind==="direct-lan")assert.equal(await page.locator("#result").getAttribute("data-reason"),"rtc_closed");
+        if(routeKind==="direct-wan")assert(Date.now()-start>=10000);
         await page.locator("#loading").waitFor({state:"hidden"});
       }
       const steps=await page.evaluate(()=>window.steps);
@@ -201,6 +212,20 @@ function mockHost(mode) {
         const reconnect=steps.slice(steps.indexOf("连接波动，正在重连加密中继…"));
         if(reconnect.length!==2 || reconnect[1]!==relay) failures.push("relay reconnect regressed");
       }else assert.ok(steps.includes(fallback));
+      if(routeKind==="empty"){
+        const draft=page.frameLocator("iframe").locator("#root > div");
+        await draft.evaluate(e=>e.textContent="待发草稿");
+        await page.evaluate(()=>ws.close());
+        assert.equal(await page.locator("#result").innerText(),"远程连接已断开（信令连接关闭 1006），即将重连…");
+        await page.locator("#gate").waitFor({state:"hidden",timeout:6000});
+        await page.locator("#loading").waitFor({state:"hidden"});
+        assert.equal(await draft.innerText(),"待发草稿");
+        await page.evaluate(()=>ws.close());
+        await page.waitForTimeout(1900);
+        assert.equal(await page.locator("#result").innerText(),"远程连接已断开（信令连接关闭 1006）");
+        assert.equal(await page.evaluate(()=>choices.length),2);
+        console.log("PASS WSS 1006 once and draft");
+      }
       assert.deepEqual(errors,[]);
       await page.close();
     }

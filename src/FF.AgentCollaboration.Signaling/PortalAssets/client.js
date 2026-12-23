@@ -14,9 +14,20 @@ const reasons=new Map(Object.entries({"ok":"数据通道已建立","no_candidate
 function connectionLabel(tunnel) {
   const d=tunnel.diagnostic;
   const path=tunnel.rtcChannel ? paths.get(d?.transport)??"未知" : "加密信令通道";
-  const reason=reasons.get(d?.reason)??(tunnel.rtcChannel?"数据通道已建立":"未提供协商详情");
+  const reason=reasons.get(d?.reason)??disconnects.get(d?.reason)??(tunnel.rtcChannel?"数据通道已建立":"未提供协商详情");
   return path+" · "+reason;
 }
+const disconnects=new Map(Object.entries({
+  wss_closed:"信令连接关闭",rtc_closed:"数据通道断开",ice_failed:"网络连通性检查失败",
+  dc_backpressure:"数据通道持续拥塞",dc_send_error:"数据通道发送失败",
+  dc_fragment_error:"数据分片异常",decrypt_error:"数据解密失败",bad_frame:"数据帧异常",
+  dc_probe_timeout:"数据通道探测超时",dc_load_timeout:"直连加载超时"
+}));
+function disconnectText(reason,code) {
+  const suffix=reason==="wss_closed" && Number.isInteger(code) ? " "+code : "";
+  return "远程连接已断开（"+(disconnects.get(reason)??"连接中断")+suffix+"）";
+}
+let retryTimer;
 const relayHint="WebRTC 未连通，正在切换加密中继…";
 const relayButton=document.getElementById("relay");
 const partSize=15*1024;
@@ -91,7 +102,10 @@ class Tunnel {
     socket.binaryType="arraybuffer";
     socket.onopen=()=>socket.send(this.peer);
     socket.onmessage=event=>this.onPacket(event);
-    socket.onclose=()=>{
+    socket.onclose=event=>{
+      const reason=this.rtcReason??this.failure??"wss_closed";
+      const message=disconnectText(reason,event?.code);
+      this.disconnectMessage=message;
       this.closed.abort();
       this.accept?.(false);
       this.rtcPeer?.close();
@@ -102,18 +116,32 @@ class Tunnel {
         active=null;
         if (iframe) iframe.hidden=true;
         gate.hidden=false;
-        result.textContent="远程连接已断开，可重新连接。";
+        result.textContent=message;
+        result.setAttribute?.("data-reason",reason);
         form.querySelector("button").disabled=false;
         form.querySelector("button").textContent="重新连接";
         if (this.ready && !opening && this.rtcLost && frameCredential) {
           // 新握手使用独立的加密帧序号。不可将旧 RTC 通道的半截数据直接换到信令套接字。
           void open(frameCredential,true,this.releaseBrowser,this.rtcReason);
-        } else if (!opening) this.releaseBrowser?.();
+        } else if (!opening) {
+          this.releaseBrowser?.();
+          if(this.ready && frameCredential && !this.retried && reason==="wss_closed") {
+            result.textContent=message+"，即将重连…";
+            retryTimer=setTimeout(()=>void open(frameCredential,this.relayOnly,undefined,undefined,true),1200);
+          }
+        }
       }
     };
   }
 
-  onPacket({data}) { this.incoming=this.incoming.then(()=>this.receive(data)).catch(()=>this.socket.close()); }
+  onPacket({data}) {
+    this.incoming=this.incoming.then(()=>this.receive(data)).catch(()=>{
+      if(this.socket.readyState!==WebSocket.OPEN) return;
+      this.failure??="bad_frame";
+      if(this.rtcChannel) this.loseRtc(this.failure);
+      else this.socket.close();
+    });
+  }
 
   async receive(data) {
     if (!this.decrypt) {
@@ -129,7 +157,9 @@ class Tunnel {
       await this.send({type:"connect",name:name.value.trim(),kind:matchMedia("(max-width: 767px)").matches?"phone":"computer"});
       return;
     }
-    const plaintext=await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce(++this.readCounter)},this.decrypt,data);
+    if(!data || data.byteLength<=16 || data.byteLength>chunks*3)throw new Error("数据帧异常");
+    const plaintext=await crypto.subtle.decrypt({name:"AES-GCM",iv:nonce(++this.readCounter)},this.decrypt,data)
+      .catch(error=>{this.failure="decrypt_error";throw error;});
     const message=JSON.parse(decoder.decode(plaintext));
     if (message.type==="connected") { this.accept?.(message); return; }
     if(message.type.startsWith("transport-")) { this.waiting.get(message.type)?.(message); return; }
@@ -150,7 +180,7 @@ class Tunnel {
     const offset=this.partial?.length??0;
     if (part.length<2 || part.length>partSize+1 || part[0]>1 ||
         (part[0]===1 && part.length!==partSize+1) || offset+part.length-1>chunks*3) {
-      this.loseRtc("dc_send_error");
+      this.loseRtc("dc_fragment_error");
       return;
     }
     const bytes=new Uint8Array(offset+part.length-1);
@@ -169,10 +199,13 @@ class Tunnel {
       const packet=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce(++this.writeCounter)},this.encrypt,bytes));
       const size=this.rtcChannel?partSize:packet.length;
       for(let i=0;i<packet.length;i+=size) {
-        const deadline=performance.now()+2500;
-        while(channel.bufferedAmount>128*1024 && this.socket.readyState===WebSocket.OPEN) {
-          if(this.rtcChannel && (channel.readyState!=="open" || performance.now()>=deadline))
+        const deadline=performance.now()+10000;
+        while(channel.bufferedAmount>256*1024 && this.socket.readyState===WebSocket.OPEN) {
+          if(this.rtcChannel && channel.readyState!=="open")throw new Error("数据通道已断开");
+          if(this.rtcChannel && performance.now()>=deadline) {
+            this.loseRtc("dc_backpressure");
             throw new Error("数据通道拥塞");
+          }
           await new Promise(resolve=>setTimeout(resolve,12));
         }
         if(this.socket.readyState!==WebSocket.OPEN || this.rtcLost) throw new Error("连接已断开");
@@ -189,6 +222,7 @@ class Tunnel {
     });
     // Never reuse a failed nonce sequence or move queued writes to the new tunnel.
     this.outgoing=task.catch(()=>{
+      if(this.socket.readyState!==WebSocket.OPEN)return;
       if(this.rtcChannel) this.loseRtc("dc_send_error");
       else this.socket.close();
     });
@@ -292,7 +326,11 @@ class Tunnel {
       this.rtcChannel=channel;
       channel.onclose=()=>{
         if (this.socket.readyState!==WebSocket.OPEN) return;
-        this.loseRtc();
+        this.loseRtc("rtc_closed");
+      };
+      peer.oniceconnectionstatechange=()=>{
+        if(this.socket.readyState===WebSocket.OPEN && peer.iceConnectionState==="failed")
+          this.loseRtc("ice_failed");
       };
     } else {
       progress(relayHint);
@@ -482,7 +520,8 @@ function waitForWorkbench(frame,tunnel,reused=false) {
   });
 }
 
-async function open(ticket,relayOnly=false,heldBrowser,fallbackReason) {
+async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=false) {
+  if(retryTimer)clearTimeout(retryTimer);
   if (active || opening) return;
   opening = true;
   const button=form.querySelector("button");
@@ -502,6 +541,7 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason) {
     }
     active=tunnel;
     tunnel.releaseBrowser=releaseBrowser;
+    tunnel.retried=retried;
     savedCredential=credential;
     if(location.search==="?pair=1")history.replaceState(null,"",location.pathname);
     localStorage.setItem(storageKey,credential);
@@ -525,19 +565,22 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason) {
     tunnel.ready=true;
   } catch(error) {
     if (!relayOnly && tunnel?.rtcLost) relayRetry=credential;
+    const priorDisconnect=tunnel?.disconnectMessage;
     const failed=active;
     active=null;
     failed?.socket.close();
     if (iframe) iframe.hidden=true;
     gate.hidden=false;
     button.textContent="重新连接";
-    result.textContent=/[一-鿿]/.test(error.message) ? error.message : "远程连接失败，请检查浏览器权限与网络后重新连接。";
+    const detail=priorDisconnect ?? (/[一-鿿]/.test(error.message) ? error.message : "远程连接失败，请检查浏览器权限与网络后重新连接。");
+    if(retried) result.textContent=result.textContent.replace("，即将重连…","")+"。重连失败，请手动重连。";
+    else result.textContent=fallbackReason ? disconnectText(fallbackReason)+"。"+detail : detail;
   } finally {
     if (!active && !relayRetry) releaseBrowser?.();
     loading.hidden=true;
     opening = false;
     button.disabled = false;
-    if (relayRetry) void open(relayRetry,true,releaseBrowser,tunnel.rtcReason);
+    if (relayRetry) void open(relayRetry,true,releaseBrowser,tunnel.rtcReason,retried);
     else openFromHash();
   }
 }

@@ -1,4 +1,5 @@
 import {useEffect, useState, useRef} from "react";
+import {pageId} from "../../services/workbenchPage";
 import {request} from "../../services/api";
 import {confirmAction} from "../../services/feedback";
 import {useWorkbench} from "../../store/workbenchStore";
@@ -33,6 +34,7 @@ export function ManagedSkills() {
   const projects=snapshot?.projects??[];
   const [selected,setProject]=useState(snapshot?.project??"");
   const project=projects.includes(selected)?selected:"";
+  const [cleanup,preview]=useState<{project:string;version:string;items:{engine:string;name:string;path:string}[]}>();
   const [catalog,setCatalog]=useState<Catalog>(),[generation,refresh]=useState(0);
   const [source,chooseSource]=useState("platform"),[filter,search]=useState("");
   const [builtin,showBuiltin]=useState<{name:string;url:string;index:BuiltinSkillDocument}>();
@@ -46,10 +48,23 @@ export function ManagedSkills() {
       .catch(e=>{if(!ctrl.signal.aborted)tell(e.message);});
     return ()=>ctrl.abort();
   },[query,generation]);
-  function clear() {showBuiltin(undefined);setEdit(undefined);openNative(undefined);setUpload(undefined);confirm(false);type("");tell("");}
+  function clear() {preview(undefined);showBuiltin(undefined);setEdit(undefined);openNative(undefined);setUpload(undefined);confirm(false);type("");tell("");}
   async function act(task:()=>Promise<void>) {
     wait(true);tell("");
     try{await task();}catch(e){tell(e instanceof Error?e.message:"操作失败");refresh(v=>v+1);}finally{wait(false);}
+  }
+  async function inspect(path:string) {
+    clear();
+    const result=await request<NonNullable<typeof cleanup>>(base+"/unused?"+new URLSearchParams({project:path}),{headers:{"X-FF-View":pageId}});
+    preview({...result,project:path});
+  }
+  async function removeUnused() {
+    if(!cleanup)return;
+    const {project,version}=cleanup;
+    preview(undefined);
+    const result=await request<{removed:number;issues:string[]}>(base+"/unused",{method:"POST",body:{project,version}});
+    tell(["已清理 "+result.removed+" 个托管副本",...result.issues].join("\n"));
+    refresh(v=>v+1);
   }
   function updated(r:Result,text:string) {tell([text,...r.issues].join("\n"));refresh(v=>v+1);}
   async function pick(files:File[]) {
@@ -83,7 +98,7 @@ export function ManagedSkills() {
   const managed=catalog?.managed.filter(s=>matches(s.name)||matches(s.description))??[];
   const entries=catalog?.native.filter(s=>s.engines.includes(source) && (matches(s.name)||matches(s.path)))??[];
   const diagnostics=(catalog?.issues??[]).filter(issue=>issue.startsWith(source+" · ")).map(issue=>issue.slice(source.length+3));
-  const detail=builtin?.name ?? native?.skill.name ?? (edit?(edit.skill.name||"新建 Skill"):undefined);
+  const detail=cleanup?"清理预览":builtin?.name ?? native?.skill.name ?? (edit?(edit.skill.name||"新建 Skill"):undefined);
   return <ResourceCatalog kind="Skills" source={source} onSource={id=>{clear();search("");chooseSource(id);}} detail={detail} back={clear}
     projects={projects} project={project} onProject={path=>{clear();setCatalog(undefined);setProject(path);}} busy={busy} loading={!catalog && !notice}
     search={filter} onSearch={search} refresh={()=>refresh(v=>v+1)} notice={notice} diagnostics={diagnostics}
@@ -91,6 +106,8 @@ export function ManagedSkills() {
           <button className="button" type="button" disabled={busy} onClick={()=>{clear();setEdit(fresh(project));}}>新建 Skill</button>
           <button className="button" type="button" disabled={busy} onClick={()=>md.current?.click()}>导入 Markdown</button>
           <button className="button" type="button" disabled={busy} onClick={()=>folder.current?.click()}>导入目录</button>
+          {!!projects.length&&<button className="button" type="button" disabled={busy}
+            onClick={()=>void act(()=>inspect(project||projects[0]))}>清理未使用引擎的托管技能</button>}
           <input ref={md} hidden type="file" accept=".md" aria-label="选择 Markdown 文件" onChange={e=>{const list=Array.from(e.target.files??[]);e.target.value="";void act(()=>pick(list));}}/>
           <input ref={el=>{folder.current=el;el?.setAttribute("webkitdirectory","");}} hidden type="file" multiple aria-label="选择技能目录"
             onChange={e=>{const list=Array.from(e.target.files??[]);e.target.value="";void act(()=>pick(list));}}/>
@@ -103,7 +120,20 @@ export function ManagedSkills() {
         {catalog?.pendingCleanup.map(s=><button key={s.id} className="text-button" disabled={busy} onClick={()=>void act(async()=>updated(
           await request<Result>(base+"/"+s.id+"/sync",{method:"POST"}),"已核对待清理目录"))}>{s.name} · 重试清理</button>)}
     </>}
-    {builtin!==undefined?<BuiltinSkillPreview key={builtin.name} url={builtin.url} index={builtin.index}/>:
+    {cleanup?<div className="skill-cleanup">
+      <label>目标项目<select value={cleanup.project} onChange={e=>void act(()=>inspect(e.target.value))}>
+        {projects.map(path=><option key={path}>{path}</option>)}</select></label>
+      <small className="skill-path">{cleanup.project}</small>
+      <p>以下引擎在本项目中没有窗口。只删除列出的托管副本，保留技能源包、指定引擎的副本和用户文件。</p>
+      {cleanup.items.length===0?<p>没有可清理的托管副本</p>:<>
+        {cleanup.items.map(item=><div key={item.path}><strong>{labels[item.engine]} · {item.name}</strong>
+          <div className="skill-path">{item.path.slice(cleanup.project.length).replace(/^[\\/]/,"")}</div></div>)}
+        <div className="mcp-actions">
+          <button type="button" className="button" onClick={clear}>取消</button>
+          <button type="button" className="button primary" onClick={()=>void act(removeUnused)}>确认清理 {cleanup.items.length} 个副本</button>
+        </div>
+      </>}
+    </div>:builtin!==undefined?<BuiltinSkillPreview key={builtin.name} url={builtin.url} index={builtin.index}/>:
      edit?<form onSubmit={e=>{e.preventDefault();void act(save);}}><fieldset disabled={busy}>
           <label htmlFor="managed-skill-document">SKILL.md</label><textarea id="managed-skill-document" className="skill-editor" spellCheck={false}
             value={edit.content} onChange={e=>setEdit({...edit,content:e.target.value})}/>
@@ -112,7 +142,7 @@ export function ManagedSkills() {
             <option value="global">全局</option><option value="project">指定项目</option></select></label>}
           {edit.skill.scope==="project"&&<label>目标项目<select required value={edit.skill.projectPath??""} onChange={e=>change({projectPath:e.target.value})}>
             <option value="">选择项目</option>{projects.map(p=><option key={p}>{p}</option>)}</select></label>}
-          <fieldset><legend>同步到引擎（未勾选时同步到全部）</legend><div className="mcp-engines">{catalog?.engines.map(id=><label key={id}>
+          <fieldset><legend>同步到引擎（未勾选时{edit.skill.scope==="project"?"按项目窗口同步":"同步到全部"}）</legend><div className="mcp-engines">{catalog?.engines.map(id=><label key={id}>
             <input type="checkbox" checked={edit.skill.engines.includes(id)} onChange={e=>change({engines:e.target.checked?[...edit.skill.engines,id]:edit.skill.engines.filter(x=>x!==id)})}/>{labels[id]}</label>)}</div></fieldset>
           <label><input type="checkbox" checked={edit.skill.enabled} onChange={e=>change({enabled:e.target.checked})}/>启用</label>
           <div className="mcp-actions"><button className="button primary">保存 Skill</button>

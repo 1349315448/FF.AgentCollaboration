@@ -199,6 +199,26 @@ internal static class SkillFiles
         Erase(retired,snapshot);
     }
 
+    internal static string ManagedDigest(string root,string name,string owner)
+    {
+        var directory=Child(root,name);
+        using var guard=WorkspaceDirectoryGuard.Open(directory);
+        if(!File.Exists(Path.Combine(directory,Marker))) throw Conflict("缺少托管标记");
+        return Ownership(Snapshot(directory),owner);
+    }
+
+    internal static void PruneEmptyParents(string root)
+    {
+        for(int i=0;i<2;i++)
+        {
+            using var parent=WorkspaceDirectoryGuard.Open(Path.GetDirectoryName(root)!);
+            TopicArchive.CheckPath(root);
+            if(!Directory.Exists(root) || Directory.EnumerateFileSystemEntries(root).Any()) return;
+            parent.DeleteEmptyDirectory(root);
+            root=Path.GetDirectoryName(root)!;
+        }
+    }
+
     internal static void Apply(string root,string name,string owner,Dictionary<string,byte[]>? package)
     {
         string dest=Child(root,name);

@@ -50,7 +50,11 @@ async function stopPortalWorker(page, origin) {
     await phoneContext.addInitScript(()=>{
       if (window!==top)return;
       window.WebSocket=class extends WebSocket {
-        constructor(...args){super(...args);window.disconnectPortal=()=>this.close();}
+        constructor(...args){super(...args);window.disconnectPortal=()=>this.close();
+          const start=performance.now();
+          this.addEventListener("close",e=>{
+            (window.closes??=[]).push([e.code,Math.round(performance.now()-start)]);
+          });}
       };
     });
     if(process.env.FF_RTC_PROBE)await phoneContext.addInitScript(()=>{
@@ -149,6 +153,17 @@ async function stopPortalWorker(page, origin) {
       console.log("PASS synthetic terminal 54008 bytes + next frame",stats);
       return;
     }
+    if(process.env.FF_RTC_IDLE){
+      await input.fill("idle draft");
+      const count=await phone.evaluate(()=>window.closes?.length||0);
+      await phone.waitForTimeout(48000);
+      const losses=await phone.evaluate(n=>window.closes?.slice(n)||[],count);
+      console.log("RTC idle 48s, WSS closes [code,ms]",losses);
+      assert.deepEqual(losses,[]);
+      assert.equal(await input.inputValue(),"idle draft");
+      assert.equal(await input.evaluate(()=>fetch("/api/state").then(r=>r.status)),200);
+      if(process.env.FF_RTC_IDLE==="only")return;
+    }
     await input.fill("worker-synthetic");
     const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
     await phoneApp.locator('[aria-label="消息工具"] input[type=file]').setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:png});
@@ -164,9 +179,12 @@ async function stopPortalWorker(page, origin) {
       return Array.from(new Uint8Array(await response.arrayBuffer()));
     });
     assert.deepEqual(downloaded,Array.from(png));
+    await input.fill("unsent draft");
     await phone.evaluate(()=>window.disconnectPortal());
-    await phone.getByRole("button",{name:"重新连接"}).click();
+    await phone.locator("#result[data-reason=wss_closed]").waitFor({state:"visible"});
+    await phone.locator("#gate").waitFor({state:"hidden"});
     await openWorkbench(phone);
+    assert.equal(await input.inputValue(),"unsent draft");
     assert.equal(await input.evaluate(async(_,id)=>{
       const posts=await (await fetch("/api/topics/"+id+"/chat")).json();
       return posts.filter(post=>post.text==="worker-synthetic").length;
