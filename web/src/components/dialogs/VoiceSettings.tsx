@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
+import { confirmAction } from "../../services/feedback";
 import { pageId, remoteWorkbench, fullControlWorkbench } from "../../services/workbenchPage";
 import { useWorkbench } from "../../store/workbenchStore";
 import { chimeSettings, saveChimes, previewChime, type ChimeKind } from "../../services/notificationChime";
@@ -7,10 +8,16 @@ import {autoEnabled,autoKey} from "../../services/voiceDelivery";
 import "./voice.css";
 
 const models={openai:"gpt-realtime-2.1-mini",qwen:"qwen3.5-omni-flash-realtime"};
-interface Options {
-  enabled:boolean; provider:keyof typeof models; model:string; endpoint?:string; workspaceId?:string;
-  hasKey:boolean; keySuffix?:string; defaultMode:string; silenceHangupSeconds:number; maxCallSeconds:number;
-  monthlyBudgetHint?:number; allowRemoteVoice:boolean; allowedTopicIds:string[];
+interface ServiceFields {
+  provider:keyof typeof models; model:string; voice:string; endpoint?:string; workspaceId?:string;
+  hasKey:boolean; keySuffix?:string; monthlyBudgetHint?:number;
+}
+interface Profile extends ServiceFields { id:string; name:string }
+interface Options extends ServiceFields {
+  enabled:boolean; defaultMode:string; silenceHangupSeconds:number; maxCallSeconds:number;
+  allowRemoteVoice:boolean; allowedTopicIds:string[];
+  profileId:string;profileName:string;profiles?:Profile[];version:string;
+  voiceCatalog?:{provider:ServiceFields["provider"];models:string[];choices:{id:string;name:string}[]}[];
 }
 interface Audit {
   traceId:string; deviceId:string; mode:string; scope:string; toolName:string; outcome:string;
@@ -65,6 +72,7 @@ function Service(){
   const {snapshot}=useWorkbench();
   const [data,set]=useState<Options>(),[key,replace]=useState(""),[clear,remove]=useState(false);
   const [busy,saving]=useState(false),[note,message]=useState("");
+  const [dirty,edited]=useState(false);
   const local=fullControlWorkbench&&!remoteWorkbench;
   useEffect(()=>{
     const c=new AbortController();
@@ -76,16 +84,40 @@ function Service(){
   },[]);
   if(!data)return <p role="status">{note||"正在读取语音设置…"}</p>;
   const topics=snapshot?.topics.filter(t=>t.status==="active")??[];
+  const active=data.profiles?.[0],selected=data.profiles?.find(p=>p.id===data.profileId);
+  const voices=data.voiceCatalog?.find(g=>g.provider===data.provider&&g.models.includes(data.model.trim()))?.choices;
+  const creating=data.profileId==="new",switching=local&&active&&active.id!==data.profileId;
   const patch=(change:Partial<Options>)=>{set({...data,...change});message("");};
+  const edit=(change:Partial<Options>)=>{edited(true);patch(change);};
+  async function choose(id:string){
+    if(!data||!local||busy||data.profileId===id)return;
+    if((dirty||key||clear)&&!await confirmAction("放弃当前配置尚未保存的修改？",{confirmLabel:"放弃修改"}))return;
+    const profile=data.profiles?.find(p=>p.id===id);
+    const provider=profile?.provider??"openai";
+    replace("");remove(false);edited(false);
+    patch({profileId:id,profileName:profile?.name??"",provider,model:profile?.model??models[provider],voice:profile?.voice??"",
+      endpoint:profile?.endpoint??"",workspaceId:profile?.workspaceId??"",monthlyBudgetHint:profile?.monthlyBudgetHint,
+      hasKey:profile?.hasKey??false,keySuffix:profile?.keySuffix});
+  }
+  async function deleteProfile(){
+    if(!data||busy||!local||!selected||!switching)return;
+    if(!await confirmAction("删除「"+selected.name+"」及其密钥？此操作不可恢复。",{confirmLabel:"删除配置",danger:true}))return;
+    saving(true);replace("");message("");
+    try{
+      const path="/voice/settings/profiles/"+encodeURIComponent(selected.id)+"?version="+encodeURIComponent(data.version);
+      const next=await request<Options>(path,{method:"DELETE",headers:headers()});
+      set(next);remove(false);edited(false);message("已删除配置");
+    }catch(e){message((e as Error).message);}finally{saving(false);}
+  }
   async function save(){
     if(!data||busy||!local)return;
-    const {hasKey,keySuffix,...settings}=data;
+    const {hasKey,keySuffix,profiles,voiceCatalog,...settings}=data;
     saving(true);replace("");message("");
     try{
       set(await request<Options>("/voice/settings",{method:"PUT",headers:headers(),body:{...settings,
         allowedTopicIds:settings.allowedTopicIds.filter(id=>topics.some(t=>t.id===id)),apiKey:key||undefined,clearKey:clear}}));
       window.dispatchEvent(new Event("ff:voice-settings"));
-      remove(false);message("已保存语音设置");
+      remove(false);edited(false);message(switching?"已切换，下次通话使用新配置":"已保存语音设置");
     }catch(e){message((e as Error).message);}finally{saving(false);}
   }
   return <form className="ui-section" onSubmit={e=>{e.preventDefault();void save();}}>
@@ -93,34 +125,60 @@ function Service(){
       <div className="voice-row"><strong>语音助手</strong><label><input type="checkbox" checked={data.enabled}
         onChange={e=>patch({enabled:e.target.checked})}/> 启用</label></div>
       <small>语音发送至所选服务商，可能产生费用。请在安静环境使用。{!local&&"请在主电脑修改。"}</small>
+      <div className="voice-profiles">
+        <div className="voice-row"><strong>当前使用</strong><span>{active?.name??data.profileName}</span></div>
+        {local&&<div className="voice-profile-picker">
+          <select aria-label="选择语音配置" value={data.profileId} onChange={e=>void choose(e.target.value)}>
+            {data.profiles?.map(p=><option key={p.id} value={p.id}>{p.name} · {p.provider==="qwen"?"通义千问":"OpenAI"}</option>)}
+            {creating&&<option value="new">新配置</option>}
+          </select>
+          <button type="button" className="ui-button ui-button--secondary ui-button--compact" disabled={creating} onClick={()=>void choose("new")}>新增配置</button>
+        </div>}
+        {switching&&<small>保存后下次通话使用，原配置保留。</small>}
+        {switching&&selected&&<div className="voice-row">
+          <button type="button" className="text-button voice-remove" onClick={()=>void deleteProfile()}>删除此配置</button>
+          {!dirty&&!key&&!clear&&<button className="ui-button ui-button--primary ui-button--compact">切换到此配置</button>}
+        </div>}
+        {local&&<label>配置名称<input required maxLength={48} value={data.profileName} placeholder="例如：日常、备用"
+          onChange={e=>edit({profileName:e.target.value})}/></label>}
+      </div>
       <div className="voice-fields">
         <label>服务商<select value={data.provider} onChange={e=>{
           const provider=e.target.value as Options["provider"];replace("");remove(false);
-          patch({provider,model:models[provider],endpoint:"",workspaceId:""});
+          edit({provider,model:models[provider],voice:"",endpoint:"",workspaceId:""});
         }}><option value="openai">OpenAI</option><option value="qwen">通义千问</option></select></label>
-        <label>模型 ID<input required value={data.model} onChange={e=>patch({model:e.target.value})}/></label>
-        <label>Endpoint（选填）<input value={data.endpoint??""} placeholder="默认地址" onChange={e=>patch({endpoint:e.target.value})}/></label>
-        <label>Workspace ID（选填）<input value={data.workspaceId??""} onChange={e=>patch({workspaceId:e.target.value})}/></label>
+        <label>模型 ID<input required value={data.model} onChange={e=>edit({model:e.target.value,
+          voice:e.target.value.trim()===data.model.trim()?data.voice:""})}/></label>
+        {data.voiceCatalog&&<label>回复音色<select value={data.voice} disabled={!voices} onChange={e=>edit({voice:e.target.value})}>
+          <option value="">模型默认</option>
+          {voices?.map(v=><option key={v.id} value={v.id}>{data.provider==="qwen"?v.name+" · "+v.id:v.name}</option>)}
+        </select></label>}
+        <label>每月预算提示<input type="number" min="0" step="any" placeholder="选填，仅作提示" value={data.monthlyBudgetHint??""}
+          onChange={e=>edit({monthlyBudgetHint:e.target.value?Number(e.target.value):undefined})}/></label>
+      </div>
+      {data.voiceCatalog&&!voices&&<small>此模型暂无可选音色，将使用模型默认音色。</small>}
+      <div className="voice-fields">
+        <label>Endpoint（选填）<input value={data.endpoint??""} placeholder="默认地址" onChange={e=>{replace("");edit({endpoint:e.target.value});}}/></label>
+        <label>Workspace ID（选填）<input value={data.workspaceId??""} onChange={e=>{replace("");edit({workspaceId:e.target.value});}}/></label>
       </div>
       <label>API Key {data.hasKey?"····"+(data.keySuffix??""):"未配置"}
         <input autoComplete="new-password" type="password" disabled={clear} value={key}
-          placeholder={local?"输入新密钥替换，留空保留":"仅主电脑可修改"} onChange={e=>replace(e.target.value)}/></label>
+          placeholder={!local?"仅主电脑可修改":data.hasKey?"留空保留本配置的密钥":"输入此配置的密钥"} onChange={e=>replace(e.target.value)}/></label>
       {local&&data.hasKey&&<label><input type="checkbox" checked={clear} onChange={e=>{replace("");remove(e.target.checked);}}/> 保存时清空密钥</label>}
+      <strong className="voice-shared">通话与权限 · 所有配置共用</strong>
       <div className="voice-fields">
-        <label>每月预算提示<input type="number" min="0" step="any" placeholder="选填，仅作提示" value={data.monthlyBudgetHint??""}
-          onChange={e=>patch({monthlyBudgetHint:e.target.value?Number(e.target.value):undefined})}/></label>
         <label>静音挂断（15–120 秒）<input type="number" required min="15" max="120" value={data.silenceHangupSeconds||""}
           onChange={e=>patch({silenceHangupSeconds:Number(e.target.value)})}/></label>
         <label>单次上限（30–600 秒）<input type="number" required min="30" max="600" value={data.maxCallSeconds||""}
           onChange={e=>patch({maxCallSeconds:Number(e.target.value)})}/></label>
       </div>
       <label><input type="checkbox" checked={data.allowRemoteVoice} onChange={e=>patch({allowRemoteVoice:e.target.checked})}/> 允许已配对的远程全控页使用语音</label>
-      <strong>可访问的小组</strong><small>未勾选的小组不可访问。发送消息仍需逐次确认。</small>
+      <strong>可访问的小组</strong><small>未勾选的小组不可访问。切换配置不会改变授权。</small>
       {topics.map(t=><label key={t.id}><input type="checkbox" checked={data.allowedTopicIds.includes(t.id)}
         onChange={e=>patch({allowedTopicIds:e.target.checked?[...data.allowedTopicIds,t.id]:data.allowedTopicIds.filter(id=>id!==t.id)})}/> {t.name} · {t.project}</label>)}
     </fieldset>
     <div className="voice-row"><span>余额未知 · <a href={data.provider==="openai"?"https://platform.openai.com/settings/organization/billing/overview":"https://billing-cost.console.aliyun.com/"} target="_blank" rel="noreferrer">查看账单 ↗</a></span>
-      {local&&<button className="ui-button ui-button--primary" disabled={busy}>保存语音设置</button>}</div>
+      {local&&<button className="ui-button ui-button--primary" disabled={busy}>{busy?"正在保存…":switching?"保存并使用":"保存语音设置"}</button>}</div>
     <span role="status">{note}</span>
   </form>;
 }

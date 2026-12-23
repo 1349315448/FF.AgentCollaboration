@@ -26,6 +26,8 @@ internal static class VoiceEndpoints
         group.MapGet("/settings",(VoiceGateway gateway,HttpContext http)=>gateway.Configuration(Page(http)));
         group.MapPut("/settings",(VoiceGateway gateway,HttpContext http,VoiceOptions input)=>
             gateway.Configuration(Page(http),input)).RequirePhysicalLocalPage();
+        group.MapDelete("/settings/profiles/{id}",(VoiceGateway gateway,HttpContext http,string id,string version)=>
+            gateway.RemoveProfile(Page(http),id,version)).RequirePhysicalLocalPage();
         group.MapGet("/availability",(VoiceGateway gateway,HttpContext http)=>gateway.Availability(Page(http)));
         group.MapGet("/audit",(VoiceGateway gateway,HttpContext http,int? limit)=>gateway.History(Page(http),limit??100));
         group.MapGet("/tools",(VoiceGateway gateway,HttpContext http)=>gateway.Discover(Page(http)));

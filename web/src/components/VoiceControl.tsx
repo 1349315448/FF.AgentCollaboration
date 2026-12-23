@@ -77,6 +77,13 @@ export function VoiceControl({settings}:{settings:boolean}){
   const [left,count]=useState(-1),[busy,wait]=useState(false);
   const [slot,setSlot]=useState<HTMLElement|null>(null);
   const call=useRef<ReturnType<typeof callVoice>|null>(null);
+  const meter=useRef<HTMLSpanElement>(null);
+  function level(value:number){
+    const el=meter.current;
+    if(!el)return;
+    el.dataset.sound=String(value>0);
+    el.style.setProperty("--volume",String(value));
+  }
   const pending=useRef<Draft|undefined>(undefined);
   const deciding=useRef(false);
   const [seconds,tick]=useState<number|null>(null);
@@ -96,7 +103,7 @@ export function VoiceControl({settings}:{settings:boolean}){
   function begin(){
     if(call.current||!enabled||pending.current||document.hidden||settings)return;
     count(-1);mute(false);note("");label("正在连接");
-    try{call.current=callVoice("continuous",{end:done,status:label,silence:count});}
+    try{call.current=callVoice("continuous",{end:done,status:label,level,silence:count});}
     catch{done("此浏览器不支持语音通话");}
   }
   async function decide(action:"cancel"|"confirm"){
@@ -171,7 +178,7 @@ export function VoiceControl({settings}:{settings:boolean}){
     let seq=0;
     function close(){discard();}
     function preference(e:StorageEvent){if(pending.current&&(e.key===autoKey||e.key===null))close();}
-    function changed(){close();refresh();}
+    function changed(){if(pending.current)discard();refresh();}
     function visibility(){if(document.hidden)close();else refresh();}
     function refresh(){
       if(locked)return;
@@ -219,7 +226,7 @@ export function VoiceControl({settings}:{settings:boolean}){
       window.removeEventListener("offline",close);
     };
   },[]);
-  useEffect(()=>{if(settings)discard();},[settings]);
+  useEffect(()=>{if(settings&&pending.current)discard();},[settings]);
   useEffect(()=>{
     function key(e:KeyboardEvent){
       if(e.key==="Escape"&&(call.current||draft)){
@@ -238,7 +245,7 @@ export function VoiceControl({settings}:{settings:boolean}){
   });
   const playing=status==="正在播放";
   const state=draft?"confirm":notice?"notice":playing?"playing":muted?"muted":"listening";
-  const caption=playing?"播报中":muted?"已静音":status==="连续通话"?"聆听中":"连接中";
+  const caption=playing?"播报中":muted?"已静音":status;
   return <>
     {enabled&&slot&&createPortal(<button type="button" className="voice-toggle" aria-label="语音助手"
       title="语音助手 (Alt+Space)" disabled={!!draft||!!status||busy} onClick={begin}><Wave/></button>,slot)}
@@ -254,7 +261,9 @@ export function VoiceControl({settings}:{settings:boolean}){
           <button disabled={busy} className="voice-send" onClick={()=>void decide("confirm")}>发送</button>
         </div>
       </div>:notice?<span className="voice-notice" title={notice}>{notice}</span>:<>
-        <Wave/>
+        {playing?<svg className="voice-speaker" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/>
+        </svg>:<span ref={meter} className="voice-wave voice-meter" aria-hidden="true"><i/><i/><i/><i/><i/></span>}
         <span className="voice-state">{caption}{left>=0&&" · "+left+"s 后挂断"}</span>
         <button aria-label="静音" title={muted?"取消静音":"静音"} aria-pressed={muted}
           onClick={()=>{call.current?.setMuted(!muted);mute(!muted);}}>

@@ -42,18 +42,24 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
         }
     }
 
-    internal void End(VoiceScope owner,string mode,string outcome,long start,CancellationToken revisionAtStart)
+    internal bool End(VoiceScope owner,string mode,string outcome,long start,CancellationToken revisionAtStart,string? profileId)
     {
         lock(gate)
         {
             using var db=new WorkbenchStore(startup.Root);
+            bool disabled=false;
             if(outcome=="quota_exhausted" && !revisionAtStart.IsCancellationRequested)
             {
                 var current=settings.Read(db);
-                settings.Disable(db,current);
-                Invalidate(db);
+                if(current.Selected.Id==(profileId??"default"))
+                {
+                    settings.Disable(db,current);
+                    Invalidate(db);
+                    disabled=true;
+                }
             }
             Log(db,owner,mode,"voice_session",null,null,null,outcome,start);
+            return disabled;
         }
     }
 
@@ -80,11 +86,33 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
         {
             Active(owner);
             using var db=new WorkbenchStore(startup.Root);
-            if(change==null) return VoiceSettings.View(settings.Read(db));
+            var old=settings.Read(db);
+            if(change==null) return VoiceSettings.View(old,owner.Local);
             if(!owner.Local) throw Denied();
-            var saved=settings.Save(db,change);
+            var saved=settings.Save(db,old,change);
+            // 切换配置或仅换音色时，现有连接沿用原会话。服务和权限变更仍立即停流。
+            var prior=old.Selected.Id==saved.Selected.Id?old.Selected:
+                old.Alternatives.FirstOrDefault(p=>p.Id==saved.Selected.Id);
+            if((prior!=null && (prior with {Voice=saved.Voice})!=saved.Selected) ||
+                old.Enabled!=saved.Enabled ||
+                old.AllowRemoteVoice!=saved.AllowRemoteVoice || old.DefaultMode!=saved.DefaultMode ||
+                old.SilenceHangupSeconds!=saved.SilenceHangupSeconds || old.MaxCallSeconds!=saved.MaxCallSeconds ||
+                !(old.AllowedTopicIds??[]).ToHashSet().SetEquals(saved.AllowedTopicIds??[]))
+                Invalidate(db);
+            return VoiceSettings.View(saved,true);
+        }
+    }
+
+    internal object RemoveProfile(VoiceScope owner,string id,string version)
+    {
+        lock(gate)
+        {
+            Active(owner);
+            if(!owner.Local) throw Denied();
+            using var db=new WorkbenchStore(startup.Root);
+            var saved=settings.Remove(db,id,version);
             Invalidate(db);
-            return VoiceSettings.View(saved);
+            return VoiceSettings.View(saved,true);
         }
     }
 

@@ -26,17 +26,19 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         var start=Clock.GetTimestamp();
         var end=Cancelled;
         CancellationToken revision=default;
+        string? profileId=null;
         bool opened=false;
         using var socket=new ClientWebSocket();
         try
         {
             var (options,revoked)=gateway.Start(owner);
             revision=revoked;
+            profileId=options.ProfileId;
             opened=true;
             if(Environment.TickCount64<retryAfter)end=Limited;
             else
             {
-                var provider=VoiceProvider.Create(options.Provider);
+                var provider=VoiceProvider.Create(options);
                 var target=provider.Configure(socket,options);
                 var tools=VoiceProvider.Functions(gateway.Discover(owner));
                 using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(disconnected,revoked,
@@ -69,7 +71,11 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
             socket.Abort();
             try
             {
-                if(opened)gateway.End(owner,mode,end.Outcome,start,revision);
+                if(opened)
+                {
+                    var disabled=gateway.End(owner,mode,end.Outcome,start,revision,profileId);
+                    if(end==Quota && !disabled)end=new("quota_exhausted","原语音配置额度已用尽，当前配置未停用");
+                }
                 await Finish(browser,end);
             }
             finally {Volatile.Write(ref occupied,0);}
@@ -133,7 +139,7 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         var client=Read(browser,32768,disconnected);
         var connect=upstream.ConnectAsync(target,ct);
         var first=await Task.WhenAny(connect,client,Task.Delay(10000,ct));
-        if(first!=connect)return first==client?Cancelled:Error;
+        if(first!=connect)return first==client?Cancelled:new("error","语音服务连接超时，已挂断");
         await connect;
         var vocabulary=gateway.Call(owner,"voice_members",new(),mode,ct,vocabularyOnly:true);
         var instructions=VoiceProvider.Instructions(JsonSerializer.SerializeToElement(vocabulary));
@@ -142,6 +148,7 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
         var tick=timer.WaitForNextTickAsync(ct).AsTask();
         bool ready=false,committed=false,follow=false;
+        bool heard=false,speech=false,waiting=false,answered=false;
         var last=Clock.GetTimestamp();
         int countdown=-1;
         var calls=new HashSet<string>();
@@ -153,8 +160,11 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
             {
                 await tick;
                 tick=timer.WaitForNextTickAsync(ct).AsTask();
-                var left=options.SilenceHangupSeconds-(int)Clock.GetElapsedTime(last).TotalSeconds;
-                if(left<=0)return new("cancelled","静音超时，已挂断");
+                var elapsed=Clock.GetElapsedTime(last).TotalSeconds;
+                if(!ready && elapsed>=10)return new("error","语音服务未就绪，已挂断");
+                var left=options.SilenceHangupSeconds-(int)elapsed;
+                if(left<=0)return new("cancelled",waiting?"等待语音回复超时，已挂断":
+                    speech?"未检测到说话结束，已挂断":heard?"有收音但服务未识别语音，已挂断":"静音超时，已挂断");
                 if(left!=countdown && (left<=10 || countdown>=0)){
                     countdown=left<=10?left:-1;
                     await Send(browser,new {type="silence",seconds=countdown},ct);
@@ -174,7 +184,10 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
                     var data=(string?)input["data"]??"";
                     var pcm=Convert.FromBase64String(data);
                     if(pcm.Length is 0 or >16384 || pcm.Length%2!=0)return Error;
-                    if(!continuous && HasSound(pcm))last=Clock.GetTimestamp();
+                    if(HasSound(pcm)){
+                        if(!continuous)last=Clock.GetTimestamp();
+                        else heard=true;
+                    }
                     await Send(upstream,new {type="input_audio_buffer.append",audio=data},ct);
                 }else if(action=="commit" && !continuous){
                     committed=true;
@@ -193,11 +206,21 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
                     ready=true;
                     await Send(browser,new {type="ready",rate=provider.Rate},ct);
                     break;
-                case "input_audio_buffer.speech_started":
-                case "input_audio_buffer.speech_stopped":last=Clock.GetTimestamp();break;
+                case "input_audio_buffer.speech_started" when continuous:
+                case "input_audio_buffer.speech_stopped" when continuous:
+                    speech=(string?)ev["type"]=="input_audio_buffer.speech_started";
+                    waiting=!speech;
+                    answered=false;
+                    last=Clock.GetTimestamp();
+                    await Send(browser,new {type="speech",active=speech},ct);
+                    break;
                 case "response.output_audio.delta":
                 case "response.audio.delta":
                     var bytes=Convert.FromBase64String((string?)ev["delta"]??"");
+                    if(bytes.Length==0)break;
+                    answered=true;
+                    heard=waiting=speech=false;
+                    last=Clock.GetTimestamp();
                     for(int i=0;i<bytes.Length;i+=6000)
                         await Send(browser,new {type="audio",data=Convert.ToBase64String(bytes,i,Math.Min(6000,bytes.Length-i))},ct);
                     break;
@@ -223,6 +246,9 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
                     if((string?)ev["response"]?["status"]=="failed")return Failure(ev);
                     if(follow){follow=false;await Send(upstream,new {type="response.create"},ct);}
                     else if(committed)return new("executed","已完成");
+                    else if(continuous && !answered && !speech)
+                        await Send(browser,new {type="no-audio"},ct);
+                    answered=false;
                     break;
             }
             source=Read(upstream,1024*1024,ct);

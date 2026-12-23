@@ -18,6 +18,12 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
      window.tracks=[];
      const get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
      navigator.mediaDevices.getUserMedia=async options=>{
+       if(window.simulate){
+         const ctx=new AudioContext(),osc=ctx.createOscillator(),level=ctx.createGain(),out=ctx.createMediaStreamDestination();
+         osc.connect(level);level.connect(out);osc.start();level.gain.value=0;
+         window.simulate={ctx,level};window.tracks.push(...out.stream.getTracks());
+         return out.stream;
+       }
        const stream=await get(options);window.tracks.push(...stream.getTracks());return stream;
      };
    });
@@ -75,6 +81,30 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
        await p.keyboard.press("Escape");await closed();
      }
    }
+   await p.evaluate(()=>window.simulate=true);
+   await start("ui-feedback");
+   await island.getByText(/连接中/).waitFor();
+   await listen.waitFor();
+   const meter=island.locator(".voice-meter");
+   await island.locator('.voice-meter[data-sound=false]').waitFor();
+   assert.equal(await meter.evaluate(el=>getComputedStyle(el,"::before").height),"2px");
+   await shot("quiet");
+   if(width===390&&colorScheme==="light")await island.getByText(/未检测到声音/).waitFor();
+   await p.evaluate(()=>window.simulate.level.gain.value=.18);
+   await island.locator('.voice-meter[data-sound=true]').waitFor();
+   await island.getByText(/已检测到语音/).waitFor();
+   assert.ok(await island.locator(".voice-state").evaluate(el=>el.offsetHeight<=Math.ceil(parseFloat(getComputedStyle(el).lineHeight))));
+   await shot("input");
+   await p.evaluate(()=>window.simulate.level.gain.value=0);
+   await island.getByText(/等待回复/).waitFor();
+   await shot("waiting");
+   await island.getByText("播报中").waitFor();
+   await island.locator(".voice-speaker").waitFor();
+   await listen.waitFor();
+   await stop.click();await closed();
+   await p.evaluate(()=>{void window.simulate.ctx.close();window.simulate=false;});
+   await start("ui-empty");await island.getByText(/服务未返回语音/).waitFor();await closed();
+   console.log("PASS",width,colorScheme,"ready gate, flat/sound, vendor speech, waiting, playback, no-audio");
    await start("idle");await listen.waitFor();await shot("listen");
    assert.equal(await island.evaluate(el=>getComputedStyle(el).borderRadius),"999px");
    const mute=p.getByRole("button",{name:"静音",exact:true});

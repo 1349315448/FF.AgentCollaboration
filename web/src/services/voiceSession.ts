@@ -6,8 +6,17 @@ export interface Card {confirmCardId:string;topicId:string;recipientId:string;ve
 export interface Draft {card:Card;topic:string;recipient:string}
 interface CallEvents {
   status:(text:string)=>void;
+  level?:(value:number)=>void;
   silence:(seconds:number)=>void;
   end:(text:string,draft?:Draft)=>void;
+}
+
+// RMS of this one capture block. Ignore quiet background noise and compress loud peaks.
+export function microphoneLevel(data:Float32Array){
+  let sum=0;
+  for(const sample of data)sum+=sample*sample;
+  const rms=Math.sqrt(sum/data.length);
+  return rms>.008?Math.min(1,Math.sqrt(rms*4)):0;
 }
 
 function pcm(data:Float32Array,ratio:number){
@@ -30,13 +39,35 @@ export function callVoice(mode:Mode,events:CallEvents){
   let ended=false,released=false,rate=0,samples=0,playUntil=0,draining=false;
   const pending:Float32Array[]=[];
   let timeout=0,muted=false,playing=false;
+  let phase="聆听中",since=performance.now(),firstSound=0,lastSample=0,lastLabel="";
+  function progress(next:string){
+    phase=next;since=performance.now();firstSound=0;
+    refresh();
+  }
+  function refresh(){
+    if(!continuous||ended||playing||muted)return;
+    const now=performance.now();
+    if(now-lastSample>250)events.level?.(0);
+    let label=phase;
+    if(!rate)label="连接中";
+    else if(!mic)label="请允许麦克风";
+    else if(now-Math.max(lastSample,since)>3000)label="未采到音频，请检查麦克风";
+    else if(phase==="聆听中"){
+      if(firstSound && now-firstSound>=4000)label="有收音，服务未识别语音";
+      else if(!firstSound && now-since>=4000)label="未检测到声音";
+    }else if(phase==="等待回复" && now-since>=8000)label="服务暂未回复";
+    if(lastLabel!==label){lastLabel=label;events.status(label);}
+  }
+  const monitor=continuous?window.setInterval(refresh,300):0;
+  const connectTimeout=window.setTimeout(()=>{if(!rate)finish("语音服务连接超时，已挂断");},12000);
   function syncMic(){
     mic?.getAudioTracks().forEach(track=>track.enabled=!muted&&!playing);
   }
   function setMuted(value:boolean){
     if(ended)return;
     muted=value;
-    if(muted)pending.length=0;
+    if(muted){pending.length=0;events.level?.(0);}
+    else if(phase==="聆听中")progress(phase);
     syncMic();
   }
   setVoiceCallActive(true);
@@ -47,6 +78,9 @@ export function callVoice(mode:Mode,events:CallEvents){
   function finish(message="",draft?:Draft){
     if(ended)return;
     ended=true;
+    clearTimeout(connectTimeout);
+    clearInterval(monitor);
+    events.level?.(0);
     clearTimeout(timeout);
     pending.length=0;
     stopMic();
@@ -64,6 +98,13 @@ export function callVoice(mode:Mode,events:CallEvents){
   }
   function push(data:Float32Array){
     if(ended||released||muted||playing||context.currentTime<playUntil)return;
+    if(continuous){
+      lastSample=performance.now();
+      const level=microphoneLevel(data);
+      events.level?.(level);
+      if(level && !firstSound)firstSound=lastSample;
+      refresh();
+    }
     samples+=data.length;
     if(rate)send("audio",pcm(data,context.sampleRate/rate));
     else if(samples<context.sampleRate*10)pending.push(data.slice());
@@ -85,7 +126,7 @@ export function callVoice(mode:Mode,events:CallEvents){
     source.buffer=buffer;source.connect(context.destination);
     const at=Math.max(context.currentTime,playUntil);
     source.start(at);playUntil=at+buffer.duration;
-    if(continuous){playing=true;syncMic();}
+    if(continuous){playing=true;events.level?.(0);syncMic();}
     events.status("正在播放");
     source.onended=()=>{
       source.disconnect();
@@ -93,7 +134,9 @@ export function callVoice(mode:Mode,events:CallEvents){
       if(draining)finish();
       else if(continuous){
         playing=false;syncMic();
-        events.status("连续通话");
+        lastLabel="";
+        progress("聆听中");
+        if(muted)events.status("聆听中");
       }
     };
   }
@@ -101,11 +144,15 @@ export function callVoice(mode:Mode,events:CallEvents){
     if(ended)return;
     const msg=JSON.parse(e.data);
     if(msg.type==="ready"){
+      clearTimeout(connectTimeout);
       rate=msg.rate;
+      progress("聆听中");
       for(const data of pending)send("audio",pcm(data,context.sampleRate/rate));
       pending.length=0;
       if(released)send("commit");
-    }else if(msg.type==="audio")play(msg.data);
+    }else if(msg.type==="speech")progress(msg.active?"已检测到语音":"等待回复");
+    else if(msg.type==="no-audio")finish("服务未返回语音，请检查模型或重试");
+    else if(msg.type==="audio")play(msg.data);
     else if(msg.type==="silence")events.silence(msg.seconds);
     else if(msg.type==="card")finish("",{card:msg.card,topic:msg.topic,recipient:msg.recipient});
     else if(msg.type==="end"){
@@ -132,7 +179,8 @@ export function callVoice(mode:Mode,events:CallEvents){
       node=context.createScriptProcessor(2048,1,1);
       node.onaudioprocess=e=>push(e.inputBuffer.getChannelData(0));
       source.connect(node);node.connect(context.destination);
-      if(!playing)events.status(continuous?"连续通话":"正在录音");
+      if(continuous)refresh();
+      else if(!playing)events.status("正在录音");
     }catch{finish("无法使用麦克风，请检查浏览器权限");}
   }
   void capture();

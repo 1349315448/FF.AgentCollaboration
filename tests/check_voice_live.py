@@ -29,6 +29,7 @@ def tls(root):
 
 def run(tmp,exe):
     secret="dummy-"+new_id()
+    second_key="dummy-"+new_id()
     sample=base64.b64encode(bytes([11,12])*4000).decode()
     trace=[]
     errors=[]
@@ -40,7 +41,8 @@ def run(tmp,exe):
             send("response.function_call_arguments.done",name=name,call_id=new_id(),arguments=json.dumps(args))
         try:
             trace.append("connected")
-            assert ws.request.headers["Authorization"]=="Bearer "+secret
+            expected_key=second_key if scenario=="alternate" else secret
+            assert ws.request.headers["Authorization"]=="Bearer "+expected_key
             assert "model=" in ws.request.path
             session=json.loads(ws.recv(timeout=8))["session"]
             assert {t["name"] for t in session["tools"]}=={"voice_status","voice_summary","voice_members","voice_prepare_message"}
@@ -51,9 +53,22 @@ def run(tmp,exe):
             assert all(x not in guide for x in ("隔离组","外部测试员","<",">","\n","\r",secret))
             qwen="input_audio_format" in session
             print("PASS scoped instructions", "DashScope" if qwen else "OpenAI",len(words))
-            if qwen:assert ws.request.headers["X-DashScope-WorkSpace"]=="example"
+            output=session.get("audio",{}).get("output",{})
+            if qwen:
+                assert ws.request.headers["X-DashScope-WorkSpace"]=="example"
+                if scenario=="voice-qwen":
+                    assert session["voice"]=="Theo Calm" and "voice" not in output
+                elif scenario=="voice-38":
+                    assert output["voice"]=="Zane" and "voice" not in session
+                else:
+                    assert "voice" not in session and "voice" not in output
+            else:
+                assert "voice" not in session
+                if scenario=="voice-openai":assert output["voice"]=="cedar"
+                elif scenario=="voice-default":assert "voice" not in output
             vad=session["turn_detection"] if qwen else session["audio"]["input"]["turn_detection"]
             trace.append(("qwen" if qwen else "openai","vad" if vad else "ptt"))
+            if scenario=="ui-feedback":time.sleep(.9)
             send("session.updated")
             if scenario in ("quota","billing"):send("error",error={"code":"insufficient_quota" if scenario=="quota" else "billing_not_active","message":secret})
             credit={"code":"credit_balance_exhausted"}
@@ -70,6 +85,25 @@ def run(tmp,exe):
                 trace.append(kind)
                 if kind=="input_audio_buffer.append":
                     assert base64.b64decode(event["audio"])
+                    if scenario=="old-quota":
+                        send("error",error={"code":"insufficient_quota"})
+                        continue
+                    if scenario=="ui-feedback":
+                        if index==0 and any(base64.b64decode(event["audio"])):
+                            index+=1
+                            send("input_audio_buffer.speech_started")
+                            time.sleep(1)
+                            send("input_audio_buffer.speech_stopped")
+                            time.sleep(1)
+                            send("response.output_audio.delta",delta=base64.b64encode(bytes([11,12])*24000).decode())
+                            send("response.done",response={"status":"completed"})
+                        continue
+                    if scenario=="ui-empty":
+                        if index==0:
+                            index+=1
+                            send("input_audio_buffer.speech_stopped")
+                            send("response.done",response={"status":"completed"})
+                        continue
                     if scenario.startswith("ui-") and index==0:
                         index+=1
                         if scenario=="ui-echo":
@@ -143,6 +177,58 @@ def run(tmp,exe):
             with urlopen(base+"/api/events?page="+page,timeout=120) as stream:
                 assert stream.readline()
                 config()
+                if "--voices" in sys.argv:
+                    for scenario,provider_name,extra in [
+                        ("voice-default","qwen",{}),
+                        ("voice-qwen","qwen",dict(voice="Theo Calm")),
+                        ("voice-default","qwen",dict(voice="")),
+                        ("voice-38","qwen",dict(model="qwen3.8-omni-flash-realtime",voice="Zane")),
+                        ("voice-openai","openai",dict(voice="cedar")),
+                        ("voice-default","openai",dict(voice=""))]:
+                        config(provider_name,**extra)
+                        with start("continuous") as ws:
+                            ready(ws,16000 if provider_name=="qwen" else 24000)
+                            if scenario=="voice-openai":
+                                config("openai",voice="")
+                            ws.send('{"type":"cancel"}')
+                            assert read(ws)["outcome"]=="cancelled"
+                        check_closed()
+                        assert not errors
+                        print("PASS wire",provider_name,extra.get("voice") or "default")
+                    assert trace.count("connected")==6
+                    return
+                if "--profiles" in sys.argv:
+                    def switch(body):
+                        status,res=http(base,"/api/voice/settings",body,"PUT",**headers)
+                        assert status==200 and secret not in str(res) and second_key not in str(res)
+                        return res
+                    old=http(base,"/api/voice/settings",**headers)[1]
+                    scenario="old-quota"
+                    with start("continuous") as ws:
+                        ready(ws)
+                        new=switch(dict(old,profileId="new",profileName="备用服务",provider="qwen",
+                            model="mock-alternate",apiKey=second_key))
+                        ws.send(json.dumps(dict(type="audio",data=sample)))
+                        event=read(ws)
+                        assert event["outcome"]=="quota_exhausted" and "未停用" in event["message"]
+                    check_closed()
+                    assert http(base,"/api/voice/settings",**headers)[1]["enabled"]
+                    scenario="alternate"
+                    with start("continuous") as ws:
+                        ready(ws,16000)
+                        switch(dict(old,version=new["version"]))
+                        ws.send('{"type":"cancel"}')
+                        assert read(ws)["outcome"]=="cancelled"
+                    check_closed()
+                    scenario="echo"
+                    with start("continuous") as ws:
+                        ready(ws)
+                        ws.send(json.dumps(dict(type="audio",data=sample)))
+                        assert read(ws)["type"]=="audio"
+                    check_closed()
+                    assert not errors
+                    print("PASS distinct provider credentials / active stream stays / late quota isolated / original restored")
+                    return
                 if "--ui" in sys.argv:
                     out=Path(sys.argv[sys.argv.index("--ui")+1]).resolve()
                     out.mkdir(exist_ok=True)
@@ -151,6 +237,8 @@ def run(tmp,exe):
                     try:
                         for line in proc.stdout:
                             if line.startswith("mode "):
+                                # The browser can stop its track before the host closes the previous provider.
+                                if trace and trace[-1]!="closed":check_closed()
                                 scenario=line.split()[1]
                                 proc.stdin.write("ok\n");proc.stdin.flush()
                             else:print(line.strip())

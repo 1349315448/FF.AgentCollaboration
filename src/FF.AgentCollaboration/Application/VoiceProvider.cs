@@ -34,7 +34,8 @@ internal abstract class VoiceProvider
     internal abstract int Rate {get;}
     protected abstract string Address(VoiceOptions options);
     internal abstract object Update(object tools,bool continuous,string instructions);
-    internal static VoiceProvider Create(string name)=>name=="qwen"?new DashScope():new OpenAi();
+    internal static VoiceProvider Create(VoiceOptions options)=>options.Provider=="qwen"
+        ?new DashScope(options.Voice,options.Model==VoiceCatalog.Qwen38):new OpenAi(options.Voice);
 
     internal Uri Configure(ClientWebSocket socket,VoiceOptions options)
     {
@@ -51,21 +52,22 @@ internal abstract class VoiceProvider
         .EnumerateArray().Select(t=>new {type="function",name=t.GetProperty("name"),description=t.GetProperty("description"),
             parameters=t.GetProperty("inputSchema")}).ToArray();
 
-    private sealed class OpenAi:VoiceProvider
+    private sealed class OpenAi(string? voice):VoiceProvider
     {
         internal override int Rate=>24000;
         protected override string Address(VoiceOptions options)=>"wss://api.openai.com/v1/realtime";
         internal override object Update(object tools,bool continuous,string instructions)
         {
             var format=new {type="audio/pcm",rate=Rate};
+            object output=string.IsNullOrEmpty(voice)?new {format}:new {format,voice};
             return new {type="session.update",session=new {type="realtime",instructions,tools,
                 output_modalities=new[]{"audio"},audio=new {
                     input=new {format,turn_detection=continuous?new {type="server_vad"}:null},
-                    output=new {format,voice="marin"}}}};
+                    output}}};
         }
     }
 
-    private sealed class DashScope:VoiceProvider
+    private sealed class DashScope(string? voice,bool nestedVoice):VoiceProvider
     {
         internal override int Rate=>16000;
         protected override string Address(VoiceOptions options)
@@ -74,10 +76,20 @@ internal abstract class VoiceProvider
                 throw new WorkbenchError("请在主电脑填写百炼 Workspace ID 或 Endpoint");
             return $"wss://{options.WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime";
         }
-        internal override object Update(object tools,bool continuous,string instructions)=>new {
-            event_id=Guid.NewGuid().ToString("N"),type="session.update",session=new {
-                instructions,tools,modalities=new[]{"text","audio"},voice="Cherry",
-                input_audio_format="pcm",output_audio_format="pcm",
-                turn_detection=continuous?new {type="server_vad"}:null}};
+        internal override object Update(object tools,bool continuous,string instructions)
+        {
+            // 默认音色必须省略字段，按键说话仍需显式发送 turn_detection=null。
+            var session=new Dictionary<string,object?> {
+                ["instructions"]=instructions,["tools"]=tools,["modalities"]=new[]{"text","audio"},
+                ["input_audio_format"]="pcm",["output_audio_format"]="pcm",
+                ["turn_detection"]=continuous?new {type="server_vad"}:null
+            };
+            if(!string.IsNullOrEmpty(voice))
+            {
+                if(nestedVoice)session["audio"]=new {output=new {voice}};
+                else session["voice"]=voice;
+            }
+            return new {event_id=Guid.NewGuid().ToString("N"),type="session.update",session};
+        }
     }
 }
