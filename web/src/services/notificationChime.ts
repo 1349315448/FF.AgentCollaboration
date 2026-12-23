@@ -12,6 +12,7 @@ export function saveChimes(value:ChimeSettings){localStorage.setItem(key,JSON.st
 let active=false,audio:AudioContext|undefined,last=-Infinity;
 const tones={approval:[523,698],interrupt:[330,247],reply:[660]};
 const sounding=new Set<OscillatorNode>();
+export function voiceCallActive(){return active;}
 export function setVoiceCallActive(value:boolean){
   active=value;
   if(value)for(const node of sounding)node.stop();

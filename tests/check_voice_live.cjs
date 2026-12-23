@@ -34,10 +34,10 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
      const response=await r.fetch(),data=await response.json();
      await r.fulfill({response,json:{...data,alerts:alert?[alert]:[]}});
    });
-   await p.route("**/api/voice/tools/voice_members",async r=>{
+   await p.route("**/api/voice/eligible",async r=>{
      const response=await r.fetch(),data=await response.json();
-     if(duplicate)data.push({...data.find(m=>m.name==="小林"),recipientId:"duplicate"});
-     await r.fulfill({response,json:data});
+
+     await r.fulfill({response,json:duplicate?false:data});
    });
    const requests=[];
    p.on("request",r=>{if(/voice\/(confirm|cancel)$/.test(r.url()))requests.push(r.url().split("/").pop());});
@@ -58,6 +58,19 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
      assert.equal(await field.inputValue(),original);
      assert.equal(await p.locator(".voice-island textarea,#voice-input-slot,.voice-mic").count(),0);
      assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+     if(width===390 && ["quiet","speaking","playing","muted","both","short","countdown"].includes(label)){
+       const overlaps=await p.evaluate(()=>{
+         const controls=[...document.querySelectorAll(".project-switcher-button,.topbar-right,.chat-header button")];
+         return [...document.querySelectorAll(".voice-island,.global-island")].flatMap(item=>{
+           const r=item.getBoundingClientRect();
+           return controls.filter(c=>{
+             const b=c.getBoundingClientRect();
+             return b.width && b.left<r.right && b.right>r.left && b.bottom>r.top && b.top<r.bottom;
+           }).map(c=>c.className);
+         });
+       });
+       assert.deepEqual(overlaps,[],label+":"+overlaps);
+     }
      await p.screenshot({path:out+"/"+width+"-"+label+"-"+colorScheme+".png"});
    }
    async function closed(){
@@ -87,30 +100,39 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
    await listen.waitFor();
    const meter=island.locator(".voice-meter");
    await island.locator('.voice-meter[data-sound=false]').waitFor();
-   assert.equal(await meter.evaluate(el=>getComputedStyle(el,"::before").height),"2px");
+   assert.equal(await meter.locator("i").count(),5);
+   assert.equal((await island.boundingBox()).height,30);
+   assert.equal(await meter.evaluate(el=>getComputedStyle(el.firstChild).animationName),"voice-breathe");
    await shot("quiet");
-   if(width===390&&colorScheme==="light")await island.getByText(/未检测到声音/).waitFor();
+   if(width===390&&colorScheme==="light")await island.getByText(/未识别/).waitFor();
    await p.evaluate(()=>window.simulate.level.gain.value=.18);
    await island.locator('.voice-meter[data-sound=true]').waitFor();
-   await island.getByText(/已检测到语音/).waitFor();
+   await island.getByText(/聆听中/).waitFor();await shot("speaking");
    assert.ok(await island.locator(".voice-state").evaluate(el=>el.offsetHeight<=Math.ceil(parseFloat(getComputedStyle(el).lineHeight))));
    await shot("input");
    await p.evaluate(()=>window.simulate.level.gain.value=0);
-   await island.getByText(/等待回复/).waitFor();
+   await island.getByText(/理解中/).waitFor();
    await shot("waiting");
    await island.getByText("播报中").waitFor();
-   await island.locator(".voice-speaker").waitFor();
+   await island.locator('.voice-meter[data-sound=true]').waitFor();
+   assert.equal(await meter.evaluate(el=>getComputedStyle(el).color),"rgb(103, 232, 249)");
+   await shot("playing");
+   await p.emulateMedia({reducedMotion:"reduce"});
+   assert.equal(await meter.evaluate(el=>getComputedStyle(el.firstChild).transitionDuration),"0s");
+   await p.emulateMedia({reducedMotion:"no-preference"});
    await listen.waitFor();
    await stop.click();await closed();
    await p.evaluate(()=>{void window.simulate.ctx.close();window.simulate=false;});
-   await start("ui-empty");await island.getByText(/服务未返回语音/).waitFor();await closed();
-   console.log("PASS",width,colorScheme,"ready gate, flat/sound, vendor speech, waiting, playback, no-audio");
+   await start("ui-empty");await island.getByText(/未识别/).waitFor();await closed();
+   console.log("PASS",width,colorScheme,"ready gate, breathing/sound, vendor speech, waiting, playback, no-audio");
    await start("idle");await listen.waitFor();await shot("listen");
+   if(width===390)assert.equal((await island.boundingBox()).y,8);
    assert.equal(await island.evaluate(el=>getComputedStyle(el).borderRadius),"999px");
-   const mute=p.getByRole("button",{name:"静音",exact:true});
+   const mute=island.locator(".voice-body");
    await mute.click();
    assert.equal(await mute.getAttribute("aria-pressed"),"true");
    assert.ok(await p.evaluate(()=>!window.tracks.at(-1).enabled));
+   assert.equal(await meter.evaluate(el=>getComputedStyle(el.firstChild).animationName),"none");
    await shot("muted");
    await mute.click();
    assert.ok(await p.evaluate(()=>window.tracks.at(-1).enabled));
@@ -118,7 +140,19 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
      topicId:"elsewhere",topicName:"交付组",project:"Project",createdAt:new Date().toISOString()};
    await p.evaluate(()=>window.dispatchEvent(new Event("ff:state-changed")));
    await p.locator(".global-island").waitFor();
+   await p.locator(".global-island").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
    await shot("both");
+   if(width===390){
+     const positions=()=>p.evaluate(()=>[document.querySelector(".global-island").getBoundingClientRect().top,
+       document.querySelector(".voice-island").getBoundingClientRect().top-document.querySelector(".global-island").getBoundingClientRect().bottom]);
+     assert.deepEqual(await positions(),[8,6]);
+     await p.evaluate(()=>{
+       Object.defineProperties(visualViewport,{offsetTop:{configurable:true,value:134},height:{configurable:true,value:420}});
+       visualViewport.dispatchEvent(new Event("resize"));visualViewport.dispatchEvent(new Event("scroll"));
+     });
+     await shot("keyboard");assert.deepEqual(await positions(),[142,6]);
+     await p.evaluate(()=>{delete visualViewport.offsetTop;delete visualViewport.height;visualViewport.dispatchEvent(new Event("resize"));});
+   }
    assert.ok(await island.evaluate(el=>el.getBoundingClientRect().top>=document.querySelector(".global-island").getBoundingClientRect().bottom));
    alert=null;await p.evaluate(()=>window.dispatchEvent(new Event("ff:state-changed")));
    await stop.click();await closed();
@@ -211,7 +245,7 @@ function mode(value){return new Promise(resolve=>{input.once("line",resolve);con
    await count.getByText("2s").waitFor();await count.getByText("1s").waitFor();
    await island.getByText("已发送").waitFor();
    assert.equal(requests.filter(x=>x==="confirm").length,2);
-   await start("quota");await island.getByText(/额度不足/).waitFor();
+   await start("quota");await island.getByText(/额度已尽/).waitFor();
    await shot("quota");await closed();
    assert.equal(await toggle.count(),0);
    assert.deepEqual(errors,[]);

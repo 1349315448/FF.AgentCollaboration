@@ -54,7 +54,7 @@ internal sealed partial class Workbench : BackgroundService
     internal WorkbenchView Snapshot(string? topicId, int recent = 6, bool alerts = false) =>
         WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow,alerts);
 
-    private WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
+    internal WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
         bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task)
     {
         terminals.TryGetValue(agent.Id, out var terminal);
@@ -75,7 +75,7 @@ internal sealed partial class Workbench : BackgroundService
             backingUpSessions.ContainsKey(agent.Id)?"backup":continuation,
             workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
             terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
-            canMerge,activity=="idle" && appearance.BackgroundWorking);
+            canMerge,activity=="idle" && appearance.BackgroundWorking,agent.IdleSleeping);
     }
 
     private static WindowActivityReconciler.Observation ObserveActivity(TerminalSession? terminal,bool online,string activity) =>

@@ -6,7 +6,9 @@ import {callVoice,type Draft} from "../services/voiceSession";
 import {autoEnabled,autoKey,routineMessage,uniqueRecipient} from "../services/voiceDelivery";
 import "../styles/voiceControl.css";
 
-interface Options {enabled:boolean}
+import {bindAnswer,briefingEnabled,leaveStandby,setAddress} from "../services/voiceBriefing";
+
+interface Options {enabled:boolean;addressAs?:string}
 function api<T>(route:string,body?:unknown){
   return request<T>("/voice/"+route,{method:body?"POST":"GET",headers:{"X-FF-View":pageId},body});
 }
@@ -28,7 +30,16 @@ function VoiceIsland({children,kind}:{children:ReactNode;kind:string}){
     const el=ref.current;
     if(!el)return;
     el.showPopover?.();
-    return ()=>{if(el.isConnected)el.hidePopover?.();};
+    const root=document.documentElement;
+    const measure=()=>root.style.setProperty("--mobile-voice-height",(el.offsetHeight+6)+"px");
+    const observer=new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return ()=>{
+      observer.disconnect();
+      root.style.removeProperty("--mobile-voice-height");
+      if(el.isConnected)el.hidePopover?.();
+    };
   },[host]);
   return createPortal(<aside className="voice-island" data-state={kind} ref={ref}
     popover="manual" aria-live="polite" aria-label="语音助手">{children}</aside>,host);
@@ -73,6 +84,8 @@ function Wave(){
 
 export function VoiceControl({settings}:{settings:boolean}){
   const [enabled,enable]=useState(false),[muted,mute]=useState(false);
+  const [link,offer]=useState("");
+  const answering=useRef(false);
   const [draft,show]=useState<Draft>(),[notice,note]=useState(""),[status,label]=useState("");
   const [left,count]=useState(-1),[busy,wait]=useState(false);
   const [slot,setSlot]=useState<HTMLElement|null>(null);
@@ -98,27 +111,39 @@ export function VoiceControl({settings}:{settings:boolean}){
   function stop(){call.current?.cancel();}
   function done(text:string,next?:Draft){
     tick(null);call.current=null;pending.current=next;show(next);label("");note(text);
-    if(text.includes("额度不足"))enable(false);
+    answering.current=false;
+    if(text==="额度已尽"||text==="无权限"){enable(false);leaveStandby();}
+    if(text==="已断开"||text==="无法使用麦克风，请检查浏览器权限")leaveStandby();
   }
-  function begin(){
+  function begin(briefing?:string){
     if(call.current||!enabled||pending.current||document.hidden||settings)return;
-    count(-1);mute(false);note("");label("正在连接");
-    try{call.current=callVoice("continuous",{end:done,status:label,level,silence:count});}
+    if(briefing&&document.querySelector("dialog:modal"))return;
+    answering.current=!!briefing;
+    count(-1);mute(false);note("");offer("");label("连接中");
+    try{call.current=callVoice("continuous",{end:done,status:label,level,silence:count,link:offer},briefing);}
     catch{done("此浏览器不支持语音通话");}
   }
+  const latest=useRef(begin);
+  useLayoutEffect(()=>{latest.current=begin;});
+  useEffect(()=>bindAnswer(topic=>latest.current(topic)),[]);
+  useEffect(()=>{
+    if(!link)return;
+    const clear=setTimeout(()=>offer(""),15000);
+    return ()=>clearTimeout(clear);
+  },[link]);
   async function decide(action:"cancel"|"confirm"){
     if(!draft||deciding.current||pending.current!==draft)return;
     deciding.current=true;wait(true);
     try{
       await api(action==="confirm"?"confirm":"cancel",draft.card);
       if(pending.current!==draft)return;
-      done(action==="confirm"?"已发送":"");
+      done(action==="confirm"?"已发送":"已撤回");
     }catch(e){
       if(pending.current===draft)done((e as Error).message);
     }finally{deciding.current=false;wait(false);}
   }
   useEffect(()=>{
-    if(!draft||busy||!autoEnabled()||!routineMessage(draft.card.body))return;
+    if(!draft||draft.card.external||busy||!autoEnabled()||!routineMessage(draft.card.body))return;
     const item=draft;
     const controller=new AbortController();
     const {signal}=controller;
@@ -176,8 +201,9 @@ export function VoiceControl({settings}:{settings:boolean}){
   useEffect(()=>{
     if(!fullControlWorkbench)return;
     let seq=0;
-    function close(){discard();}
-    function preference(e:StorageEvent){if(pending.current&&(e.key===autoKey||e.key===null))close();}
+    function endAnswer(){if(answering.current)stop();}
+    function close(){leaveStandby();offer("");discard();}
+    function preference(e:StorageEvent){if(!briefingEnabled())leaveStandby();if(pending.current&&(e.key===autoKey||e.key===null))close();}
     function changed(){if(pending.current)discard();refresh();}
     function visibility(){if(document.hidden)close();else refresh();}
     function refresh(){
@@ -188,6 +214,7 @@ export function VoiceControl({settings}:{settings:boolean}){
       }
       void api<Options>("availability").then(data=>{
         if(version!==seq)return;
+        setAddress(data.addressAs??"");
         if(!data.enabled)close();
         enable(data.enabled);
       }).catch(()=>{if(version===seq){enable(false);close();}});
@@ -207,6 +234,7 @@ export function VoiceControl({settings}:{settings:boolean}){
     window.addEventListener("ff:privacy-unlocked",unlock);
     if(el)observer.observe(el,{attributes:true,attributeFilter:["data-state"]});
     refresh();
+    window.addEventListener("ff:standby-off",endAnswer);
     window.addEventListener("ff:voice-settings",changed);
     window.addEventListener("ff:voice-preference",close);
     window.addEventListener("storage",preference);
@@ -218,6 +246,7 @@ export function VoiceControl({settings}:{settings:boolean}){
       window.removeEventListener("ff:page-retired",lock);
       window.removeEventListener("ff:privacy-locked",lock,true);
       window.removeEventListener("ff:privacy-unlocked",unlock);
+      window.removeEventListener("ff:standby-off",endAnswer);
       window.removeEventListener("ff:voice-settings",changed);
       window.removeEventListener("ff:voice-preference",close);
       window.removeEventListener("storage",preference);
@@ -244,37 +273,33 @@ export function VoiceControl({settings}:{settings:boolean}){
     return ()=>window.removeEventListener("keydown",key,true);
   });
   const playing=status==="正在播放";
-  const state=draft?"confirm":notice?"notice":playing?"playing":muted?"muted":"listening";
-  const caption=playing?"播报中":muted?"已静音":status;
+  const manual=!!link&&!draft;
+  const state=draft?"confirm":notice||manual&&!status?"notice":muted?"muted":playing?"playing":"listening";
+  const caption=muted?"已静音":playing?"播报中":status;
   return <>
     {enabled&&slot&&createPortal(<button type="button" className="voice-toggle" aria-label="语音助手"
-      title="语音助手 (Alt+Space)" disabled={!!draft||!!status||busy} onClick={begin}><Wave/></button>,slot)}
-    {(draft||notice||status)&&<VoiceIsland kind={state}>
+      title="语音助手 (Alt+Space)" disabled={!!draft||!!status||busy} onClick={()=>begin()}><Wave/></button>,slot)}
+    {(draft||notice||status||manual)&&<VoiceIsland kind={state}>
+      {manual&&<a className="voice-link" href={link} target="_blank" rel="noopener noreferrer" onClick={()=>offer("")}>打开链接</a>}
       {draft&&seconds!==null?<div className="voice-countdown">
         <VoicePreview key={draft.card.confirmCardId}>即将发送 → @{draft.recipient}：{draft.card.body}</VoicePreview>
         <strong>{seconds}s</strong>
         <button disabled={busy} onClick={()=>void decide("cancel")}>撤回</button>
-      </div>:draft?<div className="voice-confirm">
-        <VoicePreview key={draft.card.confirmCardId}><strong>{draft.topic} · @{draft.recipient}：</strong>{draft.card.body}</VoicePreview>
+      </div>:draft?<div className="voice-confirm" aria-label="待确认">
+        <VoicePreview key={draft.card.confirmCardId}><strong>{draft.topic} · {draft.card.external&&`外协 ${draft.node??""} · `}@{draft.recipient}：</strong>{draft.card.body}</VoicePreview>
         <div className="voice-actions">
           <button disabled={busy} onClick={()=>void decide("cancel")}>取消</button>
           <button disabled={busy} className="voice-send" onClick={()=>void decide("confirm")}>发送</button>
         </div>
-      </div>:notice?<span className="voice-notice" title={notice}>{notice}</span>:<>
-        {playing?<svg className="voice-speaker" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14"/>
-        </svg>:<span ref={meter} className="voice-wave voice-meter" aria-hidden="true"><i/><i/><i/><i/><i/></span>}
-        <span className="voice-state">{caption}{left>=0&&" · "+left+"s 后挂断"}</span>
-        <button aria-label="静音" title={muted?"取消静音":"静音"} aria-pressed={muted}
-          onClick={()=>{call.current?.setMuted(!muted);mute(!muted);}}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-            <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/>
-            {muted&&<path d="M3 3l18 18"/>}
-          </svg>
+      </div>:manual&&!status?null:notice?<span className="voice-notice" title={notice}>{notice}</span>:<>
+        <button type="button" className="voice-body" aria-label={muted?"取消静音":"静音"} aria-pressed={muted}
+          title={muted?"取消静音":"静音"} onClick={()=>{call.current?.setMuted(!muted);mute(!muted);}}>
+          <span ref={meter} className="voice-wave voice-meter" aria-hidden="true"><i/><i/><i/><i/><i/></span>
+          <span className="voice-state">{caption}{left>=0&&" · "+left+"s 后挂断"}</span>
         </button>
-        <button className="voice-end" aria-label="挂断" title="挂断" onClick={stop}>
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M1 13Q12 2 23 13a1.5 1.5 0 0 1 0 2l-2 2a1.5 1.5 0 0 1-2 0l-3-2v-3a13 13 0 0 0-8 0v3l-3 2a1.5 1.5 0 0 1-2 0l-2-2a1.5 1.5 0 0 1 0-2"/>
+        <button type="button" aria-label="挂断" title="挂断" className="voice-end" onClick={stop}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+            <path d="M7 7l10 10M17 7 7 17"/>
           </svg>
         </button>
       </>}

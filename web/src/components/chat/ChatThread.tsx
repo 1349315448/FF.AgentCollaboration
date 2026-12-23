@@ -1,3 +1,4 @@
+import {attachmentRoute} from "../../services/chatAttachment";
 import {toast} from "../../services/feedback";
 import {ApiImage, ApiDownload} from "../PortalMedia";
 import { useState } from "react";
@@ -21,8 +22,6 @@ import { useConfirmationBatches } from "./useConfirmationBatches";
 import { UserConfirmationCard } from "./UserConfirmationCard";
 
 const raster = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
-const attachmentRoute = (topic:string,post:string,key:string) =>
-  "/topics/"+topic+"/chat/"+encodeURIComponent(post)+"/attachments/"+encodeURIComponent(key);
 function time(value:string) {
   const date=new Date(value);
   if(!Number.isFinite(date.getTime()))return "";

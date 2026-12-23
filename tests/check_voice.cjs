@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const [base,out]=process.argv.slice(2);
 require('fs').mkdirSync(out,{recursive:true});
 (async()=>{
- const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,args:["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"]});
  try{
   for(const width of [390,1440])for(const colorScheme of ['light','dark']){
    const page=await browser.newPage({colorScheme,viewport:{width,height:width===390?844:900},hasTouch:width===390});
@@ -37,6 +37,20 @@ require('fs').mkdirSync(out,{recursive:true});
    const root=page.locator('.voice-settings');
    await root.locator('input[type=password]').waitFor();
    assert.equal(await root.locator('input[type=password]').inputValue(),'');
+   const enabled=root.getByLabel("启用",{exact:true});
+   const own=root.locator("label").filter({hasText:"设计组 ·"}).locator("input"),other=root.locator("label").filter({hasText:"其他组 ·"}).locator("input");
+   if(process.argv.includes("--first")){
+     assert(!await enabled.isChecked()&&!await own.isChecked()&&!await other.isChecked());
+     await enabled.check();
+     assert(await own.isChecked()&&await other.isChecked());
+     await other.uncheck();await enabled.uncheck();await enabled.check();
+     assert(!await other.isChecked());
+     await root.getByText("全选全部活跃组").click();
+     assert(await own.isChecked()&&await other.isChecked());
+     console.log("PASS first enable / keep deselection / explicit select all");
+     return;
+   }
+   assert(await own.isChecked()&&!await other.isChecked());
    assert.ok((await root.innerText()).includes('····'));
    await root.getByLabel('试听待审批').click();
    const toggle=root.getByLabel('回复与完成',{exact:true});
@@ -56,6 +70,35 @@ require('fs').mkdirSync(out,{recursive:true});
    assert.equal(await page.evaluate(()=>localStorage.getItem("ff.voiceAutoSend.v1")),"true");
    await shot('settings');
    await auto.uncheck();
+   async function check(fn){
+     for(let i=0;i<150;i++){if(await page.evaluate(fn))return;await page.waitForTimeout(60);}
+     throw Error(String(fn));
+   }
+   await root.getByText("开始试音").click();
+   await check(()=>document.querySelector(".voice-microphone meter")?.value>0);
+   const mic=root.getByLabel("麦克风",{exact:true});
+   await check(()=>document.querySelector(".voice-microphone select").options.length>1);
+   await mic.selectOption({index:1});
+   assert.equal(await mic.inputValue(),await page.evaluate(()=>localStorage.getItem("ff.voiceMic.v1")));
+   await root.getByLabel("关闭回声消除和降噪").check();
+   await check(()=>document.querySelector(".voice-microphone meter")?.value>0);
+   await shot("microphone");
+   await root.getByText("停止试音").click();
+   const key=root.locator("input[type=password]");
+   const workspace=root.getByLabel(/Workspace ID/);
+   await key.fill("dummy-local-synthetic");
+   await workspace.fill("example");
+   await root.getByLabel(/Endpoint/).fill("invalid");
+   assert.equal(await key.inputValue(),"dummy-local-synthetic");
+   await root.getByText("保存语音设置",{exact:true}).click();
+   await root.locator('.voice-save [data-error=true]').waitFor();
+   await shot("key-error");
+   await root.getByLabel(/Endpoint/).fill("");
+   assert.equal(await key.inputValue(),"dummy-local-synthetic");
+   await root.getByText("保存语音设置",{exact:true}).click();
+   await root.getByText("已保存语音设置",{exact:true}).waitFor();
+   assert.equal(await key.inputValue(),"");
+   await shot("key-saved");
    const voice=root.getByLabel("回复音色");
    const model=root.getByLabel("模型 ID");
    const provider=root.getByRole("combobox",{name:/服务商/});
@@ -111,14 +154,14 @@ require('fs').mkdirSync(out,{recursive:true});
    await root.getByText('操作记录' ,{exact:true}).click();
    await root.locator('summary').first().waitFor();
    await shot('audit');
-   await page.waitForFunction(()=>window.toneCount===2);
+   await check(()=>window.toneCount===2);
    const topic=await page.locator('#chat-anchor').getAttribute('title');
    const state=await (await page.request.get(base+'/api/state')).json();
    const t=state.topics.find(x=>topic.endsWith(' / '+x.name));
    alert={id:'fixture',kind:'approval',title:'待审批',messageId:'fixture',sender:'测试',
      topicId:t.id,topicName:t.name,project:t.project,createdAt:new Date().toISOString()};
    await page.evaluate(()=>window.dispatchEvent(new Event('ff:state-changed')));
-   await page.waitForFunction(()=>window.toneCount===4);
+   await check(()=>window.toneCount===4);
    await page.locator('.global-island').waitFor();
    assert.deepEqual(errors,[]);
    console.log('PASS Edge',width,colorScheme);

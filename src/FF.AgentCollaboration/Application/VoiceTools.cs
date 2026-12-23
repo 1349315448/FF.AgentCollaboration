@@ -1,0 +1,69 @@
+namespace FF.AgentCollaboration.Application;
+
+internal static class VoiceTools
+{
+    internal static readonly string[] Views=["chat","workstation","tiles","inspector","collab","schedules","files","kb","settings"];
+    internal static string Stage(string name,VoiceRequest q)=>name switch {
+        "voice_map_overview" when q.Kind=="items"=>"查文件",
+        "voice_open_item"=>q.Action switch {"folder"=>"开文件夹","link"=>"开链接",_=>"开文件"},
+        "voice_map_overview"=>"查项目","voice_map_agents"=>"查成员","voice_alerts"=>"查提醒",
+        "voice_hangup"=>"挂断中","voice_prepare_message"=>"拟消息","voice_switch_topic"=>"切小组",
+        "voice_open_view"=>q.View switch {
+            "collab"=>"开协作","files"=>"开文档","kb"=>"开知识库","schedules"=>"开定时",
+            "settings"=>"开设置","inspector"=>"开侧栏",_=>"切视图"},
+        _=>"理解中"
+    };
+    private static readonly Dictionary<string,string> Fields=new() {
+        ["k"]="传 items 列该组近期聊天附件和链接，默认当前组。f/l 为附件/链接引用，fd 表示能否打开所在文件夹",
+        ["ref"]="仅限本次查询得到的 f 或 l，禁止传路径或网址",
+        ["act"]="预览附件、打开所在文件夹（仅主电脑）、打开链接",
+        ["v"]="按枚举顺序为聊天、工位、多窗口、侧栏、协作、定时任务、项目文件、知识库、设置",
+        ["p"]="项目 ref，来自首屏或概览",
+        ["pn"]="仅无引用时用项目末级目录名精确匹配",
+        ["t"]="小组 ref，来自概览或 at",
+        ["tn"]="仅无引用时用小组全名",
+        ["c"]="继续相同查询时原样使用 c",
+        ["m"]="成员 ref，来自成员地图",
+        ["mn"]="仅无引用时用成员全名",
+        ["st"]="筛选 working、waking、starting、reading、waiting、idle、sleeping（自动休眠）、offline（离线）",
+        ["b"]="拟发正文，最多4000字，不包含内部引用"
+    };
+    private static readonly string[] Scope=["p","pn","t","tn"];
+    private static readonly Dictionary<string,(string Description,string[] Keys)> Tools=new() {
+        ["voice_map_overview"]=("列授权项目或用 k=items 查群聊文件和链接。指定项目列小组（含空组），首屏 vw 视图、vs 可打开视图、br 刚汇报的小组引用、at 当前、ct 计数、pc/tc/mc 项目/组/人数、w/sl/of 工作/休眠/离线。各页 i 列表、ct 总数、n 名称、v 版本、ts 采样秒。失败 er 原因、d 说明、i 候选。",[..Scope,"c","k"]),
+        ["voice_map_agents"]=("按范围、状态或人查成员。o 归属 own 自有/ext 外协，nd 节点，on 在线，ac 可用动作，tk 任务，空为暂无说明。",[..Scope,"m","mn","st","c"]),
+        ["voice_alerts"]=("查询待审批和异常停工。a 提醒引用，k 类型，mn 发起人。仅报告，不可执行。",[..Scope,"c"]),
+        ["voice_open_item"]=("打开已查到的聊天附件、所在文件夹或网页。成功静默。",["ref","act"]),
+        ["voice_open_view"]=("仅打开页面。可先切到 t，默认当前授权组。按回执判定，成功静默，未确认勿重试。",["v","t"]),
+        ["voice_hangup"]=("结束当前语音通话并关闭麦克风。用户想结束对话、告别或挂断时必须调用此工具；未调用前严禁声称已关闭",[]),
+        ["voice_switch_topic"]=("在发起页切换到指定小组。成功静默，未确认勿重试。",Scope),
+        ["voice_prepare_message"]=("按成员引用拟稿，重名时指定组。须等工作台处理，不能说已发。",[..Scope,"m","mn","b"])
+    };
+
+    internal static bool Supports(string name)=>Tools.ContainsKey(name);
+    internal static bool Valid(string name,string raw,out VoiceRequest request)
+    {
+        request=new();
+        if(!Tools.TryGetValue(name,out var spec))return false;
+        try
+        {
+            var obj=System.Text.Json.JsonSerializer.Deserialize<Dictionary<string,string>>(raw);
+            if(obj==null || obj.Any(kv=>!spec.Keys.Contains(kv.Key)||string.IsNullOrWhiteSpace(kv.Value)))return false;
+            request=System.Text.Json.JsonSerializer.Deserialize<VoiceRequest>(raw)!;
+            return name switch {
+                "voice_map_overview"=>request.Kind==null || request.Kind=="items" && request.ProjectRef==null && request.ProjectName==null && request.TopicName==null,
+                "voice_open_item"=>request.ItemRef!=null && request.Action is "preview" or "folder" or "link",
+                "voice_open_view"=>Views.Contains(request.View),
+                "voice_prepare_message"=>request.Body is {Length:>0 and <=4000},
+                _=>true
+            };
+        }
+        catch(System.Text.Json.JsonException){return false;}
+    }
+    internal static object Definitions()=>Tools.Select(pair=>new {
+        name=pair.Key,description=pair.Value.Description,
+        inputSchema=new {type="object",properties=pair.Value.Keys.ToDictionary(k=>k,k=>k is "v" or "act" or "k"
+            ?(object)new {type="string",description=Fields[k],@enum=k=="v"?Views:k=="act"?["preview","folder","link"]:["items"]}:new {type="string",description=Fields[k]}),
+            required=pair.Key=="voice_prepare_message"?new[]{"b"}:pair.Key=="voice_open_item"?["ref","act"]:pair.Key=="voice_open_view"?["v"]:[],additionalProperties=false}
+    }).ToArray();
+}

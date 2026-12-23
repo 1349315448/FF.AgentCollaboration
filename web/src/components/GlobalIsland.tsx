@@ -1,7 +1,8 @@
-import {useLayoutEffect,useRef} from "react";
+import {useLayoutEffect,useRef,useSyncExternalStore} from "react";
 import {createPortal} from "react-dom";
 import {useIslandNotices,type IslandProps} from "../services/useIslandNotices";
 import "../styles/globalIsland.css";
+import {briefingNotice,subscribeBriefing} from "../services/voiceBriefing";
 import {VoiceControl} from "./VoiceControl";
 
 // Only float over the desktop bar when the actual controls leave the centre free.
@@ -23,7 +24,18 @@ function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogEleme
     const nav=head.querySelector(".topbar-nav"),right=head.querySelector(".topbar-right");
     const header=dialog?.querySelector(".dialog-header"),title=dialog?.querySelector("#settings-title");
     const wide=dialog?.querySelector("#settings-wide"),categories=dialog?.querySelector(".settings-nav");
+    const viewport=window.visualViewport;
+    const root=document.documentElement;
     const position=()=>{
+      if(innerWidth<768){
+        root.style.setProperty("--vv-top",Math.max(0,Math.round(viewport?.offsetTop??0))+"px");
+        root.style.setProperty("--mobile-notice-height",(island?island.offsetHeight+6:0)+"px");
+        island?.style.removeProperty("top");
+        island?.style.removeProperty("left");
+        island?.style.removeProperty("max-width");
+        return;
+      }
+      root.style.removeProperty("--mobile-notice-height");
       const box=head.getBoundingClientRect();
       if(island && dialog && header && title && wide){
         const bar=header.getBoundingClientRect();
@@ -43,9 +55,9 @@ function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogEleme
         }
       }else if(island && nav && right){
         const space=(box.width-island.offsetWidth)/2-6;
-        const below=expanded || innerWidth<768 ||
+        const below=expanded ||
           nav.getBoundingClientRect().right>box.left+space || right.getBoundingClientRect().left<box.right-space;
-        const headerBottom=innerWidth<768 && chat?Math.max(box.bottom,chat.getBoundingClientRect().bottom):box.bottom;
+        const headerBottom=box.bottom;
         island.style.top=(below?headerBottom+6:box.top+6)+"px";
       }
       const bottom=island?island.offsetTop+island.offsetHeight:0;
@@ -54,8 +66,14 @@ function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogEleme
     const observer=new ResizeObserver(position);
     for(const node of [head,nav,right,island,chat,header,title,wide,categories])if(node)observer.observe(node);
     dialog?.addEventListener("animationend",position);
+    viewport?.addEventListener("resize",position);
+    viewport?.addEventListener("scroll",position);
     position();
     return ()=>{
+      viewport?.removeEventListener("resize",position);
+      viewport?.removeEventListener("scroll",position);
+      root.style.removeProperty("--vv-top");
+      root.style.removeProperty("--mobile-notice-height");
       observer.disconnect();
       dialog?.removeEventListener("animationend",position);
       island?.style.removeProperty("left");
@@ -72,6 +90,7 @@ export function GlobalIsland(props:IslandProps){
   // A popover outside the active modal is still inert, even above its backdrop.
   const dialog=settings?document.querySelector<HTMLDialogElement>("#settings-dialog[open]"):null;
   const ref=useIslandPosition(shown,open&&!leaving,dialog,props.chatVisible,rows[0]?.id);
+  const briefing=useSyncExternalStore(subscribeBriefing,briefingNotice)===latest?.id;
   const voice=<VoiceControl settings={settings}/>;
   if(!shown)return <>{voice}</>;
   const single=open && rows.length===1?rows[0]:undefined;
@@ -97,7 +116,8 @@ export function GlobalIsland(props:IslandProps){
       </> : latest ? <>
         <button className="island-latest" disabled={busy} onClick={()=>void activate(latest)}>
           <span data-kind={latest.kind} aria-hidden="true"/>
-          <span aria-live="polite">{latest.subtitle && latest.subtitle+" · "}{latest.sender && "@"+latest.sender.replace(/^@/,"")+" "}{latest.title}</span>
+          <span aria-live="polite">{briefing?"汇报中 · "+latest.title:<> {latest.subtitle && latest.subtitle+" · "}{latest.sender && "@"+latest.sender.replace(/^@/,"")+" "}{latest.title}</>}</span>
+          {briefing&&<strong className="brief-jump">切去看看</strong>}
         </button>
         <button className="island-expand" aria-label="展开通知列表" aria-expanded={false} onClick={()=>setOpen(v=>!v)}>
           {rows.length>1 && <small>+{rows.length-1}</small>}{arrow}

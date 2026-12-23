@@ -5,6 +5,7 @@ import {fullControlWorkbench} from "./workbenchPage";
 import {settingsActive,subscribeSettingsActivity} from "../store/settingsActivity";
 import {useCompactViewport,useMobileViewport} from "./mobileViewport";
 import {cardInView,notifyChime,shouldAnnounce,unlockChimes} from "./notificationChime";
+import {brief,briefingNotice,unlockBriefing} from "./voiceBriefing";
 import {toast} from "./feedback";
 
 const expires=(a:GlobalNotice)=>Date.parse(a.createdAt??"")+86_400_000;
@@ -27,9 +28,13 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
   const viewed=chatVisible && !hidden && !settings && !frame.switchingTopic ? frame.selectedTopicId : undefined;
   const alerts=frame.snapshot?.alerts;
   useEffect(()=>{
+    window.addEventListener("pointerdown",unlockBriefing);
+    window.addEventListener("keydown",unlockBriefing);
     window.addEventListener("pointerdown",unlockChimes);
     window.addEventListener("keydown",unlockChimes);
     return ()=>{
+      window.removeEventListener("pointerdown",unlockBriefing);
+      window.removeEventListener("keydown",unlockBriefing);
       window.removeEventListener("pointerdown",unlockChimes);
       window.removeEventListener("keydown",unlockChimes);
     };
@@ -98,7 +103,8 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
         shouldAnnounce(a.kind,!!current.current && a.topicId===current.current,document.hidden,
           covered.current && !!a.sticky,a.sticky===true && a.topicId===current.current && cardInView(a.messageId)));
       if(!notices.length)return;
-      notifyChime(notices.map(a=>a.kind));
+      if(!brief(notices))notifyChime(notices.map(a=>a.kind));
+      else notices.sort((a,b)=>Number(b.id===briefingNotice())-Number(a.id===briefingNotice()));
       setRecent(ids=>[...new Set([...notices.map(a=>a.id),...ids])]);
     }
     if(!document.hidden && viewed && fresh.some(a=>a.sticky && a.topicId===viewed)){

@@ -279,9 +279,9 @@ function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & 
       </div>
       <div className="chat-header-actions">
         {fullControlWorkbench && <button type="button" className="ui-button ui-button--ghost ui-button--compact" aria-haspopup="dialog"
-          onClick={()=>setSchedules(true)}>定时任务{(topic.enabledScheduleCount??0)>0 && ` ${topic.enabledScheduleCount}`}</button>}
+          data-voice-view="schedules" onClick={()=>setSchedules(true)}>定时任务{(topic.enabledScheduleCount??0)>0 && ` ${topic.enabledScheduleCount}`}</button>}
         {active && <button type="button" className="ui-button ui-button--ghost ui-button--compact"
-          onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}>
+          data-voice-view="collab" onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}>
           <WorkspaceIcon name="network"/><span>协作</span>{pending>0&&<small className="chat-collab-pending">{pending} 待审</small>}
         </button>}
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" title="小组设置" aria-label="小组设置"

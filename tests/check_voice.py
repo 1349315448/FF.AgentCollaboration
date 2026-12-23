@@ -18,6 +18,8 @@ def run(exe,case):
         member,grant=agent(db,a,folder,"小林")
         stranger,_=agent(db,b,folder,"小夏")
         db.commit()
+        if "--ui" in sys.argv:
+            subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,sys.argv[sys.argv.index("--ui")+1],"--first"],check=True)
         page=http(base,"/api/page",{},**{"X-FF-Page":"open"})[1]
         view={"X-FF-View":page}
         def api(route,data=None,code=200):
@@ -31,7 +33,7 @@ def run(exe,case):
             defaults=api("settings")
             assert not defaults["enabled"] and defaults["defaultMode"]=="ptt" and not defaults["hasKey"]
             assert not defaults["allowRemoteVoice"] and defaults["silenceHangupSeconds"]==60 and defaults["maxCallSeconds"]==120
-            api("tools/voice_summary",{},403)
+            api("tools/voice_map_overview",{},403)
             secret="fake-only-"+new_id()
             conf=dict(enabled=True,allowedTopicIds=[a],provider="qwen")
             cfg=api("settings",dict(conf,apiKey=secret))
@@ -45,21 +47,23 @@ def run(exe,case):
             assert api("settings",dict(conf,clearKey=True))["hasKey"]==False
             api("settings",dict(conf,apiKey=secret))
             print("PASS settings guard / defaults / protected SQLite / key write, clear and bounds")
-            assert {row["name"] for row in api("tools")}=={"voice_status","voice_summary","voice_members","voice_prepare_message"}
+            assert {row["name"] for row in api("tools")}=={"voice_alerts","voice_map_overview","voice_map_agents","voice_prepare_message","voice_switch_topic","voice_hangup","voice_open_view","voice_open_item"}
             before=db.execute("select * from inbox").fetchall()
             for bad in ["collab_call","receive_message","pendingInbox","approve","delete","list_secrets","publish"]:
                 api("tools/"+bad,{},403)
-            assert set(api("tools/voice_summary",{}))=={"topics","messages"}
-            assert set(api("tools/voice_status",{}))=={"online","approvals","interrupts"}
-            assert [v["recipientId"] for v in api("tools/voice_members",{})]==[member]
-            api("tools/voice_members",dict(topicId=b),403)
+            assert api("tools/voice_map_overview",{})["ct"]==1
+            assert api("tools/voice_alerts",{})["ct"]==0
+            members=api("tools/voice_map_agents",{})
+            assert [v["n"] for v in members["i"]]==["小林"]
+            assert member not in str(members) and a not in str(members)
+            assert api("tools/voice_map_agents",dict(tn="其他组"))["er"]=="unknown_target"
             assert db.execute("select * from inbox").fetchall()==before
             tool="tools/voice_prepare_message"
             text="确认后仅发一次-"+new_id()
-            msg=dict(topicId=a,recipientId=member,body=text)
-            api(tool,dict(msg,recipientId=stranger),403)
-            assert http(base,"/api/voice/tools/voice_status",{},**view,**{"X-FF-Window-Grant":grant})[0]==403
-            print("PASS four tools / no window token / topic isolation / read-only counters")
+            msg=dict(tn="设计组",mn="小林",b=text)
+            assert api(tool,dict(msg,m=stranger))["er"]=="unknown_target"
+            assert http(base,"/api/voice/tools/voice_alerts",{},**view,**{"X-FF-Window-Grant":grant})[0]==403
+            print("PASS eight tools / no window token / topic isolation / read-only counters")
             def prepare():return api(tool,msg)
             card=prepare()
             api("confirm",dict(card,body="altered"),409)
@@ -79,10 +83,10 @@ def run(exe,case):
                 results=list(threads.map(lambda _:http(base,"/api/voice/confirm",card,**view)[0],range(2)))
             assert sorted(results)==[200,409],results
             assert db.execute("select count(*) from inbox where target=?",(member,)).fetchone()[0]==1
-            assert api("tools/voice_summary",{})["messages"]==1
+            assert db.execute("select count(*) from chat_post where topic=?",(a,)).fetchone()[0]==1
             rows=api("audit?limit=100")
             assert len(api("audit?limit=2"))==2 and all(x not in json.dumps(rows,ensure_ascii=False) for x in (secret,text,grant))
-            assert all(set(r)==set("traceId deviceId mode scope toolName targetTopicId targetRecipientId confirmCardId outcome durationMs timestampUtc".split()) for r in rows)
+            assert all(set(r)==set("traceId deviceId mode scope toolName targetTopicId targetRecipientId confirmCardId outcome durationMs timestampUtc reason".split()) for r in rows)
             print("PASS cancel / tamper / revocation / double confirm 200+409 / single delivery / audit projection")
             if "--expiry" in sys.argv:
                 card=prepare()
@@ -106,7 +110,7 @@ def run(exe,case):
                         headers={"X-FF-View":remote,"Content-Type":"application/json"}
                         assert phone.request("/api/events?page="+remote,stream=True)[0]==200
                         assert phone.request("/api/voice/settings","PUT",dict(conf,apiKey="fake-key",allowRemoteVoice=True),headers)[0]==403
-                        assert phone.request("/api/voice/tools/voice_summary","POST",{},headers)[0]==403
+                        assert phone.request("/api/voice/tools/voice_map_overview","POST",{},headers)[0]==403
                         status,payload=phone.request("/api/voice/settings",headers=headers)
                         assert status==200 and secret not in payload.decode() and not json.loads(payload)["allowRemoteVoice"]
                         api("confirm",card,403)

@@ -19,24 +19,33 @@ aside.voice-island {
   z-index:1510;font-size:13px;line-height:1.4;width:max-content;max-width:calc(100vw - 20px);
   -webkit-backdrop-filter:saturate(180%) blur(16px)
 }
-@media(max-width:767px){
-  aside.voice-island {top:max(var(--notice-top,0px),calc(env(safe-area-inset-top,0px) + 90px))}
+@media(width < 768px){
+  aside.voice-island {top:calc(var(--vv-top,0px) + var(--mobile-voice-top))}
+  aside.voice-island:is([data-state=listening],[data-state=playing],[data-state=muted]) {max-width:var(--mobile-pill-width)}
 }
 .voice-island[data-state=playing] {--wave:#67e8f9}
 .voice-island[data-state=muted] {--wave:#94a3b8}
 .voice-island .voice-wave {color:var(--wave);margin-right:2px}
 .voice-state {min-width:0;line-height:1.35;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;margin-right:5px}
-.voice-speaker,.voice-meter {flex:none;width:18px;height:18px;color:var(--wave);margin-right:2px}
-.voice-meter {position:relative}
-.voice-meter:not([data-sound=true])::before {content:"";position:absolute;width:100%;height:2px;background:currentColor;border-radius:2px}
-.voice-meter i {transform:scaleY(0)}
-.voice-meter[data-sound=true] i {transform:scaleY(calc(.24 + var(--volume) * .76))}
+.voice-meter {flex:none;width:18px;height:18px;color:var(--wave);margin-right:2px}
+.voice-meter i {transform:scaleY(.35)}
+@media(prefers-reduced-motion:no-preference) {
+  .voice-meter[data-sound=true] i {transform:scaleY(calc(.24 + var(--volume) * .76))}
+}
 .voice-island button {background:#ffffff17}
 .voice-island button:hover,.voice-island button[aria-pressed=true] {background:#ffffff30}
 .voice-island button:focus-visible {outline:2px solid #fff;outline-offset:1px}
 .voice-island button svg {width:16px;height:16px}
-.voice-island .voice-end {color:#f87171;background:#f8717126}
-.voice-island .voice-end:hover {background:#f87171;color:#171920}
+aside.voice-island:is([data-state=listening],[data-state=playing],[data-state=muted]) {
+  height:30px;border-radius:999px;padding:0 6px 0 12px;gap:6px
+}
+.voice-island button.voice-body,.voice-island button.voice-end {background:none}
+.voice-island button.voice-body {display:flex;gap:6px;width:auto;min-width:0}
+.voice-body .voice-state {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.voice-island button.voice-end {opacity:.55}
+.voice-island button.voice-end svg {width:24px;height:24px}
+.voice-island button.voice-end:hover {opacity:1}
+.voice-island[data-state=muted] .voice-meter i {transform:scaleY(.25)}
 .voice-island[data-state=notice] {padding:9px 16px;max-width:min(460px,calc(100vw - 20px))}
 .voice-notice {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .voice-island[data-state=confirm] {
@@ -66,6 +75,13 @@ aside.voice-island {
 .voice-actions .voice-send:hover {background:var(--accent-fill);filter:brightness(1.1)}
 @media(prefers-reduced-motion:no-preference){
   .voice-meter i {transition:transform 90ms ease-out}
+  .voice-island[data-state=listening] .voice-meter:not([data-sound=true]) i {animation:voice-breathe 1.9s ease-in-out infinite alternate}
+  .voice-island[data-state=listening] .voice-meter:not([data-sound=true]) i:nth-child(even) {animation-delay:-.5s}
+  .voice-island[data-state=listening] .voice-meter:not([data-sound=true]) i:nth-child(3) {animation-delay:-1s}
+  @keyframes voice-breathe {from {transform:scaleY(.26);opacity:.6} to {transform:scaleY(.53);opacity:.95}}
 }
 .voice-countdown strong {color:#ffd59b;font-variant-numeric:tabular-nums}
 .voice-countdown button:last-child {width:auto;padding:0 12px;border-radius:7px}
+
+.voice-island .voice-link {color:inherit;white-space:nowrap;text-decoration:underline;font-size:12px}
+.voice-island .voice-end {flex:none}

@@ -4,6 +4,7 @@ internal sealed record AgentWindow(string Id, string Name, string Engine, string
     string? Session, string? Effort, string? Mode, bool AutoReceive, bool Online, string TopicId)
 {
     public string? TerminalMode { get; init; }
+    internal bool IdleSleeping { get; init; }
     internal string? ActiveTerminalMode { get; init; }
     internal bool PlatformInbox => ActiveTerminalMode == "platform" || Engine == "dsh";
     public string? Role { get; init; }

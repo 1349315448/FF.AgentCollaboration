@@ -8,7 +8,7 @@ import { focusAgent, readLayout } from "./layout.js";
 import { openPaneSessions } from "./session-history.js";
 import { chatReads, navigation, projectKey } from "../services/navigation";
 import { flushSync } from "react-dom";
-import { layout, publishFrame, selectedTopicId, setTopic, setTopicSwitching, snapshot, switchingTopic } from "../store/workbenchStore";
+import { pinVoiceProject, layout, publishFrame, selectedTopicId, setTopic, setTopicSwitching, snapshot, switchingTopic } from "../store/workbenchStore";
 import { refresh, refreshing, render } from "./workbench.js";
 
 let editingTopicId;
@@ -59,6 +59,7 @@ function queueSelection(action) {
 }
 
 function changeProject(action) {
+  pinVoiceProject();
   return queueSelection(async () => {
     await action();
     await refreshing;
@@ -105,6 +106,35 @@ function endNavigation() {
 }
 window.addEventListener("ff:page-retired", () => { selectionVersion++; endNavigation(); }, {once:true});
 
+// 切换仅接受当前快照中的已登记小组。导航版本、目标和首次聊天读取都必须仍一致。
+async function voiceTopic(id,signal) {
+  const target = snapshot?.topics.find(t=>t.id===id && t.status==="active");
+  if (!target || !snapshot.projects.includes(target.project) || signal.aborted || document.hidden) return false;
+  const version = ++selectionVersion;
+  const current = () => version===selectionVersion && !signal.aborted && !document.hidden;
+  const selected = () => current() && selectedTopicId===id && snapshot.project===target.project &&
+    snapshot.timelineTopic===id && selectedTopic()?.status==="active";
+  await queueSelection(async () => {
+    if (!current()) return;
+    endNavigation();
+    pinVoiceProject(target.project);
+    applyTopic(target);
+    if (mobileProjects.matches) collapseProjects(true);
+    focusChatSurface();
+  });
+  if (!current()) return false;
+  await refreshing;
+  if (!current()) return false;
+  const data = await refresh();
+  if (!data || !selected()) return false;
+  await new Promise(requestAnimationFrame);
+  const read = chatReads.get(id);
+  if (!read || !await read.settle()) return false;
+  await new Promise(requestAnimationFrame);
+  return selected() && chatReads.get(id)===read && !document.querySelector("dialog:modal") &&
+    document.getElementById("group-chat-input")?.getClientRects().length>0;
+}
+
 function switchTopic(id, agentId) {
   const topic = snapshot.topics.find(t => t.id === id);
   if (!topic) return Promise.resolve();
@@ -132,6 +162,7 @@ function switchTopic(id, agentId) {
   return queueSelection(async () => {
     if (!current()) return;
     if (targetProject !== activeProjectKey) {
+      pinVoiceProject();
       await request("/project", {method:"PUT", body:{path:topic.project}});
       await refreshing;
       await refresh();
@@ -254,6 +285,7 @@ function attachTopicControls() {
   Object.assign(navigation, {
     selectProject:path=>selectProject(path).catch(error=>feedback("connection-error",error.message)),
     addProject:()=>openProjectFolders(snapshot?.project),
+    voiceTopic,
     switchTopic:id=>switchTopic(id).catch(error=>feedback("connection-error",error.message)),
     removeProject, editTopic:id=>openTopicDialog(snapshot.topics.find(t=>t.id===id)),
     addTopic:path=>openTopicDialog(null,path), addAgent:openCreate, archiveTopic, removeTopic,

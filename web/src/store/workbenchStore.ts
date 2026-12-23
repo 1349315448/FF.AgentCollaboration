@@ -50,7 +50,13 @@ export let switchingTopic = false;
 export let layout: Layout;
 export let selectedProject: string | undefined;
 export let mentionShortcut = "Alt+Shift+A";
-export function setSnapshot(value: Snapshot) { snapshot = value; }
+// 语音只改变发起页，不能改写所有页面共用的当前项目。
+let voiceProject:string|undefined;
+export function pinVoiceProject(path?:string){voiceProject=path;}
+export function setSnapshot(value: Snapshot) {
+  if(voiceProject&&!value.projects.includes(voiceProject))voiceProject=undefined;
+  snapshot=voiceProject?{...value,project:voiceProject}:value;
+}
 export function setSelectedProjectPath(value: string) { selectedProject = value; }
 export function setMentionShortcut(value: string) { mentionShortcut = value; }
 export function setTopic(id: string | undefined, next: Layout) { selectedTopicId = id; layout = next; }

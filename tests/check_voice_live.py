@@ -33,6 +33,7 @@ def run(tmp,exe):
     sample=base64.b64encode(bytes([11,12])*4000).decode()
     trace=[]
     errors=[]
+    switch_results=[]
     body="合成测试正文"
     scenario="idle"
     def provider(ws):
@@ -45,14 +46,15 @@ def run(tmp,exe):
             assert ws.request.headers["Authorization"]=="Bearer "+expected_key
             assert "model=" in ws.request.path
             session=json.loads(ws.recv(timeout=8))["session"]
-            assert {t["name"] for t in session["tools"]}=={"voice_status","voice_summary","voice_members","voice_prepare_message"}
+            assert {t["name"] for t in session["tools"]}=={"voice_map_overview","voice_map_agents","voice_alerts","voice_prepare_message","voice_switch_topic","voice_hangup","voice_open_view","voice_open_item"}
             guide=session["instructions"]
-            assert all(x in guide for x in ("同音错别字","先简短反问","严禁声称","WebRTC","灵动岛","研发组","小林","词表"))
-            words=guide.split("指令：")[-1]
-            assert len(words)<=600 and len(words.split("、"))<=40
-            assert all(x not in guide for x in ("隔离组","外部测试员","<",">","\n","\r",secret))
+            rules,overview=guide.split("首屏：")
+            assert len(rules)<=320 and "严禁" in rules and len(overview)<=600
+            l0=json.loads(overview)
+            assert l0["ct"]["mc"]==2 and l0["ct"]["tc"]==(2 if scenario=="navigation" else 1)
+            assert all(x not in guide for x in ("隔离组","外部测试员","词表","小林",topic,member,str(folder),secret))
             qwen="input_audio_format" in session
-            print("PASS scoped instructions", "DashScope" if qwen else "OpenAI",len(words))
+            print("PASS scoped instructions", "DashScope" if qwen else "OpenAI",len(overview))
             output=session.get("audio",{}).get("output",{})
             if qwen:
                 assert ws.request.headers["X-DashScope-WorkSpace"]=="example"
@@ -83,11 +85,27 @@ def run(tmp,exe):
                 event=json.loads(raw)
                 kind=event["type"]
                 trace.append(kind)
+                if scenario=="switch-rounds":
+                    # No VAD events. Retry once during the first tool follow-up only.
+                    if kind=="conversation.item.create":
+                        result=json.loads(event["item"]["output"])
+                        switch_results.append(result.get("er") if not result["ok"] else True)
+                    elif kind in ("input_audio_buffer.append","response.create"):
+                        if kind=="input_audio_buffer.append" or len(switch_results)==1:
+                            tool("voice_switch_topic",dict(tn="研发组"))
+                        else:send("response.audio.delta",delta=sample)
+                        send("response.done")
+                    continue
                 if kind=="input_audio_buffer.append":
                     assert base64.b64decode(event["audio"])
                     if scenario=="old-quota":
                         send("error",error={"code":"insufficient_quota"})
                         continue
+                    if scenario=="navigation" and index==0:
+                        index+=1
+                        tool("voice_map_overview",{})
+                        tool("voice_switch_topic",dict(tn="目标小组"))
+                        send("response.done")
                     if scenario=="ui-feedback":
                         if index==0 and any(base64.b64decode(event["audio"])):
                             index+=1
@@ -108,22 +126,39 @@ def run(tmp,exe):
                         index+=1
                         if scenario=="ui-echo":
                             send("response.audio.delta",delta=base64.b64encode(bytes([11,12])*36000).decode())
+                            send("response.done")
                         else:
                             message={"ui-long":"请核对研发排期，列出待讨论的事项。"*16,
                                      "ui-risk":"请删除项目并发布新版本"}.get(scenario,"确认研发安排")
-                            tool("voice_prepare_message",dict(topicId=topic,recipientId=member,body=message))
+                            tool("voice_prepare_message",dict(tn="研发组",mn="小林",b=message))
                     if scenario=="echo" and index==0:
                         index+=1
                         send("response.audio.delta",delta=sample)
+                        send("response.done")
                 if kind=="response.create":
+                    if scenario=="navigation":raise AssertionError("unexpected follow-up")
+                    if scenario=="hangup":tool("voice_hangup",{})
+                    if scenario in ("switch","timeout","superseded"):
+                        if index==0:
+                            index+=1
+                            send("response.audio.delta",delta=sample)
+                            tool("voice_switch_topic",dict(tn="研发组"))
+                        else:send("response.audio.delta",delta=sample)
+                        send("response.done")
                     if scenario=="query":
                         if index<3:
-                            tool(["voice_status","voice_summary","voice_members"][index],{})
+                            tool(["voice_map_overview","voice_map_agents","voice_alerts"][index],{})
                             index+=1
                         else:send("response.output_audio.delta",delta=sample)
                         send("response.done")
-                    elif scenario=="card":tool("voice_prepare_message",dict(topicId=topic,recipientId=member,body=body))
+                    elif scenario=="card":tool("voice_prepare_message",dict(tn="研发组",mn="小林",b=body))
                 if kind=="conversation.item.create":
+                    if scenario in ("switch","timeout","superseded"):
+                        result=json.loads(event["item"]["output"])
+                        assert result["ok"]==(scenario=="switch") and topic not in raw
+                        if not result["ok"]:assert result["er"]=="switch_unconfirmed"
+                    if scenario=="navigation":
+                        assert json.loads(event["item"]["output"])["ok"]
                     assert body not in event["item"]["output"] and "pendingInbox" not in raw
         except ConnectionClosed:pass
         except Exception as e:
@@ -158,7 +193,14 @@ def run(tmp,exe):
                 assert code==200,(code,res)
             def start(mode="ptt"):
                 return connect("ws"+base[4:]+"/api/voice/session?page="+page+"&mode="+mode,origin=base,proxy=None)
-            def read(ws):
+            stages=[]
+            def read(ws,until=None):
+                while True:
+                    msg=frame(ws)
+                    if msg["type"]!="stage":return msg
+                    stages.append(msg["text"])
+                    if until and msg["text"].startswith(until):return msg
+            def frame(ws):
                 raw=ws.recv(timeout=35)
                 assert secret not in raw
                 return json.loads(raw)
@@ -208,17 +250,14 @@ def run(tmp,exe):
                         ready(ws)
                         new=switch(dict(old,profileId="new",profileName="备用服务",provider="qwen",
                             model="mock-alternate",apiKey=second_key))
-                        ws.send(json.dumps(dict(type="audio",data=sample)))
-                        event=read(ws)
-                        assert event["outcome"]=="quota_exhausted" and "未停用" in event["message"]
+                        assert read(ws)["outcome"]=="blocked"
                     check_closed()
                     assert http(base,"/api/voice/settings",**headers)[1]["enabled"]
                     scenario="alternate"
                     with start("continuous") as ws:
                         ready(ws,16000)
                         switch(dict(old,version=new["version"]))
-                        ws.send('{"type":"cancel"}')
-                        assert read(ws)["outcome"]=="cancelled"
+                        assert read(ws)["outcome"]=="blocked"
                     check_closed()
                     scenario="echo"
                     with start("continuous") as ws:
@@ -227,7 +266,21 @@ def run(tmp,exe):
                         assert read(ws)["type"]=="audio"
                     check_closed()
                     assert not errors
-                    print("PASS distinct provider credentials / active stream stays / late quota isolated / original restored")
+                    print("PASS distinct provider credentials / old stream revoked / quota isolated / original restored")
+                    return
+                if "--navigation" in sys.argv:
+                    scenario="navigation"
+                    other=tmp/"Code"
+                    other.mkdir()
+                    destination=new_id()
+                    db.execute("INSERT INTO topics(id,name,project,goal) VALUES(?,?,?,?)",
+                        (destination,"目标小组",str(other),""))
+                    db.commit()
+                    config(allowedTopicIds=[topic,destination])
+                    subprocess.run(["node",Path(__file__).with_name("check_voice_navigation.cjs"),base,destination],check=True)
+                    check_closed()
+                    # Three reads, two acknowledged switches. Takeover prevents the last switch.
+                    assert not errors and trace.count("conversation.item.create")==5 and "response.create" not in trace,trace
                     return
                 if "--ui" in sys.argv:
                     out=Path(sys.argv[sys.argv.index("--ui")+1]).resolve()
@@ -267,11 +320,64 @@ def run(tmp,exe):
                 check_closed()
                 assert trace.count("connected")==1 and trace.count("conversation.item.create")==3
                 print("PASS OpenAI handshake / PTT / 3 query tools / playback / exclusive stream")
+                assert {"理解中","查项目","查成员","查提醒"}<=set(stages)
+                scenario="hangup"
+                calls_before=trace.count("response.create")
+                with start() as ws:
+                    ready(ws);submit(ws)
+                    assert read(ws)==dict(type="end",outcome="cancelled",message="已结束通话")
+                    try:ws.recv(timeout=2);assert False
+                    except ConnectionClosed:pass
+                check_closed()
+                assert "挂断中" in stages and trace.count("response.create")==calls_before+1
+                print("PASS voice_hangup closes both sockets")
+                for scenario in ("switch","superseded","timeout"):
+                    calls_before=trace.count("response.create")
+                    with start() as ws:
+                        ready(ws);submit(ws)
+                        command=read(ws)
+                        assert command["type"]=="navigate" and command["topicId"]==topic
+                        ack=dict(type="navigated",requestId=command["requestId"],topicId=topic,ready=True)
+                        ws.send(json.dumps(dict(ack,requestId=new_id())))
+                        if scenario=="timeout":
+                            assert read(ws)["type"]=="navigationExpired"
+                        ws.send(json.dumps(dict(ack,ready=scenario!="superseded")))
+                        if scenario!="switch":assert read(ws)["data"]+read(ws)["data"]==sample
+                        assert read(ws)["outcome"]=="executed"
+                        assert ("已切 研发组" if scenario=="switch" else "未确认") in stages
+                    check_closed()
+                    assert not errors
+                    assert trace.count("response.create")==calls_before+(1 if scenario=="switch" else 2)
+                    print("PASS navigation",scenario,"no speculative audio")
+                scenario="switch-rounds"
+                with start("continuous") as ws:
+                    ready(ws)
+                    audio=json.dumps(dict(type="audio",data=sample))
+                    ws.send(audio)
+                    first=read(ws)
+                    assert first["type"]=="navigate"
+                    assert read(ws)["type"]=="navigationExpired"
+                    assert read(ws)["data"]+read(ws)["data"]==sample
+                    assert switch_results==["switch_unconfirmed","switch_unconfirmed"],switch_results
+                    ws.send(audio)
+                    next_turn=read(ws)
+                    assert next_turn["type"]=="navigate",switch_results
+                    assert next_turn["requestId"]!=first["requestId"] and next_turn["topicId"]==topic
+                    ws.send(json.dumps(dict(type="navigated",requestId=next_turn["requestId"],topicId=topic,ready=True)))
+                    assert read(ws,"已切 ")["text"]=="已切 研发组"
+                    time.sleep(.2)
+                    assert switch_results==["switch_unconfirmed","switch_unconfirmed",True],switch_results
+                    ws.send('{"type":"cancel"}')
+                    assert read(ws)["outcome"]=="cancelled"
+                check_closed()
+                print("PASS navigation timeout / same-turn retry blocked / next turn without VAD",switch_results)
                 scenario="card"
+                calls_before=trace.count("response.create")
                 config("qwen")
                 with start() as ws:
                     ready(ws,16000);submit(ws)
                     card=read(ws)["card"]
+                    assert stages[-2:]==["拟消息","待确认"] and trace.count("response.create")==calls_before+1
                 check_closed()
                 assert not db.execute("select count(*) from inbox").fetchone()[0]
                 for status in [200,409]:assert http(base,"/api/voice/confirm",card,**headers)[0]==status

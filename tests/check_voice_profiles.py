@@ -35,6 +35,11 @@ def run(folder,exe,old):
     with workbench(exe,legacy) as (_,settings):
         cfg=settings()
         assert cfg["voice"]=="" and cfg["keySuffix"]==keys[0][-4:] and cfg["workspaceId"]=="example"
+        for invalid in [dict(style="other"),dict(addressAs="x"*13),dict(tone="x"*81)]:
+            settings(cfg|invalid,400)
+        cfg=settings(dict(cfg,addressAs="Boss",style="warm",tone="保持\n简短\x00"))
+        assert cfg["keySuffix"]==keys[0][-4:] and cfg["tone"]=="保持简短" and cfg["addressAs"]=="Boss"
+        print("PASS persona shared preferences / length / key retained")
         custom=settings(dict(cfg,model="user-alias"))
         assert custom["voice"]=="" and custom["keySuffix"]==keys[0][-4:]
         print("PASS Qwen upgrade and custom model use the model default without re-entering a key")

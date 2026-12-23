@@ -17,3 +17,8 @@
 .voice-profile-picker {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
 .voice-shared {border-top:1px solid var(--line);padding-top:12px}
 .voice-profiles .voice-remove {color:var(--danger)}
+.voice-microphone meter {flex:1;min-width:60px;height:16px;accent-color:var(--accent)}
+.voice-save {display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.voice-save [role=status]:not(:empty) {flex:1;min-width:120px;font-weight:600;color:var(--accent);background:var(--wash);border-radius:8px;padding:8px 10px}
+.voice-save [data-error=true]:not(:empty) {color:var(--danger);background:color-mix(in srgb,var(--danger) 9%,transparent)}
+.voice-settings label.voice-tone {display:grid;grid-template-columns:minmax(0,1fr)}

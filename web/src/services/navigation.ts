@@ -25,6 +25,7 @@ export interface NavigationActions {
   removeProject(path:string):void;
   addTopic(path:string):void;
   switchTopic(id:string):Promise<void>;
+  voiceTopic(id:string,signal:AbortSignal):Promise<boolean>;
   editTopic(id:string):void;
   archiveTopic(id:string):void;
   removeTopic(id:string):void;

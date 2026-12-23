@@ -114,7 +114,7 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton<VoiceSessionService>();
         builder.Services.AddSingleton(services=>new VoiceGateway(startup,events,
             new VoiceSettings(services.GetRequiredService<IDataProtectionProvider>()),TimeProvider.System,
-            services.GetRequiredService<ILogger<VoiceGateway>>()));
+            services.GetRequiredService<ILogger<VoiceGateway>>(),services.GetRequiredService<Workbench>().SnapshotWindow));
         builder.Services.AddSingleton(new PrivacyLock(startup,events));
         builder.Services.AddSingleton(services=>new SmtpEmailChannel(startup,services.GetRequiredService<IDataProtectionProvider>(),
             services.GetRequiredService<ILogger<SmtpEmailChannel>>()));

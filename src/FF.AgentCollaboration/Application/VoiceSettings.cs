@@ -8,7 +8,8 @@ internal record VoiceOptions(bool Enabled=false,string Provider="openai",string?
     string? Endpoint=null,string? WorkspaceId=null,string DefaultMode="ptt",int SilenceHangupSeconds=60,
     int MaxCallSeconds=120,decimal? MonthlyBudgetHint=null,bool AllowRemoteVoice=false,
     string[]? AllowedTopicIds=null,string? ApiKey=null,bool ClearKey=false,
-    string? ProfileId=null,string? ProfileName=null,string? Version=null,string? Voice=null);
+    string? ProfileId=null,string? ProfileName=null,string? Version=null,string? Voice=null,
+    string? AddressAs=null,string? Style=null,string? Tone=null);
 
 // The selected service stays in the original fields. Only the protected store can supply other keys.
 internal sealed record VoiceStore : VoiceOptions
@@ -44,7 +45,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
 
     internal static object View(VoiceStore value,bool local) => new {
         value.Enabled,value.Provider,value.Model,value.Voice,voiceCatalog=VoiceCatalog.Groups,
-        value.Endpoint,value.WorkspaceId,value.DefaultMode,
+        value.Endpoint,value.WorkspaceId,value.DefaultMode,value.AddressAs,style=value.Style??"concise",value.Tone,
         value.SilenceHangupSeconds,value.MaxCallSeconds,value.MonthlyBudgetHint,value.AllowRemoteVoice,
         value.AllowedTopicIds,hasKey=value.ApiKey!=null,keySuffix=VoiceProfile.Suffix(value.ApiKey),
         profileId=value.Selected.Id,profileName=value.Selected.Name,version=value.Version??"initial",
@@ -54,6 +55,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
     internal void Disable(WorkbenchStore db,VoiceStore current)=>
         setting.Save(db,current with {Enabled=false,Version=Guid.NewGuid().ToString("N")});
 
+    internal const string KeyMismatch="更换服务商、地址或 Workspace ID 时，请重新输入或清空本配置的密钥";
     private static WorkbenchError Stale()=>new("语音配置已变更，请重新打开设置后再试",WorkbenchFailure.Conflict);
 
     internal VoiceStore Remove(WorkbenchStore db,string id,string version)
@@ -97,11 +99,14 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
         if(key==null && !input.ClearKey && prior?.ApiKey!=null)
         {
             if(prior.Provider!=input.Provider || prior.Endpoint!=endpoint ||
-                (input.Provider=="qwen" && endpoint==null && prior.WorkspaceId!=workspace))
-                throw new WorkbenchError("更换服务商或地址时，请重新输入或清空本配置的密钥");
+                (input.Provider=="qwen" && prior.WorkspaceId!=workspace))
+                throw new WorkbenchError(KeyMismatch);
             key=prior.ApiKey;
         }
+        var style=input.Style??old.Style??"concise";
+        if(style is not ("concise" or "warm" or "light"))throw new WorkbenchError("请选择有效的说话风格");
         var saved=new VoiceStore {
+            AddressAs=Phrase(input.AddressAs??old.AddressAs,12),Style=style,Tone=Phrase(input.Tone??old.Tone,80),
             ProfileId=prior?.Id??Guid.NewGuid().ToString("N"),ProfileName=name,Version=Guid.NewGuid().ToString("N"),
             Provider=input.Provider,Endpoint=endpoint,Model=model,Voice=voice,WorkspaceId=workspace,ApiKey=key,
             MonthlyBudgetHint=input.MonthlyBudgetHint,Alternatives=profiles.Where(p=>p.Id!=id).ToArray(),
@@ -110,6 +115,14 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
         };
         setting.Save(db,saved);
         return saved;
+    }
+
+    private static string? Phrase(string? value,int max)
+    {
+        if(value==null)return null;
+        var clean=string.Concat(value.Where(c=>!char.IsControl(c) && c is not ('\u2028' or '\u2029')
+            && char.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.Format)).Trim();
+        return Optional(clean,max);
     }
 
     private static string? Optional(string? text,int max)

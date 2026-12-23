@@ -20,7 +20,9 @@ internal static class VoiceEndpoints
             { http.Response.StatusCode=403;return; }
             var owner=new VoiceScope(id,WorkbenchAccess.DeviceScope(http));
             using var socket=await http.WebSockets.AcceptWebSocketAsync();
-            await sessions.Run(owner,http.Request.Query["mode"].ToString(),socket,http.RequestAborted);
+            await sessions.Run(owner,http.Request.Query["mode"].ToString(),socket,http.RequestAborted,
+                http.Request.Query["topic"],http.Request.Query["briefing"],http.Request.Query["view"].ToString() switch {
+                    "terminal"=>"terminal","chat"=>"chat","workstation"=>"workstation",_=>"unknown"});
         }).RequireLoopback();
         var group=app.MapGroup("/api/voice").RequireFullControlPage();
         group.MapGet("/settings",(VoiceGateway gateway,HttpContext http)=>gateway.Configuration(Page(http)));
@@ -33,6 +35,7 @@ internal static class VoiceEndpoints
         group.MapGet("/tools",(VoiceGateway gateway,HttpContext http)=>gateway.Discover(Page(http)));
         group.MapPost("/tools/{tool}",(VoiceGateway gateway,HttpContext http,string tool,VoiceRequest input)=>
             gateway.Call(Page(http),tool,input));
+        group.MapPost("/eligible",(VoiceGateway gateway,HttpContext http,VoiceCard card)=>gateway.Eligible(Page(http),card));
         group.MapPost("/confirm",(VoiceGateway gateway,HttpContext http,VoiceCard card)=>gateway.Decide(Page(http),card,true));
         group.MapPost("/cancel",(VoiceGateway gateway,HttpContext http,VoiceCard card)=>gateway.Decide(Page(http),card,false));
     }
