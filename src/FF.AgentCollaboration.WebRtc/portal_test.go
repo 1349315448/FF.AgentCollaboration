@@ -88,16 +88,27 @@ func TestPortalDataChannel(t *testing.T) {
 	if err := encode.Encode(map[string][]byte{"frame": frame}); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case data := <-received:
-		if !bytes.Equal(data, frame) {
-			t.Fatal("provider frame changed")
+	var joined []byte
+	for {
+		select {
+		case data := <-received:
+			if len(data) < 2 || len(data) >= 16*1024 {
+				t.Fatal("unsafe part size")
+			}
+			joined = append(joined, data[1:]...)
+			if err := channel.Send(data); err != nil {
+				t.Fatal(err)
+			}
+			if data[0] == 1 {
+				continue
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("provider frame timed out")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("provider frame timed out")
+		break
 	}
-	if err := channel.Send(frame); err != nil {
-		t.Fatal(err)
+	if !bytes.Equal(joined, frame) {
+		t.Fatal("provider frame changed")
 	}
 	var reply struct{ Frame []byte }
 	if err := decode.Decode(&reply); err != nil || !bytes.Equal(reply.Frame, frame) {

@@ -20,7 +20,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
     private sealed record Device(Guid Room, byte[] Secret, string Signal, DateTimeOffset? Expires, string? Name = null,
         string? Kind = null, DateTimeOffset? Active = null);
     private sealed record Hello(string? Type,string? Name,string? Kind);
-    private sealed record TransportOffer(string? Type,string? Offer,bool Switch,string? Reason);
+    private sealed record TransportOffer(string? Type,string? Offer,bool Switch,string? Reason,bool Compact=false);
     private sealed class Connection
     {
         internal readonly CancellationTokenSource Lifetime = new();
@@ -196,7 +196,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
                 : new {urls=new[]{server.Url},username=server.Username,credential=server.Credential}).ToArray();
             var traceId=Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
             if(bridge==null) Record(connection,new PortalDiagnostic(traceId,"init","unavailable"));
-            await wire.Send(new {type="connected",rtc=bridge!=null,iceServers=bridge==null?null:ice,diagnostic=connection.Diagnostic},lifetime.Token);
+            await wire.Send(new {type="connected",rtc=bridge!=null,compact=true,iceServers=bridge==null?null:ice,diagnostic=connection.Diagnostic},lifetime.Token);
             using var rtc=bridge==null?null:await Negotiate(wire,bridge,ice,connection,traceId,lifetime.Token);
             await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,lifetime.Token);
         }
@@ -277,7 +277,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
                         diagnostic=diagnostic with {Stage="channel",ChannelMs=clock.ElapsedMilliseconds-start};
                         throw;
                     }
-                    if(sdp!=null && choice is {Type:"transport",Switch:true})
+                    if(sdp!=null && offer.Compact && choice is {Type:"transport",Switch:true})
                     {
                         diagnostic=diagnostic with {Stage="channel",Reason="worker_error"};
                         var result=await worker.Read(limit.Token);
@@ -296,7 +296,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
                 System.ComponentModel.Win32Exception or OperationCanceledException or KeyNotFoundException)
             {
                 diagnostic=diagnostic with {Reason=limit.IsCancellationRequested ?
-                    diagnostic.Stage=="answer"?"answer_timeout":"channel_timeout" : "worker_error"};
+                    diagnostic.Stage switch {"offer"=>"offer_timeout","answer"=>"answer_timeout",_=>"channel_timeout"} : "worker_error"};
                 ready=false;
             }
             diagnostic=diagnostic with {TotalMs=clock.ElapsedMilliseconds};

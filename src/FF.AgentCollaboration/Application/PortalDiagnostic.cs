@@ -32,6 +32,7 @@ internal sealed record PortalDiagnostic(string TraceId,string Stage,string Reaso
         "no_candidates" or "gather_timeout" => this with {Stage="gather",Reason=reason},
         "answer_timeout" => this with {Stage="answer",Reason=reason},
         "ice_failed" => this with {Stage="ice",Reason=reason},
+        "dc_probe_timeout" or "dc_load_timeout" or "dc_send_error" => this with {Stage="channel",Reason=reason},
         "channel_timeout" => this with {Stage="channel",Reason="channel_timeout"},
         _ => this with {Stage="init",Reason="relay_only"}
     };

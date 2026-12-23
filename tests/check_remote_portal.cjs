@@ -53,6 +53,29 @@ async function stopPortalWorker(page, origin) {
         constructor(...args){super(...args);window.disconnectPortal=()=>this.close();}
       };
     });
+    if(process.env.FF_RTC_PROBE)await phoneContext.addInitScript(()=>{
+      if(window!==top)return;
+      window.stats={max:0,rx:0,tx:0};
+      const create=RTCPeerConnection.prototype.createDataChannel;
+      RTCPeerConnection.prototype.createDataChannel=function(...args){
+        const dc=create.apply(this,args);
+        const send=dc.send.bind(dc);
+        dc.send=packet=>{
+          stats.max=Math.max(stats.max,packet.byteLength);
+          stats.tx+=packet.byteLength;
+          send(packet);
+        };
+        dc.addEventListener("message",e=>{
+          stats.rx+=e.data.byteLength;
+          stats.max=Math.max(stats.max,e.data.byteLength);
+        });
+        return dc;
+      };
+    });
+    if(process.env.FF_RTC_SILENT)await phoneContext.addInitScript(()=>{
+      if(window!==top)return;
+      RTCDataChannel.prototype.send=function(){window.silencedAt=performance.now();};
+    });
     const phone=await phoneContext.newPage();
     const errors=[];
     phone.on("pageerror",error=>errors.push(error.message));
@@ -81,6 +104,51 @@ async function stopPortalWorker(page, origin) {
     const input=phoneApp.locator("#group-chat-input");
     assert.equal(new URL(await phone.locator("iframe").getAttribute("src"),origin).pathname,"/portal/app");
     assert(await input.evaluate(()=>!!navigator.serviceWorker.controller));
+    if(process.env.FF_RTC_SILENT){
+      const elapsed=await phone.evaluate(()=>performance.now()-window.silencedAt);
+      assert(elapsed>=2450 && elapsed<18000);
+      const path=await input.evaluate(async()=> (await (await fetch("/api/access/devices")).json()).devices.find(d=>d.online).diagnostic);
+      assert.equal(path.reason,"dc_probe_timeout");
+      assert.equal(path.transport,"encrypted-relay");
+      console.log("PASS silent RTC -> live relay",elapsed,"ms",path.reason);
+      return;
+    }
+    if(process.env.FF_RTC_PROBE){
+      const js=await input.evaluate(async()=>{
+        const url=document.querySelector('script[src*="/index-"]').src;
+        const body=await (await fetch(url,{cache:"no-store"})).arrayBuffer();
+        return {size:body.byteLength,hash:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",body))).join()};
+      });
+      const stats=await phone.evaluate(()=>window.stats);
+      console.log("RTC bundle",js.size,stats);
+      assert(js.size>=580000 && stats.rx>js.size && stats.max<16384);
+      assert.equal(js.hash,Array.from(require("node:crypto").createHash("sha256").update(readFileSync(config.bundle)).digest()).join());
+    }
+    if(process.env.FF_RTC_TERM_TEST){
+      const verified=await input.evaluate(async(_,{id,view})=>new Promise((resolve,reject)=>{
+        const {port1,port2}=new MessageChannel();
+        const timer=setTimeout(()=>reject(new Error("missing terminal frame")),12000);
+        let large=false;
+        port1.onmessage=({data:m})=>{
+          if(m.type==="error")reject(new Error("socket error"));
+          if(m.type!=="socket-data" || !m.binary)return;
+          const d=new DataView(m.data.buffer,m.data.byteOffset,m.data.byteLength);
+          const n=d.getBigInt64(0,true);
+          if(n===123456789n)large=m.data.length===54008 && m.data.subarray(8).every((b,i)=>b===i%251);
+          if(n===123456790n){
+            clearTimeout(timer);
+            port1.postMessage({type:"cancel"});
+            resolve(large && m.data.subarray(8).join()==="23,24,25");
+          }
+        };
+        parent.postMessage({type:"portal-socket",path:"/api/windows/"+id+"/terminal?page="+view},location.origin,[port2]);
+      }),{id:config.terminalId,view:await (await phoneView).json()});
+      assert(verified);
+      const stats=await phone.evaluate(()=>window.stats);
+      assert(stats.max<16384);
+      console.log("PASS synthetic terminal 54008 bytes + next frame",stats);
+      return;
+    }
     await input.fill("worker-synthetic");
     const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
     await phoneApp.locator('[aria-label="消息工具"] input[type=file]').setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:png});
@@ -106,6 +174,7 @@ async function stopPortalWorker(page, origin) {
     console.log("PASS Worker /portal/app, inline PNG, exact attachment bytes, reconnect without replay");
     await stopPortalWorker(phone,origin);
     assert.equal(await phoneApp.locator("#topic-shell").evaluate(()=>fetch("/api/state").then(response=>response.status)),200);
+    const beforeUpload=await phone.evaluate(()=>window.stats);
     const upload=await phoneApp.locator("#topic-shell").evaluate(async(_,{windowId,view})=>{
       const form=new FormData();
       const id=crypto.randomUUID().replaceAll("-","");
@@ -123,6 +192,11 @@ async function stopPortalWorker(page, origin) {
       return {status:response.status,received:reply.id===id,matching:original.ok && bytes.length===75_000 && bytes.every(byte=>byte===157)};
     },{windowId:config.window,view:await (await phoneView).json()});
     assert.deepEqual(upload,{status:200,received:true,matching:true});
+    if(process.env.FF_RTC_PROBE){
+      const stats=await phone.evaluate(()=>window.stats);
+      console.log("RTC upload 75000",stats);
+      assert(stats.max<16384 && stats.tx-beforeUpload.tx>75000 && stats.rx-beforeUpload.rx>75000);
+    }
     await local.getByRole("heading",{name:"本机界面已锁定"}).waitFor();
     assert.equal(await local.locator("#topic-shell").count(),0);
     assert.equal((await local.request.get(base+"/api/state")).status(),423);

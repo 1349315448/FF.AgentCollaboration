@@ -28,7 +28,7 @@ function mockHost(mode) {
     static OPEN=1;
     readyState=1;
     count=0;
-    constructor(){window.connected=true;setTimeout(()=>this.onopen(),80);}
+    constructor(){window.ws=this;window.connected=true;setTimeout(()=>this.onopen(),80);}
     close(){this.readyState=3;this.onclose();}
     async send(data){
       const salt=new Uint8Array(64);
@@ -46,16 +46,26 @@ function mockHost(mode) {
       new DataView(iv.buffer).setBigUint64(4,BigInt(++this.count));
       const request=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv},this.guest,data)));
       if(request.type==="transport" && !request.offer)choices.push([request.switch,request.reason]);
-      const msg=this.count===1?{type:"connected",rtc:true}:request.offer?
+      const msg=request.type==="transport-ping"?{type:"transport-pong"}:this.count===1?{type:"connected",rtc:true,compact:true}:request.offer?
         {type:"transport-answer",sdp:"fixture"}:{type:"transport-ready",rtc:request.switch,
           diagnostic:{transport:request.switch?window.path:"encrypted-relay",reason:request.reason,extra:"secret.local 10.0.0.1 token=unsafe"}};
       const packet=await crypto.subtle.encrypt({name:"AES-GCM",iv},this.key,encoder.encode(JSON.stringify(msg)));
+      if(request.type==="transport-ping"){
+        const part=new Uint8Array(packet.byteLength+1);
+        part.set(new Uint8Array(packet),1);
+        window.channel.onmessage({data:part.buffer});
+        return;
+      }
       setTimeout(()=>this.onmessage({data:packet}),request.offer && window.path==="turn-relay"?5300:100);
     }
   };
   window.RTCPeerConnection=class extends EventTarget {
     iceGatheringState="complete";
-    createDataChannel(){return window.channel={readyState:window.path==="late"?"connecting":"open"};}
+    createDataChannel(){return window.channel={bufferedAmount:window.path==="stuck"?200000:0,send(data){
+      if(window.path==="silent")return;
+      if(window.path==="throws")throw new Error("send failed");
+      void window.ws.send(data.slice(1));
+    },readyState:window.path==="late"?"connecting":"open"};}
     async createOffer(){return {sdp:window.path==="empty"?"v=0":"a=candidate:1 1 udp 1 secret.local 123 typ host"};}
     async setLocalDescription(d){this.localDescription=d;}
     async setRemoteDescription(){}
@@ -85,9 +95,9 @@ function mockHost(mode) {
       await page.screenshot({path:path.join(out,mode+".png")});
       await page.close();
     }
-    for(const [routeKind,label] of [["direct-lan","内网直连"],["direct-wan","WebRTC 公网直连"],["turn-relay","TURN 中继"],["empty","加密信令通道"],["late","加密信令通道"]]){
+    for(const [routeKind,label] of [["silent",""],["stuck",""],["throws",""],["load-stall",""],["direct-lan","内网直连"],["direct-wan","WebRTC 公网直连"],["turn-relay","TURN 中继"],["empty","加密信令通道"],["late","加密信令通道"]]){
       const direct=routeKind!=="empty" && routeKind!=="late";
-      const theme=direct?"dark":"light";
+      const theme=routeKind==="silent"?"light":direct?"dark":"light";
       const expected="正在加载工作台（"+label+" · "+(direct?"数据通道已建立":routeKind==="empty"?"未找到可用候选":"数据通道建立超时")+"）…";
       const relay="正在加载工作台（加密信令通道 · 本次仅使用信令通道）…";
       const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
@@ -101,6 +111,8 @@ function mockHost(mode) {
         const url=new URL(route.request().url());
         if(url.origin!=="https://fixture.invalid")return route.abort();
         if(url.pathname==="/portal/app"){
+          if(routeKind==="load-stall" && await page.evaluate(()=>choices.length===1))
+            return route.fulfill({contentType:"text/html",body:"<div></div>"});
           await appGate;
           return route.fulfill({contentType:"text/html",body:'<div id="root"><div>工作台</div></div>'});
         }
@@ -123,7 +135,33 @@ function mockHost(mode) {
       await shot("retry");
       await page.evaluate(v=>window.path=v,routeKind);
       await page.fill("#code","0".repeat(32)+"."+"0".repeat(64));
+      const started=Date.now();
       await submit.click();
+      const fault={silent:"dc_probe_timeout",stuck:"dc_probe_timeout",throws:"dc_send_error","load-stall":"dc_load_timeout"}[routeKind];
+      if(fault){
+        releaseApp();
+        await page.locator("#loading").getByText(/正在加载工作台（加密信令通道/).waitFor({state:"attached",timeout:38000});
+        await page.locator("#loading").waitFor({state:"hidden"});
+        await page.frameLocator("iframe").locator("#root").waitFor();
+        const elapsed=Date.now()-started;
+        const decisions=await page.evaluate(()=>choices);
+        // The probe timer and the bufferedAmount deadline both expire at 2.5s.
+        const reason=decisions[1][1];
+        if(routeKind==="stuck")assert(["dc_send_error","dc_probe_timeout"].includes(reason));
+        else assert.equal(reason,fault);
+        assert.deepEqual(decisions,[[true,"ok"],[false,reason]]);
+        console.log(routeKind,reason,elapsed,"ms");
+        if(routeKind==="silent")assert(elapsed>=2500 && elapsed<6000);
+        await page.evaluate(()=>ws.close());
+        await page.locator("#relay").waitFor();
+        await shot("relay");
+        await page.locator("#relay").click();
+        await page.locator("#loading").waitFor({state:"hidden"});
+        assert.deepEqual(await page.evaluate(()=>choices[2]),[false,"relay_only"]);
+        assert.deepEqual(errors,[]);
+        await page.close();
+        continue;
+      }
       try {
         await page.locator("iframe").waitFor();
         assert.match(await page.locator("iframe").getAttribute("src"),/^\/portal\/app\?tab=/);

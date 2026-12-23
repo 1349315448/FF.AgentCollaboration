@@ -142,13 +142,16 @@ class Device:
             assert hello.get("rtc") and not self.credential
             self.socket.settimeout(24)
             started=time.monotonic()
-            self.send({"type":"transport","offer":"invalid-test-offer"})
-            assert self.receive()["type"]=="transport-answer"
+            if "--stall-offer" not in sys.argv:
+                self.send({"type":"transport","offer":"invalid-test-offer"})
+                assert self.receive()["type"]=="transport-answer"
             # Withhold the selection until the host's real negotiation deadline.
             selected=self.receive()
             assert selected["type"]=="transport-ready" and selected["rtc"] is False
             diag=selected["diagnostic"]
-            assert diag["reason"]=="channel_timeout" and diag["transport"]=="encrypted-relay"
+            assert diag["reason"]==("offer_timeout" if "--stall-offer" in sys.argv else "channel_timeout")
+            assert diag["transport"]=="encrypted-relay"
+            print("timeout reason",diag["reason"])
             assert 16 <= time.monotonic()-started < 24
             self.send({"type":"transport","switch":True})
         elif not self.credential and hello.get("rtc"):
@@ -396,13 +399,15 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
             assert status==200,terminal
             config["terminalId"]=terminal["id"]
             config["terminal"]=base.replace("http:","ws:")+f"/api/windows/{terminal['id']}/terminal?page={page}"
+        if os.getenv("FF_RTC_PROBE"):
+            config["bundle"]=str(next((Path(workbench).parent/"wwwroot/assets").glob("index-*.js")))
         if "--negotiation-timeout" in sys.argv:
             with closing(Device(origin,first["code"],"Timeout")) as enrollment:
                 key=enrollment.credential
             with closing(Device(origin,key,"Timeout",stall=True)) as device:
                 assert b"platform-mark.svg" in device.request("/")[1]
                 assert device.request("/api/page","POST",headers={"X-FF-Page":"open"})[0]==200
-            print("PASS 17s transport-ready rtc=false channel_timeout, late switch ignored, same WSS GET and POST")
+            print("PASS 17s transport-ready rtc=false, late switch ignored, same WSS GET and POST")
         elif check_protocol:
             protocol(config,view)
         else:

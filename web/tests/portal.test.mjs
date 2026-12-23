@@ -100,7 +100,7 @@ test("portal waits for mounted workbench content before leaving the loading scre
     },
   });
   let ready=false;
-  const completion=runInContext("waitForWorkbench(frame,signal)",gate.context).then(()=>{ready=true;});
+  const completion=runInContext("waitForWorkbench(frame,{closed:{signal}},false)",gate.context).then(()=>{ready=true;});
   try {
     frame.dispatchEvent(new Event("load"));
     child={};
@@ -191,7 +191,7 @@ test("portal resumes a dropped RTC connection through a fresh relay handshake", 
     frameCredential = "bound-fixture";
   `,gate.context);
   socket.onclose();
-  assert.deepEqual(attempts,[["bound-fixture",true,undefined]]);
+  assert.deepEqual(attempts,[["bound-fixture",true,undefined,undefined]]);
   await runInContext("Tunnel.prototype.negotiate.call(relay,[],true)",gate.context);
   assert.equal(sent[0].type,"transport");
   assert.equal(sent[0].switch,false);

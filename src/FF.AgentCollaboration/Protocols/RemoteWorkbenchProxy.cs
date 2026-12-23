@@ -7,7 +7,8 @@ namespace FF.AgentCollaboration.Protocols;
 
 internal static class RemoteWorkbenchProxy
 {
-    private const int Block = 32 * 1024;
+    private const int Block = 10 * 1024;
+    private const int UploadBlock = 32 * 1024; // Existing worker and terminal input contract.
     private static readonly HttpClient Client = new(new SocketsHttpHandler
         {UseProxy=false,AllowAutoRedirect=false,UseCookies=false}) {Timeout = Timeout.InfiniteTimeSpan};
     private static readonly string[] RequestHeaders = ["content-type","range","if-none-match","x-ff-view","x-ff-page"];
@@ -52,6 +53,11 @@ internal static class RemoteWorkbenchProxy
             while (!ct.IsCancellationRequested)
             {
                 var frame=await wire.Receive<Frame>(ct);
+                if (frame.Type=="transport-ping")
+                {
+                    await wire.Send(new {type="transport-pong"},ct);
+                    continue;
+                }
                 if (frame.Type is "request" or "socket")
                 {
                     if (frame.Id <= 0 || streams.Count >= 48 || streams.ContainsKey(frame.Id) ||
@@ -71,7 +77,7 @@ internal static class RemoteWorkbenchProxy
                 {
                     if (frame.Type=="cancel") exchange.Cancel();
                     else if (frame.Type=="end") exchange.Input.Writer.TryComplete();
-                    else if (frame.Type=="data" && frame.Data is {Length:<=Block})
+                    else if (frame.Type=="data" && frame.Data is {Length:<=UploadBlock})
                     {
                         try { await exchange.Input.Writer.WriteAsync(frame,exchange.Token); }
                         catch (Exception error) when (error is OperationCanceledException or ChannelClosedException) { }
@@ -199,6 +205,7 @@ internal static class RemoteWorkbenchProxy
             message.Write(buffer,0,frame.Count);
             if(message.Length>64*1024) throw new IOException("终端帧超过远程连接上限");
             if(!frame.EndOfMessage) continue;
+            // Preserve the logical WS boundary. The Portal worker fragments the encrypted packet.
             await wire.Send(new {type="socket-data",id,data=message.ToArray(),binary=frame.MessageType==WebSocketMessageType.Binary},ct);
             message.SetLength(0);
         }

@@ -17,7 +17,12 @@ internal sealed class RemoteFrames(WebSocket socket, byte[] incoming, byte[] out
     private readonly SemaphoreSlim writer = new(1);
     private ulong readCounter, writeCounter;
     private RtcWorker? peer;
-    internal void Upgrade(RtcWorker worker) => peer=worker;
+    internal void Upgrade(RtcWorker worker)
+    {
+        // Switch only between complete encrypted messages. Keep both nonce sequences.
+        if (pendingRead!=null || peer!=null) throw new InvalidOperationException("传输通道尚未就绪");
+        peer=worker;
+    }
 
     internal static string GuestHash(byte[] secret) => Convert.ToHexString(
         SHA256.HashData(Encoding.ASCII.GetBytes(Convert.ToHexString(HMACSHA256.HashData(secret,"ff-portal-guest-v1"u8)))));

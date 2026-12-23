@@ -6,7 +6,7 @@ import { PanelLoading } from "../common/PanelLoading";
 import { fullControlWorkbench, remoteWorkbench } from "../../services/workbenchPage";
 
 const paths:Record<string,string>={"direct-lan":"内网直连","direct-wan":"WebRTC 公网直连","turn-relay":"TURN 中继","encrypted-relay":"加密信令通道","unknown":"未知"};
-const reasons:Record<string,string>={"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"};
+const reasons:Record<string,string>={"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","offer_timeout":"等待连接请求超时","dc_probe_timeout":"数据通道探测超时","dc_load_timeout":"直连加载超时","dc_send_error":"数据通道发送失败","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"};
 interface Diagnostic {
   traceId:string; stage:string; reason:string; totalMs:number; gatherMs:number; answerMs:number; channelMs:number;
   counts?:{host:number;srflx:number;prflx:number;relay:number;v4:number;v6:number;mdnsSeen:boolean}|null;

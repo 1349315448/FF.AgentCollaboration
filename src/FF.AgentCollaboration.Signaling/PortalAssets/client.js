@@ -10,7 +10,7 @@ function progress(text) {
   if (label.textContent!==text) label.textContent=text;
 }
 const paths=new Map(Object.entries({"direct-lan":"内网直连","direct-wan":"WebRTC 公网直连","turn-relay":"TURN 中继","encrypted-relay":"加密信令通道","unknown":"未知"}));
-const reasons=new Map(Object.entries({"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"}));
+const reasons=new Map(Object.entries({"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","offer_timeout":"等待连接请求超时","dc_probe_timeout":"数据通道探测超时","dc_load_timeout":"直连加载超时","dc_send_error":"数据通道发送失败","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"}));
 function connectionLabel(tunnel) {
   const d=tunnel.diagnostic;
   const path=tunnel.rtcChannel ? paths.get(d?.transport)??"未知" : "加密信令通道";
@@ -18,6 +18,8 @@ function connectionLabel(tunnel) {
   return path+" · "+reason;
 }
 const relayHint="WebRTC 未连通，正在切换加密中继…";
+const relayButton=document.getElementById("relay");
+const partSize=15*1024;
 const forget = document.getElementById("forget");
 const storageKey = "ff-portal-credential-v1";
 const chunks = 32 * 1024;
@@ -105,7 +107,7 @@ class Tunnel {
         form.querySelector("button").textContent="重新连接";
         if (this.ready && !opening && this.rtcLost && frameCredential) {
           // 新握手使用独立的加密帧序号。不可将旧 RTC 通道的半截数据直接换到信令套接字。
-          void open(frameCredential,true,this.releaseBrowser);
+          void open(frameCredential,true,this.releaseBrowser,this.rtcReason);
         } else if (!opening) this.releaseBrowser?.();
       }
     };
@@ -135,16 +137,71 @@ class Tunnel {
     if (message.type==="end" || message.type==="error") this.entries.delete(message.id);
   }
 
+  loseRtc(reason) {
+    if (this.rtcLost) return;
+    this.rtcLost=true;
+    this.rtcReason=reason;
+    this.socket.close();
+  }
+
+  // Ordered SCTP fragments are joined before authentication, one nonce per logical packet.
+  receivePart(data) {
+    const part=new Uint8Array(data);
+    const offset=this.partial?.length??0;
+    if (part.length<2 || part.length>partSize+1 || part[0]>1 ||
+        (part[0]===1 && part.length!==partSize+1) || offset+part.length-1>chunks*3) {
+      this.loseRtc("dc_send_error");
+      return;
+    }
+    const bytes=new Uint8Array(offset+part.length-1);
+    if (offset) bytes.set(this.partial);
+    bytes.set(part.subarray(1),offset);
+    this.partial=part[0]?bytes:null;
+    if (!this.partial) this.onPacket({data:bytes});
+  }
+
   send(message) {
-    this.outgoing=this.outgoing.then(async()=>{
+    const task=this.outgoing.then(async()=>{
       const channel=this.rtcChannel ?? this.socket;
-      while (this.socket.readyState===WebSocket.OPEN && channel.bufferedAmount>128*1024)
-        await new Promise(resolve=>setTimeout(resolve,12));
-      if (this.socket.readyState!==WebSocket.OPEN) throw new Error("连接已断开");
       const bytes=encoder.encode(JSON.stringify(message));
-      channel.send(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce(++this.writeCounter)},this.encrypt,bytes));
+      if (bytes.length+16>chunks*3 || this.rtcLost || this.socket.readyState!==WebSocket.OPEN)
+        throw new Error("连接不可用");
+      const packet=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce(++this.writeCounter)},this.encrypt,bytes));
+      const size=this.rtcChannel?partSize:packet.length;
+      for(let i=0;i<packet.length;i+=size) {
+        const deadline=performance.now()+2500;
+        while(channel.bufferedAmount>128*1024 && this.socket.readyState===WebSocket.OPEN) {
+          if(this.rtcChannel && (channel.readyState!=="open" || performance.now()>=deadline))
+            throw new Error("数据通道拥塞");
+          await new Promise(resolve=>setTimeout(resolve,12));
+        }
+        if(this.socket.readyState!==WebSocket.OPEN || this.rtcLost) throw new Error("连接已断开");
+        if(!this.rtcChannel) channel.send(packet);
+        else {
+          if(channel.readyState!=="open") throw new Error("数据通道已断开");
+          const body=packet.subarray(i,i+size);
+          const part=new Uint8Array(body.length+1);
+          part[0]=Number(i+size<packet.length);
+          part.set(body,1);
+          channel.send(part.buffer);
+        }
+      }
     });
-    return this.outgoing;
+    // Never reuse a failed nonce sequence or move queued writes to the new tunnel.
+    this.outgoing=task.catch(()=>{
+      if(this.rtcChannel) this.loseRtc("dc_send_error");
+      else this.socket.close();
+    });
+    return task;
+  }
+
+  async probe() {
+    const pong=this.waitFor("transport-pong",2500);
+    void this.send({type:"transport-ping"}).catch(()=>this.waiting.get("transport-pong")?.(null));
+    if(!await pong) {
+      this.loseRtc("dc_probe_timeout");
+      throw new Error("数据通道探测失败");
+    }
   }
 
   waitFor(type,ms) {
@@ -155,11 +212,11 @@ class Tunnel {
     });
   }
 
-  async negotiate(iceServers,relayOnly) {
+  async negotiate(iceServers,relayOnly,fallbackReason) {
     const ready=this.waitFor("transport-ready",19000);
     if (relayOnly || !globalThis.RTCPeerConnection) {
       if (!relayOnly) progress(relayHint);
-      await this.send({type:"transport",switch:false,reason:relayOnly?"relay_only":"unsupported_rtc"});
+      await this.send({type:"transport",switch:false,reason:relayOnly?(fallbackReason||"relay_only"):"unsupported_rtc"});
       const selected=await ready;
       this.diagnostic=selected?.diagnostic;
       if (!selected) throw new Error("加密中继未就绪，请重新连接。");
@@ -172,7 +229,7 @@ class Tunnel {
       peer=new RTCPeerConnection({iceServers});
       channel=peer.createDataChannel("ff-portal-v1",{ordered:true});
       channel.binaryType="arraybuffer";
-      channel.onmessage=event=>{if (this.rtcChannel===channel) this.onPacket(event);};
+      channel.onmessage=event=>{if (this.rtcChannel===channel) this.receivePart(event.data);};
       // Bound browser SDP calls by the same transport deadline as the handshake.
       const untilReady=operation=>Promise.race([operation,ready.then(()=>{throw new Error("协商已结束");})]);
       const offer=await untilReady(peer.createOffer());
@@ -188,7 +245,7 @@ class Tunnel {
       if(!/^a=candidate:/m.test(sdp)) reason=complete?"no_candidates":"gather_timeout";
       else {
         const answer=this.waitFor("transport-answer",7000);
-        await this.send({type:"transport",offer:sdp});
+        await this.send({type:"transport",compact:true,offer:sdp});
         const response=await Promise.race([answer,ready.then(()=>null)]);
         if(!response?.sdp) reason=response?"no_candidates":"answer_timeout";
         else {
@@ -235,8 +292,7 @@ class Tunnel {
       this.rtcChannel=channel;
       channel.onclose=()=>{
         if (this.socket.readyState!==WebSocket.OPEN) return;
-        this.rtcLost=true;
-        this.socket.close();
+        this.loseRtc();
       };
     } else {
       progress(relayHint);
@@ -277,7 +333,7 @@ class Tunnel {
   }
 }
 
-async function connect(ticket,relayOnly=false) {
+async function connect(ticket,relayOnly=false,fallbackReason) {
   await checkCapabilities();
   let room,secret;
   if (/^[a-f\d]{32}\.[a-f\d]{64}$/i.test(ticket)) {
@@ -310,12 +366,12 @@ async function connect(ticket,relayOnly=false) {
       socket.close();
       savedCredential=response.credential;
       localStorage.setItem(storageKey,savedCredential);
-      return connect(response.credential,relayOnly);
+      return connect(response.credential,relayOnly,fallbackReason);
     }
     if (response) {
       tunnel.diagnostic=response.diagnostic;
       if(response.rtc) {
-        try { await tunnel.negotiate(response.iceServers || [],relayOnly); }
+        try { await tunnel.negotiate(response.iceServers || [],relayOnly || !response.compact,fallbackReason); }
         catch (error) { socket.close(); throw error; }
       }
       return {tunnel,credential:ticket};
@@ -385,15 +441,12 @@ function bindPortalWorker(signal) {
   });
 }
 
-function waitForWorkbench(frame,signal,reused=false) {
+function waitForWorkbench(frame,tunnel,reused=false) {
   return new Promise((resolve,reject)=>{
     let observer;
+    const signal=tunnel.closed.signal;
     const deadline=setTimeout(()=>{
-      if (!reused) {
-        frame.remove();
-        iframe=undefined;
-        frameCredential=undefined;
-      }
+      if(tunnel.rtcChannel) tunnel.loseRtc("dc_load_timeout");
       finish(new Error("工作台加载超时，请重新连接。若内置浏览器限制页面加载，请用系统浏览器打开。"));
     },30_000);
     const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
@@ -402,6 +455,12 @@ function waitForWorkbench(frame,signal,reused=false) {
       observer?.disconnect();
       signal.removeEventListener("abort",disconnect);
       frame.removeEventListener("load",inspect);
+      // A failed first navigation may have no document to resync. Keep established drafts.
+      if (error && !reused && iframe===frame) {
+        frame.remove();
+        iframe=undefined;
+        frameCredential=undefined;
+      }
       if (error) reject(error);
       else resolve();
     }
@@ -423,7 +482,7 @@ function waitForWorkbench(frame,signal,reused=false) {
   });
 }
 
-async function open(ticket,relayOnly=false,heldBrowser) {
+async function open(ticket,relayOnly=false,heldBrowser,fallbackReason) {
   if (active || opening) return;
   opening = true;
   const button=form.querySelector("button");
@@ -434,7 +493,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
   let releaseBrowser,tunnel,credential,relayRetry;
   try {
     releaseBrowser=heldBrowser ?? await reserveBrowserConnection();
-    ({tunnel,credential}=await connect(ticket,relayOnly));
+    ({tunnel,credential}=await connect(ticket,relayOnly,fallbackReason));
     if (iframe && frameCredential!==credential) {
       iframe.remove();
       iframe=undefined;
@@ -446,10 +505,11 @@ async function open(ticket,relayOnly=false,heldBrowser) {
     savedCredential=credential;
     if(location.search==="?pair=1")history.replaceState(null,"",location.pathname);
     localStorage.setItem(storageKey,credential);
-    forget.hidden=false;
+    relayButton.hidden=forget.hidden=false;
     code.value="";
     code.required=false;
     code.placeholder="已绑定此浏览器";
+    if (tunnel.rtcChannel) await tunnel.probe();
     if (!iframe) tab=newTab();
     try { await bindPortalWorker(tunnel.closed.signal); }
     catch(error) {
@@ -461,7 +521,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
     const reused=!!iframe && frameCredential===credential;
     const frame=showWorkbench(credential);
     if (reused) frame.contentWindow.dispatchEvent(new Event("ff:portal-resync"));
-    await waitForWorkbench(frame,tunnel.closed.signal,reused);
+    await waitForWorkbench(frame,tunnel,reused);
     tunnel.ready=true;
   } catch(error) {
     if (!relayOnly && tunnel?.rtcLost) relayRetry=credential;
@@ -477,7 +537,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
     loading.hidden=true;
     opening = false;
     button.disabled = false;
-    if (relayRetry) void open(relayRetry,true,releaseBrowser);
+    if (relayRetry) void open(relayRetry,true,releaseBrowser,tunnel.rtcReason);
     else openFromHash();
   }
 }
@@ -521,6 +581,7 @@ gate.addEventListener("drop",event=>{
   if(event.dataTransfer.files[0]) void loadKey(event.dataTransfer.files[0]).catch(error=>{result.textContent=error.message;});
 });
 form.addEventListener("submit",event=>{event.preventDefault(); void open(code.value.trim()||savedCredential||"");});
+relayButton.addEventListener("click",()=>void open(code.value.trim()||savedCredential,true));
 forget.addEventListener("click",()=>{
   if (localStorage.getItem(storageKey)===savedCredential) localStorage.removeItem(storageKey);
   location.replace(location.pathname+"?pair=1");
@@ -542,7 +603,7 @@ if (!openFromHash()) {
   if (savedCredential) {
     code.required=false;
     code.placeholder="已绑定，可直接重连";
-    forget.hidden=false;
+    relayButton.hidden=forget.hidden=false;
     void open(savedCredential);
   }
 }
