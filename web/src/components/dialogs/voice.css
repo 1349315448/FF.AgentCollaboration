@@ -1,0 +1,13 @@
+.voice-settings,.voice-settings fieldset,.voice-settings .ui-section {display:grid;min-width:0;gap:10px;overflow-wrap:anywhere}
+.voice-settings fieldset {border:0;padding:0;margin:0}
+.voice-tabs,.voice-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.voice-row {justify-content:space-between}
+.voice-tabs [aria-pressed=true] {color:var(--accent);background:var(--wash);border-color:var(--line)}
+.voice-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
+.voice-settings label {display:flex;align-items:center;gap:6px;min-width:0}
+.voice-fields label,.voice-settings label:has([type=password]) {display:grid;grid-template-columns:minmax(0,1fr)}
+.voice-settings input:not([type=checkbox]),.voice-settings select {width:100%;min-width:0}
+.voice-settings small {display:block;color:var(--muted);line-height:1.5}
+.voice-settings details {border-top:1px solid var(--line);padding-top:10px;font-size:13px;line-height:1.6}
+.voice-settings summary {cursor:pointer;font-weight:550}
+.voice-settings a {color:var(--accent)}

@@ -97,6 +97,7 @@ export function App() {
           </div>
         </main>
         <MobileNavigation surface={mobileSurface} select={setMobileSurface}/>
+        <footer className="workbench-registration"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">豫ICP备2026068282号</a></footer>
       </div>
       <AgentConfigDialog />
       <TopicDialog />

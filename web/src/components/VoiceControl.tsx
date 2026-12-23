@@ -1,0 +1,274 @@
+import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
+import {createPortal} from "react-dom";
+import {request} from "../services/api";
+import {pageId,fullControlWorkbench} from "../services/workbenchPage";
+import {callVoice,type Draft} from "../services/voiceSession";
+import {autoEnabled,autoKey,routineMessage,uniqueRecipient} from "../services/voiceDelivery";
+import "../styles/voiceControl.css";
+
+interface Options {enabled:boolean}
+function api<T>(route:string,body?:unknown){
+  return request<T>("/voice/"+route,{method:body?"POST":"GET",headers:{"X-FF-View":pageId},body});
+}
+// A modal makes everything outside it inert, even a popover in the top layer.
+function VoiceIsland({children,kind}:{children:ReactNode;kind:string}){
+  const [host,setHost]=useState<Element>(document.body);
+  const ref=useRef<HTMLElement>(null);
+  useLayoutEffect(()=>{
+    function sync(){
+      const modal=Array.from(document.querySelectorAll("dialog:modal")).at(-1);
+      setHost(modal??document.body);
+    }
+    const observer=new MutationObserver(sync);
+    observer.observe(document.body,{subtree:true,attributes:true,attributeFilter:["open"],childList:true});
+    sync();
+    return ()=>observer.disconnect();
+  },[]);
+  useLayoutEffect(()=>{
+    const el=ref.current;
+    if(!el)return;
+    el.showPopover?.();
+    return ()=>{if(el.isConnected)el.hidePopover?.();};
+  },[host]);
+  return createPortal(<aside className="voice-island" data-state={kind} ref={ref}
+    popover="manual" aria-live="polite" aria-label="语音助手">{children}</aside>,host);
+}
+
+function VoicePreview({children}:{children:ReactNode}){
+  const ref=useRef<HTMLDivElement>(null);
+  const [overflow,setOverflow]=useState(false),[expanded,setExpanded]=useState(false);
+  useLayoutEffect(()=>{
+    const el=ref.current;
+    if(!el)return;
+    function measure(){
+      if(!el)return;
+      // Measure two lines without the arrow so it cannot cause its own overflow.
+      const scroll=el.scrollTop;
+      el.dataset.measuring="true";
+      const clipped=el.scrollHeight>el.clientHeight+1;
+      delete el.dataset.measuring;
+      el.scrollTop=el.dataset.expanded==="true"?scroll:0;
+      setOverflow(clipped);
+      if(!clipped)setExpanded(false);
+    }
+    const observer=new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return ()=>observer.disconnect();
+  },[]);
+  return <>
+    <div ref={ref} className="voice-preview" data-expanded={expanded}>{children}</div>
+    {overflow&&<button type="button" className="voice-expand" aria-expanded={expanded}
+      aria-label={expanded?"收起全文":"展开全文"} onClick={()=>setExpanded(value=>!value)}>
+      <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5">
+        <path d="M2 4l4 4 4-4"/>
+      </svg>
+    </button>}
+  </>;
+}
+
+function Wave(){
+  return <span className="voice-wave" aria-hidden="true"><i/><i/><i/><i/><i/></span>;
+}
+
+export function VoiceControl({settings}:{settings:boolean}){
+  const [enabled,enable]=useState(false),[muted,mute]=useState(false);
+  const [draft,show]=useState<Draft>(),[notice,note]=useState(""),[status,label]=useState("");
+  const [left,count]=useState(-1),[busy,wait]=useState(false);
+  const [slot,setSlot]=useState<HTMLElement|null>(null);
+  const call=useRef<ReturnType<typeof callVoice>|null>(null);
+  const pending=useRef<Draft|undefined>(undefined);
+  const deciding=useRef(false);
+  const [seconds,tick]=useState<number|null>(null);
+  function discard(){
+    const item=pending.current;
+    stop();done("");
+    if(item&&!deciding.current)void api("cancel",item.card).catch(()=>{
+      // Never retry a discarded card. Revocation may have invalidated it already.
+      if(!document.hidden)console.warn("语音卡已在本页撤回，未收到服务端取消回执");
+    });
+  }
+  function stop(){call.current?.cancel();}
+  function done(text:string,next?:Draft){
+    tick(null);call.current=null;pending.current=next;show(next);label("");note(text);
+    if(text.includes("额度不足"))enable(false);
+  }
+  function begin(){
+    if(call.current||!enabled||pending.current||document.hidden||settings)return;
+    count(-1);mute(false);note("");label("正在连接");
+    try{call.current=callVoice("continuous",{end:done,status:label,silence:count});}
+    catch{done("此浏览器不支持语音通话");}
+  }
+  async function decide(action:"cancel"|"confirm"){
+    if(!draft||deciding.current||pending.current!==draft)return;
+    deciding.current=true;wait(true);
+    try{
+      await api(action==="confirm"?"confirm":"cancel",draft.card);
+      if(pending.current!==draft)return;
+      done(action==="confirm"?"已发送":"");
+    }catch(e){
+      if(pending.current===draft)done((e as Error).message);
+    }finally{deciding.current=false;wait(false);}
+  }
+  useEffect(()=>{
+    if(!draft||busy||!autoEnabled()||!routineMessage(draft.card.body))return;
+    const item=draft;
+    const controller=new AbortController();
+    const {signal}=controller;
+    let timer=0;
+    const safe=()=>!signal.aborted&&pending.current===draft&&!deciding.current;
+    const allowed=()=>!document.hidden&&autoEnabled()&&!document.querySelector("dialog:modal")&&
+      document.getElementById("connection")?.dataset.state==="online"&&
+      Date.parse(draft.card.expiresAt)>Date.now()+1500;
+    async function countdown(){
+      if(!safe())return;
+      if(!allowed()||Date.parse(item.card.expiresAt)<Date.now()+5000){discard();return;}
+      try{
+        if(!await uniqueRecipient(item,signal)||!safe())return;
+        if(!allowed()){discard();return;}
+        tick(3);
+        let remaining=3;
+        timer=window.setInterval(()=>{
+          if(!safe())return;
+          if(!allowed()){discard();return;}
+          if(--remaining>0){tick(remaining);return;}
+          clearInterval(timer);
+          void verify();
+        },1000);
+      }catch{if(safe())discard();}
+    }
+    async function verify(){
+      try{
+        const unique=await uniqueRecipient(item,signal);
+        if(!safe())return;
+        if(!unique||!allowed()){discard();return;}
+        void decide("confirm");
+      }catch{if(safe())discard();}
+    }
+    void countdown();
+    return ()=>{controller.abort();clearInterval(timer);};
+  },[draft,busy]);
+  useEffect(()=>{
+    if(!draft)return;
+    const timer=setTimeout(()=>{
+      if(!deciding.current&&pending.current===draft)done("确认已过期");
+    },Date.parse(draft.card.expiresAt)-Date.now());
+    return ()=>clearTimeout(timer);
+  },[draft]);
+  useEffect(()=>{
+    if(!notice)return;
+    const timer=setTimeout(()=>note(""),4500);
+    return ()=>clearTimeout(timer);
+  },[notice]);
+  useEffect(()=>{
+    function layout(){setSlot(document.getElementById("voice-tools-slot"));}
+    layout();
+    window.addEventListener("ff:voice-layout",layout);
+    return ()=>window.removeEventListener("ff:voice-layout",layout);
+  },[]);
+  useEffect(()=>{
+    if(!fullControlWorkbench)return;
+    let seq=0;
+    function close(){discard();}
+    function preference(e:StorageEvent){if(pending.current&&(e.key===autoKey||e.key===null))close();}
+    function changed(){close();refresh();}
+    function visibility(){if(document.hidden)close();else refresh();}
+    function refresh(){
+      if(locked)return;
+      const version=++seq;
+      if(!pageId||document.getElementById("connection")?.dataset.state!=="online"){
+        close();enable(false);return;
+      }
+      void api<Options>("availability").then(data=>{
+        if(version!==seq)return;
+        if(!data.enabled)close();
+        enable(data.enabled);
+      }).catch(()=>{if(version===seq){enable(false);close();}});
+    }
+    const el=document.getElementById("connection");
+    let online=el?.dataset.state==="online";
+    const observer=new MutationObserver(()=>{
+      const next=el?.dataset.state==="online";
+      if(next!==online){online=next;refresh();}
+    });
+    let locked=false;
+    function lock(){locked=true;seq++;enable(false);close();}
+    function unlock(){if(locked){locked=false;refresh();}}
+    window.addEventListener("ff:page-retired",lock);
+    // main.tsx unmounts the workbench synchronously in its bubble listener.
+    window.addEventListener("ff:privacy-locked",lock,true);
+    window.addEventListener("ff:privacy-unlocked",unlock);
+    if(el)observer.observe(el,{attributes:true,attributeFilter:["data-state"]});
+    refresh();
+    window.addEventListener("ff:voice-settings",changed);
+    window.addEventListener("ff:voice-preference",close);
+    window.addEventListener("storage",preference);
+    document.addEventListener("visibilitychange",visibility);
+    window.addEventListener("pagehide",close,true);
+    window.addEventListener("offline",close);
+    return ()=>{
+      seq++;discard();observer.disconnect();
+      window.removeEventListener("ff:page-retired",lock);
+      window.removeEventListener("ff:privacy-locked",lock,true);
+      window.removeEventListener("ff:privacy-unlocked",unlock);
+      window.removeEventListener("ff:voice-settings",changed);
+      window.removeEventListener("ff:voice-preference",close);
+      window.removeEventListener("storage",preference);
+      document.removeEventListener("visibilitychange",visibility);
+      window.removeEventListener("pagehide",close,true);
+      window.removeEventListener("offline",close);
+    };
+  },[]);
+  useEffect(()=>{if(settings)discard();},[settings]);
+  useEffect(()=>{
+    function key(e:KeyboardEvent){
+      if(e.key==="Escape"&&(call.current||draft)){
+        e.preventDefault();e.stopPropagation();
+        if(draft)void decide("cancel");else stop();
+        return;
+      }
+      if(e.repeat||e.defaultPrevented||!enabled||settings||draft||e.code!=="Space"||e.ctrlKey||e.metaKey||
+        document.querySelector("dialog[open]"))return;
+      if(!e.altKey&&(e.target as Element)?.closest?.("input,textarea,select,button,[contenteditable],.xterm"))return;
+      e.preventDefault();
+      if(call.current)stop();else begin();
+    }
+    window.addEventListener("keydown",key,true);
+    return ()=>window.removeEventListener("keydown",key,true);
+  });
+  const playing=status==="正在播放";
+  const state=draft?"confirm":notice?"notice":playing?"playing":muted?"muted":"listening";
+  const caption=playing?"播报中":muted?"已静音":status==="连续通话"?"聆听中":"连接中";
+  return <>
+    {enabled&&slot&&createPortal(<button type="button" className="voice-toggle" aria-label="语音助手"
+      title="语音助手 (Alt+Space)" disabled={!!draft||!!status||busy} onClick={begin}><Wave/></button>,slot)}
+    {(draft||notice||status)&&<VoiceIsland kind={state}>
+      {draft&&seconds!==null?<div className="voice-countdown">
+        <VoicePreview key={draft.card.confirmCardId}>即将发送 → @{draft.recipient}：{draft.card.body}</VoicePreview>
+        <strong>{seconds}s</strong>
+        <button disabled={busy} onClick={()=>void decide("cancel")}>撤回</button>
+      </div>:draft?<div className="voice-confirm">
+        <VoicePreview key={draft.card.confirmCardId}><strong>{draft.topic} · @{draft.recipient}：</strong>{draft.card.body}</VoicePreview>
+        <div className="voice-actions">
+          <button disabled={busy} onClick={()=>void decide("cancel")}>取消</button>
+          <button disabled={busy} className="voice-send" onClick={()=>void decide("confirm")}>发送</button>
+        </div>
+      </div>:notice?<span className="voice-notice" title={notice}>{notice}</span>:<>
+        <Wave/>
+        <span className="voice-state">{caption}{left>=0&&" · "+left+"s 后挂断"}</span>
+        <button aria-label="静音" title={muted?"取消静音":"静音"} aria-pressed={muted}
+          onClick={()=>{call.current?.setMuted(!muted);mute(!muted);}}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-4 0h8"/>
+            {muted&&<path d="M3 3l18 18"/>}
+          </svg>
+        </button>
+        <button className="voice-end" aria-label="挂断" title="挂断" onClick={stop}>
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M1 13Q12 2 23 13a1.5 1.5 0 0 1 0 2l-2 2a1.5 1.5 0 0 1-2 0l-3-2v-3a13 13 0 0 0-8 0v3l-3 2a1.5 1.5 0 0 1-2 0l-2-2a1.5 1.5 0 0 1 0-2"/>
+          </svg>
+        </button>
+      </>}
+    </VoiceIsland>}
+  </>;
+}

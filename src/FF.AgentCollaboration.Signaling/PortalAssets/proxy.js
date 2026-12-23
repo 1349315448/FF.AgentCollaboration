@@ -20,7 +20,24 @@ function restoreBoundary(headers, prefix) {
     headers["content-type"]="multipart/form-data; boundary="+boundary;
 }
 
+// Synthetic SW responses bypass the network HTTP cache. Keep only complete hashed
+// static GETs for this gate and tab, bounded across all attached workbenches.
+const assets=new Map();
+let retained=0;
 async function proxy(request, parent, tab, path) {
+  const get=request.method==="GET";
+  const hashed=get && /^\/assets\/[\w.-]+-[\w-]{8,}\.(?:js|css|webp|svg)$/.test(path);
+  const vendor=get && /^\/vendor\/[\w./-]+$/.test(path) && !path.includes("..");
+  const transfer=(bytes,expected=0)=>{
+    if(hashed||vendor||path==="/")parent.postMessage({type:"portal-transfer",tab,bytes,expected},[]);
+  };
+  const key=hashed && parent.id+":"+tab+":"+path;
+  const cached=key && assets.get(key);
+  if(cached && request.cache!=="reload" && request.cache!=="no-store" && !request.headers.has("range")){
+    transfer(cached.blob.size,cached.blob.size);
+    return new Response(cached.blob,{headers:cached.headers});
+  }
+  let parts,assetHeaders,size=0;
   const canUpload=request.method!=="GET" && request.method!=="HEAD";
   const reader=canUpload ? request.body?.getReader() : null;
   const headers=Object.fromEntries(request.headers);
@@ -71,16 +88,38 @@ async function proxy(request, parent, tab, path) {
     } else if (data.type === "response" && !responded) {
       clearTimeout(timeout);
       const headers = new Headers(data.headers);
-      headers.set("Cache-Control", "no-store");
+      if(hashed && data.status===200 && !headers.has("Content-Range")){
+        headers.set("Cache-Control","private, max-age=31536000, immutable");
+        if(request.cache!=="no-store"){parts=[];assetHeaders=headers;}
+      }else if(!vendor || data.status!==200 || !headers.has("Cache-Control")){
+        headers.set("Cache-Control","no-store");
+      }
+      if(data.status===200 && data.staticBytes>0)transfer(0,data.staticBytes);
       if(path==="/" && request.mode==="navigate")
         headers.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'");
       const empty = request.method === "HEAD" || [204,205,304].includes(data.status);
       if (empty) finishBody();
       respond(new Response(empty ? null : body, {status:data.status,headers}));
     } else if (data.type === "data") {
-      if (streamOpen && responded) controller.enqueue(data.data);
+      if(streamOpen && responded){
+        const n=data.data.byteLength;
+        transfer(n);
+        size+=n;
+        if(size>8*1024*1024)parts=null;
+        parts?.push(data.data);
+        controller.enqueue(data.data);
+      }
     } else if (data.type === "end" || data.type === "error") {
       if (!responded) respond(new Response(null,{status:502}));
+      if(parts && data.type==="end" && size && !assets.has(key)){
+        while(retained+size>16*1024*1024 || assets.size>=128){
+          const first=assets.keys().next().value;
+          retained-=assets.get(first).blob.size;
+          assets.delete(first);
+        }
+        assets.set(key,{blob:new Blob(parts),headers:assetHeaders});
+        retained+=size;
+      }
       finishBody(data.type === "error" ? new Error("远程连接中断") : undefined);
       stop(false);
     }

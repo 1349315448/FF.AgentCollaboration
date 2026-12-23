@@ -11,6 +11,9 @@ namespace FF.AgentCollaboration.Application;
 
 internal static class AgentOperations
 {
+    internal static IEnumerable<AgentWindow> TopicMembers(WorkbenchStore db,string topicId,bool all=false) =>
+        db.Windows().Where(a=>all || a.TopicId==topicId);
+
     private static readonly object[] Definitions =
     [
         new
@@ -431,7 +434,7 @@ internal static class AgentOperations
                         ? JsonSerializer.Serialize(new[]{new {name="@reply-"+route,online=true}}) : "[]";
                 bool all = (bool?)input["allTopics"] == true;
                 var topics = state.Topics().ToDictionary(t => t.Id, t => t.Name);
-                var peers = state.Windows().Where(a => (all || a.TopicId == caller.TopicId) && state.CanContact(caller,a));
+                var peers = TopicMembers(state,caller.TopicId,all).Where(a=>state.CanContact(caller,a));
                 return JsonSerializer.Serialize(peers.Select(a =>
                 {
                     var item = new Dictionary<string, object>

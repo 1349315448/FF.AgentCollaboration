@@ -153,7 +153,7 @@ internal sealed partial class WorkbenchStore
         return item.Id;
     }
 
-    internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null,long? reusedExpiry=null)
+    internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null,long? reusedExpiry=null,Action? validateDispatch=null)
     {
         string body = forwarded?.Text ?? (string.IsNullOrWhiteSpace(input.Text) && ((input.Files?.Length ?? 0) + uploads.Length > 0)
             ? "发送了附件" : WorkbenchInput.Text(input.Text,"消息",120_000));
@@ -177,6 +177,7 @@ internal sealed partial class WorkbenchStore
             string[] uploaded = uploads.Select((file,index) => WriteChatUpload(post,file,index,created)).ToArray();
             Atomic(() =>
             {
+                validateDispatch?.Invoke();
                 duplicate=AlreadySent();
                 if (duplicate!=null) return;
                 var topic = Topic(topicId);

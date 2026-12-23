@@ -11,17 +11,17 @@ function mockHost(mode) {
   window.steps=[];window.choices=[];
   const encoder=new TextEncoder();
   Object.defineProperty(navigator,"serviceWorker",{value:mode==="missing"?undefined:{
-    addEventListener(){},
+    addEventListener(type,fn){if(type==="message")window.fromWorker=fn;},
     async register(path,{scope}){
       if(mode==="blocked")throw new Error("registration denied");
       if(path!=="/portal/worker.js" || scope!=="/portal")throw new Error("wrong scope");
       return {active:{postMessage(data,[port]){
-        if(data.type==="portal-tab" && data.tab)port.postMessage(true);
+        if(data.type==="portal-tab" && data.tab){window.workerTab=data.tab;port.postMessage(true);}
       }}};
     }
   }});
   document.addEventListener("DOMContentLoaded",()=>{
-    const label=document.querySelector("#loading span:last-child");
+    const label=document.querySelector("#loading .portal-spinner + span");
     new MutationObserver(()=>steps.push(label.textContent)).observe(label,{childList:true});
   });
   window.WebSocket=class {
@@ -98,9 +98,9 @@ function mockHost(mode) {
     for(const [routeKind,label] of [["silent",""],["stuck",""],["throws",""],["load-stall",""],["direct-lan","内网直连"],["direct-wan","WebRTC 公网直连"],["turn-relay","TURN 中继"],["empty","加密信令通道"],["late","加密信令通道"]]){
       const direct=routeKind!=="empty" && routeKind!=="late";
       const theme=routeKind==="silent"?"light":direct?"dark":"light";
-      const expected="正在加载工作台（"+label+" · "+(direct?"数据通道已建立":routeKind==="empty"?"未找到可用候选":"数据通道建立超时")+"）…";
+      const expected="正在加载工作台…";
       const cause=routeKind==="direct-wan"?"数据通道持续拥塞":routeKind==="turn-relay"?"网络连通性检查失败":"数据通道断开";
-      const relay="正在加载工作台（加密信令通道 · "+cause+"）…";
+      const relay=expected;
       const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -141,7 +141,7 @@ function mockHost(mode) {
       const fault={silent:"dc_probe_timeout",stuck:"dc_probe_timeout",throws:"dc_send_error","load-stall":"dc_load_timeout"}[routeKind];
       if(fault){
         releaseApp();
-        await page.locator("#loading").getByText(/正在加载工作台（加密信令通道/).waitFor({state:"attached",timeout:38000});
+        await page.waitForFunction(()=>choices.length>=2,null,{timeout:38000});
         await page.locator("#loading").waitFor({state:"hidden"});
         await page.frameLocator("iframe").locator("#root").waitFor();
         const elapsed=Date.now()-started;
@@ -166,7 +166,11 @@ function mockHost(mode) {
         assert.match(await page.locator("iframe").getAttribute("src"),/^\/portal\/app\?tab=/);
         const loading=page.locator("#loading");
         assert.ok(await loading.isVisible());
-        assert.equal((await loading.innerText()).trim(),expected);
+        assert.equal(await loading.locator(".portal-spinner + span").textContent(),expected);
+        assert.equal(await page.locator("iframe").getAttribute("allow"),"microphone");
+        assert.ok(await footer.isVisible());
+        await page.evaluate(()=>window.fromWorker({data:{type:"portal-transfer",tab:window.workerTab,bytes:524288,expected:655360}}));
+        assert.equal(await page.locator("#transfer output").textContent(),"69%");
         const colors=await loading.evaluate(el=>{
           const style=getComputedStyle(el);
           return [style.backgroundColor,style.color,getComputedStyle(document.querySelector("iframe")).backgroundColor];
@@ -195,7 +199,7 @@ function mockHost(mode) {
         }else if(routeKind==="turn-relay"){
           await page.evaluate(()=>{peer.iceConnectionState="failed";peer.oniceconnectionstatechange();});
         }else await page.evaluate(()=>window.channel.onclose());
-        await page.locator("#loading").getByText(relay).waitFor({state:"attached",timeout:16000});
+        await page.waitForFunction(()=>choices.length>=2,null,{timeout:16000});
         assert.match(await page.locator("#result").textContent(),new RegExp(cause));
         if(routeKind==="direct-lan")assert.equal(await page.locator("#result").getAttribute("data-reason"),"rtc_closed");
         if(routeKind==="direct-wan")assert(Date.now()-start>=10000);
@@ -206,10 +210,10 @@ function mockHost(mode) {
       assert.equal(await page.evaluate(()=>choices.length),direct?2:1);
       console.log(routeKind,steps);
       for(const step of ["正在连接信令服务器…","正在验证配对凭证…","正在建立 WebRTC 连接…",expected,
-        ...(direct?[relay,"连接波动，正在重连加密中继…"]:[])])assert.ok(steps.includes(step),step);
-      const fallback="WebRTC 未连通，正在切换加密中继…";
+        ...(direct?[relay,"正在通过中继连接…"]:[])])assert.ok(steps.includes(step),step);
+      const fallback="正在通过中继连接…";
       if(direct){
-        const reconnect=steps.slice(steps.indexOf("连接波动，正在重连加密中继…"));
+        const reconnect=steps.slice(steps.indexOf("正在通过中继连接…"));
         if(reconnect.length!==2 || reconnect[1]!==relay) failures.push("relay reconnect regressed");
       }else assert.ok(steps.includes(fallback));
       if(routeKind==="empty"){

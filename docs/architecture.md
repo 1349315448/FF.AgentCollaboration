@@ -51,6 +51,28 @@
 
 ---
 
+### 1.6 连续语音指挥
+
+**第一批已实现**。设置页通过全控页的 `/api/voice/settings` 读写配置，只有本机活跃页可写。设备独立保存提示音偏好。通知只用 Web Audio，不上传音频、不朗读正文。第二批由 VoiceSessionService 独占一路上游，以设备和活跃页绑定 /api/voice/session。浏览器只交换 PCM、状态和确认卡，宿主通过 OpenAI 或百炼适配器转发音频。工具集复用 VoiceGateway。计时、撤权、冷却、额度停用均由宿主控制。声学实机验收、预算预扣和指定消息朗读仍为后续目标。
+
+`VoiceGateway` 以全控页、设备、已授权的活跃小组为边界。GET `/api/voice/tools` 列出四项定义，POST `/api/voice/tools/{tool}` 仅读计数、查成员或拟消息。没有窗口令牌和通用协作命令。确认卡只在宿主内存保留 60 秒。确认与取消分别向 `/api/voice/confirm` 和 `/api/voice/cancel` 提交原卡；宿主核对页面、时效及全部字段，发送事务中再验权限并记审计。配置变化、断页或锁屏使原卡失效。GET `/api/voice/audit?limit=100` 只返回操作元数据。
+
+**完整通话规划与后续验收目标**
+
+- **配置**。在「设置」新增独立的平台级语音配置，参照「协作连接」的 `SignalingSettings`。宿主用 DPAPI/DataProtection 加密 API Key 后写入工作台 SQLite。密钥不进「变量配置」或 `managed_secrets`，不下发浏览器和手机。
+- **模型建议**。OpenAI Realtime（推荐 `gpt-realtime-2.1-mini` / 备选 `gpt-realtime-2.1`）与通义千问百炼 DashScope WebSocket（推荐 `qwen3.5-omni-flash-realtime` / 备选 `qwen3.5-omni-plus-realtime`，支持选填 Endpoint/Workspace ID）。
+- **连续通话**。点群聊工具栏声波钮，或在电脑空白处按 Space、使用 Alt+Space。顶部声波胶囊提供静音与挂断。Esc 挂断或取消拟稿。输入框与终端保留空格原用途。静音时关闭麦克风音轨，播报结束后仍尊重手动静音。
+- **纠错词表**。每次连接通过当前 VoiceScope 调用 voice_members，只取授权小组和成员名称。过滤控制字符和指令分隔符，去重后最多 40 项、600 字。词表只用于两家服务商的会话指令，不写入审计。要求根据语义纠正谐音、消除重复，重名或跨组不清时先追问。
+- **声纹**。一期不采集声纹，避免伪造、误拒和额外合规成本。二期可自愿开启本地声纹过滤，不用声纹鉴权。
+- **读取范围**。默认全局指挥，可聚焦当前小组。跨组重名先问清小组和对象。语音请求读消息时，即使旁人喊话也只报计数。用户点选消息后才按权限朗读脱敏原文，不调用 LLM，不改变已读状态。语音服务可能另计费。
+- **工具隔离**。只复用 `AgentOperations` 业务层，不借用窗口令牌。每次调用都取用户权限、设备权限与项目话题白名单的交集，仅开放查进度、查摘要、查成员和拟稿（`prepare_message`）。前三项只返回脱敏结果。禁止进入 `collab_call` 通用分派、调用 `receive_message` 领件或回执、通过 `pendingInbox` 捎带收件信息。
+- **发送确认**。拟稿先断流。无框确认条左侧预览正文，右侧固定「取消」和「发送」。确认条随内容变宽，默认最多显示两行。超长时点箭头展开全文，可滚动查看，再点收起。Esc 取消。设备浏览器可单独开启「免点击自动发送（3 秒可撤回）」，默认关闭。仅白名单中的简短回执、进度或排期确认可自动发送。倒计时前后按授权成员复核唯一收件人。撤回、Esc、切后台、锁屏或撤权时中止。宿主仍核对原卡并原子消费。禁止语音直接审批、发布、删除文件、操作密钥或变更权限。
+- **手机入口**。群聊工具栏保留单个 28px 声波钮。声波胶囊与通知灵动岛错开。HTTPS 页面中的 iframe 须带 `allow="microphone"`。API Key 只留在主电脑宿主，绝不下发手机。
+- **停流**。同账号仅一路通话。静音倒计时 60 秒或达到通话时长上限自动挂断。`visibilitychange` 转入后台、`pagehide`、锁屏、断网或撤权立即停麦断流。挂断清空音频和临时上下文，不建持久语音会话，只闪简短动作回执。
+- **脱敏审计**。「设置 → 语音助手 → 操作记录」只读展示。记录 `traceId`、`deviceId`、`mode`（`ptt` / `continuous`）、`scope`（`global` / `topic:<id>`）、`toolName`、`targetTopicId`、`targetRecipientId`、`confirmCardId`、`outcome`（`executed` / `cancelled` / `expired` / `blocked` / `quota_exhausted` / `rate_limited` / `error`）、`durationMs`、`timestampUtc`。审计和诊断日志严禁落盘原始音频、声纹、完整转写正文或 API Key。
+- **费用**。OpenAI 赠额可用于有 Realtime 权限且赠额适用的项目，用完会继续扣已购余额。建议选择无已购余额且关闭自动充值的预付组织。个人 Key 无公开赠额查询接口，显示「未知」并提供[账单入口](https://platform.openai.com/settings/organization/billing/overview)。本地预算先预扣，余额不足不发起。遇 429 立即断流，不自动重试，区分额度耗尽与限流。
+- **一期验收**。在桌面 WebView2、iOS Safari / Chrome 和 Android Chrome 实机验证 HTTPS、iframe 授权、采集与停麦。桌面与 iOS 各测 100 条指令和 100 条干扰，覆盖噪音、同音词和旁人喊话。各端意图与对象同时正确率 ≥95%，干扰出卡率 ≤1%。未开麦上传、误播正文、未确认发送、越权、重复执行、已读变更和密钥泄露均须为 0。
+
 ## 二、运行机制概览
 
 工作台是一个 .NET 10 控制台程序。浏览器连接本机 HTTP 和 WebSocket。每个窗格拥有一个 ConPTY 子进程，每个 CLI 通过独立的 stdio MCP 子进程收发交接。
@@ -130,7 +152,7 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 首帧、重连、宿主换代或修订缺口触发完整快照和当前群聊同步。切回前台通过 `GET /api/events/revision` 核对，发现落后时重新订阅。旧服务端的 `state` 仍触发完整同步。隔离验证见 `tests/benchmark_state.py`、`tests/check_state_sync.py`、`tests/check_confirmations.py` 和 `tests/check_portal_initial_sync.cjs`。
 
-**Portal 通道协商。** 浏览器收集最多 2 秒，宿主的 Portal 组件收集最多 5 秒，收齐提前发，有部分候选仍应答，无候选返回 no_candidates。浏览器等应答 7 秒、等数据通道 6.5 秒，宿主总限 17 秒、浏览器总限 19 秒。联邦收集仍为 12 秒。按选中的 ICE 候选对标识实际路径，每轮仅切换一次，未选中的进程释放。诊断按 8 位随机号关联，统计 offer 与 answer 的候选行，仅记录枚举、计数、mDNS 标志及耗时，不记录 SDP、地址、凭据和子进程原始输出。
+**Portal 通道协商。** 浏览器收集最多 2 秒，宿主的 Portal 组件收集最多 5 秒，收齐提前发，有部分候选仍应答，无候选返回 no_candidates。浏览器等应答 8 秒、等数据通道 10 秒，宿主总限 20 秒、浏览器总限 22 秒。联邦收集仍为 12 秒。按选中的 ICE 候选对标识实际路径，每轮仅切换一次，未选中的进程释放。诊断按 8 位随机号关联，统计 offer 与 answer 的候选行，仅记录枚举、计数、mDNS 标志及耗时，不记录 SDP、地址、凭据和子进程原始输出。
 
 **Portal 远程前端。** 配对前检查 HTTPS、Service Worker、WebCrypto、流式传输、WSS 和本地存储。Worker 按标签页绑定门禁，通过加密隧道向对应工作台请求 /portal/app 的首页、静态资源和业务数据。信令只内嵌门禁资源，不提供工作台前端。直接访问信令的 /portal/app 返回 401。浏览器不支持或无法注册 Worker 时提示使用系统浏览器。换设备销毁旧帧，同设备重连仅恢复订阅和读取，不重放写操作。
 

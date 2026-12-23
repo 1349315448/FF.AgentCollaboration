@@ -4,6 +4,7 @@ import {currentNotices,finishFlash,inIsland,muteNotices,subscribeNotices,syncSco
 import {fullControlWorkbench} from "./workbenchPage";
 import {settingsActive,subscribeSettingsActivity} from "../store/settingsActivity";
 import {useCompactViewport,useMobileViewport} from "./mobileViewport";
+import {cardInView,notifyChime,shouldAnnounce,unlockChimes} from "./notificationChime";
 import {toast} from "./feedback";
 
 const expires=(a:GlobalNotice)=>Date.parse(a.createdAt??"")+86_400_000;
@@ -25,6 +26,14 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
     frame.workspaceMode==="tiles" && frame.tilesChatHidden);
   const viewed=chatVisible && !hidden && !settings && !frame.switchingTopic ? frame.selectedTopicId : undefined;
   const alerts=frame.snapshot?.alerts;
+  useEffect(()=>{
+    window.addEventListener("pointerdown",unlockChimes);
+    window.addEventListener("keydown",unlockChimes);
+    return ()=>{
+      window.removeEventListener("pointerdown",unlockChimes);
+      window.removeEventListener("keydown",unlockChimes);
+    };
+  },[]);
   const [seen,setSeen]=useState(seenInterrupts);
   const jump=useRef(onJump);
   useLayoutEffect(()=>{jump.current=onJump;},[onJump]);
@@ -68,19 +77,37 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
     return ()=>clearTimeout(timer);
   },[items,visible,now]);
 
+  // The chat page follows the snapshot on a separate debounce. Let its DOM catch up once.
+  const current=useRef(viewed),covered=useRef(frame.inspectorOpen);
+  const deferred=useRef(new Set<number>());
+  useLayoutEffect(()=>{current.current=viewed;covered.current=frame.inspectorOpen;},[viewed,frame.inspectorOpen]);
+  useEffect(()=>()=>{for(const timer of deferred.current)clearTimeout(timer);},[]);
   // Prime the first snapshot without replaying earlier replies. Track even the visible topic.
   useEffect(()=>{
     const prev=known.current;
     if(!prev && !alerts)return;
     if(items!==currentNotices())return;
     known.current=new Set(items.map(a=>a.id));
-    if(!prev || document.hidden)return;
-    const fresh=items.filter(a=>inIsland(a) && (!viewed || a.topicId!==viewed) && !prev.has(a.id) &&
+    if(!prev)return;
+    const fresh=items.filter(a=>inIsland(a) && !prev.has(a.id) &&
       !(a.kind==="approval" && expires(a)<Date.now()));
-    if(fresh.length)setRecent(ids=>[...new Set([...fresh.map(a=>a.id),...ids])]);
+    if(!fresh.length)return;
+    function announce(){
+      const live=currentNotices();
+      const notices=fresh.filter(a=>live.some(n=>n.id===a.id) &&
+        shouldAnnounce(a.kind,!!current.current && a.topicId===current.current,document.hidden,
+          covered.current && !!a.sticky,a.sticky===true && a.topicId===current.current && cardInView(a.messageId)));
+      if(!notices.length)return;
+      notifyChime(notices.map(a=>a.kind));
+      setRecent(ids=>[...new Set([...notices.map(a=>a.id),...ids])]);
+    }
+    if(!document.hidden && viewed && fresh.some(a=>a.sticky && a.topicId===viewed)){
+      const timer=window.setTimeout(()=>{deferred.current.delete(timer);announce();},260);
+      deferred.current.add(timer);
+    }else announce();
   },[items,alerts,viewed]);
 
-  const eligible=items.filter(a=>inIsland(a) && (!viewed || a.topicId!==viewed));
+  const eligible=items.filter(a=>inIsland(a) && (!viewed || a.topicId!==viewed || (a.sticky && recent.includes(a.id))));
   const past=(a:GlobalNotice)=>a.kind==="approval" && expires(a)<now;
   const old=eligible.filter(past).length;
   const rows=eligible.filter(a=>!past(a) && (a.sticky || recent.includes(a.id)));

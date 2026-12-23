@@ -111,6 +111,10 @@ internal static class WorkbenchHost
         builder.Services.AddSingleton(services=>new UserConfirmations(startup,events,services.GetRequiredService<PluginService>(),
             services.GetRequiredService<PluginToolGateway>(),
             services.GetRequiredService<ILogger<UserConfirmations>>()));
+        builder.Services.AddSingleton<VoiceSessionService>();
+        builder.Services.AddSingleton(services=>new VoiceGateway(startup,events,
+            new VoiceSettings(services.GetRequiredService<IDataProtectionProvider>()),TimeProvider.System,
+            services.GetRequiredService<ILogger<VoiceGateway>>()));
         builder.Services.AddSingleton(new PrivacyLock(startup,events));
         builder.Services.AddSingleton(services=>new SmtpEmailChannel(startup,services.GetRequiredService<IDataProtectionProvider>(),
             services.GetRequiredService<ILogger<SmtpEmailChannel>>()));
@@ -205,7 +209,7 @@ internal static class WorkbenchHost
                 var exposure = sensitiveLocal ? events.LocalExposure : CancellationToken.None;
                 if (sensitiveLocal && (events.LocalLocked || exposure.IsCancellationRequested))
                 {
-                    await Results.Json(new { error = "本机工作台已锁定" },statusCode:423).ExecuteAsync(context);
+                    await Results.Json(new { error = "本机工作台已锁定" },statusCode:request.Path.StartsWithSegments("/api/voice")?403:423).ExecuteAsync(context);
                     return;
                 }
                 if (!startup.Ready.IsCompletedSuccessfully && request.Path.StartsWithSegments("/api") &&
@@ -295,6 +299,7 @@ internal static class WorkbenchHost
             request.Headers["X-FF-Notify"] == "1" ? Results.NoContent() : Results.StatusCode(403));
         WorkbenchEndpoints.Map(app, startup, location);
         SecretEndpoints.Map(app);
+        VoiceEndpoints.Map(app);
         PluginEndpoints.Map(app);
         ScheduleEndpoints.Map(app);
         UpdateEndpoints.Map(app,startup);

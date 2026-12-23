@@ -6,16 +6,9 @@ const result = document.getElementById("result");
 const gate = document.getElementById("gate");
 const loading = document.getElementById("loading");
 function progress(text) {
-  const label=loading.querySelector("span:last-child");
+  document.getElementById("transfer").hidden=text!=="正在加载工作台…";
+  const label=loading.querySelector(".portal-spinner + span");
   if (label.textContent!==text) label.textContent=text;
-}
-const paths=new Map(Object.entries({"direct-lan":"内网直连","direct-wan":"WebRTC 公网直连","turn-relay":"TURN 中继","encrypted-relay":"加密信令通道","unknown":"未知"}));
-const reasons=new Map(Object.entries({"ok":"数据通道已建立","no_candidates":"未找到可用候选","gather_timeout":"候选收集超时","answer_timeout":"等待应答超时","offer_timeout":"等待连接请求超时","dc_probe_timeout":"数据通道探测超时","dc_load_timeout":"直连加载超时","dc_send_error":"数据通道发送失败","channel_timeout":"数据通道建立超时","ice_failed":"网络连通性检查失败","worker_error":"传输组件启动或协商失败","relay_only":"本次仅使用信令通道","unsupported_rtc":"浏览器不支持 WebRTC","unavailable":"主电脑未提供 WebRTC"}));
-function connectionLabel(tunnel) {
-  const d=tunnel.diagnostic;
-  const path=tunnel.rtcChannel ? paths.get(d?.transport)??"未知" : "加密信令通道";
-  const reason=reasons.get(d?.reason)??disconnects.get(d?.reason)??(tunnel.rtcChannel?"数据通道已建立":"未提供协商详情");
-  return path+" · "+reason;
 }
 const disconnects=new Map(Object.entries({
   wss_closed:"信令连接关闭",rtc_closed:"数据通道断开",ice_failed:"网络连通性检查失败",
@@ -28,7 +21,7 @@ function disconnectText(reason,code) {
   return "远程连接已断开（"+(disconnects.get(reason)??"连接中断")+suffix+"）";
 }
 let retryTimer;
-const relayHint="WebRTC 未连通，正在切换加密中继…";
+const relayHint="正在通过中继连接…";
 const relayButton=document.getElementById("relay");
 const partSize=15*1024;
 const forget = document.getElementById("forget");
@@ -247,7 +240,7 @@ class Tunnel {
   }
 
   async negotiate(iceServers,relayOnly,fallbackReason) {
-    const ready=this.waitFor("transport-ready",19000);
+    const ready=this.waitFor("transport-ready",22000);
     if (relayOnly || !globalThis.RTCPeerConnection) {
       if (!relayOnly) progress(relayHint);
       await this.send({type:"transport",switch:false,reason:relayOnly?(fallbackReason||"relay_only"):"unsupported_rtc"});
@@ -278,7 +271,7 @@ class Tunnel {
       const sdp=peer.localDescription.sdp;
       if(!/^a=candidate:/m.test(sdp)) reason=complete?"no_candidates":"gather_timeout";
       else {
-        const answer=this.waitFor("transport-answer",7000);
+        const answer=this.waitFor("transport-answer",8000);
         await this.send({type:"transport",compact:true,offer:sdp});
         const response=await Promise.race([answer,ready.then(()=>null)]);
         if(!response?.sdp) reason=response?"no_candidates":"answer_timeout";
@@ -293,7 +286,7 @@ class Tunnel {
               channel.onopen=channel.onclose=peer.oniceconnectionstatechange=null;
               resolve(value);
             };
-            const timer=setTimeout(()=>finish("channel_timeout"),6500);
+            const timer=setTimeout(()=>finish("channel_timeout"),10000);
             channel.onopen=()=>finish("ok");
             channel.onclose=()=>finish("ice_failed");
             peer.oniceconnectionstatechange=()=>{if(peer.iceConnectionState==="failed")finish("ice_failed");};
@@ -427,6 +420,7 @@ function showWorkbench(credential) {
     iframe?.remove();
     iframe=document.createElement("iframe");
     iframe.title="FF 工作台";
+    iframe.allow="microphone";
     iframe.src=`/portal/app?tab=${encodeURIComponent(tab)}&upload=1`;
     iframe.referrerPolicy="no-referrer";
     document.body.append(iframe);
@@ -483,12 +477,35 @@ function waitForWorkbench(frame,tunnel,reused=false) {
   return new Promise((resolve,reject)=>{
     let observer;
     const signal=tunnel.closed.signal;
-    const deadline=setTimeout(()=>{
+    const bar=document.getElementById("transfer");
+    const meter=bar.querySelector("progress"),percent=bar.querySelector("output");
+    let received=0,total=0,value=0,deadline;
+    function draw(n){
+      meter.value=n;
+      percent.textContent=n+"%";
+    }
+    draw(0);
+    function stalled(){
       if(tunnel.rtcChannel) tunnel.loseRtc("dc_load_timeout");
       finish(new Error("工作台加载超时，请重新连接。若内置浏览器限制页面加载，请用系统浏览器打开。"));
-    },30_000);
+    }
+    const cap=setTimeout(stalled,180000);
+    deadline=setTimeout(stalled,30000);
+    tunnel.onTransfer=(bytes,expected)=>{
+      total+=expected;
+      if(bytes<=0)return;
+      clearTimeout(deadline);
+      deadline=setTimeout(stalled,30000);
+      received+=bytes;
+      // Resource discovery is incremental. Reserve the last 5% for mounting.
+      const next=Math.min(95,Math.floor(95*received/(Math.max(received,total)+65536)));
+      if(next>value)draw(value=next);
+    };
     const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
     function finish(error) {
+      clearTimeout(cap);
+      tunnel.onTransfer=null;
+      if(!error)draw(100);
       clearTimeout(deadline);
       observer?.disconnect();
       signal.removeEventListener("abort",disconnect);
@@ -527,7 +544,7 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
   const button=form.querySelector("button");
   button.disabled=true;
   gate.hidden=true;
-  progress(relayOnly ? "连接波动，正在重连加密中继…" : "正在检查连接环境…");
+  progress(relayOnly ? "正在通过中继连接…" : "正在连接信令服务器…");
   loading.hidden=false;
   let releaseBrowser,tunnel,credential,relayRetry;
   try {
@@ -556,7 +573,7 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
       if (tunnel.closed.signal.aborted) throw error;
       throw new Error("安全后台代理启动失败，请允许 Service Worker 后重新连接，或在系统浏览器（Safari / Chrome / Edge）中打开远程工作台。");
     }
-    progress("正在加载工作台（"+connectionLabel(tunnel)+"）…");
+    progress("正在加载工作台…");
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
     const reused=!!iframe && frameCredential===credential;
     const frame=showWorkbench(credential);
@@ -586,6 +603,10 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
 }
 
 worker?.addEventListener?.("message",event=>{
+  if(tab && event.data?.type==="portal-transfer" && event.data.tab===tab){
+    active?.onTransfer?.(event.data.bytes,event.data.expected);
+    return;
+  }
   const port = event.ports[0];
   if (!tab || !port || event.data?.tab !== tab) return;
   if (event.data.type === "portal-locate") {

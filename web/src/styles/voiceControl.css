@@ -1,0 +1,70 @@
+#voice-tools-slot:empty {display:none}
+.voice-toggle,.voice-island button {
+  display:grid;place-items:center;box-sizing:border-box;width:28px;height:28px;padding:0;
+  flex:none;border:0;border-radius:50%;color:inherit;background:transparent;cursor:pointer
+}
+.voice-toggle {color:var(--muted)}
+.voice-toggle:hover {color:var(--text);background:var(--wash)}
+.voice-toggle:disabled,.voice-island button:disabled {opacity:.55;cursor:default}
+.voice-wave {display:flex;align-items:center;gap:2px;height:18px}
+.voice-wave i {width:2px;height:5px;background:currentColor;border-radius:3px}
+.voice-wave i:nth-child(even) {height:11px;animation-delay:-.24s}
+.voice-wave i:nth-child(3) {height:16px;animation-delay:-.42s}
+.voice-wave i:nth-child(4) {animation-delay:-.15s}
+.voice-wave i:nth-child(5) {animation-delay:-.36s}
+
+/* The notification island publishes its lower edge, including the expanded list. */
+aside.voice-island {
+  --wave:#34d399;--island-ring:color-mix(in srgb,var(--wave) 23%,transparent);
+  top:max(var(--notice-top,50px),calc(env(safe-area-inset-top,0px) + 50px));
+  display:flex;align-items:center;gap:6px;padding:4px 6px 4px 14px;box-sizing:border-box;
+  z-index:1510;font-size:13px;line-height:1.4;max-width:calc(100vw - 20px);
+  -webkit-backdrop-filter:saturate(180%) blur(16px)
+}
+@media(max-width:767px){
+  aside.voice-island {top:max(var(--notice-top,0px),calc(env(safe-area-inset-top,0px) + 90px))}
+}
+.voice-island[data-state=playing] {--wave:#67e8f9}
+.voice-island[data-state=muted] {--wave:#94a3b8}
+.voice-island .voice-wave {color:var(--wave);margin-right:2px}
+.voice-state {white-space:nowrap;font-variant-numeric:tabular-nums;margin-right:5px}
+.voice-island button {background:#ffffff17}
+.voice-island button:hover,.voice-island button[aria-pressed=true] {background:#ffffff30}
+.voice-island button:focus-visible {outline:2px solid #fff;outline-offset:1px}
+.voice-island button svg {width:16px;height:16px}
+.voice-island .voice-end {color:#f87171;background:#f8717126}
+.voice-island .voice-end:hover {background:#f87171;color:#171920}
+.voice-island[data-state=notice] {padding:9px 16px;max-width:min(460px,calc(100vw - 20px))}
+.voice-notice {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.voice-island[data-state=confirm] {
+  --island-ring:rgb(255 192 98 / 26%);
+  inset-inline:0;margin-inline:auto;transform:none;
+  width:fit-content;max-width:min(860px,calc(100vw - 32px));min-height:40px;border-radius:10px;padding:6px 9px 6px 14px
+}
+@media(width < 768px){
+  .voice-island[data-state=confirm] {max-width:calc(100vw - 20px)}
+}
+.voice-confirm,.voice-countdown {display:flex;align-items:center;gap:10px;width:100%;min-width:0}
+.voice-preview {
+  flex:1 1 auto;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap;font-size:14px;line-height:24px;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden
+}
+.voice-preview[data-expanded=true]:not([data-measuring]) {
+  display:block;-webkit-line-clamp:unset;max-height:min(45vh,260px);overflow:auto
+}
+.voice-preview[data-measuring]+.voice-expand {display:none}
+.voice-island .voice-expand svg {width:12px;height:12px}
+.voice-expand[aria-expanded=true] svg {transform:rotate(180deg)}
+.voice-preview[data-expanded=true]~:is(.voice-actions,.voice-expand) {align-self:flex-start}
+.voice-preview strong {font-weight:600;color:#ffd59b}
+.voice-actions {display:flex;flex:none;align-self:center;gap:6px}
+.voice-actions button {width:auto;padding:0 10px;font-size:13px;border-radius:7px}
+.voice-actions .voice-send {color:var(--on-accent);background:var(--accent-fill);font-weight:600}
+.voice-actions .voice-send:hover {background:var(--accent-fill);filter:brightness(1.1)}
+@media(prefers-reduced-motion:no-preference){
+  .voice-island:not([data-state=muted]) .voice-wave i {animation-name:voice-level;animation-duration:.65s;animation-iteration-count:infinite;animation-direction:alternate;animation-timing-function:ease-in-out}
+  .voice-island[data-state=playing] .voice-wave i {animation-duration:.34s}
+  @keyframes voice-level {to{transform:scaleY(.32)}}
+}
+.voice-countdown strong {color:#ffd59b;font-variant-numeric:tabular-nums}
+.voice-countdown button:last-child {width:auto;padding:0 12px;border-radius:7px}

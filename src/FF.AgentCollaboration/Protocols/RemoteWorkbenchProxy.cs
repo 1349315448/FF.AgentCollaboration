@@ -145,7 +145,9 @@ internal static class RemoteWorkbenchProxy
         using var response=await Client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
         var headers=response.Headers.Concat(response.Content.Headers).Where(header=>ResponseHeaders.Contains(header.Key))
             .ToDictionary(header=>header.Key,header=>string.Join(", ",header.Value),StringComparer.OrdinalIgnoreCase);
-        await wire.Send(new {type="response",id=frame.Id,status=(int)response.StatusCode,headers},ct);
+        var staticBytes=uri.AbsolutePath.StartsWith("/assets/",StringComparison.Ordinal) ||
+            uri.AbsolutePath.StartsWith("/vendor/",StringComparison.Ordinal) ? response.Content.Headers.ContentLength : null;
+        await wire.Send(new {type="response",id=frame.Id,status=(int)response.StatusCode,headers,staticBytes},ct);
         await using var body=await response.Content.ReadAsStreamAsync(ct);
         byte[] buffer=new byte[Block];
         int count;

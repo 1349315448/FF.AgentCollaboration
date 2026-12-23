@@ -11,6 +11,7 @@ import type { SettingsCategory } from "./MobileSettings";
 
 const SignalingPreferences = lazy(() => import("../federation/SignalingPreferences").then(m => ({ default: m.SignalingPreferences })));
 const LanAccessSettings = lazy(() => import("./LanAccessSettings").then(m => ({ default: m.LanAccessSettings })));
+const VoiceSettings = lazy(() => import("./VoiceSettings").then(m => ({ default: m.VoiceSettings })));
 const EmailReminderSettings = lazy(() => import("./EmailReminderSettings").then(m => ({ default: m.EmailReminderSettings })));
 const RemoteDeviceSettings = lazy(() => import("./RemoteDeviceSettings").then(m => ({ default: m.RemoteDeviceSettings })));
 const ResourceManager = lazy(() => import("./ResourceManager").then(m => ({ default: m.ResourceManager })));
@@ -63,6 +64,9 @@ export function SettingsContent({category,active}:{category:SettingsCategory|nul
       <NodePreferences active={active&&category==="connection"} />
       {fullControlWorkbench && active && category==="connection" && <SignalingPreferences active={active}/>}
       {fullControlWorkbench && active && category==="connection" && <LanAccessSettings active={active}/>}
+    </div>
+    <div id="settings-section-voice" hidden={category!=="voice"}>
+      {active && category==="voice" && <VoiceSettings />}
     </div>
     <div id="settings-section-email" hidden={category!=="email"}>
       {category==="email" && <EmailReminderSettings />}

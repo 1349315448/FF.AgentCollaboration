@@ -443,6 +443,12 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       if (!event.repeat) void send();
     }
   }
+  useEffect(()=>{
+    const layout=()=>{window.dispatchEvent(new Event("ff:voice-layout"));};
+    layout();
+    return layout;
+  },[topic.id]);
+
   return <form className="chat-composer" onSubmit={send} onDragOver={event=>event.preventDefault()} onDrop={event=>{
     event.preventDefault();if (!disabled && !busy) addFiles(event.dataTransfer.files);
   }}>
@@ -523,6 +529,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
         close={()=>{setMode(null);setSheet(false);}} hideKeyboard={()=>{input.current?.blur();setSheet(true);}}/>}
       {mode==="emoji" && <EmojiPicker choose={put}/>}
       <div className="chat-composer-tools" role="group" aria-label="消息工具">
+        <div id="voice-tools-slot" onClick={()=>setMode(null)}/>
         <button type="button" className="text-button" title="表情" aria-label="表情" aria-expanded={mode==="emoji"} disabled={disabled || busy}
           onClick={()=>setMode(mode==="emoji"?null:"emoji")}><WorkspaceIcon name="smile"/></button>
         <button type="button" className="text-button" title="选择图片或文件" aria-label="选择图片或文件" disabled={disabled || busy || !!human || !!pendingForward}

@@ -152,7 +152,7 @@ class Device:
             assert diag["reason"]==("offer_timeout" if "--stall-offer" in sys.argv else "channel_timeout")
             assert diag["transport"]=="encrypted-relay"
             print("timeout reason",diag["reason"])
-            assert 16 <= time.monotonic()-started < 24
+            assert 19 <= time.monotonic()-started < 24
             self.send({"type":"transport","switch":True})
         elif not self.credential and hello.get("rtc"):
             self.send({"type":"transport","reason":"relay_only"})
@@ -407,7 +407,7 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
             with closing(Device(origin,key,"Timeout",stall=True)) as device:
                 assert b"platform-mark.svg" in device.request("/")[1]
                 assert device.request("/api/page","POST",headers={"X-FF-Page":"open"})[0]==200
-            print("PASS 17s transport-ready rtc=false, late switch ignored, same WSS GET and POST")
+            print("PASS 20s transport-ready rtc=false, late switch ignored, same WSS GET and POST")
         elif check_protocol:
             protocol(config,view)
         else:

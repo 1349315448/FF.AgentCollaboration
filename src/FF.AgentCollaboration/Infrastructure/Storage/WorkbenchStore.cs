@@ -68,6 +68,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeConfirmations();
             InitializePluginConfirmations();
             InitializeSchedules();
+            InitializeVoiceAudit();
             InitializeSecrets();
             InitializeEmailWindows();
             InitializeDevices();

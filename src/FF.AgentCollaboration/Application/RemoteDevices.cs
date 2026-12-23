@@ -269,7 +269,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
         RtcWorker? worker=null;
         bool upgraded=false,ready=false;
         using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(17));
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
             try
@@ -284,7 +284,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
                     string? sdp=null;
                     // Keep enough time to complete the WSS selection even if the worker stalls before ICE.
                     using var answerLimit=CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
-                    answerLimit.CancelAfter(TimeSpan.FromSeconds(6));
+                    answerLimit.CancelAfter(TimeSpan.FromSeconds(7));
                     try
                     {
                         var answer=await worker.Read(answerLimit.Token);

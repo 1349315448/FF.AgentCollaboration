@@ -1235,3 +1235,13 @@ dialog.mention-picker {
 .inspector-header [role=tablist] {flex:1}
 .inspector-preview-heading {display:flex;align-items:center;gap:var(--space-2);flex:1}
 .settings-email {display:grid;gap:var(--space-2);max-width:420px}
+.topic-shell {grid-template-rows:var(--topbar-size) minmax(0,1fr) auto}
+.workbench-registration {grid-row:3;text-align:right;font-size:11px;line-height:16px;padding:0 12px;color:var(--muted);background:var(--surface)}
+.workbench-registration a {color:inherit;text-decoration:none}
+.workbench-registration a:hover {text-decoration:underline}
+@media(width < 768px){
+  #topic-shell {grid-template-rows:auto minmax(0,1fr) auto auto}
+  .workbench-registration {grid-row:4;text-align:center;padding-bottom:env(safe-area-inset-bottom)}
+  #topic-shell .mobile-navigation {padding-bottom:2px}
+  #topic-shell:has(.mobile-navigation[hidden]) .workbench-registration {display:none}
+}

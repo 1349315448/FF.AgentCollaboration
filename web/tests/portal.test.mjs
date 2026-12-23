@@ -208,7 +208,7 @@ function loadWorker(clients) {
       addEventListener: (type, handle) => handlers.set(type, handle)
     },
     fetch: async request => { upstream.push(request.url); return new Response(null, { status: 404 }); },
-    URL, Response, Headers, MessageChannel, ReadableStream, TextDecoder, clearTimeout, setTimeout,
+    URL, Blob, Response, Headers, MessageChannel, ReadableStream, TextDecoder, clearTimeout, setTimeout,
     importScripts(path) {
       assert.equal(path,"/portal/proxy.js");
       runInContext(readFileSync(new URL("proxy.js",assets),"utf8"),scope);
@@ -410,6 +410,8 @@ test("the portal finds the original gate after a worker restart, even with anoth
     restarted.request("/api/state", { clientId: child.id }),
     restarted.request("/assets/workbench.js", { clientId: child.id })
   ]);
+  assert.equal(state.headers.get("cache-control"),"no-store");
+  assert.equal(asset.headers.get("cache-control"),"no-store");
   assert.equal(await state.text(), "/api/state");
   assert.equal(await asset.text(), "/assets/workbench.js");
   assert.equal(forwarded[0], "/");
@@ -561,4 +563,55 @@ test("a pairing hash added on the open portal starts one connection and clears t
   runInContext("active = {}", gate.context);
   gate.setHash("#inactive-tab-only");
   assert.equal(attempted.length, 2);
+});
+
+test("portal caches only complete hashed GET assets within the same gate and tab",async()=>{
+  const requests=[];
+  function gate(id){
+    return loadGate(id,(req,port)=>{
+      requests.push(req.path);
+      port.postMessage({type:"response",status:req.path.includes("bad")?404:200});
+      port.postMessage({type:"data",data:new TextEncoder().encode(id)});
+      port.postMessage({type:"end"});port.close();
+    });
+  }
+  const a=gate("a"),b=gate("b"),worker=loadWorker([a,b]);
+  const asset="/assets/start-8sNkvD5g.js";
+  for(const parent of [a,b]){
+    worker.register(parent);
+    const clientId=parent.id+"-app";
+    const root=await worker.request("/portal/app?tab="+parent.tab,{navigate:true,resultingClientId:clientId});
+    assert.equal(root.headers.get("cache-control"),"no-store");await root.text();
+    for(const path of ["/api/state","/api/start-8sNkvD5g.js","/assets/bad-12345678.js",asset+"?q=1"]){
+      const response=await worker.request(path,{clientId});
+      assert.equal(response.headers.get("cache-control"),"no-store");await response.text();
+    }
+    for(let i=0;i<2;i++){
+      const response=await worker.request(asset,{clientId});
+      assert.match(response.headers.get("cache-control"),/private.*immutable/);
+      assert.equal(await response.text(),parent.id);
+    }
+  }
+  assert.equal(requests.filter(x=>x===asset).length,2);
+});
+
+test("static bytes renew only the 30s stall deadline, not the three minute cap",async()=>{
+  const {context}=loadGate("timer");
+  const timers=new Map();
+  const tunnel={closed:new AbortController(),rtcChannel:{},loseRtc:r=>tunnel.reason=r};
+  Object.assign(context,{frame:new EventTarget(),tunnel,
+    setTimeout(fn,ms){const handle=()=>fn();timers.set(handle,ms);return handle;},clearTimeout(fn){timers.delete(fn);}});
+  const result=runInContext("waitForWorkbench(frame,tunnel,false)",context);
+  const find=ms=>Array.from(timers).find(([,time])=>time===ms)?.[0];
+  const cap=find(180000),first=find(30000);
+  tunnel.onTransfer(0,500000);
+  assert.equal(find(30000),first);
+  tunnel.onTransfer(1000,0);
+  assert.ok(timers.has(cap));
+  assert.ok(!timers.has(first));
+  assert.equal(timers.size,2);
+  cap();
+  await assert.rejects(result,/加载超时/);
+  assert.equal(tunnel.reason,"dc_load_timeout");
+  assert.equal(timers.size,0);
 });

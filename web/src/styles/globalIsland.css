@@ -2,7 +2,7 @@
 @media (width >= 768px) {
   .topic-shell:has(.global-island) .workbench-head .topbar-nav {flex:0 1 auto}
 }
-.global-island,.ui-toast:not([data-kind=error]) {
+.global-island,.voice-island,.ui-toast:not([data-kind=error]) {
   position:fixed;
   margin:0;
   padding:0;
@@ -20,8 +20,16 @@
   font-size:12px;
   overflow:hidden;
 }
+:root:not([data-theme="light"]) :is(.global-island,.voice-island) {
+  background:rgb(34 40 52 / 94%);
+  border-color:rgb(255 255 255 / 26%);
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / 16%),0 10px 28px rgb(0 0 0 / 58%),
+    0 0 0 2px var(--island-ring,transparent);
+}
+.global-island:has(.island-top [data-kind=approval]) {--island-ring:rgb(255 192 98 / 22%)}
+.global-island:has(.island-top [data-kind=interrupt]) {--island-ring:rgb(255 115 122 / 22%)}
 .ui-toast:not([data-kind=error]) {position:fixed;top:var(--notice-top,50px);padding:5px 11px;line-height:16px}
-.global-island[data-open=true] {width:min(360px,calc(100vw - 20px));max-width:none;border-radius:20px}
+.global-island[data-open=true] {width:min(360px,calc(100vw - 20px));max-width:none;border-radius:10px}
 .global-island button {background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;display:flex;align-items:center;gap:6px;padding:0 11px}
 .global-island button:hover,.global-island button:focus-visible{background:#ffffff14;outline-offset:-3px}
 .island-top {display:flex;align-items:center}
@@ -49,7 +57,7 @@
 .island-body strong,.island-body small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .island-body small {color:#c3c7d1;margin-top:3px}
 .island-body button>span:last-child {color:#a6dfff;flex:none}
-.global-island[data-single=true][data-open=true] {width:min(460px,calc(100vw - 20px))}
+.global-island[data-single=true][data-open=true] {width:min(460px,calc(100vw - 20px));border-radius:999px}
 .global-island[data-single=true] .island-body {flex:1;min-width:0}
 .global-island[data-single=true] .island-body button {border:0;gap:7px;padding:10px 9px 10px 14px}
 .global-island[data-single=true] button>span:nth-child(2) {flex:1;min-width:0;overflow-wrap:anywhere}

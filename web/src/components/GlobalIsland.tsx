@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef} from "react";
 import {createPortal} from "react-dom";
 import {useIslandNotices,type IslandProps} from "../services/useIslandNotices";
 import "../styles/globalIsland.css";
+import {VoiceControl} from "./VoiceControl";
 
 // Only float over the desktop bar when the actual controls leave the centre free.
 function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogElement|null,chatVisible:boolean,firstId?:string){
@@ -71,7 +72,8 @@ export function GlobalIsland(props:IslandProps){
   // A popover outside the active modal is still inert, even above its backdrop.
   const dialog=settings?document.querySelector<HTMLDialogElement>("#settings-dialog[open]"):null;
   const ref=useIslandPosition(shown,open&&!leaving,dialog,props.chatVisible,rows[0]?.id);
-  if(!shown)return null;
+  const voice=<VoiceControl settings={settings}/>;
+  if(!shown)return <>{voice}</>;
   const single=open && rows.length===1?rows[0]:undefined;
   const mixed=new Set(rows.map(a=>a.kind)).size>1;
   const mute=open && hasSticky && <button className="island-dismiss" disabled={busy} onClick={dismiss}>暂不提醒</button>;
@@ -120,5 +122,5 @@ export function GlobalIsland(props:IslandProps){
       {history}
     </div></div>}
   </aside>;
-  return dialog?createPortal(island,dialog):island;
+  return <>{voice}{dialog?createPortal(island,dialog):island}</>;
 }
