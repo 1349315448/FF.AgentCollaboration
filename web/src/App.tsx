@@ -54,14 +54,17 @@ export function App() {
   }
   return (
     <GitWorkspace>
-      <GlobalIsland onJump={async item=>{
-        await navigation.switchTopic(item.topicId);
-        navigation.showWorkspaceSurface("chat");
-        setMobileSurface("chat");
-        setTarget({topic:item.topicId,id:item.messageId});
-      }}/>
       <div id="topic-shell" className="topic-shell" data-mobile-surface={mobileSurface}>
-        <div className="workbench-head"><TopBar mobile={mobile} toggleInspector={toggleInspector}/></div>
+        <div className="workbench-head">
+          <TopBar mobile={mobile} toggleInspector={toggleInspector}/>
+          <GlobalIsland chatVisible={!mobile || mobileSurface==="chat"} onJump={async item=>{
+            document.querySelector<HTMLDialogElement>("#settings-dialog[open]")?.close();
+            await navigation.switchTopic(item.topicId);
+            navigation.showWorkspaceSurface("chat");
+            setMobileSurface("chat");
+            setTarget({topic:item.topicId,id:item.messageId});
+          }}/>
+        </div>
         <main className="workspace" aria-label="终端工作区">
           {mobile && mobileSurface==="topics" && <MobileTopics onSelect={()=>setMobileSurface("chat")}/>}
           <SettingsDrawer mobile={mobile} mobileActive={mobileSurface==="settings"} openMobile={openMobileSettings}/>

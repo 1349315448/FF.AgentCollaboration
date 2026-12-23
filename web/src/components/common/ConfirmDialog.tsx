@@ -1,5 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useSyncExternalStore} from "react";
-import {currentConfirmation, currentNotice, dismissNotice, resolveConfirmation, subscribeFeedback} from "../../services/feedback";
+import {currentConfirmation, resolveConfirmation, subscribeFeedback} from "../../services/feedback";
+
+import {currentToast,dismissNotice,subscribeNotices} from "../../store/notifications";
 
 export function ConfirmDialog() {
   const item = useSyncExternalStore(subscribeFeedback, currentConfirmation);
@@ -29,15 +31,15 @@ export function ConfirmDialog() {
 }
 
 export function Toast() {
-  const item = useSyncExternalStore(subscribeFeedback, currentNotice);
+  const item = useSyncExternalStore(subscribeNotices, currentToast);
   const notice = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = notice.current;
     if (!item || !element) return;
     element.showPopover?.();
-    const timer = window.setTimeout(()=>dismissNotice(item), item.kind==="error"?6000:2000);
+    const timer = window.setTimeout(()=>dismissNotice(item.id), item.durationMs??(item.kind==="error"?6000:2000));
     return () => { window.clearTimeout(timer); element.hidePopover?.(); };
   }, [item]);
   return <div className="ui-toast" popover="manual" ref={notice} hidden={!item}
-    data-kind={item?.kind} role={item?.kind==="error"?"alert":"status"}>{item?.message}</div>;
+    data-kind={item?.kind} role={item?.kind==="error"?"alert":"status"}>{item?.title}</div>;
 }

@@ -21,8 +21,6 @@ internal sealed class Portal(byte[] issuer, Uri origin, StunBindingService stun,
         Asset(app,"/portal","index.html","text/html; charset=utf-8");
         Asset(app,"/portal/client.js","client.js","text/javascript; charset=utf-8");
         Asset(app,"/portal/proxy.js","proxy.js","text/javascript; charset=utf-8");
-        Asset(app,"/portal/bridge.js","bridge.js","text/javascript; charset=utf-8");
-        PortalUi.Map(app,origin);
         Asset(app,"/portal/worker.js","worker.js","text/javascript; charset=utf-8");
         Asset(app,"/portal/portal.css","portal.css","text/css; charset=utf-8");
         Asset(app,"/portal/manifest.webmanifest","manifest.webmanifest","application/manifest+json");

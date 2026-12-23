@@ -47,6 +47,12 @@ async function stopPortalWorker(page, origin) {
     assert.ok(localView>=200 && localView<=405);
 
     const phoneContext=await browser.newContext({viewport:{width:390,height:844},hasTouch:true,ignoreHTTPSErrors:true});
+    await phoneContext.addInitScript(()=>{
+      if (window!==top)return;
+      window.WebSocket=class extends WebSocket {
+        constructor(...args){super(...args);window.disconnectPortal=()=>this.close();}
+      };
+    });
     const phone=await phoneContext.newPage();
     const errors=[];
     phone.on("pageerror",error=>errors.push(error.message));
@@ -60,6 +66,32 @@ async function stopPortalWorker(page, origin) {
     try { phoneApp=await openWorkbench(phone); }
     catch(error){ throw new Error(error.message+"\n"+await phone.locator("#result").textContent()+"\n"+errors.join("\n")); }
     await phoneApp.getByRole("navigation",{name:"手机工作区"}).waitFor();
+    const input=phoneApp.locator("#group-chat-input");
+    assert.equal(new URL(await phone.locator("iframe").getAttribute("src"),origin).pathname,"/portal/app");
+    assert(await input.evaluate(()=>!!navigator.serviceWorker.controller));
+    await input.fill("worker-synthetic");
+    const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+    await phoneApp.locator('[aria-label="消息工具"] input[type=file]').setInputFiles({name:"fixture.png",mimeType:"image/png",buffer:png});
+    await phoneApp.locator(".chat-send:visible").click();
+    await phoneApp.getByRole("button",{name:/关闭.*选择/}).click();
+    await phoneApp.getByText("仅发群聊",{exact:true}).click();
+    const image=phoneApp.locator('.chat-image img[src^="/api/"]').first();
+    await image.waitFor();
+    await image.evaluate(el=>el.decode());
+    assert((await image.getAttribute("src")).startsWith("/api/"));
+    const downloaded=await image.evaluate(async img=>{
+      const response=await fetch(img.src.split("?")[0]);
+      return Array.from(new Uint8Array(await response.arrayBuffer()));
+    });
+    assert.deepEqual(downloaded,Array.from(png));
+    await phone.evaluate(()=>window.disconnectPortal());
+    await phone.getByRole("button",{name:"重新连接"}).click();
+    await openWorkbench(phone);
+    assert.equal(await input.evaluate(async(_,id)=>{
+      const posts=await (await fetch("/api/topics/"+id+"/chat")).json();
+      return posts.filter(post=>post.text==="worker-synthetic").length;
+    },topic),1);
+    console.log("PASS Worker /portal/app, inline PNG, exact attachment bytes, reconnect without replay");
     await stopPortalWorker(phone,origin);
     assert.equal(await phoneApp.locator("#topic-shell").evaluate(()=>fetch("/api/state").then(response=>response.status)),200);
     const upload=await phoneApp.locator("#topic-shell").evaluate(async(_,{windowId,view})=>{
@@ -122,7 +154,9 @@ async function stopPortalWorker(page, origin) {
     await local.locator("#topic-shell").waitFor();
     const used=await browser.newPage({ignoreHTTPSErrors:true});
     await used.goto(origin+"/portal#"+first.code);
-    await used.getByText(/配对码已过期或使用过/).waitFor({timeout:20000});
+    // The consumed room is gone. The gate deliberately does not disclose its prior state.
+    await used.locator("#result").filter({hasText:"未能通过信令连接主电脑，请检查网络、主电脑在线状态和配对码有效期。"}).waitFor({timeout:40000});
+    assert.equal((await used.request.get(origin+"/portal/app")).status(),401);
     assert.equal(await used.locator("iframe").count(),0);
     console.log("PASS static gate, key rotation, multi-device coexistence, remote approval, privacy DOM removal and three unlock paths");
   } finally {await browser.close();}

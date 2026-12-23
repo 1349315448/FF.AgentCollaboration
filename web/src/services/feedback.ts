@@ -1,3 +1,5 @@
+import {pushNotice} from "../store/notifications";
+
 interface ConfirmOptions {
   title?: string;
   confirmLabel?: string;
@@ -9,13 +11,8 @@ interface Confirmation extends ConfirmOptions {
   resolve: (answer: boolean) => void;
 }
 
-interface Notice {
-  message: string;
-  kind: "success" | "error" | "info";
-}
-
 const confirmations: Confirmation[] = [];
-const notices: Notice[] = [];
+let sequence=0;
 const listeners = new Set<() => void>();
 
 export function subscribeFeedback(listener: () => void) {
@@ -26,7 +23,7 @@ export function subscribeFeedback(listener: () => void) {
 function publish() { listeners.forEach(listener => listener()); }
 
 export const currentConfirmation = () => confirmations[0];
-export const currentNotice = () => notices[0];
+
 
 export function confirmAction(message: string, options: ConfirmOptions = {}) {
   return new Promise<boolean>(resolve => {
@@ -42,13 +39,6 @@ export function resolveConfirmation(item: Confirmation, accepted: boolean) {
   publish();
 }
 
-export function toast(message: string, kind: Notice["kind"] = "info") {
-  notices.push({message, kind});
-  publish();
-}
-
-export function dismissNotice(item: Notice) {
-  if (currentNotice() !== item) return;
-  notices.shift();
-  publish();
+export function toast(message: string, kind: "success"|"error"|"info" = "info") {
+  pushNotice({id:`toast:${++sequence}`,title:message,kind});
 }

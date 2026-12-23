@@ -16,13 +16,15 @@ const chunks = 32 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const newTab=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
-let tab, bridge=false;
+let tab;
 let worker;
 try { worker=navigator.serviceWorker; } catch { /* Some WebViews deny access. */ }
 
 async function checkCapabilities() {
   if (!window.isSecureContext || location.protocol!=="https:")
     throw new Error("请用证书受信任的 HTTPS 地址打开远程工作台。");
+  if (!worker?.register || !worker.addEventListener)
+    throw new Error("当前浏览器不支持安全后台代理（如微信内置浏览器），请点击右上角在系统浏览器（Safari / Chrome / Edge）中打开远程工作台。");
   if (!window.WebSocket || !window.MessageChannel || !window.ReadableStream || !window.AbortController ||
       !window.Request || !window.Response || !DataView.prototype.setBigUint64)
     throw new Error("当前浏览器缺少安全连接或流式传输能力，请在系统浏览器打开。");
@@ -295,7 +297,7 @@ function showWorkbench(credential) {
     iframe?.remove();
     iframe=document.createElement("iframe");
     iframe.title="FF 工作台";
-    iframe.src=`/portal/${bridge?"bridge":"app"}?tab=${encodeURIComponent(tab)}&upload=1`;
+    iframe.src=`/portal/app?tab=${encodeURIComponent(tab)}&upload=1`;
     iframe.referrerPolicy="no-referrer";
     document.body.append(iframe);
     frameCredential=credential;
@@ -412,18 +414,11 @@ async function open(ticket,relayOnly=false,heldBrowser) {
     code.value="";
     code.required=false;
     code.placeholder="已绑定此浏览器";
-    if (!iframe) {
-      tab=newTab();
-      bridge=!worker?.register || !worker.addEventListener;
-    }
-    if (!bridge) {
-      try { await bindPortalWorker(tunnel.closed.signal); }
-      catch(error) {
-        if (tunnel.closed.signal.aborted) throw error;
-        if (iframe) throw new Error("浏览器服务已停用，请保留草稿并刷新远程入口。");
-        tab=newTab();
-        bridge=true;
-      }
+    if (!iframe) tab=newTab();
+    try { await bindPortalWorker(tunnel.closed.signal); }
+    catch(error) {
+      if (tunnel.closed.signal.aborted) throw error;
+      throw new Error("安全后台代理启动失败，请允许 Service Worker 后重新连接，或在系统浏览器（Safari / Chrome / Edge）中打开远程工作台。");
     }
     progress(tunnel.rtcChannel ? "正在加载工作台（WebRTC 直连）…" : "正在加载工作台（加密中继）…");
     if (active!==tunnel) throw new Error("远程连接已断开，可重新连接。");
@@ -453,7 +448,7 @@ async function open(ticket,relayOnly=false,heldBrowser) {
 
 worker?.addEventListener?.("message",event=>{
   const port = event.ports[0];
-  if (bridge || !tab || !port || event.data?.tab !== tab) return;
+  if (!tab || !port || event.data?.tab !== tab) return;
   if (event.data.type === "portal-locate") {
     port.postMessage(!!active);
     port.close();
@@ -466,14 +461,7 @@ window.addEventListener("message",event=>{
   const port=event.ports[0];
   if(event.origin!==location.origin || event.source!==iframe?.contentWindow || !port) return;
   const data=event.data;
-  if(data?.type==="portal-bridge") {
-    if (bridge && active && data.tab===tab && typeof data.path==="string" &&
-        /^\/api\//.test(data.path) && !/[\\#\r\n]/.test(data.path) &&
-        new URL(data.path,location.origin).pathname.startsWith("/api/") &&
-        ["GET","HEAD","POST","PUT","PATCH","DELETE"].includes(data.method))
-      active.route(data,port,false);
-    else port.postMessage({type:"error"});
-  } else if(data?.type==="portal-socket") {
+  if(data?.type==="portal-socket") {
     if(active) active.route(data,port,true);
     else port.postMessage({type:"error"});
   } else if(data?.type==="portal-attachment") {

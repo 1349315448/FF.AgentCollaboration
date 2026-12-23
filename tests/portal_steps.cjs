@@ -6,11 +6,20 @@ const out=process.argv[2];
 const assets=path.resolve(__dirname,"../src/FF.AgentCollaboration.Signaling/PortalAssets");
 const csp="default-src 'self'; connect-src 'self' wss:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
-function mockHost() {
+function mockHost(mode) {
   if(window!==top)return;
   window.steps=[];
   const encoder=new TextEncoder();
-  Object.defineProperty(navigator,"serviceWorker",{value:undefined});
+  Object.defineProperty(navigator,"serviceWorker",{value:mode==="missing"?undefined:{
+    addEventListener(){},
+    async register(path,{scope}){
+      if(mode==="blocked")throw new Error("registration denied");
+      if(path!=="/portal/worker.js" || scope!=="/portal")throw new Error("wrong scope");
+      return {active:{postMessage(data,[port]){
+        if(data.type==="portal-tab" && data.tab)port.postMessage(true);
+      }}};
+    }
+  }});
   document.addEventListener("DOMContentLoaded",()=>{
     const label=document.querySelector("#loading span:last-child");
     new MutationObserver(()=>steps.push(label.textContent)).observe(label,{childList:true});
@@ -19,7 +28,7 @@ function mockHost() {
     static OPEN=1;
     readyState=1;
     count=0;
-    constructor(){setTimeout(()=>this.onopen(),80);}
+    constructor(){window.connected=true;setTimeout(()=>this.onopen(),80);}
     close(){this.readyState=3;this.onclose();}
     async send(data){
       const salt=new Uint8Array(64);
@@ -52,6 +61,25 @@ function mockHost() {
   const failures=[];
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   try{
+    for(const mode of ["missing","blocked"]){
+      const page=await browser.newPage();
+      await page.addInitScript(mockHost,mode);
+      await page.route("**/*",route=>{
+        const url=new URL(route.request().url());
+        if(url.origin!=="https://fixture.invalid")return route.abort();
+        const file=url.pathname==="/portal"?"index.html":path.basename(url.pathname);
+        return route.fulfill({path:path.join(assets,file),headers:{"Content-Security-Policy":csp}});
+      });
+      await page.goto("https://fixture.invalid/portal");
+      await page.fill("#code","0".repeat(32)+"."+"0".repeat(64));
+      await page.locator("#pair button").click();
+      await page.locator("#result").filter({hasText:"系统浏览器"}).waitFor({timeout:6000});
+      assert.equal(await page.locator("iframe").count(),0);
+      assert.equal(await page.evaluate(()=>!!window.connected),mode==="blocked");
+      console.log(mode,await page.locator("#result").innerText());
+      await page.screenshot({path:path.join(out,mode+".png")});
+      await page.close();
+    }
     for(const direct of [true,false]){
       const theme=direct?"dark":"light";
       const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
@@ -59,13 +87,13 @@ function mockHost() {
       page.on("pageerror",e=>errors.push(e.message));
       page.on("console",m=>{if(m.type()==="error")errors.push(m.text());});
       await page.addInitScript(mockHost);
-      let releaseBridge;
-      const bridgeGate=new Promise(resolve=>{releaseBridge=resolve;});
+      let releaseApp;
+      const appGate=new Promise(resolve=>{releaseApp=resolve;});
       await page.route("**/*",async route=>{
         const url=new URL(route.request().url());
         if(url.origin!=="https://fixture.invalid")return route.abort();
-        if(url.pathname==="/portal/bridge"){
-          await bridgeGate;
+        if(url.pathname==="/portal/app"){
+          await appGate;
           return route.fulfill({contentType:"text/html",body:'<div id="root"><div>工作台</div></div>'});
         }
         const file=url.pathname==="/portal"?"index.html":path.basename(url.pathname);
@@ -90,6 +118,7 @@ function mockHost() {
       await submit.click();
       try {
         await page.locator("iframe").waitFor();
+        assert.match(await page.locator("iframe").getAttribute("src"),/^\/portal\/app\?tab=/);
         const loading=page.locator("#loading");
         assert.ok(await loading.isVisible());
         assert.equal((await loading.innerText()).trim(),direct?"正在加载工作台（WebRTC 直连）…":"正在加载工作台（加密中继）…");
@@ -105,7 +134,7 @@ function mockHost() {
         console.log(theme,colors,"contrast",ratio.toFixed(2));
         if(ratio<4.5 || colors[0]!==colors[2] || (theme==="light")!==(bg>fg)) failures.push(theme+" loading contrast or iframe");
         await shot("loading");
-      } finally { releaseBridge(); }
+      } finally { releaseApp(); }
       await page.locator("#loading").waitFor({state:"hidden"});
       assert.ok(!await footer.isVisible());
       if(direct){

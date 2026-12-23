@@ -110,6 +110,10 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 **首次运行。** 工作台先检查已有数据库和可迁移的旧库。全新安装只开放初始化状态和目录浏览。用户确认三个目录后，服务在目标目录中准备临时 SQLite、保存目录设置、发布数据库，再开放工作台 API 并唤醒投递循环。普通启动直接打开已有数据库。引导配置记录下次启动要使用的位置。
 
+**全局通知。** `web/src/store/notifications.ts` 统一管理通知。业务模块用 `pushNotice` 发布带全局唯一 ID 的条目，普通提示沿用 `toast()`。
+用 `syncScopedNotices(source, items)` 替换本来源的快照，保留其他来源的通知。带操作或常驻的条目进入顶部胶囊。
+`subscribeNotices` 订阅变化。`dismissNotice` 移除当前条目，`muteNotice` 在浏览器记住忽略的 ID，均不修改业务状态。
+
 **知识建档。** `kb_create_record` 和 CLI `kb-create-record` 共用宿主建档入口。在项目互斥和窗口复验内生成本机时间文件名。新文档用 26 位 ULID，同一宿主毫秒内递增。UTC 时间写入 `created`、`updated`，更新保留编号和创建时间。可选 `task_id`、`reply_to` 只记录关联，不参与授权。成员任务记录默认按创建时间、编号倒序分页，界面保留成员分组。旧索引首次写入补列，下次同步从 Markdown 重建排序值。旧记录缺创建时间时依次使用更新时间和文件修改时间，读取不会改写原件。
 
 **知识库索引。** Markdown 是原始数据，`knowledge.db` 可从文档重建。在 macOS 上，工作台完成数据库文件的路径校验后释放验证句柄，再由 SQLite 管理索引文件锁。索引所在的工作台数据目录在操作期间继续保有目录句柄。
@@ -126,7 +130,7 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 首帧、重连、宿主换代或修订缺口触发完整快照和当前群聊同步。切回前台通过 `GET /api/events/revision` 核对，发现落后时重新订阅。旧服务端的 `state` 仍触发完整同步。隔离验证见 `tests/benchmark_state.py`、`tests/check_state_sync.py`、`tests/check_confirmations.py` 和 `tests/check_portal_initial_sync.cjs`。
 
-**无 Service Worker 的 Portal。** 安全上下文、WebCrypto、流式传输、WSS 和本地存储在配对前检查。正常浏览器以 /portal/app 走原 Worker。首次注册不可用时，/portal/bridge 使用信令编译时嵌入的工作台静态前端。iframe 禁止直接联网获取业务数据，受限 fetch 与事件流复用 Worker 的 proxy.js、MessagePort、原加密隧道和宿主远程鉴权。图片、文档及下载用临时 Blob URL。父页核对来源、当前子窗口和请求标识，换设备销毁旧帧。同设备重连只恢复订阅和读取，不重放写操作。
+**Portal 远程前端。** 配对前检查 HTTPS、Service Worker、WebCrypto、流式传输、WSS 和本地存储。Worker 按标签页绑定门禁，通过加密隧道向对应工作台请求 /portal/app 的首页、静态资源和业务数据。信令只内嵌门禁资源，不提供工作台前端。直接访问信令的 /portal/app 返回 401。浏览器不支持或无法注册 Worker 时提示使用系统浏览器。换设备销毁旧帧，同设备重连仅恢复订阅和读取，不重放写操作。
 
 **远程首屏。** Portal 在当前小组快照和最近消息都同步后撤下连接遮罩。读取消息时已收到更新通知，先补读最新消息。重连复用原页面和草稿，在新连接上重新订阅状态并同步首屏。
 

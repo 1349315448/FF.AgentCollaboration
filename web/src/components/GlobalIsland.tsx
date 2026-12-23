@@ -1,85 +1,124 @@
-import {useEffect,useRef,useState} from "react";
-import {selectedTopicId,useWorkbench,type WorkbenchAlert} from "../store/workbenchStore";
-import {fullControlWorkbench} from "../services/workbenchPage";
-import {toast} from "../services/feedback";
+import {useLayoutEffect,useRef} from "react";
+import {createPortal} from "react-dom";
+import {useIslandNotices,type IslandProps} from "../services/useIslandNotices";
 import "../styles/globalIsland.css";
 
-const sticky=(a:WorkbenchAlert)=>a.kind==="approval" || a.kind==="interrupt";
-const key="ff.seenInterrupts";
-function seenInterrupts():string[]{
-  try{return JSON.parse(sessionStorage.getItem(key)??"[]");}catch{return [];}
+// Only float over the desktop bar when the actual controls leave the centre free.
+function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogElement|null,chatVisible:boolean,firstId?:string){
+  const ref=useRef<HTMLElement>(null);
+  // Reinsert above the modal on a new notice, never on a timer tick or arrow click.
+  const modalNotice=dialog ? firstId : undefined;
+  useLayoutEffect(()=>{
+    const island=ref.current;
+    if(!island)return;
+    island.showPopover?.();
+    return ()=>island.hidePopover?.();
+  },[shown,dialog,modalNotice]);
+  useLayoutEffect(()=>{
+    const head=document.querySelector<HTMLElement>(".workbench-head");
+    if(!head)return;
+    const island=ref.current;
+    const chat=chatVisible?document.querySelector(".chat-header"):null;
+    const nav=head.querySelector(".topbar-nav"),right=head.querySelector(".topbar-right");
+    const header=dialog?.querySelector(".dialog-header"),title=dialog?.querySelector("#settings-title");
+    const wide=dialog?.querySelector("#settings-wide"),categories=dialog?.querySelector(".settings-nav");
+    const position=()=>{
+      const box=head.getBoundingClientRect();
+      if(island && dialog && header && title && wide){
+        const bar=header.getBoundingClientRect();
+        const start=title.getBoundingClientRect().right,end=wide.getBoundingClientRect().left;
+        const gap=end-start,center=(start+end)/2;
+        if(!expanded && gap>=140){
+          island.style.maxWidth=Math.min(440,gap-16)+"px";
+          island.style.left=center+"px";
+          island.style.top=bar.top+(bar.height-island.offsetHeight)/2+"px";
+        }else{
+          const left=Math.max(bar.left,categories?.getBoundingClientRect().right??bar.left)+8;
+          const rightEdge=bar.right-8;
+          island.style.maxWidth=Math.max(0,rightEdge-left)+"px";
+          const half=island.offsetWidth/2;
+          island.style.left=Math.min(rightEdge-half,Math.max(left+half,gap<140?rightEdge:center))+"px";
+          island.style.top=bar.bottom+6+"px";
+        }
+      }else if(island && nav && right){
+        const space=(box.width-island.offsetWidth)/2-6;
+        const below=expanded || innerWidth<768 ||
+          nav.getBoundingClientRect().right>box.left+space || right.getBoundingClientRect().left<box.right-space;
+        const headerBottom=innerWidth<768 && chat?Math.max(box.bottom,chat.getBoundingClientRect().bottom):box.bottom;
+        island.style.top=(below?headerBottom+6:box.top+6)+"px";
+      }
+      const bottom=island?island.offsetTop+island.offsetHeight:0;
+      document.documentElement.style.setProperty("--notice-top",Math.max(box.bottom,bottom)+6+"px");
+    };
+    const observer=new ResizeObserver(position);
+    for(const node of [head,nav,right,island,chat,header,title,wide,categories])if(node)observer.observe(node);
+    dialog?.addEventListener("animationend",position);
+    position();
+    return ()=>{
+      observer.disconnect();
+      dialog?.removeEventListener("animationend",position);
+      island?.style.removeProperty("left");
+      island?.style.removeProperty("max-width");
+      document.documentElement.style.removeProperty("--notice-top");
+    };
+  },[shown,expanded,dialog,chatVisible]);
+  return ref;
 }
 
-export function GlobalIsland({onJump}:{onJump:(item:WorkbenchAlert)=>Promise<void>}) {
-  const items=useWorkbench().snapshot?.alerts;
-  const known=useRef<Set<string>|null>(null);
-  const [seen,setSeen]=useState(seenInterrupts);
-  const [recent,setRecent]=useState<string[]>([]);
-  const [open,setOpen]=useState(false);
-  const [paused,pause]=useState(false);
-  const [busy,setBusy]=useState(false);
-  const [leaving,setLeaving]=useState(false);
-  const [visible,setVisible]=useState(!document.hidden);
-  useEffect(()=>{
-    const update=()=>{setVisible(!document.hidden);pause(false);};
-    document.addEventListener("visibilitychange",update);
-    return ()=>document.removeEventListener("visibilitychange",update);
-  },[]);
-  useEffect(()=>{
-    if(!items)return;
-    const prev=known.current;
-    known.current=new Set(items.map(a=>a.id));
-    const fresh=items.filter(a=>prev && !prev.has(a.id));
-    if(!fresh.length || document.hidden)return;
-    const flash=fresh.filter(a=>!sticky(a)).map(a=>a.id);
-    if(flash.length)setRecent(ids=>[...flash,...ids]);
-    setOpen(true);
-  },[items]);
-  useEffect(()=>{
-    setLeaving(false);
-    if(!recent.length || paused || !visible)return;
-    const shrink=setTimeout(()=>setLeaving(true),4200);
-    const timer=setTimeout(()=>{setRecent([]);setOpen(false);},4500);
-    return ()=>{clearTimeout(shrink);clearTimeout(timer);};
-  },[recent,paused,visible]);
-  if(!fullControlWorkbench || !items || !visible)return null;
-  const rows=items.filter(a=>sticky(a)? !seen.includes(a.id) : recent.includes(a.id));
-  if(!rows.length)return null;
-  const approvals=rows.filter(a=>a.kind==="approval").length;
-  const stops=rows.filter(a=>a.kind==="interrupt").length;
-  const extra=rows.length-(approvals||stops||recent.length);
-  async function jump(item:WorkbenchAlert){
-    setBusy(true);
-    try {
-      await onJump(item);
-      if(selectedTopicId!==item.topicId){toast("未能打开目标小组","error");return;}
-      if(item.kind==="interrupt"){
-        const next=[item.id,...seen].slice(0,100);
-        setSeen(next);
-        try{sessionStorage.setItem(key,JSON.stringify(next));}catch{/* 本页仍保留已读状态 */}
-      }
-      setRecent(ids=>ids.filter(id=>id!==item.id));
-      setOpen(false);
-      pause(false);
-    }finally{setBusy(false);}
-  }
-  return <aside className="global-island" aria-label="工作台通知" data-open={open&&!leaving} data-exit={leaving&&!approvals&&!stops}
+export function GlobalIsland(props:IslandProps){
+  const {rows,old,approvals,stops,messages,latest,open,setOpen,pause,busy,leaving,
+    shown,hasSticky,dismiss,activate,settings}=useIslandNotices(props);
+  // A popover outside the active modal is still inert, even above its backdrop.
+  const dialog=settings?document.querySelector<HTMLDialogElement>("#settings-dialog[open]"):null;
+  const ref=useIslandPosition(shown,open&&!leaving,dialog,props.chatVisible,rows[0]?.id);
+  if(!shown)return null;
+  const single=open && rows.length===1?rows[0]:undefined;
+  const mixed=new Set(rows.map(a=>a.kind)).size>1;
+  const mute=open && hasSticky && <button className="island-dismiss" disabled={busy} onClick={dismiss}>暂不提醒</button>;
+  const history=old>0 && <p className="island-history">另有 {old} 条 24h 前旧审批，请在原话题处理</p>;
+  const arrow=<svg aria-hidden="true" width="11" height="11" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth="1.5" fill="none"/></svg>;
+  const island=<aside popover="manual" ref={ref} className="global-island" aria-label="工作台通知" data-single={!!single} data-open={open&&!leaving} data-flash={!!latest} data-exit={leaving&&!hasSticky}
     onMouseEnter={()=>pause(true)} onMouseLeave={()=>pause(false)}
     onFocus={e=>{if(e.target.matches(":focus-visible"))pause(true);}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))pause(false);}}
     onKeyDown={e=>{if(e.key==="Escape")setOpen(false);}}>
-    <button className="island-heading" aria-expanded={open} onClick={()=>setOpen(!open)}>
-      {approvals>0&&<span data-kind="approval">待审批 · {approvals}</span>}
-      {(open||!approvals)&&stops>0&&<span data-kind="interrupt">异常停工 · {stops}</span>}
-      {!open&&extra>0&&<span>另有 {extra} 条</span>}
-      {(open||(!approvals&&!stops))&&recent.length>0&&<span data-kind="reply">新消息 · {recent.length}</span>}
-      <span aria-hidden="true">{open?"⌃":"⌄"}</span>
-    </button>
-    <div className="island-body" inert={!open}><div>
-      {rows.map(a=><button key={a.id} disabled={busy} onClick={()=>void jump(a)}>
-        <span data-kind={a.kind}>{a.title}</span>
-        <span><strong>{a.sender}</strong><small>{a.project.split(/[\\/]/).pop()} · {a.topicName}</small></span>
-        <span>{a.kind==="approval"?"去处理":"查看"} ›</span>
+    <div className="island-top">
+      {single ? <>
+        <div className="island-body"><div>
+          <button disabled={busy} onClick={()=>void activate(single)}>
+            <span data-kind={single.kind} aria-hidden="true"/>
+            <span>{[single.title,single.subtitle,single.sender && "@"+single.sender.replace(/^@/,"")].filter(Boolean).join(" · ")}</span>
+            <span>{single.actionLabel??"查看"}</span>
+          </button>
+        </div></div>
+        {mute}
+        <button className="island-heading" aria-label="收起通知" aria-expanded={true} onClick={()=>{pause(false);setOpen(false);}}>{arrow}</button>
+      </> : latest ? <>
+        <button className="island-latest" disabled={busy} onClick={()=>void activate(latest)}>
+          <span data-kind={latest.kind} aria-hidden="true"/>
+          <span aria-live="polite">{latest.subtitle && latest.subtitle+" · "}{latest.sender && "@"+latest.sender.replace(/^@/,"")+" "}{latest.title}</span>
+        </button>
+        <button className="island-expand" aria-label="展开通知列表" aria-expanded={false} onClick={()=>setOpen(v=>!v)}>
+          {rows.length>1 && <small>+{rows.length-1}</small>}{arrow}
+        </button>
+      </> : <>
+        <button className="island-heading" aria-expanded={open} onClick={()=>setOpen(!open)}>
+          {approvals>0 && <span data-kind="approval">待审批 · {approvals}</span>}
+          {(open||!approvals)&&stops>0 && <span data-kind="interrupt">异常停工 · {stops}</span>}
+          {!open&&approvals>0&&stops>0 && <span>+{stops}</span>}
+          {messages>0 && <span data-kind="reply">新消息 · {messages}</span>}
+          {arrow}
+        </button>
+        {mute}
+      </>}
+    </div>
+    {single ? history : <div className="island-body" inert={!open}><div>
+      {rows.map(a=><button key={a.id} disabled={busy} onClick={()=>void activate(a)}>
+        {mixed && <span data-kind={a.kind}>{a.title}</span>}
+        <span className="island-source"><strong>{a.sender}</strong><small>{a.subtitle}</small></span>
+        <span>{a.actionLabel??"查看"} ›</span>
       </button>)}
-    </div></div>
+      {history}
+    </div></div>}
   </aside>;
+  return dialog?createPortal(island,dialog):island;
 }

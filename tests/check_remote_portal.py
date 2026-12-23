@@ -332,6 +332,14 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
     with patch("check_workbench.http",partial(http,timeout=45)), patch.dict(os.environ, env), signal_host(signaling, root, key) as (origin, pin), \
             host(workbench, state, project, startup_timeout=45) as base:
         from urllib.request import urlopen
+        from urllib.error import HTTPError
+        for path, expected in (("/portal/bridge",404),("/portal/bridge.js",404),("/portal/app",401)):
+            try:
+                with urlopen(origin+path,context=ssl._create_unverified_context(),timeout=7):
+                    raise AssertionError(path)
+            except HTTPError as error:
+                assert error.code==expected,(path,error.code)
+        print("PASS removed routes 404, direct app 401")
         with urlopen(origin+"/api/signaling/v1/status",context=ssl._create_unverified_context(),timeout=7) as server:
             assert server.status==204,server.status
         assert http(base,"/api/peers/signaling/settings",{"origin":origin,"fingerprint":pin,"signingKey":key},"PUT")[0] == 200
@@ -361,7 +369,7 @@ def verify(workbench, signaling, root, forwarded, check_protocol):
         first = http(base,"/api/access/devices/key",{},**view)[1]
         second = http(base,"/api/access/devices/key",{},**view)[1]
         (root / "second.ffkey").write_text(json.dumps(second),encoding="utf-8")
-        script = Path(__file__).with_name("check_portal_bridge.cjs" if "--bridge" in sys.argv else "check_remote_portal.cjs")
+        script = Path(__file__).with_name("check_remote_portal.cjs")
         entry=["dotnet",workbench] if Path(workbench).suffix==".dll" else [workbench]
         config={"base":base,"origin":origin,"spki":b64encode(bytes.fromhex(pin)).decode("ascii"),
                 "first":first,"second":str(root / "second.ffkey"),"topic":topic,"window":window,

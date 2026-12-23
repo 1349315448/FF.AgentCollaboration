@@ -1,6 +1,6 @@
 export let pageId = "";
 export let pageRetired = false;
-export const remoteWorkbench = typeof window !== "undefined" && ["/portal/app","/portal/bridge"].includes(window.location.pathname) && window.parent !== window;
+export const remoteWorkbench = typeof window !== "undefined" && window.location.pathname === "/portal/app" && window.parent !== window;
 export const fullControlWorkbench = remoteWorkbench || (typeof window !== "undefined" && window.location.hostname === "127.0.0.1");
 
 export function pageSocketUrl(address: string | URL) {
