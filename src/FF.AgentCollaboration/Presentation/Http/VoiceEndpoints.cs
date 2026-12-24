@@ -21,7 +21,7 @@ internal static class VoiceEndpoints
             var owner=new VoiceScope(id,WorkbenchAccess.DeviceScope(http));
             using var socket=await http.WebSockets.AcceptWebSocketAsync();
             await sessions.Run(owner,http.Request.Query["mode"].ToString(),socket,http.RequestAborted,
-                http.Request.Query["topic"],http.Request.Query["briefing"],http.Request.Query["view"].ToString() switch {
+                http.Request.Query["topic"],http.Request.Query["view"].ToString() switch {
                     "terminal"=>"terminal","chat"=>"chat","workstation"=>"workstation",_=>"unknown"});
         }).RequireLoopback();
         var group=app.MapGroup("/api/voice").RequireFullControlPage();
@@ -31,6 +31,9 @@ internal static class VoiceEndpoints
         group.MapDelete("/settings/profiles/{id}",(VoiceGateway gateway,HttpContext http,string id,string version)=>
             gateway.RemoveProfile(Page(http),id,version)).RequirePhysicalLocalPage();
         group.MapGet("/availability",(VoiceGateway gateway,HttpContext http)=>gateway.Availability(Page(http)));
+        group.MapDelete("/audit",(VoiceGateway gateway,HttpContext http)=>{
+            gateway.ClearHistory(Page(http));return Results.NoContent();
+        }).RequirePhysicalLocalPage();
         group.MapGet("/audit",(VoiceGateway gateway,HttpContext http,int? limit)=>gateway.History(Page(http),limit??100));
         group.MapGet("/tools",(VoiceGateway gateway,HttpContext http)=>gateway.Discover(Page(http)));
         group.MapPost("/tools/{tool}",(VoiceGateway gateway,HttpContext http,string tool,VoiceRequest input)=>

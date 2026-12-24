@@ -91,12 +91,15 @@ def run(exe,root,url,shots,compare=None):
             assert data["turnTools"]["calls"]==data["turnTools"]["results"]==2 and data["turnTools"]["bytes"]>0
             assert data["contextBreakdown"]["toolsTokens"]>0 and data["turnSteps"]==3
             cfg=path.replace("dsh-usage","dsh-controls")
-            assert data["controls"]["mode"]=="standard"
+            assert data["controls"]["mode"]=="standard" and data["controls"]["recall"] is True
+            assert http(base,cfg,dict(recall=False),"PUT",**headers)[1]["mode"]=="standard"
             assert http(base,cfg,dict(mode="custom",steps=3),"PUT")[0]==403
             for steps in (0,201):
                 assert http(base,cfg,dict(mode="custom",steps=steps),"PUT",**headers)[0]==400
             assert http(base,cfg,dict(mode="economy",steps=0),"PUT",**headers)[1]["steps"]==8
             assert http(base,path,**headers)[1]["controls"]["mode"]=="economy"
+            assert http(base,path,**headers)[1]["controls"]["recall"] is False
+            assert http(base,cfg,dict(recall=True),"PUT",**headers)[1]["steps"]==8
             assert data["turn"]["cost"]>0 and data["session"]["input"]==252
             with closing(sqlite3.connect(ledger)) as db:
                 db.execute("UPDATE totals SET uncached=uncached+100000")

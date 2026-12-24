@@ -17,7 +17,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
     TimeProvider clock,Microsoft.Extensions.Logging.ILogger<VoiceGateway> logger,WorkbenchSnapshotQuery.WindowProjection project) : IDisposable
 {
     private sealed record Pending(VoiceScope Owner,VoiceCard Card,string Project,string Mode,
-        CancellationToken PageClosed,CancellationToken Locked,long Started,string TopicName,string RecipientName);
+        CancellationToken PageClosed,CancellationToken Locked,long Started,string TopicName,string RecipientName,bool Manual);
     private readonly Lock gate=new();
     private readonly Dictionary<string,Pending> pending=[];
     private ITimer? timer;
@@ -42,7 +42,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
         }
     }
 
-    internal bool End(VoiceScope owner,string mode,string outcome,long start,CancellationToken revisionAtStart,string? profileId)
+    internal bool End(VoiceScope owner,string mode,string outcome,long start,CancellationToken revisionAtStart,string? profileId,string? reason=null)
     {
         lock(gate)
         {
@@ -58,7 +58,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
                     disabled=true;
                 }
             }
-            Log(db,owner,mode,"voice_session",null,null,null,outcome,start);
+            Log(db,owner,mode,"voice_session",null,null,null,outcome,start,reason);
             return disabled;
         }
     }
@@ -96,8 +96,8 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
                 Log(db,owner,old.DefaultMode,"voice_settings",null,null,null,"blocked",clock.GetTimestamp(),"key_mismatch");
                 throw;
             }
-            // 切换服务时旧引用和确认卡一起作废。仅换音色在下次通话生效。
-            if(old.Selected.Id!=saved.Selected.Id || (old.Selected with {Voice=saved.Voice})!=saved.Selected ||
+            // 切换服务时旧引用和确认卡一起作废。
+            if(old.Selected.Id!=saved.Selected.Id || old.Selected!=saved.Selected ||
                 old.Enabled!=saved.Enabled ||
                 old.AllowRemoteVoice!=saved.AllowRemoteVoice || old.DefaultMode!=saved.DefaultMode ||
                 old.SilenceHangupSeconds!=saved.SilenceHangupSeconds || old.MaxCallSeconds!=saved.MaxCallSeconds ||
@@ -117,6 +117,17 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
             var saved=settings.Remove(db,id,version);
             Invalidate(db);
             return VoiceSettings.View(saved,true);
+        }
+    }
+
+    internal void ClearHistory(VoiceScope owner)
+    {
+        Active(owner);
+        if(!owner.Local)throw Denied();
+        lock(gate)
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            db.ClearVoiceHistory();
         }
     }
 
@@ -153,13 +164,13 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
     private VoiceMap Map(WorkbenchStore db,VoiceOptions config,VoiceRefs refs)=>
         new(db,Allowed(db,config,null),refs,project,clock);
 
-    internal string Initial(VoiceScope owner,VoiceRefs refs,string? topicId,string view,string? briefing,CancellationToken revoked)
+    internal string Initial(VoiceScope owner,VoiceRefs refs,string? topicId,string view,CancellationToken revoked)
     {
         lock(gate)
         {
             revoked.ThrowIfCancellationRequested();
             using var db=new WorkbenchStore(startup.Root);
-            return Map(db,Authorize(db,owner),refs).Initial(topicId,view,briefing);
+            return Map(db,Authorize(db,owner),refs).Initial(topicId,view);
         }
     }
 
@@ -186,7 +197,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
                 return new {ok=true};
             }
             var map=Map(db,config,session??new());
-            if((tool=="voice_open_view" || input.Kind=="items") && input.TopicRef==null)
+            if((tool=="voice_open_view" || input.Kind=="items") && input.TopicRef==null && input.TopicName==null && input.ProjectName==null && input.ProjectRef==null)
                 input=input with {TopicRef=map.Reference(current)};
             var result=tool=="voice_open_item" || input.Kind=="items"
                 ?map.ChatItems(db,input,owner.Local):map.Resolve(db,tool,input);
@@ -203,7 +214,11 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
                 var card=new VoiceCard(Guid.NewGuid().ToString("N"),topic.Id,member.Id,body,
                     Guid.NewGuid().ToString("N"),clock.GetUtcNow().AddSeconds(60),member.External);
                 var item=new Pending(owner,card,topic.Project,mode,events.PageClosed(owner.Page,owner.Device),
-                    owner.Local?events.LocalExposure:default,start,member.Topic.Name,member.Name);
+                    owner.Local?events.LocalExposure:default,start,member.Topic.Name,member.Name,
+                    session?.Manual.Contains(member.Ref)==true ||
+                    input.AgentName!=null && !VoiceMap.Same(input.AgentName,member.Name) ||
+                    input.TopicName!=null && !VoiceMap.Same(input.TopicName,member.Topic.Name) ||
+                    input.ProjectName!=null && !VoiceMap.Same(input.ProjectName,member.Topic.Project.Name));
                 Validate(db,item);
                 pending.Add(card.ConfirmCardId,item);
                 timer??=clock.CreateTimer(_=>Sweep(),null,TimeSpan.FromSeconds(1),TimeSpan.FromSeconds(1));
@@ -238,7 +253,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
                 item.Owner!=owner || item.Card!=card)return false;
             using var db=new WorkbenchStore(startup.Root);
             Validate(db,item);
-            return Map(db,Authorize(db,owner),new()).Unique(card,item.TopicName,item.RecipientName);
+            return !item.Manual && Map(db,Authorize(db,owner),new()).Unique(card,item.TopicName,item.RecipientName);
         }
     }
 

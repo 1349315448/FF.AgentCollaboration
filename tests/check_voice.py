@@ -37,7 +37,7 @@ def run(exe,case):
             secret="fake-only-"+new_id()
             conf=dict(enabled=True,allowedTopicIds=[a],provider="qwen")
             cfg=api("settings",dict(conf,apiKey=secret))
-            assert cfg["model"]=="qwen3.5-omni-flash-realtime"
+            assert cfg["model"]=="qwen3.8-omni-flash"
             assert cfg["hasKey"] and cfg["keySuffix"]==secret[-4:] and "apiKey" not in cfg and cfg==api("settings")
             encrypted=db.execute("select value from settings where key='voice_settings'").fetchone()[0]
             assert secret not in encrypted and len(encrypted)>50
@@ -117,6 +117,8 @@ def run(exe,case):
                         assert http(base,"/api/access/privacy/unlock",{"code":"4411"},**view)[0]==204
                         assert http(base,"/api/voice/confirm",card,**view)[0] in (403,409)
                         print("PASS paired Portal read-only / local privacy lock invalidates card")
+        if "--chat" in sys.argv:
+            subprocess.run(["node",Path(__file__).with_name("check_chat_ack.cjs"),base],check=True,timeout=80)
         if "--ui" in sys.argv:
             subprocess.run(["node",Path(__file__).with_suffix(".cjs"),base,sys.argv[sys.argv.index("--ui")+1]],check=True)
 

@@ -23,21 +23,29 @@ type Destination={topic:string;id:string};
 interface Jump { target?:Destination; clearTarget: (value:undefined)=>void }
 export function GroupChat({sentApplication,visible,target,clearTarget}:Jump & {visible:boolean;sentApplication?:{topic:string;id:string}}) {
   const {topic} = useWorkbench(), drafts=useRef(new Map<string,ChatDraft>());
+  // The request belongs to its originating topic, even if its composer is remounted before the ACK.
+  const [,redraw]=useState(0);
+  const changed=useCallback(()=>redraw(v=>v+1),[]);
   const wasVisible=useRef(visible);
   useLayoutEffect(()=>{
     if (remoteWorkbench && visible && !wasVisible.current && topic)
       void chatReads.get(topic.id)?.refresh(true);
     wasVisible.current=visible;
   },[visible,topic]);
-  return topic ? <Group target={target?.topic===topic.id?target:undefined} clearTarget={clearTarget} key={topic.id} topic={topic} visible={visible} drafts={drafts.current} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
+  return topic ? <Group target={target?.topic===topic.id?target:undefined} clearTarget={clearTarget} key={topic.id} topic={topic} visible={visible} drafts={drafts.current} changed={changed} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
 }
 
-function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & {topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;sentApplication?:string}) {
+function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}:Jump & {topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;changed:()=>void;sentApplication?:string}) {
   const [collapsed,setCollapsed]=useState(false);
   const [recentDrawer,setRecentDrawer]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const {snapshot,rosters,selectedTopicId,switchingTopic,workspaceMode} = useWorkbench();
-  const [draft,setDraft]=useState(()=>drafts.get(topic.id)??emptyDraft());
+  const draft=drafts.get(topic.id)??emptyDraft();
+  const updateDraft=(value:ChatDraft,finish=false)=>{
+    const current=drafts.get(topic.id);
+    if(current?.delivery && current.requestId!==value.requestId)return;
+    drafts.set(topic.id,finish?emptyDraft():value);changed();
+  };
   const [posts,setPosts]=useState<ChatPost[]>([]), [history,setHistory]=useState<ChatPost[]>([]);
   const [more,setMore]=useState(true), [loading,setLoading]=useState(false);
   const [syncError,setSyncError]=useState("");
@@ -59,11 +67,17 @@ function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & 
       post.authorizations?.some(item=>["pending","scheduling","scheduled"].includes(item.status)) || post.receipts.some(r=>!r.acknowledged &&
       (["pending","writing","sending","accepted","offered","cli_queued","pointer_sent","delivery_uncertain"].includes(r.delivery)||
        ["queued","received","working","replying","need_info"].includes(r.work??"")))).map(post=>post.id);
+    // A busy group may already have pushed the acknowledged post off the newest page.
+    const receipt=drafts.get(topic.id)?.delivery?.id;
+    if(receipt && data.length===40 && !data.some(p=>p.id===receipt) && !refresh.includes(receipt))
+      refresh.push(receipt);
     const batches:Promise<ChatPost[]>[]=[];
     for(let offset=0;offset<refresh.length;offset+=40)
       batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{headers:viewHeaders(),signal}));
     const changed=new Map((await Promise.all(batches)).flat().map(post=>[post.id,post]));
     if(signal?.aborted) return;
+    if(receipt && changed.has(receipt) && !older.some(p=>p.id===receipt))
+      older.push(changed.get(receipt)!);
     if(known.current){
       const recent=new Map([...data,...changed.values()].map(post=>[post.id,post]));
       pendingArrivals.current.push(...chatArrivals(displayedRef.current,recent.values()));
@@ -297,7 +311,7 @@ function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & 
     </header>
     {schedules && <Suspense fallback={null}><ScheduleDialog topic={topic.id} archived={!active} close={()=>setSchedules(false)} preset={template=>{
       const value=replaceText(draft,draft.text.length,draft.text.length,(draft.text?"\n":"")+template);
-      drafts.set(topic.id,value);setDraft(value);
+      updateDraft(value);
       requestAnimationFrame(()=>document.getElementById("group-chat-input")?.focus());
     }}/></Suspense>}
     {syncedOnce && syncing && <div className="chat-sync-bar" role="status" aria-live="polite">
@@ -316,7 +330,9 @@ function Group({topic,visible,drafts,sentApplication,target,clearTarget}:Jump & 
     <p className="chat-notice" role="status" hidden={!notice}>{notice}<button type="button" className="text-button" onClick={()=>setNotice("")}>知道了</button></p>
     <ChatComposer topic={topic} targets={targets} recentKeys={recentKeys} archived={topic.status!=="active"}
       switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
-      update={value=>{drafts.set(topic.id,value);setDraft(value);}} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
+      update={updateDraft}
+      rendered={!!draft.delivery?.id && displayed.some(p=>p.id===draft.delivery?.id && p.topic===topic.id && p.source==="workbench-user")}
+      thread={list} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
   </section>
   {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} presence={presence} collapsed={collapsed} drawer={drawer}
     close={()=>setDrawer(false)} canSend={active&&!switchingTopic&&topic.id===selectedTopicId}

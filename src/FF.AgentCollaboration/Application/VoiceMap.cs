@@ -38,10 +38,11 @@ internal sealed record VoiceFailure([property:JsonPropertyName("er")] string Rea
     };
 }
 
-// 引用表仅存在于本次通话。每次查询从当前授权重建可见集，不能凭旧引用扩大范围。
+// 引用表仅存在于本轮请求。每次查询从当前授权重建可见集，不能凭旧引用扩大范围。
 internal sealed class VoiceRefs
 {
     internal readonly Dictionary<string,VoiceItem> Items=[];
+    internal readonly HashSet<string> Manual=[];
     private readonly string nonce=Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5));
     private readonly Dictionary<(char,string,string),string> values=[];
     internal string For(char kind,string key,string scope="")
@@ -126,14 +127,14 @@ internal sealed class VoiceMap
 
     internal string? Reference(string? topicId)=>topics.Find(t=>t.Source.Id==topicId)?.Ref;
 
-    internal string Initial(string? topicId,string view,string? briefing)
+    internal string Initial(string? topicId,string view)
     {
         var current=topics.Find(t=>t.Source.Id==topicId);
         var rows=projects.Take(3).Select(ProjectRow).ToList();
         while(true)
         {
             var json=Json(new {vw=view,vs=VoiceTools.Views,
-                br=briefing==null?null:topics.Find(t=>t.Source.Id==briefing)?.Ref,at=current==null?null:new {p=current.Project.Ref,pn=current.Project.Name,
+                at=current==null?null:new {p=current.Project.Ref,pn=current.Project.Name,
                 t=current.Ref,tn=current.Name},ct=new {pc=projects.Count,tc=topics.Count,
                 mc=members.Count,w=members.Count(m=>m.State=="working")},i=rows,
                 c=rows.Count<projects.Count?rows.Count.ToString():null,v=Version,ts=sampledAt});
@@ -144,8 +145,21 @@ internal sealed class VoiceMap
 
     private static string Normalize(string text)=>string.Concat(text.Normalize(NormalizationForm.FormKC).Where(c=>!char.IsWhiteSpace(c)));
     internal static bool Same(string a,string b)=>string.Equals(Normalize(a),Normalize(b),StringComparison.OrdinalIgnoreCase);
-    private static bool Match(string key,string name,string? reference,string? fallback)=>
-        reference!=null?reference==key:fallback==null||Same(name,fallback);
+    private static T[] Find<T>(IEnumerable<T> source,string? reference,string? name,
+        Func<T,string> key,Func<T,string> label)
+    {
+        if(name==null)return source.Where(x=>reference==null || key(x)==reference).ToArray();
+        var term=Normalize(name);
+        if(term.Length==0)return [];
+        var exact=source.Where(x=>Same(label(x),term)).ToArray();
+        // A stale ref must neither narrow an ambiguous spoken name nor redirect a draft.
+        var hits=exact.Length>0 || term.Length<2 ? exact :
+            source.Where(x=>Normalize(label(x)).Contains(term,StringComparison.OrdinalIgnoreCase)).ToArray();
+        return reference!=null && !hits.Any(x=>key(x)==reference)?[]:hits;
+    }
+
+    private static Topic[] Groups(IEnumerable<Topic> source,VoiceRequest q)=>
+        Find(source,q.TopicRef,q.TopicName,t=>t.Ref,t=>t.Name);
 
     internal bool Unique(VoiceCard card,string topic,string recipient)
     {
@@ -198,8 +212,10 @@ internal sealed class VoiceMap
             if(!VoiceItem.Recent(db,item.TopicId).Contains(item))return new VoiceFailure("expired",[]);
             return (group,item);
         }
-        var topic=topics.Find(t=>t.Ref==q.TopicRef);
-        if(topic==null)return Missing();
+        var matches=Groups(topics,q);
+        if(matches.Length>1)return Ambiguous(matches.Select(Group));
+        if(matches.Length!=1 || (q.TopicRef!=null && q.TopicName!=null && !topics.Any(t=>t.Ref==q.TopicRef)))return Missing();
+        var topic=matches[0];
         var entries=VoiceItem.Recent(db,topic.Source.Id).ToArray();
         var rows=entries.Select(item=>{
             var id=refs.For(item.Link==null?'f':'l',item.Post,item.Key??item.Link!);
@@ -212,12 +228,21 @@ internal sealed class VoiceMap
 
     internal object Resolve(WorkbenchStore db,string tool,VoiceRequest q)
     {
-        var ps=projects.Where(p=>Match(p.Ref,p.Name,q.ProjectRef,q.ProjectName)).ToArray();
+        // Names determine a new scope. Do not implicitly re-use a previous project or topic.
+        // Bare parent refs may come from the page's at, not from the spoken request.
+        // Only explicit parent names disambiguate a named child. Never discard a member ref.
+        if(q.AgentName!=null || q.TopicName!=null || q.ProjectName!=null && q.AgentRef==null)
+        {
+            if(q.ProjectRef!=null && !projects.Any(p=>p.Ref==q.ProjectRef) ||
+               q.TopicRef!=null && !topics.Any(t=>t.Ref==q.TopicRef))return Missing();
+            q=q with {ProjectRef=null,TopicRef=null};
+        }
+        var ps=Find(projects,q.ProjectRef,q.ProjectName,p=>p.Ref,p=>p.Name);
         bool scoped=q.ProjectRef!=null||q.ProjectName!=null;
         if(scoped && ps.Length==0)return Missing();
         if(scoped && ps.Length>1)return Ambiguous(ps);
         bool group=q.TopicRef!=null||q.TopicName!=null;
-        var ts=topics.Where(t=>ps.Contains(t.Project)&&Match(t.Ref,t.Name,q.TopicRef,q.TopicName)).ToArray();
+        var ts=Groups(topics.Where(t=>ps.Contains(t.Project)),q);
         if(group && ts.Length==0)return Missing();
         if(group && ts.Length>1)return Ambiguous(ts.Select(Group));
         if(tool is "voice_switch_topic" or "voice_open_view")
@@ -241,11 +266,13 @@ internal sealed class VoiceMap
                 mn=Label(a.Sender),k=a.Kind,d=a.Kind=="approval"?"待审批":"异常停工"}),q.Cursor,true);
         }
         var who=q.AgentName!=null||q.AgentRef!=null;
-        var found=members.Where(m=>ts.Contains(m.Topic)&&Match(m.Ref,m.Name,q.AgentRef,q.AgentName))
+        var found=Find(members.Where(m=>ts.Contains(m.Topic)),q.AgentRef,q.AgentName,m=>m.Ref,m=>m.Name)
             .OrderBy(m=>m.Name,StringComparer.Ordinal).ToArray();
         if(who && found.Length==0)return Missing();
         if(who && found.Length>1)return Ambiguous(found.Select(m=>new {m=m.Ref,n=m.Name,tn=m.Topic.Name,t=m.Topic.Ref,
             pn=m.Topic.Project.Name,nd=m.Node}));
+        if(q.AgentName!=null)
+            foreach(var candidate in found.Where(m=>!Same(m.Name,q.AgentName)))refs.Manual.Add(candidate.Ref);
         if(tool=="voice_prepare_message")
         {
             if(!who || found.Length!=1)return Missing();

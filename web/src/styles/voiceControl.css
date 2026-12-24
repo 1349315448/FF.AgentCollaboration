@@ -21,9 +21,8 @@ aside.voice-island {
 }
 @media(width < 768px){
   aside.voice-island {top:calc(var(--vv-top,0px) + var(--mobile-voice-top))}
-  aside.voice-island:is([data-state=listening],[data-state=playing],[data-state=muted]) {max-width:var(--mobile-pill-width)}
+  aside.voice-island:is([data-state=listening],[data-state=muted]) {max-width:var(--mobile-pill-width)}
 }
-.voice-island[data-state=playing] {--wave:#67e8f9}
 .voice-island[data-state=muted] {--wave:#94a3b8}
 .voice-island .voice-wave {color:var(--wave);margin-right:2px}
 .voice-state {min-width:0;line-height:1.35;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;margin-right:5px}
@@ -36,7 +35,7 @@ aside.voice-island {
 .voice-island button:hover,.voice-island button[aria-pressed=true] {background:#ffffff30}
 .voice-island button:focus-visible {outline:2px solid #fff;outline-offset:1px}
 .voice-island button svg {width:16px;height:16px}
-aside.voice-island:is([data-state=listening],[data-state=playing],[data-state=muted]) {
+aside.voice-island:is([data-state=listening],[data-state=muted]) {
   height:30px;border-radius:999px;padding:0 6px 0 12px;gap:6px
 }
 .voice-island button.voice-body,.voice-island button.voice-end {background:none}
@@ -85,3 +84,6 @@ aside.voice-island:is([data-state=listening],[data-state=playing],[data-state=mu
 
 .voice-island .voice-link {color:inherit;white-space:nowrap;text-decoration:underline;font-size:12px}
 .voice-island .voice-end {flex:none}
+aside.voice-island[data-state=result] {max-width:min(420px,calc(100vw - 20px));border-radius:16px}
+.voice-island[data-state=result] .voice-body {height:auto;min-height:28px}
+.voice-island[data-state=result] .voice-state {white-space:normal;max-height:5.4em;overflow:auto;text-align:start}

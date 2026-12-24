@@ -105,6 +105,17 @@ internal static class WorkbenchKnowledge
             .Where(hit=>scope.Identify(hit.Path)==(hit.Scope,hit.TopicId,hit.AgentId) && files.Exists(hit.Path)).ToArray();
     }
 
+    internal static bool CurrentRecallEntry(WorkbenchStore db,AgentWindow caller,string project,KnowledgeHit hit)
+    {
+        if(db.KnowledgeMode(project)!="shared" || Project(db,project,caller)!=project) return false;
+        var files=RequireFiles(db,project);
+        var address=new ProjectScope(db,project,files).Identify(hit.Path);
+        if(address==null || address.Value!=(hit.Scope,hit.TopicId,hit.AgentId)) return false;
+        var current=files.Read(hit.Path,hit.Scope,hit.TopicId,hit.AgentId).Frontmatter;
+        return current.Status=="done" && current.Updated==hit.Updated && current.Title==hit.Title &&
+            current.Keywords.SequenceEqual(hit.Keywords);
+    }
+
     internal static (KnowledgeDocument Document, string FullPath) ReadWithPath(WorkbenchStore db, string project, string path, AgentWindow? caller = null)
     {
         project = Project(db, project, caller);

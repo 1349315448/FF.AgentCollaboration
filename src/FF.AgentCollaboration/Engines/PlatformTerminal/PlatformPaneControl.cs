@@ -185,7 +185,7 @@ internal static partial class PlatformTerminalHost
             private async Task Apply(PlatformChange change)
             {
                 using var timeout=CancellationTokenSource.CreateLinkedTokenSource(pane.stop.Token);
-                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                timeout.CancelAfter(TimeSpan.FromSeconds(pane.engine=="dsh" && change.Action is "resume" or "session" ? 100 : 20));
                 var ct=timeout.Token;
                 if (change.Action=="reconnect") { await Reconnect(ct); return; }
                 if (change.Action=="command" && change.Value is { } command && IsConversationCommand(command))
@@ -242,7 +242,10 @@ internal static partial class PlatformTerminalHost
                     db.PlatformSession(pane.grant,pane.session,pane.session,title);
                     return;
                 }
-                await pane.sessions.Switch(change,pane.rpc,db,window,()=>pane.introduced=false,pane.RenderUpdate,ct);
+                await pane.sessions.Switch(change,pane.rpc,db,window,()=>{
+                    pane.introduced=false;
+                    pane.selectedDshHistory=pane.engine=="dsh" && change.Action is "resume" or "session";
+                },pane.RenderUpdate,ct);
             }
 
             private async Task Control(PlatformChange change)

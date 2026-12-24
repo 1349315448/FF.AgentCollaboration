@@ -29,12 +29,18 @@ export function unlockChimes(){
     if(ctx.state==="suspended")void ctx.resume().catch(()=>{ /* browser may require another gesture */ });
   }catch{ /* preview reports unavailable output */ }
 }
+export function voiceFeedback(){
+  if(chimeSettings().enabled)void playChime("reply",true).catch(()=>console.warn("提示音不可用"));
+}
 export async function previewChime(kind:ChimeKind){
   if(active)throw Error("通话中已静音");
+  await playChime(kind);
+}
+async function playChime(kind:ChimeKind,voiceResult=false){
   if(typeof AudioContext==="undefined")throw Error("当前浏览器不支持提示音");
   const ctx=context();
   if(ctx.state!=="running")await ctx.resume();
-  if(active || ctx.state!=="running")return;
+  if((active && !voiceResult) || ctx.state!=="running")return;
   tones[kind].forEach((hz,index)=>{
     const node=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime+index*.17;
     node.type="sine";node.frequency.value=hz;

@@ -16,6 +16,7 @@ const path=require("node:path");
         Object.assign(view,{terminal:"dsh-fixture",activity:"working",inputReady:true,effectiveTerminalMode:"platform",
           nativeInbox:true,platformStatus:{phase:"tool",toolCount:12,used:2400,size:20000}});
         view.agent.online=true;
+        view.agent.sessionModel="deepseek-v4-flash";
         await r.fulfill({response,json:state});
       });
       await page.route("**/api/quota/**",r=>r.fulfill({json:{supported:false}}));
@@ -31,6 +32,29 @@ const path=require("node:path");
       const meter=page.locator(".dsh-meter:visible").first();
       try {
         await meter.waitFor();
+        const policy=page.getByLabel("DSH 会话策略").first();
+        await policy.waitFor();
+        const quick=meter.locator("..");
+        const checkLayout=async()=> {
+          const bounds=await quick.evaluate(bar=>[bar,...bar.querySelectorAll(".dsh-quick select"),bar.querySelector(".dsh-meter")].map(node=>{
+            const {x,y,width,height}=node.getBoundingClientRect();return {x,y,width,height};
+          }));
+          const [row,a,b,m]=bounds;
+          console.log("layout",width,bounds);
+          assert(a.y===b.y && a.x+a.width<=b.x && b.width>=80 && row.height<=64);
+          if(row.width>=700) {
+            const model=await quick.locator(".platform-config-trigger--model").boundingBox();
+            assert(model && b.x+b.width<=m.x && m.x+m.width<=model.x && row.height<44);
+          }
+        };
+        await checkLayout();
+        await quick.screenshot({path:path.join(out,width+"-bar.png")});
+        await policy.selectOption("keep");
+        await page.waitForFunction(()=>document.querySelector(".dsh-quick select")?.value==="keep");
+        await policy.selectOption("auto");
+        await page.waitForFunction(()=>document.querySelector(".dsh-quick select")?.value==="auto");
+        await page.getByLabel("DSH 步数提醒").first().selectOption("economy");
+        await page.waitForFunction(()=>document.querySelectorAll(".dsh-quick select")[1]?.value==="economy");
         await meter.filter({hasText:"命中 71.4%"}).click();
         const report=page.locator(".dsh-report[open]");
         await report.getByText("本会话今日").waitFor();
@@ -71,9 +95,12 @@ const path=require("node:path");
               visible:meter.right<=rect.right && stop.right<=meter.left && stop.width>0 && !!btn.querySelector(".dsh-alert")};
           },rate);
           assert(await usage.isHidden());
+          assert(await bar.evaluate(el=>[...el.querySelectorAll(".dsh-quick select")].length===2 &&
+            [...el.querySelectorAll(".dsh-quick select")].every(n=>n.clientWidth>0 && n.getBoundingClientRect().right<=el.getBoundingClientRect().right)));
           console.log(rate,geometry);
           assert(geometry.width<=264 && geometry.visible && geometry.overflow<=1);
         }
+        await checkLayout();
         await bar.screenshot({path:path.join(out,width+"-narrow.png")});
         await bar.evaluate(el=>{el.style.width="";el.style.maxWidth="";});
         if(width===1440){

@@ -1,5 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
+const {fakeInput,speak}=require("./voice_input.cjs");
 const [base,id]=process.argv.slice(2);
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,
@@ -15,6 +16,7 @@ const [base,id]=process.argv.slice(2);
          if(!ws.url().includes("/api/voice/session"))return;
          ws.on("framesent",({payload})=>{const m=JSON.parse(payload);if(m.type==="navigated")acks.push(m);});
        });
+     await fakeInput(p);
      await p.goto(base);
      await p.locator(".voice-toggle").waitFor();
      const title=page=>page.locator("#chat-anchor").getAttribute("title");
@@ -29,7 +31,7 @@ const [base,id]=process.argv.slice(2);
        await p.route("**/api/topics/"+id+"/chat*",async route=>{
          notify();await held;await route.abort();
        });
-       await p.locator(".voice-toggle").click();
+       await speak(p);
        await Promise.race([requested,p.waitForTimeout(6000).then(()=>{throw Error("missing target chat");})]);
        const next=await context.newPage();
        await next.goto(base);
@@ -43,7 +45,7 @@ const [base,id]=process.argv.slice(2);
        console.log("PASS takeover during pending chat read, no success ack");
        continue;
      }
-     await p.locator(".voice-toggle").click();
+     await speak(p);
      await p.locator(".voice-state").filter({hasText:/已切 目标小组/}).waitFor({timeout:9500});
      await p.getByRole("button",{name:"挂断",exact:true}).click();
      await closed;

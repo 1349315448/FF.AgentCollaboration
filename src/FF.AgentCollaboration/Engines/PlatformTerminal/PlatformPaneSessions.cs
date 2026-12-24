@@ -217,7 +217,7 @@ internal static partial class PlatformTerminalHost
         }
 
         internal async Task Switch(PlatformChange change,PlatformConnection rpc,WorkbenchStore db,
-            AgentWindow window,Action onSwitch,Action<JsonNode> renderUpdate,CancellationToken ct)
+            AgentWindow window,Action onSwitch,Action<JsonNode> renderUpdate,CancellationToken ct, Func<bool>? stillIndependent=null)
         {
             if (change.Action is not ("resume" or "session" or "new" or "fork")) throw new WorkbenchError("不支持的操作");
             bool acpFork=change.Action=="fork" && engine is "qoder" or "codebuddy";
@@ -268,6 +268,13 @@ internal static partial class PlatformTerminalHost
                 }
                 else loaded=await next.Request("session/resume",new {sessionId=target,cwd,mcpServers},ct);
                 nextConfigured=await ConfigureMode(next,target,loaded,ct);
+                if(stillIndependent!=null)
+                {
+                    var config=await ApplyOptions(next,target,loaded,nextConfigured.Config,tui.Current("model"),tui.Current("reasoning_effort"),ct);
+                    nextConfigured=(config,nextConfigured.LegacyModes);
+                    ct.ThrowIfCancellationRequested();
+                    if(!stillIndependent()) throw new WorkbenchError("任务状态已变化，继续原会话");
+                }
                 db.PlatformSession(grant,Session,target,nextTitle,newQwenSession:engine=="qwen" && change.Action=="new");
             }
             catch { next.Dispose(); throw; }

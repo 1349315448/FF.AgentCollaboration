@@ -128,12 +128,15 @@ internal static partial class PlatformTerminalHost
             if (id==null) ShowInput(null,null,text,0,false);
             turn=interrupt.Begin();
             await Activity("working");
+            long traceTurn=0;
+            TaskCompletionSource<bool>? pending=id==null?null:new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reporting=id==null ? Task.CompletedTask : channel.ReportClaim(id,pending!.Task,
+                ()=>display.Origin(traceTurn,receiptIds,initial:true));
+            var hints=engine=="dsh" ? await PrepareDshInput(turnInput?.Text??text,id,receiptIds.Length,interruptRetry,request.Token) : "";
             display.Begin();
             display.Input(turnInput??new(Safe(Printable(text))));
-            if (id!=null) receipt=new(TaskCreationOptions.RunContinuationsAsynchronously);
-            long traceTurn=display.TranscriptTurn;
-            var reporting=id==null ? Task.CompletedTask : channel.ReportClaim(id,receipt!.Task,
-                ()=>display.Origin(traceTurn,receiptIds,initial:true));
+            traceTurn=display.TranscriptTurn;
+            receipt=pending;
             string? failure=null;
             bool restoreCodeBuddy=false;
             try
@@ -143,8 +146,10 @@ internal static partial class PlatformTerminalHost
                     using var db=Database();
                     db.SetUnusedQwenSession(db.Caller(grant).Id,null);
                 }
+                if(engine=="dsh" && turn.IsCancellationRequested) return;
                 string prompt=introduced ? text : CollaborationIntroduction+
                     (engine=="dsh" ? DshIntroduction : "")+"\n"+text;
+                prompt+=hints;
                 watch.Start();
                 var outcome=await interrupt.Submit(()=>rpc.Request("session/prompt",
                     new {sessionId=session,prompt=new[]{new {type="text",text=prompt}}},request.Token));
@@ -152,6 +157,7 @@ internal static partial class PlatformTerminalHost
                 restoreCodeBuddy=engine=="codebuddy" && turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
                 bool completed=stopReason is "end_turn" or "max_tokens" or "max_turn_requests" or "refusal"
                     || turn.IsCancellationRequested && stopReason is "cancelled" or "interrupted";
+                if(engine=="dsh" && stopReason=="end_turn" && !turn.IsCancellationRequested) FinishDshInput();
                 receipt?.TrySetResult(completed);
                 introduced |= completed || receipt?.Task is {IsCompletedSuccessfully:true,Result:true};
                 if (stopReason=="refusal") failure="引擎拒绝完成本轮请求。";

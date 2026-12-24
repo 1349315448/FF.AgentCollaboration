@@ -17,6 +17,8 @@ internal sealed partial class WorkbenchStore
             Exec("ALTER TABLE voice_audit ADD COLUMN reason TEXT");
     }
 
+    internal void ClearVoiceHistory()=>Exec("DELETE FROM voice_audit");
+
     internal void RecordVoice(VoiceAudit a)=>Exec("""
         INSERT INTO voice_audit VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11)
         """,a.TraceId,a.DeviceId,a.Mode,a.Scope,a.ToolName,a.TargetTopicId,a.TargetRecipientId,

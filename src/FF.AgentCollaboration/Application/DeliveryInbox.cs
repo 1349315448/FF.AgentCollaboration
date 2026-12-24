@@ -53,7 +53,7 @@ internal static class DeliveryInbox
         var delivery=state.TakeNativeMessage(grant,id,
             activePull,(bool?)input["batch"]==true);
         if (delivery==null) return (null,"null");
-        string? guidance=TaskGuidance.ForReceipt(state,grant,caller,delivery);
+        string? guidance=TaskGuidance.ForReceipt(state,grant,caller,delivery,paneRecall:!activePull && caller.Engine=="dsh");
         return (delivery.Id,Message(delivery,guidance));
     }
 

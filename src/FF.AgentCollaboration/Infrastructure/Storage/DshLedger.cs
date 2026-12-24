@@ -13,6 +13,29 @@ internal sealed record DshLedger(long Turn,long Uncached,long Hits,long Writes,l
 {
     internal DshContext? Context {get;private set;}
     internal DshTools? Tools {get;private set;}
+    // Only inspect the last turn. Loading every historical sample on the submission path is unnecessary.
+    internal static bool LongConversation(string root,string session)
+    {
+        var path=Path.Combine(root,"dsh-usage.sqlite");
+        if(!File.Exists(path)) return false;
+        using var db=new SqliteConnection(new SqliteConnectionStringBuilder{
+            DataSource=path,Mode=SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=1
+        }.ToString());
+        db.Open();
+        using var command=db.CreateCommand();
+        command.Parameters.AddWithValue("$session",session);
+        command.CommandText="SELECT 1 FROM sqlite_master WHERE type='table' AND name='breakdown'";
+        if(command.ExecuteScalar()==null) return false;
+        command.CommandText="""
+            SELECT EXISTS(SELECT 1 FROM breakdown WHERE session=$session AND messages>=8192)
+                OR (SELECT count(*) FROM (
+                    SELECT DISTINCT step FROM samples WHERE session=$session AND uncached IS NOT NULL
+                    AND turn=(SELECT turn FROM totals WHERE session=$session) LIMIT 8
+                ))=8
+            """;
+        return (long)command.ExecuteScalar()! == 1;
+    }
+
     internal static DshLedger? Read(string root,string session)
     {
         var path=Path.Combine(root,"dsh-usage.sqlite");

@@ -59,7 +59,7 @@ internal static partial class TaskGuidance
     // Reuse native short pointers for classified work so disk/index access stays outside the PTY writer.
     internal static bool UseNativePointer(InboxItem item) => Eligible(item) && Match(item).Route!=null;
 
-    internal static string? ForReceipt(WorkbenchStore db,string grant,AgentWindow caller,InboxDelivery delivery)
+    internal static string? ForReceipt(WorkbenchStore db,string grant,AgentWindow caller,InboxDelivery delivery,bool paneRecall=false)
     {
         try
         {
@@ -76,7 +76,7 @@ internal static partial class TaskGuidance
 
             string? query=work.Select(entry=>entry.Query).FirstOrDefault(value=>value!=null);
             // A mixed external delivery shares one prompt. Keep local knowledge out of it.
-            if (query!=null && delivery.Items.All(item=>Eligible(item) && item.FromTopic==null))
+            if (!paneRecall && query!=null && delivery.Items.All(item=>Eligible(item) && item.FromTopic==null))
             {
                 foreach (var hit in Search(db,caller,query))
                 {

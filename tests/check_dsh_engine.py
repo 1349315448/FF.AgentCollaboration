@@ -50,7 +50,7 @@ def stdio():
 
 
 @contextmanager
-def mock_model_and_mcp(usage_probe=False, economy_probe=None):
+def mock_model_and_mcp(usage_probe=False, economy_probe=None, capture=None):
     first, proceed, finish = threading.Event(), threading.Event(), threading.Event()
     calls, errors = queue.Queue(), queue.Queue()
 
@@ -90,6 +90,8 @@ def mock_model_and_mcp(usage_probe=False, economy_probe=None):
                       if isinstance(block, dict)]
             index = max(i for i, block in enumerate(blocks) if block["type"] == "text" and "MSG_ID:" in block["text"])
             envelope = blocks[index]["text"]
+            if capture is not None:
+                capture.append((envelope,len(req["messages"]),req["model"],len(json.dumps(req["messages"],ensure_ascii=False).encode())))
             tools = [tool["name"] for tool in req["tools"]]
             tool_results = [block for block in blocks[index+1:] if block["type"] == "tool_result"]
             since_message = json.dumps(tool_results, ensure_ascii=False)
@@ -199,11 +201,12 @@ def new_native_session(dsh, project):
         return session
 
 
-def verify(exe, case, dsh, pipes=False):
+def verify(exe, case, dsh, pipes=False, recall=False):
+    captured=[] if recall else None
     project = case / "project"
     project.mkdir()
     root = case / "state"
-    with patch.dict(os.environ, TEST_DSH_CONTROLS="yes" if pipes else ""), mock_model_and_mcp() as (model, first, proceed, finish, calls, errors), patch.dict(os.environ, {
+    with patch.dict(os.environ, TEST_DSH_CONTROLS="yes" if pipes else ""), mock_model_and_mcp(capture=captured) as (model, first, proceed, finish, calls, errors), patch.dict(os.environ, {
             "FF_DSH_EXE": dsh, "DSH_HOME": str(case / "dsh"), "DSH_AGENTS_HOME": str(case / "agents"),
             "DSH_BUNDLED_SKILL_DIR": "", "DEEPSEEK_BASE_URL": model, "DEEPSEEK_API_KEY": "dsh-test-key",
             "DSH_TELEMETRY_MODE": "DISABLED", "TEMP": str(case), "TMP": str(case)}), host(exe, root, project, startup_timeout=60) as url, ExitStack() as cleanup:
@@ -302,6 +305,10 @@ def verify(exe, case, dsh, pipes=False):
                 child.stdin.write((line + "\n").encode())
                 child.stdin.flush()
             wait_output("\x1b[1mdsh >", timeout=155)
+            if recall:
+                from check_dsh_recall import scenario
+                scenario(db,request,root,project,session,id,topic,grant,captured,enter,output,wait_output,errors)
+                return
             for command, marker in [("/help", "/reasoning"), ("/model", "输入编号"), ("deepseek-v4-pro", "V4-Pro"),
                                     ("/effort low", "Low"), ("/approval ask", "审批 询问"), ("/thought compact", "思考显示 compact"),
                                     ("/usage", "按账户同期余额变化统计"), ("/clear", "\x1b[2J\x1b[H"), ("/model", "输入编号")]:

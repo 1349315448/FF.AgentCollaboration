@@ -12,7 +12,7 @@ internal static partial class PlatformTerminalHost
         text.Trim().Split(' ',2)[0].ToLowerInvariant() is "/model" or "/effort" or "/approval" or "/reconnect";
 
     // The pane uses stdio for ACP and the workbench's authenticated inbox for durable input.
-    internal static async Task<int> RunPane(string engine,string session)
+    internal static async Task<int> RunPane(string engine,string session,DshPlanner? planner=null)
     {
         if(!EngineNames.Supports(engine)) return 64;
         using var adapter=Engine.Create(engine,Directory.GetCurrentDirectory());
@@ -25,7 +25,7 @@ internal static partial class PlatformTerminalHost
         {
             var settings=PaneSettings.Read(engine,port,grant);
             using var channel=new PaneChannel(port,grant,settings.Control,stop.Token);
-            try { return await new PaneRuntime(engine,adapter,session,settings,grant,stop,channel,startup).Run(fresh); }
+            try { return await new PaneRuntime(engine,adapter,session,settings,grant,stop,channel,startup){Planner=planner}.Run(fresh); }
             catch (EngineRpcError error)
             {
                 string? secret=engine=="dsh" ? DeepSeekEngine.Credential(settings.Cwd).Key : null;

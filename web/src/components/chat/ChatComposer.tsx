@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { request } from "../../services/api";
 import { confirmAction } from "../../services/feedback";
 import { canSendChat, type Topic } from "../../store/workbenchStore";
-import { navigation } from "../../services/navigation";
+import { chatReads, navigation } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { type ChatTarget } from "./chatModel";
 import { ChatMarkedText } from "./ChatMarkedText";
@@ -21,9 +21,10 @@ function mentionQuery(text:string,cursor:number) {
   return match&&{marker:match[1] as Marker,term:match[2],start:cursor-match[2].length-1};
 }
 
-export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent, archived, switching}:{
+export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent, rendered, thread, archived, switching}:{
   topic:Topic; targets:ChatTarget[]; recentKeys?:string[]; draft:ChatDraft;
-  update:(d:ChatDraft)=>void; sent:()=>void; archived:boolean; switching:boolean
+  rendered:boolean; thread:{current:HTMLDivElement|null};
+  update:(d:ChatDraft,finish?:boolean)=>void; sent:()=>void; archived:boolean; switching:boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
@@ -35,7 +36,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   const mobile=useMobileViewport();
   const [composing,setComposing]=useState(false);
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
-  const [busy,setBusy] = useState(false), [error,setError] = useState("");
+  const [working,setBusy] = useState(false), [error,setError] = useState("");
   const [followup,setFollowup] = useState<{id:string;summary:string}|null>(null);
   const [pendingForward,setPendingForward] = useState<{
     postId:string;summary:string;attachmentCount:number;textOnly:boolean;
@@ -51,7 +52,38 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     postId:string;text:string;recipientKeys:string[];attachments:ReusedAttachment[];
   }|null>(null);
   const submitting = useRef(false);
+  const busy=working||!!draft.delivery;
   const disabled = archived || switching;
+  const [delayed,delay]=useState(false);
+  const receipt=draft.delivery?.id;
+  useEffect(()=>{
+    delay(false);
+    if(!receipt)return;
+    const timer=setTimeout(()=>delay(true),Math.max(0,5000-(Date.now()-(draft.delivery?.receivedAt??Date.now()))));
+    return ()=>clearTimeout(timer);
+  },[receipt,draft.delivery?.receivedAt]);
+  useLayoutEffect(()=>{
+    if(!receipt || !rendered || switching ||
+      !thread.current?.querySelector('[data-message="'+CSS.escape(receipt)+'"]'))return;
+    update({...emptyDraft(),requestId:draft.requestId},true);
+    setFollowup(null);setReplyTarget(null);setNeedRecipient(false);setReedit(null);setPendingForward(null);
+    setMode(null);setSheet(false);setError("");input.current?.focus();
+  });
+  async function post(path:string,body:object,requestId:string){
+    update({...draft,requestId,delivery:{}});
+    let id:string;
+    try{
+      const response=await request<{id:string}>(path,{method:"POST",body});
+      if(!response?.id)throw Error("未收到消息回执，重试会沿用原请求号");
+      id=response.id;
+    }catch(e){
+      update({...draft,requestId});
+      throw e;
+    }
+    update({...draft,requestId,delivery:{id,receivedAt:Date.now()}});
+    if(input.current?.isConnected)sent();
+    else void chatReads.get(topic.id)?.refresh();
+  }
   const pickerMarker=mode==="@"||mode==="#"?mode:null;
   const match = mentionQuery(draft.text,cursor);
   const recipients = [...new Map(draft.mentions.filter(mention=>mention.marker==="@").map(({target})=>[target.key,target])).values()];
@@ -272,6 +304,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     else input.current?.focus();
   }
   function addFiles(files:FileList | File[]) {
+    if(disabled||busy)return;
     const combined = [...draft.files,...Array.from(files)];
     if (combined.length>20 || combined.reduce((size,file)=>size+file.size,0)>temporaryLimit) {
       setError("每条消息最多 20 个附件，临时传输总大小不超过 1 GiB。");return;
@@ -315,7 +348,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   }
   async function send(event?:FormEvent, allowGroupOnly=false) {
     event?.preventDefault();
-    if (disabled || submitting.current || !canSendChat(topic.id)) return;
+    if (busy || disabled || submitting.current || !canSendChat(topic.id)) return;
     skills.close();
     if (pendingDispatch) {
       if (!recipients.length) {
@@ -361,11 +394,9 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
       submitting.current=true;setBusy(true);setError("");
       try {
-        if (!draft.requestId) update({...draft,requestId});
-        await request("/topics/"+topic.id+"/chat/"+encodeURIComponent(pendingForward.postId)+"/forward",{method:"POST",body:{
+        await post("/topics/"+topic.id+"/chat/"+encodeURIComponent(pendingForward.postId)+"/forward",{
           requestId,targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),humanPeer:human?.key,note
-        }});
-        update(emptyDraft());setPendingForward(null);setMode(null);setSheet(false);sent();input.current?.focus();
+        },requestId);
       } catch(e) {setError((e as Error).message);}
       finally {submitting.current=false;setBusy(false);}
       return;
@@ -419,13 +450,12 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       if (projectMarks.length) await skills.validate(draft.text);
       if (temporary && !await confirmAction("附件超过 200 MiB。使用临时传输，文件在上传完成后 24 小时有效。继续发送？", {confirmLabel:"发送"})) return;
       if (!input.current?.isConnected || !canSendChat(topic.id)) return;
-      if (!draft.requestId) update({...draft,requestId});
-      await request("/topics/"+topic.id+"/chat",{method:"POST",body});
-      update(emptyDraft());setFollowup(null);setReplyTarget(null);setNeedRecipient(false);setReedit(null);setMode(null);sent();input.current?.focus();
+      await post("/topics/"+topic.id+"/chat",body,requestId);
     } catch(e) {setError((e as Error).message);}
     finally {submitting.current=false;setBusy(false);}
   }
   function onKey(event:KeyboardEvent<HTMLTextAreaElement>) {
+    if(busy)return;
     if (event.nativeEvent.isComposing || event.keyCode===229) return;
     if (event.key==="Enter" && !canSendChat(topic.id)) {event.preventDefault();return;}
     if (event.key==="Enter" && event.shiftKey) return;
@@ -513,7 +543,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
           <ChatMarkedText text={draft.text} marks={[...projectMarks,...draft.mentions.map(mention=>({start:mention.start,text:mentionText(mention)}))]}/>
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
-        <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled || busy}
+        <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled} readOnly={busy} aria-busy={busy}
         maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):"@ 选收件人 · # 引用成员 · / 引用技能"} value={draft.text}
         aria-expanded={!!pickerMarker || skills.open} aria-controls={skills.open?skills.id:pickerMarker?"chat-recipients":undefined}
         onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
@@ -542,8 +572,9 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
           onClick={()=>openMembers("#")}>#</button>
         {!pendingForward && !pendingDispatch && skills.button}
         <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
-        <button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
-          title="回车发送 · Shift+回车换行">{busy?"发送中…":pendingDispatch?"补投":pendingForward?"转发":"发送"}</button>
+        {delayed&&receipt?<button type="button" className="button compact chat-send" disabled={disabled}
+          onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>:<button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
+          title="回车发送 · Shift+回车换行">{busy?"发送中…":pendingDispatch?"补投":pendingForward?"转发":"发送"}</button>}
       </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

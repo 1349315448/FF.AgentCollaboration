@@ -9,7 +9,7 @@ Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
 if (args is ["agy-session-hook"]) return await FF.AgentCollaboration.Engines.AntigravityEngine.CaptureSession();
 if (args is ["platform-terminal", var platformEngine, var platformSession])
     return await FF.AgentCollaboration.Engines.PlatformTerminalHost.RunPane(platformEngine, platformSession);
-if (args is ["dsh-pane", var session]) return await FF.AgentCollaboration.Engines.PlatformTerminalHost.RunPane("dsh",session);
+if (args is ["dsh-pane", var session]) return await FF.AgentCollaboration.Engines.PlatformTerminalHost.RunPane("dsh",session,FF.AgentCollaboration.Application.DshRecall.Plan);
 if (args is ["agent", .. var operation]) return await FF.AgentCollaboration.Presentation.AgentCli.Run(operation);
 if (args is ["access", .. var access]) return await FF.AgentCollaboration.Presentation.AccessCli.Run(access);
 if (args is ["secret-mcp",var pipe,var ticket]) return await SecretMcpClient.Run(pipe,ticket);

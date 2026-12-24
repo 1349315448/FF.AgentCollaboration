@@ -1,10 +1,8 @@
 import {openWorkbenchSocket} from "./workbenchPage";
-import {setVoiceCallActive} from "./notificationChime";
+import {setVoiceCallActive,voiceFeedback} from "./notificationChime";
 
 import {openMicrophone} from "./voiceMicrophone";
 import {openVoiceView} from "./voiceViews";
-import {answerMs,stopBriefing} from "./voiceBriefing";
-import {chimeSettings} from "./notificationChime";
 import {selectedTopicId} from "../store/workbenchStore";
 
 export type Mode="ptt"|"continuous";
@@ -35,8 +33,7 @@ function pcm(data:Float32Array,ratio:number){
   return btoa(result);
 }
 
-export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
-  stopBriefing();
+export function callVoice(mode:Mode,events:CallEvents){
   const continuous=mode==="continuous";
   const context=new AudioContext();
   const url=new URL("/api/voice/session",location.href);
@@ -44,56 +41,27 @@ export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
   url.searchParams.set("mode",mode);
   if(selectedTopicId)url.searchParams.set("topic",selectedTopicId);
   url.searchParams.set("view",document.getElementById("group-chat-input")?.getClientRects().length?"chat":"terminal");
-  if(briefing)url.searchParams.set("briefing",briefing);
   let socket:ReturnType<typeof openWorkbenchSocket>|undefined;
-  let onset=0,flash=0;
-  const answerTimeout=briefing?window.setTimeout(()=>{if(!socket)finish();},answerMs):0;
+  let flash=0;
   let switching:{id:string;controller:AbortController}|undefined;
   let mic:MediaStream|undefined,node:ScriptProcessorNode|undefined;
-  let ended=false,released=false,rate=0,samples=0,playUntil=0,draining=false;
-  const pending:Float32Array[]=[];
-  let timeout=0,muted=false,playing=false;
-  // 只在播放时钟抵达对应 PCM 片段时显示该帧音量，网络突发不会提前跳动。
-  const playback:{at:number;level:number}[]=[];
-  let animation=0;
-  function animate(){
-    animation=0;
-    if(ended)return;
-    let level:number|undefined;
-    while(playback.length&&playback[0].at<=context.currentTime)level=playback.shift()!.level;
-    if(level!==undefined&&!muted)events.level?.(level);
-    if(playback.length)animation=requestAnimationFrame(animate);
-  }
-  let phase="聆听中",since=performance.now(),firstSound=0,lastSample=0,lastLabel="";
-  function progress(next:string){
-    clearTimeout(flash);phase=next;since=performance.now();firstSound=0;
-    refresh();
-  }
-  function refresh(){
-    if(!continuous||ended||playing||muted)return;
-    const now=performance.now();
-    if(now-lastSample>250)events.level?.(0);
-    let label=phase;
-    if(!socket&&briefing)label="等你接话";
-    else if(!rate)label="连接中";
-    else if(!mic)label="请允许麦克风";
-    else if(phase==="聆听中"&&now-Math.max(lastSample,since)>3000)label="未识别";
-    else if(phase==="聆听中"){
-      if(firstSound && now-firstSound>=4000)label="未识别";
-      else if(!firstSound && now-since>=4000)label="未识别";
-    }else if(phase==="理解中" && now-since>=8000)label="未识别";
-    if(lastLabel!==label){lastLabel=label;events.status(label);}
-  }
-  const monitor=continuous?window.setInterval(refresh,300):0;
-  let connectTimeout=0;
+  let ended=false,released=false,rate=0,samples=0,paused=false;
+  let quiet=0,onset=0,capturing=false;
+  const leading:Float32Array[]=[];
+  let connectTimeout=0,muted=false;
   function syncMic(){
-    mic?.getAudioTracks().forEach(track=>track.enabled=!muted&&!playing);
+    mic?.getAudioTracks().forEach(track=>track.enabled=!muted&&!paused);
+  }
+  function reset(){
+    quiet=onset=samples=0;capturing=false;leading.length=0;
   }
   function setMuted(value:boolean){
     if(ended)return;
     muted=value;
-    if(muted){pending.length=0;events.level?.(0);}
-    else if(phase==="聆听中")progress(phase);
+    if(muted){
+      if(capturing)send("discard");
+      reset();events.level?.(0);
+    }
     syncMic();
   }
   setVoiceCallActive(true);
@@ -103,13 +71,8 @@ export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
   }
   function finish(message="",draft?:Draft){
     if(ended)return;
-    ended=true;cancelAnimationFrame(animation);playback.length=0;
-    switching?.controller.abort();
-    clearTimeout(connectTimeout);
-    clearInterval(monitor);clearTimeout(flash);clearTimeout(answerTimeout);
-    events.level?.(0);
-    clearTimeout(timeout);
-    pending.length=0;
+    ended=true;reset();switching?.controller.abort();
+    clearTimeout(connectTimeout);clearTimeout(flash);events.level?.(0);
     stopMic();
     socket?.close();
     void context.close();
@@ -123,62 +86,49 @@ export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
     if(!ended)send("cancel");
     finish();
   }
+  function commit(){
+    paused=true;syncMic();reset();events.level?.(0);
+    send("commit");events.status("理解中");
+  }
+  // Detect sentence boundaries locally. Send no silent idle stream and never commit a partial muted phrase.
   function push(data:Float32Array){
-    if(ended||released||muted||playing||switching||context.currentTime<playUntil)return;
-    if(continuous){
-      lastSample=performance.now();
-      const level=microphoneLevel(data);
-      events.level?.(level);
-      if(level && !firstSound)firstSound=lastSample;
-      // Standby keeps only a short local pre-roll. Silence never opens a provider session.
-      if(briefing&&!socket){
-        onset=level>.24?onset+data.length:0;
-        if(pending.length*data.length>context.sampleRate*.4)pending.shift();
-        if(onset<context.sampleRate*.12){pending.push(data.slice());return;}
-        clearTimeout(answerTimeout);connect();
-      }
-      refresh();
+    if(ended||released||muted||paused||!rate)return;
+    const level=microphoneLevel(data);
+    events.level?.(level);
+    if(continuous&&!capturing){
+      leading.push(data.slice());
+      if(leading.length*data.length>context.sampleRate*.38)leading.shift();
+      onset=level>.22?onset+data.length:0;
+      if(onset<context.sampleRate*.10)return;
+      capturing=true;
+      for(const chunk of leading)append(chunk);
+      leading.length=0;
+      return;
     }
+    append(data);
+    quiet=level===0?quiet+data.length:0;
+    if(continuous && (quiet>context.sampleRate*.75||samples>=context.sampleRate*25))commit();
+  }
+  function append(data:Float32Array){
     samples+=data.length;
-    if(rate)send("audio",pcm(data,context.sampleRate/rate));
-    else if(samples<context.sampleRate*10)pending.push(data.slice());
-    else finish("语音连接超时");
+    send("audio",pcm(data,context.sampleRate/rate));
   }
   function release(){
     if(continuous||released||ended)return;
     released=true;stopMic();
     if(samples<context.sampleRate*.12){cancel();return;}
-    if(rate)send("commit");
-    events.status("等待回答");
+    commit();
   }
-  function play(data:string){
-    const raw=atob(data);
-    const buffer=context.createBuffer(1,raw.length/2,24000);
-    const target=buffer.getChannelData(0);
-    for(let i=0;i<target.length;i++)target[i]=((raw.charCodeAt(i*2+1)<<24|raw.charCodeAt(i*2)<<16)>>16)/32768;
-    const source=context.createBufferSource();
-    source.buffer=buffer;source.connect(context.destination);
-    const at=Math.max(context.currentTime,playUntil);
-    source.start(at);playUntil=at+buffer.duration;
-    if(continuous){
-      playing=true;syncMic();
-      for(let i=0;i<target.length;i+=960){
-        playback.push({at:at+i/24000,level:microphoneLevel(target.subarray(i,i+960))});
-      }
-      if(!animation)animation=requestAnimationFrame(animate);
-    }
-    events.status("正在播放");
-    source.onended=()=>{
-      source.disconnect();
-      if(ended||context.currentTime+.005<playUntil)return;
-      if(draining)finish();
-      else if(continuous){
-        playing=false;cancelAnimationFrame(animation);animation=0;playback.length=0;events.level?.(0);syncMic();
-        lastLabel="";
-        progress("聆听中");
-        if(muted)events.status("聆听中");
-      }
-    };
+  function resume(text:string){
+    clearTimeout(flash);
+    events.status(text||"聆听中");
+    if(text)voiceFeedback();
+    flash=window.setTimeout(()=>{
+      if(ended)return;
+      paused=false;syncMic();events.silence(-1);
+      if(text)flash=window.setTimeout(()=>{if(!paused)events.status("聆听中");},4500);
+      else events.status("聆听中");
+    },text?500:0);
   }
   function connect(){
     const channel=openWorkbenchSocket(url);
@@ -190,23 +140,13 @@ export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
       if(msg.type==="ready"){
         clearTimeout(connectTimeout);
         rate=msg.rate;
-        progress("聆听中");
-        for(const data of pending)send("audio",pcm(data,context.sampleRate/rate));
-        pending.length=0;
-        if(released)send("commit");
+        events.status(mic?"聆听中":"请允许麦克风");
       }else if(msg.type==="stage"){
-        progress(msg.text);
-        if(msg.text.startsWith("已切 ")||msg.text==="已打开"){
-          if(chimeSettings().enabled&&context.state==="running"){
-            const sound=context.createOscillator(),gain=context.createGain(),at=context.currentTime;
-            sound.frequency.value=660;gain.gain.setValueAtTime(.022,at);
-            gain.gain.exponentialRampToValueAtTime(.0001,at+.15);
-            sound.connect(gain).connect(context.destination);
-            sound.onended=()=>{sound.disconnect();gain.disconnect();};
-            sound.start();sound.stop(at+.16);
-          }
-          flash=window.setTimeout(()=>progress("聆听中"),2000);
-        }
+        clearTimeout(flash);
+        events.status(msg.text);
+      }else if(msg.type==="turn"){
+        if(msg.text)resume(msg.text);
+        else flash=window.setTimeout(()=>resume(""),1800);
       }else if(msg.type==="navigate"){
         switching?.controller.abort();
         const controller=new AbortController(),{requestId,topicId}=msg;
@@ -219,26 +159,18 @@ export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
         void openVoiceView(msg,controller.signal,events.link).then(receipt,()=>receipt(false));
       }else if(msg.type==="navigationExpired"&&switching?.id===msg.requestId){
         switching?.controller.abort();switching=undefined;
-      }else if(msg.type==="speech"){
-        if(briefing&&!msg.active){released=true;stopMic();}
-        progress(msg.active?"聆听中":"理解中");
       }
-      else if(msg.type==="no-audio")finish("未识别");
-      else if(msg.type==="audio")play(msg.data);
       else if(msg.type==="silence")events.silence(msg.seconds);
       else if(msg.type==="card")finish("",{card:msg.card,topic:msg.topic,recipient:msg.recipient,node:msg.node});
       else if(msg.type==="end"){
-        if(msg.outcome==="executed"){
-          if(playUntil>context.currentTime){
-            draining=true;
-            timeout=window.setTimeout(()=>finish(),(playUntil-context.currentTime)*1000+200);
-          }else finish();
-        }else finish(msg.outcome==="quota_exhausted"?"额度已尽":msg.outcome==="blocked"?"无权限":
-          msg.outcome==="cancelled"?"已结束":"已断开");
+        const failed=msg.outcome!=="executed"&&msg.outcome!=="cancelled";
+        finish(msg.outcome==="quota_exhausted"?"额度已尽":msg.outcome==="cancelled"?"已结束":msg.message);
+        if(failed)voiceFeedback();
       }
     };
-    channel.onclose=()=>{if(!draining)finish("已断开");};
-    channel.onerror=()=>finish("已断开");
+    channel.onclose=channel.onerror=()=>{
+      if(!ended){finish("已断开");voiceFeedback();}
+    };
   }
   async function capture(){
     try{
@@ -252,12 +184,10 @@ export function callVoice(mode:Mode,events:CallEvents,briefing?:string){
       node=context.createScriptProcessor(2048,1,1);
       node.onaudioprocess=e=>push(e.inputBuffer.getChannelData(0));
       source.connect(node);node.connect(context.destination);
-      if(continuous)refresh();
-      else if(!playing)events.status("正在录音");
+      if(rate)events.status("聆听中");
     }catch{finish("无法使用麦克风，请检查浏览器权限");}
   }
-  if(!briefing)connect();
-  else events.status("等你接话");
+  connect();
   void capture();
   return {cancel,release,setMuted};
 }

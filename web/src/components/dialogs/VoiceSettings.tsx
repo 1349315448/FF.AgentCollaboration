@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { request } from "../../services/api";
 import { confirmAction } from "../../services/feedback";
 import { pageId, remoteWorkbench, fullControlWorkbench } from "../../services/workbenchPage";
@@ -6,12 +6,11 @@ import { useWorkbench } from "../../store/workbenchStore";
 import { chimeSettings, saveChimes, previewChime, type ChimeKind } from "../../services/notificationChime";
 import {autoEnabled,autoKey} from "../../services/voiceDelivery";
 import {VoiceMicrophone} from "./VoiceMicrophone";
-import {armStandby,briefingEnabled,leaveStandby,saveBriefing,standby,subscribeBriefing} from "../../services/voiceBriefing";
 import "./voice.css";
 
-const models={openai:"gpt-realtime-2.1-mini",qwen:"qwen3.5-omni-flash-realtime"};
+const models={openai:"gpt-audio-mini",qwen:"qwen3.8-omni-flash"};
 interface ServiceFields {
-  provider:keyof typeof models; model:string; voice:string; endpoint?:string; workspaceId?:string;
+  provider:keyof typeof models; model:string; endpoint?:string; workspaceId?:string;
   hasKey:boolean; keySuffix?:string; monthlyBudgetHint?:number;
 }
 interface Profile extends ServiceFields { id:string; name:string }
@@ -20,7 +19,6 @@ interface Options extends ServiceFields {
   enabled:boolean; defaultMode:string; silenceHangupSeconds:number; maxCallSeconds:number;
   allowRemoteVoice:boolean; allowedTopicIds:string[];
   profileId:string;profileName:string;profiles?:Profile[];version:string;
-  voiceCatalog?:{provider:ServiceFields["provider"];models:string[];choices:{id:string;name:string}[]}[];
 }
 interface Audit {
   reason?:string;traceId:string; deviceId:string; mode:string; scope:string; toolName:string; outcome:string;
@@ -53,6 +51,15 @@ function Sounds(){
 }
 
 function Records(){
+  const [clearing,setClearing]=useState(false);
+  async function clear(){
+    if(clearing||!await confirmAction("清空主电脑全部语音操作记录？此操作无法撤销。",{confirmLabel:"清空"}))return;
+    setClearing(true);
+    try{
+      await request("/voice/audit",{method:"DELETE",headers:headers()});
+      fail("");set([]);reload(v=>v+1);
+    }catch(e){fail((e as Error).message);}finally{setClearing(false);}
+  }
   const [rows,set]=useState<Audit[]>(),[error,fail]=useState(""),[version,reload]=useState(0);
   useEffect(()=>{
     const controller=new AbortController(),{signal}=controller;
@@ -62,7 +69,8 @@ function Records(){
   },[version]);
   return <section className="ui-section">
     <div className="voice-row"><strong>最近 100 条</strong><button type="button" className={ghost}
-      onClick={()=>{set(undefined);fail("");reload(version+1);}}>刷新</button></div>
+      onClick={()=>{set(undefined);fail("");reload(version+1);}}>刷新</button>
+      {!remoteWorkbench&&fullControlWorkbench&&<button type="button" className={ghost} disabled={clearing||!rows?.length} onClick={()=>void clear()}>清空本地日志</button>}</div>
     <small>仅记录操作信息，不保存音频和转写正文。</small>
     {error||(!rows?"正在读取…":!rows.length?"暂无操作记录":rows.map(a=><details key={a.traceId}>
       <summary>{labels[a.toolName]??a.toolName} · {labels[a.outcome]??a.outcome}
@@ -93,7 +101,6 @@ function Service(){
   if(!data)return <p role="status">{note||"正在读取语音设置…"}</p>;
   const topics=snapshot?.topics.filter(t=>t.status==="active")??[];
   const active=data.profiles?.[0],selected=data.profiles?.find(p=>p.id===data.profileId);
-  const voices=data.voiceCatalog?.find(g=>g.provider===data.provider&&g.models.includes(data.model.trim()))?.choices;
   const creating=data.profileId==="new",switching=local&&active&&active.id!==data.profileId;
   const patch=(change:Partial<Options>)=>{set({...data,...change});message("");};
   const edit=(change:Partial<Options>)=>{edited(true);patch(change);};
@@ -103,7 +110,7 @@ function Service(){
     const profile=data.profiles?.find(p=>p.id===id);
     const provider=profile?.provider??"openai";
     replace("");remove(false);edited(false);
-    patch({profileId:id,profileName:profile?.name??"",provider,model:profile?.model??models[provider],voice:profile?.voice??"",
+    patch({profileId:id,profileName:profile?.name??"",provider,model:profile?.model??models[provider],
       endpoint:profile?.endpoint??"",workspaceId:profile?.workspaceId??"",monthlyBudgetHint:profile?.monthlyBudgetHint,
       hasKey:profile?.hasKey??false,keySuffix:profile?.keySuffix});
   }
@@ -119,7 +126,7 @@ function Service(){
   }
   async function save(){
     if(!data||busy||!local)return;
-    const {hasKey,keySuffix,profiles,voiceCatalog,...settings}=data;
+    const {hasKey,keySuffix,profiles,...settings}=data;
     saving(true);fail(false);message("");
     try{
       set(await request<Options>("/voice/settings",{method:"PUT",headers:headers(),body:{...settings,
@@ -157,24 +164,19 @@ function Service(){
       <div className="voice-fields">
         <label>服务商<select value={data.provider} onChange={e=>{
           const provider=e.target.value as Options["provider"];replace("");remove(false);
-          edit({provider,model:models[provider],voice:"",endpoint:"",workspaceId:""});
+          edit({provider,model:models[provider],endpoint:"",workspaceId:""});
         }}><option value="openai">OpenAI</option><option value="qwen">通义千问</option></select></label>
-        <label>模型 ID<input required value={data.model} onChange={e=>edit({model:e.target.value,
-          voice:e.target.value.trim()===data.model.trim()?data.voice:""})}/></label>
-        {data.voiceCatalog&&<label>回复音色<select value={data.voice} disabled={!voices} onChange={e=>edit({voice:e.target.value})}>
-          <option value="">模型默认</option>
-          {voices?.map(v=><option key={v.id} value={v.id}>{data.provider==="qwen"?v.name+" · "+v.id:v.name}</option>)}
-        </select></label>}
+        <label>模型 ID<input required value={data.model} onChange={e=>edit({model:e.target.value})}/></label>
         <label>每月预算提示<input type="number" min="0" step="any" placeholder="选填，仅作提示" value={data.monthlyBudgetHint??""}
           onChange={e=>edit({monthlyBudgetHint:e.target.value?Number(e.target.value):undefined})}/></label>
       </div>
-      {data.voiceCatalog&&!voices&&<small>此模型暂无可选音色，将使用模型默认音色。</small>}
       <div className="voice-fields">
         {data.provider==="qwen"&&<label>Workspace ID（无代理时必填）<input value={data.workspaceId??""}
           onChange={e=>edit({workspaceId:e.target.value})}/></label>}
-        <label>Endpoint（选填）<input value={data.endpoint??""} placeholder={data.provider==="qwen"?"留空自动用北京地域":"默认地址"}
+        <label>Endpoint（HTTPS 完整地址，选填）<input value={data.endpoint??""} placeholder={data.provider==="qwen"?"留空自动用北京地域":"默认地址"}
           onChange={e=>edit({endpoint:e.target.value})}/></label>
       </div>
+      <small>语音片段按回合提交，仅返回文字。旧 Realtime 模型已改用 {models[data.provider]}，自定义端点请核对 Chat Completions 完整地址。</small>
       <label>API Key {data.hasKey?"····"+(data.keySuffix??""):"未配置"}
         <input autoComplete="new-password" type="password" disabled={clear} value={key}
           placeholder={!local?"仅主电脑可修改":data.hasKey?"留空保留本配置的密钥":"输入此配置的密钥"} onChange={e=>{replace(e.target.value);message("");}}/></label>
@@ -214,28 +216,6 @@ function Service(){
   </form>;
 }
 
-function Briefing(){
-  const enabled=useSyncExternalStore(subscribeBriefing,briefingEnabled);
-  const armed=useSyncExternalStore(subscribeBriefing,standby);
-  const [error,fail]=useState(""),[busy,wait]=useState(false);
-  async function toggle(){
-    fail("");
-    if(armed){leaveStandby();return;}
-    wait(true);
-    try{await armStandby();}catch(e){fail((e as Error).message);}
-    finally{wait(false);}
-  }
-  return <section className="ui-section">
-    <div className="voice-row"><strong>主动汇报</strong><label><input type="checkbox" checked={enabled} onChange={e=>{
-      try{saveBriefing(e.target.checked);fail("");}catch{fail("本设备无法保存汇报偏好");}
-    }}/> 本机语音汇报</label></div>
-    <small>仅用本机中文语音播报完成、待审批和异常停工。无离线语音时沿用提示音，通话中不播。</small>
-    <label><input type="checkbox" checked={armed} disabled={!enabled||busy} onChange={()=>void toggle()}/> 免提在岗 · 仅本页</label>
-    <small>先保存下方语音配置。开启时验证麦克风，汇报后听 12 秒。检测到声音会连接所选服务，环境声也可能触发计费。切后台、锁屏或撤权自动退出。</small>
-    {error&&<small role="alert">{error}</small>}
-  </section>;
-}
-
 function DeliveryPreference(){
   const [enabled,set]=useState(autoEnabled),[error,fail]=useState(false);
   return <section className="ui-section">
@@ -256,6 +236,6 @@ export function VoiceSettings(){
   return <div className="voice-settings">
     <div className="voice-tabs">{["语音设置","操作记录"].map((title,i)=>
       <button type="button" key={title} className={ghost} aria-pressed={audit===!!i} onClick={()=>select(!!i)}>{title}</button>)}</div>
-    {audit?<Records/>:<><VoiceMicrophone/><DeliveryPreference/><Briefing/><Sounds/><Service/></>}
+    {audit?<Records/>:<><VoiceMicrophone/><DeliveryPreference/><Sounds/><Service/></>}
   </div>;
 }

@@ -1,5 +1,3 @@
-using System.Net;
-using System.Text;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -19,26 +17,8 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
     private static readonly End Limited=new("rate_limited","请求过于频繁，请稍后再试");
     private static readonly End Error=new("error","语音服务连接失败，请检查密钥、模型和地址");
 
-    // 在岗只订阅撤权。没有麦克风音频、供应商连接或通话占位。
-    private async Task Standby(VoiceScope owner,WebSocket browser,CancellationToken disconnected)
+    internal async Task Run(VoiceScope owner,string mode,WebSocket browser,CancellationToken disconnected,string? topicId,string view)
     {
-        try
-        {
-            var (options,revoked)=gateway.Start(owner);
-            if(string.IsNullOrWhiteSpace(options.ApiKey)){await Finish(browser,new("blocked","请先配置密钥"));return;}
-            using var guard=CancellationTokenSource.CreateLinkedTokenSource(disconnected,revoked,
-                events.PageClosed(owner.Page,owner.Device),owner.Local?events.LocalExposure:default);
-            await Send(browser,new {type="standby",topics=options.AllowedTopicIds},guard.Token);
-            await browser.ReceiveAsync(new byte[1].AsMemory(),guard.Token);
-            await Finish(browser,Cancelled);
-        }
-        catch(WorkbenchError){await Finish(browser,new("blocked","无权限"));}
-        catch(Exception ex) when(ex is OperationCanceledException or WebSocketException){browser.Abort();}
-    }
-
-    internal async Task Run(VoiceScope owner,string mode,WebSocket browser,CancellationToken disconnected,string? topicId,string? briefing,string view)
-    {
-        if(mode=="standby"){await Standby(owner,browser,disconnected);return;}
         if(mode is not ("ptt" or "continuous")){await Finish(browser,new("blocked","无效通话模式"));return;}
         if(Interlocked.CompareExchange(ref occupied,1,0)!=0)
         {await Finish(browser,new("blocked","已有语音通话，请先挂断"));return;}
@@ -47,28 +27,22 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         CancellationToken revision=default;
         string? profileId=null;
         bool opened=false;
-        using var socket=new ClientWebSocket();
+        var diagnostic=new VoiceDiagnostic();
         try
         {
             var (options,revoked)=gateway.Start(owner);
-            if(briefing!=null && (mode!="continuous" || options.AllowedTopicIds?.Contains(briefing)!=true))
-                throw new WorkbenchError("应答小组未获授权",WorkbenchFailure.Forbidden);
             revision=revoked;
             profileId=options.ProfileId;
             opened=true;
             if(Environment.TickCount64<retryAfter)end=Limited;
             else
             {
-                var provider=VoiceProvider.Create(options);
-                var target=provider.Configure(socket,options);
-                var tools=VoiceProvider.Functions(gateway.Discover(owner));
                 using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(disconnected,revoked,
                     events.PageClosed(owner.Page,owner.Device),owner.Local?events.LocalExposure:default);
                 lifetime.CancelAfter(TimeSpan.FromSeconds(options.MaxCallSeconds));
-                using var close=lifetime.Token.Register(socket.Abort);
                 try
                 {
-                    end=await Relay(owner,mode,options,provider,target,tools,topicId,briefing,view,browser,socket,disconnected,lifetime.Token);
+                    end=await Relay(owner,mode,options,topicId,view,browser,diagnostic,disconnected,lifetime.Token);
                 }
                 finally
                 {
@@ -81,20 +55,30 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
             }
         }
         catch(WorkbenchError e){end=new("blocked",e.Message);}
-        catch(OperationCanceledException) { /* page, hard limit or disconnect */ }
-        catch(WebSocketException) when(socket.HttpStatusCode==HttpStatusCode.TooManyRequests)
-        {end=Limited;retryAfter=Environment.TickCount64+30000;}
-        catch(WebSocketException) when(end!=Cancelled || disconnected.IsCancellationRequested){ /* closed */ }
+        catch(OperationCanceledException e) {
+            if(e is TaskCanceledException && end==Cancelled && !disconnected.IsCancellationRequested && !revision.IsCancellationRequested){
+                diagnostic.Code="timeout";end=Error;
+            }
+        }
         catch(Exception e) when(e is WebSocketException or JsonException or InvalidOperationException or
-            FormatException or ArgumentException or IOException or HttpRequestException){end=Error;}
+            FormatException or ArgumentException or IOException or HttpRequestException)
+        {
+            if(e is WebSocketException)diagnostic.Stage="socket";
+            end=diagnostic.Code switch {
+                "credit_balance_exhausted" or "insufficient_quota" or "billing_not_active"=>Quota,
+                "429" or "rate_limit_exceeded" or "rate_limited" or "rate_limit_error" or "Throttling"=>Limited,
+                _=>diagnostic.Http==429?Limited:Error
+            };
+            if(end==Limited)retryAfter=Environment.TickCount64+30000;
+        }
         finally
         {
-            socket.Abort();
             try
             {
                 if(opened)
                 {
-                    var disabled=gateway.End(owner,mode,end.Outcome,start,revision,profileId);
+                    var disabled=gateway.End(owner,mode,end.Outcome,start,revision,profileId,
+                        end.Outcome is "executed" or "cancelled"?null:diagnostic.Describe((int?)browser.CloseStatus??(diagnostic.Stage=="socket"?1006:null)));
                     if(end==Quota && !disabled)end=new("quota_exhausted","原语音配置额度已用尽，当前配置未停用");
                 }
                 await Finish(browser,end);
@@ -142,41 +126,24 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         return false;
     }
 
-    private static End Failure(JsonObject envelope)
+    private async Task<End> Relay(VoiceScope owner,string mode,VoiceOptions options,string? topicId,string view,
+        WebSocket browser,VoiceDiagnostic diagnostic,CancellationToken disconnected,CancellationToken ct)
     {
-        var error=envelope["error"]??envelope["response"]?["status_details"]?["error"]??envelope;
-        var code=error["code"]?.ToString();
-        var type=error["type"]?.ToString();
-        static bool IsQuota(string? value)=>value is "insufficient_quota" or "billing_not_active" or "credit_balance_exhausted";
-        if(IsQuota(code)||IsQuota(type))return Quota;
-        return code is "429" or "rate_limit_exceeded" or "rate_limited" || type=="rate_limit_error" ||
-            error["status"]?.ToString()=="429" || envelope["status"]?.ToString()=="429"?Limited:Error;
-    }
-
-    private async Task<End> Relay(VoiceScope owner,string mode,VoiceOptions options,VoiceProvider provider,
-        Uri target,object tools,string? topicId,string? briefing,string view,WebSocket browser,ClientWebSocket upstream,CancellationToken disconnected,CancellationToken ct)
-    {
-        bool continuous=mode=="continuous";
+        var provider=new VoiceProvider(options,gateway.Discover(owner),diagnostic);
+        var turn=new VoiceTurn(gateway,owner,options,provider,provider.Endpoint(),diagnostic,mode,topicId,view);
         var client=Read(browser,32768,disconnected);
-        var connect=upstream.ConnectAsync(target,ct);
-        var first=await Task.WhenAny(connect,client,Task.Delay(10000,ct));
-        if(first!=connect)return first==client?Cancelled:new("error","语音服务连接超时，已挂断");
-        await connect;
-        var refs=new VoiceRefs();
-        var instructions=VoiceProvider.Instructions(gateway.Initial(owner,refs,topicId,view,briefing,ct),options);
-        await Send(upstream,provider.Update(tools,continuous,instructions),ct);
-        var source=Read(upstream,1024*1024,ct);
-        using var timer=new PeriodicTimer(TimeSpan.FromMilliseconds(250));
-        var tick=timer.WaitForNextTickAsync(ct).AsTask();
-        bool ready=false,committed=false,follow=false;
-        bool heard=false,speech=false,waiting=false,answered=false;
-        var last=Clock.GetTimestamp();
-        int countdown=-1;
-        var calls=new HashSet<string>();
-        // 工具事件可能晚于同一轮的音频。只播放已完整结束且不含工具的回答。
-        using var audio=new MemoryStream();
-        bool switching=false,silent=false,failedTool=false;
         Task Stage(string text)=>Send(browser,new {type="stage",text},ct);
+        async Task<JsonObject> Wait(Task<JsonObject> response)
+        {
+            while(await Task.WhenAny((Task)client,response)==client)
+            {
+                var cmd=await client;
+                if(cmd==null || (string?)cmd["type"]=="cancel")throw new OperationCanceledException();
+                if((string?)cmd["type"]!="navigated")throw new JsonException();
+                client=Read(browser,32768,disconnected);
+            }
+            return await response;
+        }
         async Task<object> Navigate(VoiceNavigation nav)
         {
             var requestId=Guid.NewGuid().ToString("N");
@@ -195,156 +162,69 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
             await Send(browser,new {type="navigationExpired",requestId},ct);
             return gateway.Switched(owner,nav,false,mode,ct);
         }
+        diagnostic.Stage="capture";
+        await Send(browser,new {type="ready",rate=VoiceProvider.Rate},ct);
+        using var pcm=new MemoryStream();
+        var last=Clock.GetTimestamp();
+        var countdown=-1;
+        var heard=false;
+        using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var tick=timer.WaitForNextTickAsync(ct).AsTask();
         while(true)
         {
             ct.ThrowIfCancellationRequested();
-            await Task.WhenAny(tick,client,source);
-            if(tick.IsCompleted)
+            if(await Task.WhenAny(client,tick)==tick)
             {
                 await tick;
                 tick=timer.WaitForNextTickAsync(ct).AsTask();
-                var elapsed=Clock.GetElapsedTime(last).TotalSeconds;
-                if(!ready && elapsed>=10)return new("error","语音服务未就绪，已挂断");
-                var left=options.SilenceHangupSeconds-(int)elapsed;
-                if(left<=0)return new("cancelled",waiting?"等待语音回复超时，已挂断":
-                    speech?"未检测到说话结束，已挂断":heard?"有收音但服务未识别语音，已挂断":"静音超时，已挂断");
+                var left=options.SilenceHangupSeconds-(int)Clock.GetElapsedTime(last).TotalSeconds;
+                if(left<=0)return new("cancelled","静音超时");
                 if(left!=countdown && (left<=10 || countdown>=0)){
                     countdown=left<=10?left:-1;
                     await Send(browser,new {type="silence",seconds=countdown},ct);
                 }
+                continue;
             }
-            if(client.IsCompleted)
+            var input=await client;
+            if(input==null){
+                diagnostic.Stage="socket";
+                return browser.CloseStatus is WebSocketCloseStatus.NormalClosure or WebSocketCloseStatus.EndpointUnavailable?Cancelled:Error;
+            }
+            if((string?)input["type"]=="cancel")return Cancelled;
+            client=Read(browser,32768,disconnected);
+            switch((string?)input["type"])
             {
-                var input=await client;
-                if(input==null)return Cancelled;
-                var action=(string?)input["type"];
-                if(action=="cancel"){
-                    await Send(upstream,new {type="input_audio_buffer.clear"},ct);
-                    return Cancelled;
-                }
-                if(action=="navigated"){client=Read(browser,32768,disconnected);continue;}
-                if(!ready || committed)return Error;
-                if(action=="audio"){
-                    var data=(string?)input["data"]??"";
-                    var pcm=Convert.FromBase64String(data);
-                    if(pcm.Length is 0 or >16384 || pcm.Length%2!=0)return Error;
-                    if(HasSound(pcm)){
-                        if(!continuous)last=Clock.GetTimestamp();
-                        else heard=true;
-                    }
-                    await Send(upstream,new {type="input_audio_buffer.append",audio=data},ct);
-                }else if(action=="commit" && !continuous){
-                    committed=true;
-                    await Stage("理解中");
-                    await Send(upstream,new {type="input_audio_buffer.commit"},ct);
-                    await Send(upstream,new {type="response.create"},ct);
-                }else return Error;
-                client=Read(browser,32768,disconnected);
+                case "navigated":continue;
+                case "discard":pcm.SetLength(0);heard=false;continue;
+                case "audio":
+                    var block=Convert.FromBase64String((string?)input["data"]??"");
+                    if(block.Length is 0 or >16384 || block.Length%2!=0 ||
+                        pcm.Length+block.Length>VoiceProvider.Rate*2*30)return Error;
+                    if(HasSound(block)){heard=true;last=Clock.GetTimestamp();}
+                    pcm.Write(block);
+                    continue;
+                case "commit":break;
+                default:return Error;
             }
-            if(!source.IsCompleted)continue;
-            var ev=await source;
-            if(ev==null)return Error;
-            switch((string?)ev["type"])
+            VoiceResult result;
+            if(!heard || pcm.Length<VoiceProvider.Rate*2*.12)result=new("未识别");
+            else
             {
-                case "error":return Failure(ev);
-                case "session.updated" when !ready:
-                    ready=true;
-                    await Send(browser,new {type="ready",rate=provider.Rate},ct);
-                    break;
-                case "input_audio_buffer.speech_started" when continuous:
-                case "input_audio_buffer.speech_stopped" when continuous:
-                    switching=false;
-                    speech=(string?)ev["type"]=="input_audio_buffer.speech_started";
-                    waiting=!speech;
-                    answered=false;
-                    last=Clock.GetTimestamp();
-                    await Send(browser,new {type="speech",active=speech},ct);
-                    if(!speech)await Stage("理解中");
-                    break;
-                case "response.output_audio.delta":
-                case "response.audio.delta":
-                    var bytes=Convert.FromBase64String((string?)ev["delta"]??"");
-                    if(bytes.Length==0)break;
-                    if(audio.Length+bytes.Length>3*1024*1024)return Error;
-                    if(!follow && !silent)audio.Write(bytes);
-                    last=Clock.GetTimestamp();
-                    break;
-                case "response.function_call_arguments.done":
-                    var id=(string?)ev["call_id"];
-                    if(string.IsNullOrEmpty(id) || calls.Count>=64 || !calls.Add(id))return Error;
-                    var name=(string?)ev["name"]??"";
-                    var valid=VoiceTools.Valid(name,(string?)ev["arguments"]??"{}",out var args);
-                    audio.SetLength(0);
-                    object result;
-                    await Stage(VoiceTools.Stage(name,args));
-                    if(!valid)result=new VoiceFailure("unsupported_action",[]);
-                    else if((name is "voice_switch_topic" or "voice_open_view" or "voice_open_item") && switching)
-                        result=new VoiceFailure("switch_unconfirmed",[]);
-                    else result=gateway.Call(owner,name,args,refs,mode,ct,topicId);
-                    if(name=="voice_hangup" && valid)
-                    {
-                        upstream.Abort();
-                        return new("cancelled","已结束通话");
-                    }
-                    if(result is VoiceNavigation nav)
-                    {
-                        switching=true;
-                        result=await Navigate(nav);
-                        last=Clock.GetTimestamp();
-                        if(result is not VoiceFailure)
-                        {
-                            silent=true;
-                            topicId=nav.Id;
-                            await Stage(nav.View==null?"已切 "+string.Concat(nav.Label.EnumerateRunes().Take(6)):"已打开");
-                        }
-                    }
-                    if(result is VoiceDraft draft){
-                        upstream.Abort();
-                        await Stage("待确认");
-                        await Send(browser,new {type="card",card=JsonSerializer.SerializeToElement(draft.Card,JsonSerializerOptions.Web),
-                            topic=draft.Topic,recipient=draft.Recipient,node=draft.Node},ct);
-                        return Cancelled;
-                    }
-                    if(result is VoiceFailure failure)
-                        await Stage(failure.Reason switch {
-                            "ambiguous_target"=>"有重名","external_denied"=>"无权限",
-                            "expired"=>"已过期",
-                            "unsupported_action" when !owner.Local && args.Action=="folder"=>"仅限主电脑",
-                            _ when name is "voice_open_item" or "voice_open_view"=>"未打开",
-                            _ when name=="voice_switch_topic"=>"未确认",_=>"未识别"
-                        });
-                    await Send(upstream,new {type="conversation.item.create",item=new {type="function_call_output",call_id=id,
-                        output=VoiceMap.Json(result)}},ct);
-                    failedTool|=result is VoiceFailure;
-                    follow=failedTool || !silent;
-                    break;
-                case "response.done":
-                    if((string?)ev["response"]?["status"]=="failed")return Failure(ev);
-                    failedTool=false;
-                    if(!follow)switching=false;
-                    if(silent)
-                    {
-                        answered=true;
-                        heard=waiting=speech=silent=false;
-                        audio.SetLength(0);
-                    }
-                    if(!follow && audio.Length>0 && (string?)ev["response"]?["status"] is null or "completed")
-                    {
-                        answered=true;
-                        heard=waiting=speech=false;
-                        for(int i=0;i<audio.Length;i+=6000)
-                            await Send(browser,new {type="audio",data=Convert.ToBase64String(audio.GetBuffer(),i,
-                                Math.Min(6000,(int)audio.Length-i))},ct);
-                    }
-                    audio.SetLength(0);
-                    if(follow){follow=false;await Send(upstream,new {type="response.create"},ct);}
-                    else if(committed || briefing!=null)return new("executed","已完成");
-                    else if(continuous && !answered && !speech)
-                        await Send(browser,new {type="no-audio"},ct);
-                    answered=false;
-                    break;
+                await Stage("理解中");
+                result=await turn.Execute(pcm.ToArray(),Stage,Navigate,Wait,ct);
             }
-            source=Read(upstream,1024*1024,ct);
+            if(result.Hangup)return Cancelled;
+            if(result.Draft is {} draft)
+            {
+                await Stage("待确认");
+                await Send(browser,new {type="card",card=JsonSerializer.SerializeToElement(draft.Card,JsonSerializerOptions.Web),
+                    topic=draft.Topic,recipient=draft.Recipient,node=draft.Node},ct);
+                return Cancelled;
+            }
+            await Send(browser,new {type="turn",text=result.Text},ct);
+            if(mode=="ptt")return new("executed","已完成");
+            pcm.SetLength(0);heard=false;last=Clock.GetTimestamp();
+            diagnostic.Stage="capture";diagnostic.Http=null;
         }
     }
 }

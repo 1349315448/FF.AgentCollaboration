@@ -195,7 +195,9 @@ export function TopBar({mobile,toggleInspector}:{mobile:boolean;toggleInspector:
               </span>)}
           </div>
           {!mobile && <><TeamProposalControl /><RemoteAccessStatus mobile={false}/><PlatformUpdates version={version}/></>}
-          <button id="open-settings" type="button" className="ui-button ui-button--ghost ui-button--compact" aria-haspopup="dialog"
+          <button id="open-settings"
+            onKeyDown={event=>{if(event.code==="Space"||event.key===" ")event.preventDefault();}}
+            onKeyUp={event=>{if(event.code==="Space"||event.key===" ")event.preventDefault();}} type="button" className="ui-button ui-button--ghost ui-button--compact" aria-haspopup="dialog"
             aria-label="设置" title="设置" onClick={()=>window.dispatchEvent(new Event("ff:open-settings"))}><WorkspaceIcon name="settings"/><span>设置</span></button>
           <button id="toggle-inspector" type="button" className="ui-button ui-button--ghost ui-button--compact" aria-controls="inspector-shell"
             aria-label="切换右侧文件栏" aria-pressed={inspectorOpen} aria-keyshortcuts="Control+Alt+B" title="切换右侧文件栏（Ctrl+Alt+B）"

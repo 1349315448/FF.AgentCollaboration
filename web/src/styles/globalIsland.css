@@ -1,5 +1,6 @@
 .workbench-head {position:relative}
 @media (width >= 768px) {
+  #settings-dialog .dialog-header {margin-top:var(--notice-clearance,0px)}
   .topic-shell:has(.global-island) .workbench-head .topbar-nav {flex:0 1 auto}
 }
 .global-island,.voice-island,.ui-toast:not([data-kind=error]) {
@@ -115,5 +116,3 @@
     --dialog-bottom-gap:0px;
   }
 }
-.global-island .island-latest:has(.brief-jump) {gap:4px;padding-inline:8px 0;font-size:11px}
-.island-latest .brief-jump {flex:none;font-size:11px;font-weight:500;color:inherit}

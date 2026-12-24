@@ -1,4 +1,13 @@
-.platform-status-bar:has(> .dsh-meter) {container:dsh-status / inline-size}
+.platform-status-bar:has(> .dsh-meter) {container:dsh-status / inline-size;flex-wrap:wrap;row-gap:0}
+.dsh-quick {display:flex;gap:4px;align-items:center;min-width:0;flex-wrap:nowrap}
+.platform-status-bar .dsh-quick select {width:94px;min-width:0;max-width:48%;padding:0 2px;font:inherit;color:var(--text);border:0;background:var(--wash);border-radius:5px;height:23px;cursor:pointer}
+.dsh-quick option {background:var(--surface)}
+@container dsh-status (max-width:560px) {
+  .platform-status-bar .dsh-quick {order:2;flex-basis:100%;padding-block:2px}
+  .platform-status-bar .platform-status-action:has(.platform-interrupt-btn) {flex:1 1 60px;min-width:56px}
+  .platform-status-bar .platform-status-meta {flex:1 1 66px}
+  .platform-status-bar .platform-status-usage {display:none}
+}
 @container dsh-status (max-width: 300px) {
   .platform-status-meta .platform-status-usage {display:none}
 }

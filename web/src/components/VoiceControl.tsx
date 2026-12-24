@@ -6,7 +6,6 @@ import {callVoice,type Draft} from "../services/voiceSession";
 import {autoEnabled,autoKey,routineMessage,uniqueRecipient} from "../services/voiceDelivery";
 import "../styles/voiceControl.css";
 
-import {bindAnswer,briefingEnabled,leaveStandby,setAddress} from "../services/voiceBriefing";
 
 interface Options {enabled:boolean;addressAs?:string}
 function api<T>(route:string,body?:unknown){
@@ -85,7 +84,6 @@ function Wave(){
 export function VoiceControl({settings}:{settings:boolean}){
   const [enabled,enable]=useState(false),[muted,mute]=useState(false);
   const [link,offer]=useState("");
-  const answering=useRef(false);
   const [draft,show]=useState<Draft>(),[notice,note]=useState(""),[status,label]=useState("");
   const [left,count]=useState(-1),[busy,wait]=useState(false);
   const [slot,setSlot]=useState<HTMLElement|null>(null);
@@ -111,21 +109,14 @@ export function VoiceControl({settings}:{settings:boolean}){
   function stop(){call.current?.cancel();}
   function done(text:string,next?:Draft){
     tick(null);call.current=null;pending.current=next;show(next);label("");note(text);
-    answering.current=false;
-    if(text==="额度已尽"||text==="无权限"){enable(false);leaveStandby();}
-    if(text==="已断开"||text==="无法使用麦克风，请检查浏览器权限")leaveStandby();
+    if(text==="额度已尽"||text==="无权限"){enable(false);}
   }
-  function begin(briefing?:string){
+  function begin(){
     if(call.current||!enabled||pending.current||document.hidden||settings)return;
-    if(briefing&&document.querySelector("dialog:modal"))return;
-    answering.current=!!briefing;
     count(-1);mute(false);note("");offer("");label("连接中");
-    try{call.current=callVoice("continuous",{end:done,status:label,level,silence:count,link:offer},briefing);}
+    try{call.current=callVoice("continuous",{end:done,status:label,level,silence:count,link:offer});}
     catch{done("此浏览器不支持语音通话");}
   }
-  const latest=useRef(begin);
-  useLayoutEffect(()=>{latest.current=begin;});
-  useEffect(()=>bindAnswer(topic=>latest.current(topic)),[]);
   useEffect(()=>{
     if(!link)return;
     const clear=setTimeout(()=>offer(""),15000);
@@ -201,9 +192,8 @@ export function VoiceControl({settings}:{settings:boolean}){
   useEffect(()=>{
     if(!fullControlWorkbench)return;
     let seq=0;
-    function endAnswer(){if(answering.current)stop();}
-    function close(){leaveStandby();offer("");discard();}
-    function preference(e:StorageEvent){if(!briefingEnabled())leaveStandby();if(pending.current&&(e.key===autoKey||e.key===null))close();}
+    function close(){offer("");discard();}
+    function preference(e:StorageEvent){if(pending.current&&(e.key===autoKey||e.key===null))close();}
     function changed(){if(pending.current)discard();refresh();}
     function visibility(){if(document.hidden)close();else refresh();}
     function refresh(){
@@ -214,7 +204,6 @@ export function VoiceControl({settings}:{settings:boolean}){
       }
       void api<Options>("availability").then(data=>{
         if(version!==seq)return;
-        setAddress(data.addressAs??"");
         if(!data.enabled)close();
         enable(data.enabled);
       }).catch(()=>{if(version===seq){enable(false);close();}});
@@ -234,7 +223,6 @@ export function VoiceControl({settings}:{settings:boolean}){
     window.addEventListener("ff:privacy-unlocked",unlock);
     if(el)observer.observe(el,{attributes:true,attributeFilter:["data-state"]});
     refresh();
-    window.addEventListener("ff:standby-off",endAnswer);
     window.addEventListener("ff:voice-settings",changed);
     window.addEventListener("ff:voice-preference",close);
     window.addEventListener("storage",preference);
@@ -246,7 +234,6 @@ export function VoiceControl({settings}:{settings:boolean}){
       window.removeEventListener("ff:page-retired",lock);
       window.removeEventListener("ff:privacy-locked",lock,true);
       window.removeEventListener("ff:privacy-unlocked",unlock);
-      window.removeEventListener("ff:standby-off",endAnswer);
       window.removeEventListener("ff:voice-settings",changed);
       window.removeEventListener("ff:voice-preference",close);
       window.removeEventListener("storage",preference);
@@ -265,6 +252,7 @@ export function VoiceControl({settings}:{settings:boolean}){
       }
       if(e.repeat||e.defaultPrevented||!enabled||settings||draft||e.code!=="Space"||e.ctrlKey||e.metaKey||
         document.querySelector("dialog[open]"))return;
+      if((e.target as Element)?.closest?.("#open-settings"))return;
       if(!e.altKey&&(e.target as Element)?.closest?.("input,textarea,select,button,[contenteditable],.xterm"))return;
       e.preventDefault();
       if(call.current)stop();else begin();
@@ -272,10 +260,9 @@ export function VoiceControl({settings}:{settings:boolean}){
     window.addEventListener("keydown",key,true);
     return ()=>window.removeEventListener("keydown",key,true);
   });
-  const playing=status==="正在播放";
   const manual=!!link&&!draft;
-  const state=draft?"confirm":notice||manual&&!status?"notice":muted?"muted":playing?"playing":"listening";
-  const caption=muted?"已静音":playing?"播报中":status;
+  const state=draft?"confirm":notice||manual&&!status?"notice":muted?"muted":status.length>7?"result":"listening";
+  const caption=muted?"已静音":status;
   return <>
     {enabled&&slot&&createPortal(<button type="button" className="voice-toggle" aria-label="语音助手"
       title="语音助手 (Alt+Space)" disabled={!!draft||!!status||busy} onClick={()=>begin()}><Wave/></button>,slot)}
