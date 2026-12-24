@@ -21,7 +21,7 @@ const base=process.argv[2];
     const field=p.locator("#group-chat-input");
     const opts=p.locator(".voice-options button");
     const chip=p.locator(".chat-chips .chat-chip");
-    await p.locator(".voice-toggle").waitFor();
+    await p.locator(".voice-command").waitFor();
     await field.fill("原组草稿");
     await p.locator(".chat-composer:has(#group-chat-input) input[type=file]").first()
       .setInputFiles({name:"retain.txt",mimeType:"text/plain",buffer:Buffer.from("local")});

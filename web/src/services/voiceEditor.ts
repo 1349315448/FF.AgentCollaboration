@@ -12,7 +12,7 @@ export interface Editor {
   ready:boolean; reply?:string; constrained:boolean;
   write:(draft:ChatDraft,caret:number)=>void;
   preview:(text:string)=>void; highlight?:(value:string)=>void;
-  submit:()=>Promise<void>;
+  submit:()=>Promise<boolean|undefined>;
   storedDraft:()=>ChatDraft|undefined;
   clearIf:(expected:ChatDraft)=>boolean;
 }
@@ -61,10 +61,12 @@ export function startDictation(){
   const start=field.selectionStart,end=field.selectionEnd;
   if(draft.mentions.some(m=>start<m.start+mentionText(m).length&&end>m.start))
     throw Error("请将光标移到成员标记之外");
-  const valid=()=>active()?.field===field && current?.draft.text===draft.text &&
+  const focused=document.activeElement===field;
+  const valid=()=>active()?.field===field && (!focused||document.activeElement===field) &&
+    current && sameDraft(current.draft,draft) && field.value===draft.text &&
     current.reply===editor.reply && field.selectionStart===start && field.selectionEnd===end;
   return {
-    valid,
+    valid,field,
     preview(text:string){if(valid())editor.preview(text);},
     clear(){editor.preview("");},
     insert(text:string){

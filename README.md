@@ -1,6 +1,6 @@
 # FF.AgentCollaboration
 
-当前工作台版本 **v1.3.10**。
+当前工作台版本 **v1.3.11**。
 
 [下载最新版工作台（Windows、macOS、Linux）](https://github.com/1349315448/FF.AgentCollaboration/releases/latest) · [信令服务与历史版本](https://github.com/1349315448/FF.AgentCollaboration/releases)
 

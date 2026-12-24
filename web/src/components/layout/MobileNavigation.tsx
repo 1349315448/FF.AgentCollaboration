@@ -4,6 +4,7 @@ import { navigation } from "../../services/navigation";
 import { remoteWorkbench } from "../../services/workbenchPage";
 import { useWorkbench } from "../../store/workbenchStore";
 import { TeamProposalControl } from "../dialogs/TeamProposalDialog";
+import {WorkspaceIcon} from "./WorkspaceIcon";
 import { topicCounts } from "./topicCounts";
 
 export type MobileSurface = "chat"|"terminal"|"topics"|"settings";
@@ -48,9 +49,9 @@ export function MobileNavigation({surface,select}:{surface:MobileSurface;select:
     };
   },[mobile]);
   return <nav className="mobile-navigation" aria-label="手机工作区" hidden={keyboardOpen}>
-    {([["chat","群聊"],["terminal","成员与终端"],["topics","小组"],["settings","设置"]] as const).map(([value,label])=>
+    {([["chat","群聊","bubbles"],["terminal","成员与终端","monitor"],["topics","小组","members"],["settings","设置","settings"]] as const).map(([value,label,icon])=>
       <button key={value} type="button" className="ui-button ui-button--ghost"
-        aria-pressed={surface===value} onClick={()=>{if(value==="chat" || value==="terminal")navigation.showWorkspaceSurface(value);select(value);}}>{label}</button>
+        aria-pressed={surface===value} onClick={()=>{if(value==="chat" || value==="terminal")navigation.showWorkspaceSurface(value);select(value);}}><WorkspaceIcon name={icon}/>{label}</button>
     )}
   </nav>;
 }

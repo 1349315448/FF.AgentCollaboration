@@ -1,5 +1,10 @@
 const markedEnvelope = "M2 7h12v9H2z M2.5 7.5l5.5 4 5.5-4 ";
 const paths = {
+  moreCircle:"M18.5 10a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0 M6 10h8m-4-4v8",
+  sendUp:"M10 17V3m-6 6 6-6 6 6",
+  bubbles:"M18 9a8 7 0 0 1-11 6.5L3 17l1-3.5A8 7 0 1 1 18 9Z M6.5 9h.15m3.3 0h.15m3.3 0h.15",
+  monitor:"M4 3h12a2 2 0 0 1 2 2v8H2V5a2 2 0 0 1 2-2 M10 13v4m-4 0h8",
+  members:"M11.4 6.7a3.3 3.3 0 1 1-6.6 0 3.3 3.3 0 1 1 6.6 0 M2 17a6.1 5.2 0 0 1 12.2 0 M14 4a3 3 0 0 1 0 5.7m1 2A5 5 0 0 1 18 17",
   mailRequest: markedEnvelope + "M16 1v5m-2.5-2.5h5",
   mailIncoming: markedEnvelope + "M18 1l-5 5m0-4v4h4",
   mailOutgoing: markedEnvelope + "M13 6l5-5m-4 0h4v4",

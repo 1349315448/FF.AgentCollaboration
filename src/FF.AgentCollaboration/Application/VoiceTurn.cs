@@ -13,11 +13,11 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
     Uri url,VoiceDiagnostic diagnostic,string mode,string? topic,string view)
 {
     private string? current=topic;
-    private readonly VoiceComposition composition=new(mode=="continuous");
-    private readonly Queue<string> recentTurns=new();
+    private VoiceComposition composition=new(mode=="continuous");
+    private Queue<string> recentTurns=new();
     // One live draft is independent of the six completed activities.
     private sealed record Closed(string Kind,string Result,long Time,(string Topic,string Member)? Target);
-    private readonly Queue<Closed> history=new();
+    private Queue<Closed> history=new();
     internal object[] History=>history.Select(x=>(object)new {kind=x.Kind,result=x.Result,time=x.Time}).ToArray();
     internal string? Preview=>composition.Preview;
     internal int Candidates=>composition.Count;
@@ -42,7 +42,17 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
         if(history.Count==6)history.Dequeue();
         history.Enqueue(new(kind,result,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),target));
     }
+    // Proposed changes stay private until this turn has a result. Records are immutable.
+    internal VoiceTurn Snapshot()
+    {
+        var copy=(VoiceTurn)MemberwiseClone();
+        copy.composition=composition.Snapshot();
+        copy.history=new(history);
+        copy.recentTurns=new(recentTurns);
+        return copy;
+    }
     internal void Forget(){Reset();history.Clear();}
+    internal void FinishDraft(){Reset();ReplyTo(null);}
     private void Reset()
     {
         composition.Clear();
@@ -100,7 +110,7 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
 
     internal async Task<VoiceResult> Execute(byte[] audio,Func<string,Task> stage,
         Func<VoiceNavigation,Task<object>> navigate,Func<Task<JsonObject>,Task<JsonObject>> wait,CancellationToken ct,
-        string? transcript,Func<Task<string?>>? transcribe)
+        string? transcript,Func<Task<string?>>? transcribe,string? earlier)
     {
         Calls=InputBytes=0;
         Recognitions=transcript==null?0:1;
@@ -121,6 +131,7 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
         var overview=gateway.Initial(owner,refs,current,activeView,ct);
         var instructions=VoiceProvider.Instructions(overview,options);
         if(mode=="continuous")instructions+=" 通话状态："+composition.Context+" 近轮："+string.Join("、",recentTurns)+" 现场："+scene;
+        if(earlier!=null)instructions+=" 语音包含上段未完成的指令和后续补充。以最后明示的收件人为准，明确改发时保留新正文，补一句时保留完整前文与补充。不要执行旧指令。";
         var messages=new List<object>{new {role="system",content=instructions},transcript==null?provider.Input(audio):new {role="user",content=transcript}};
         var recovering=false;
         var seen=new HashSet<string>();
@@ -185,7 +196,7 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
                     var final=verify?await Final():null;
                     if(verify && string.IsNullOrWhiteSpace(final) || args.Operation is "edit" or "revise" or "clear")
                         ManualOnly=true;
-                    var draft=gateway.Compose(owner,args,refs,composition,current,ct,final);
+                    var draft=gateway.Compose(owner,args,refs,composition,current,ct,final,earlier);
                     if(draft is VoicePrompt {Code:"incomplete"})
                         return new(recovering?"未记下完整正文，请重说":"正文边界不清，请核对后重说",Fallback:final);
                     if(recovering && (composition.Waiting || draft is VoiceEdit))ManualOnly=true;

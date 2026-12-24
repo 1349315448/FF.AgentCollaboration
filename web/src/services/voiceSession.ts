@@ -13,6 +13,7 @@ import {scene,composeSteps,confirmable,replyPost,startDictation,type Composition
 export type Mode="dictation"|"continuous";
 export interface RecallState {preview?:string; history:{kind:string;result:string;time:number}[];undo:boolean;target?:string}
 interface CallEvents {
+  partial?:(text:string)=>void;
   memory?:(state:RecallState)=>void;
   status:(text:string)=>void;
   link:(href:string)=>void;
@@ -75,7 +76,7 @@ export function callVoice(mode:Mode,events:CallEvents){
     window.addEventListener("blur",cancel);
     expiryHint=window.setTimeout(()=>{
       forget();
-      if(!ended&&!paused){queue.clear();events.status("请手动发送");}
+      if(!ended&&!processing){queue.clear();events.status("请手动发送");}
     },15000);
     return ticket;
   }
@@ -91,24 +92,44 @@ export function callVoice(mode:Mode,events:CallEvents){
   let flash=0;
   let switching:{id:string;controller:AbortController}|undefined;
   let mic:MediaStream|undefined,node:ScriptProcessorNode|undefined;
-  let ended=false,released=false,rate=0,samples=0,paused=false;
+  let ended=false,released=false,rate=0,samples=0,processing=false;
   let quiet=0,onset=0,capturing=false;
   let options:Composition|undefined;
   let quietNeeded=0;
+  let atOnset:string|undefined;
+  let heldResult:(()=>void)|undefined;
+  let obsolete=0,submitting=false,queued=false,joined=0;
+  // Invalidate locally first. Even a result already travelling back over the socket
+  // must not arm a ticket or mutate an editor after the user has spoken again.
+  function interrupt(merge:boolean){
+    const extend=merge && processing && !navigating;
+    heldResult=undefined;
+    obsolete=seq;
+    send("interrupt",extend?"merge":"reset");
+    if(!extend)joined=0;
+    clearTimeout(flash);forget();queue.clear();showChoices();
+    switching?.controller.abort();switching=undefined;
+    if(navigating){destination=selectedTopicId;navigating=false;}
+    processing=false;
+    events.status("聆听中");events.partial?.("");
+  }
   const leading:Float32Array[]=[];
   let connectTimeout=0,muted=false;
   function syncMic(){
-    mic?.getAudioTracks().forEach(track=>track.enabled=!muted&&!paused);
+    mic?.getAudioTracks().forEach(track=>track.enabled=!muted);
   }
   function reset(){
+    heldResult=undefined;
     quiet=onset=samples=0;capturing=false;leading.length=0;
   }
   function setMuted(value:boolean){
     if(ended)return;
     muted=value;
     if(muted){
-      if(capturing)send("discard");
-      reset();events.level?.(0);
+      if(!submitting)interrupt(false);
+      else if(capturing||queued)send("discard");
+      queued=false;joined=0;
+      reset();events.level?.(0);events.partial?.("");events.status("聆听中");
     }
     syncMic();
   }
@@ -122,7 +143,12 @@ export function callVoice(mode:Mode,events:CallEvents){
     ended=true;forget();reset();clearTimeout(expiry);dictation?.clear();queue.clear();
     window.removeEventListener("ff:voice-stop",cancel);
     window.removeEventListener("ff:voice-layout",layout);
-    if(dictation)document.removeEventListener("selectionchange",checkSelection);
+    if(dictation){
+      window.removeEventListener("blur",cancel);
+      dictation.field.removeEventListener("blur",checkSelection);
+      dictation.field.removeEventListener("select",checkSelection);
+      document.removeEventListener("selectionchange",checkSelection);
+    }
     events.choose();switching?.controller.abort();
     clearTimeout(connectTimeout);clearTimeout(flash);events.level?.(0);
     stopMic();
@@ -150,7 +176,7 @@ export function callVoice(mode:Mode,events:CallEvents){
   }
   function choose(list:Composition,index:number){
     // React may still display a previous list until the commit state renders.
-    if(ended||list!==options)return;
+    if(ended||muted||list!==options)return;
     update({preview:undefined});
     showChoices();queue.clear();
     clearTimeout(flash);
@@ -159,14 +185,14 @@ export function callVoice(mode:Mode,events:CallEvents){
       // The tail of the interrupted utterance must not start another instruction.
       quietNeeded=context.sampleRate*.2;
     }
-    paused=true;syncMic();reset();events.level?.(0);
+    processing=true;events.partial?.("");reset();events.level?.(0);
     send("choose",String(index));
   }
   function action(type:"undo"|"forget"){
-    if(ended||paused||!continuous)return;
+    if(ended||muted||processing||!continuous)return;
     if(capturing){send("discard");quietNeeded=context.sampleRate*.2;}
     clearTimeout(flash);forget();reset();showChoices();queue.clear();
-    paused=true;syncMic();
+    processing=true;events.partial?.("");
     if(type==="forget"){detach();update({preview:"",history:[],target:undefined});}
     send(type);
   }
@@ -176,14 +202,17 @@ export function callVoice(mode:Mode,events:CallEvents){
   }
   function commit(){
     if(options){showChoices();update({preview:undefined});}
+    if(submitting){queued=true;return;}
     if(continuous)queue.clear();
-    paused=true;syncMic();reset();events.level?.(0);
+    queued=false;
+    joined+=samples;
+    processing=true;reset();events.level?.(0);
     if(continuous)send("reply",replyPost());
     send("commit");events.status(continuous?"理解中":"转写中");
   }
   // Detect sentence boundaries locally. Send no silent idle stream and never commit a partial muted phrase.
   function push(data:Float32Array){
-    if(ended||released||muted||paused||!rate)return;
+    if(ended||released||muted||!rate)return;
     if(!continuous && samples>context.sampleRate*55){release();return;}
     const level=microphoneLevel(data);
     if(quietNeeded>0){
@@ -194,16 +223,33 @@ export function callVoice(mode:Mode,events:CallEvents){
     if(continuous&&!capturing){
       leading.push(data.slice());
       if(leading.length*data.length>context.sampleRate*.38)leading.shift();
+      if(!onset&&level>.22)atOnset=grant?.ticket;
       onset=level>.22?onset+data.length:0;
+      if(!onset&&heldResult){
+        const release=heldResult;
+        heldResult=undefined;
+        release();
+      }
       if(onset<context.sampleRate*.10)return;
+      if(processing&&!submitting)interrupt(true);
+      if(!submitting){clearTimeout(flash);events.status("聆听中");}
+      if(!queued)send("listen",undefined,atOnset);
       capturing=true;
       for(const chunk of leading)append(chunk);
       leading.length=0;
       return;
     }
+    if(continuous && samples+joined>=context.sampleRate*25){
+      if(submitting){finish("语音过长，请核对草稿");return;}
+      interrupt(false);reset();quietNeeded=context.sampleRate*.2;
+      events.status("请分段重说");return;
+    }
     append(data);
     quiet=level===0?quiet+data.length:0;
-    if(continuous && (quiet>context.sampleRate*.75||samples>=context.sampleRate*25))commit();
+    if(continuous && quiet>context.sampleRate*1.25){
+      if(submitting){queued=true;capturing=false;quiet=onset=0;}
+      else commit();
+    }
   }
   function append(data:Float32Array){
     samples+=data.length;
@@ -219,23 +265,34 @@ export function callVoice(mode:Mode,events:CallEvents){
   }
   function resume(text:string,hint="聆听中"){
     clearTimeout(flash);
+    processing=false;joined=0;events.partial?.("");
     events.status(text||hint);
     if(text)voiceFeedback();
-    flash=window.setTimeout(()=>{
-      if(ended)return;
-      paused=false;syncMic();events.silence(-1);
-      if(text)flash=window.setTimeout(()=>{if(!paused)events.status(recall.preview?"已超时，请复制或丢弃":"聆听中");},4500);
-      else events.status(hint);
-    },text?500:0);
+    events.silence(-1);
+    if(text)flash=window.setTimeout(()=>{if(!processing)events.status(recall.preview?"已超时，请复制或丢弃":"聆听中");},4500);
   }
   function connect(){
     const channel=openWorkbenchSocket(url);
     socket=channel;
     connectTimeout=window.setTimeout(()=>{if(!rate)finish("已断开");},12000);
-    channel.onmessage=e=>{
+    const receive=(e:MessageEvent)=>{
       if(ended)return;
       const msg=JSON.parse(e.data);
-      if(msg.seq!==undefined && msg.seq!==seq)return;
+      if(continuous && msg.type==="partial"){
+        if(!muted&&capturing&&msg.seq===seq+1)events.partial?.(msg.text);
+        return;
+      }
+      if(msg.seq!==undefined && (msg.seq!==seq||msg.seq<=obsolete))return;
+      if(continuous && muted && msg.type!=="end" && msg.type!=="ready")return;
+      if(msg.type==="compose"||msg.type==="turn"||msg.type==="confirmed"){
+        joined=0;events.partial?.("");
+      }
+      // Don't apply a result while deciding whether a sound is a click or speech.
+      // There is at most one outstanding action. Retire this slot on real speech.
+      if(continuous&&processing&&!capturing&&onset>0&&["compose","turn","navigate","confirmed"].includes(msg.type)){
+        heldResult=()=>receive(e);
+        return;
+      }
       if(msg.history)update({history:msg.history});
       if(msg.type==="ready"){
         clearTimeout(connectTimeout);
@@ -247,7 +304,7 @@ export function callVoice(mode:Mode,events:CallEvents){
         finish(dictation.insert(msg.text));
       }else if(continuous && msg.type==="forgotten"){
         detach();update({target:undefined});
-        if(!paused)events.status(recall.preview?"已超时，请复制或丢弃":"聆听中");
+        if(!processing)events.status(recall.preview?"已超时，请复制或丢弃":"聆听中");
       }else if(continuous && msg.type==="compose"){
         forget();
         if(!snapshot?.valid()){finish("页面或选区已改变，未写入");return;}
@@ -279,13 +336,20 @@ export function callVoice(mode:Mode,events:CallEvents){
       }else if(continuous && msg.type==="confirmed"){
         const pending=grant;
         forget();
-        const editor=pending && msg.ticket===pending.ticket && paused && performance.now()<pending.until &&
+        const editor=pending && msg.ticket===pending.ticket && processing && performance.now()<pending.until &&
           confirmable(pending.draft);
         if(!editor){finish("请手动发送");return;}
         // No send step exists until the matching ASR receipt arrives.
         queue.switchTo({label:"发送并核实",run:async()=>{
-          finish();
-          await editor.submit();
+          submitting=true;
+          const sent=await editor.submit();
+          submitting=false;
+          if(ended)return;
+          if(!sent){finish("未确认入列，请核对草稿");return;}
+          detach();batch=0;snapshot=undefined;
+          update({preview:undefined,target:undefined});
+          resume("");
+          if(queued&&!capturing)commit();
         }});
       }else if(msg.type==="stage"){
         clearTimeout(flash);
@@ -295,7 +359,10 @@ export function callVoice(mode:Mode,events:CallEvents){
         if(msg.reset)detach();
         update({preview:msg.preview??undefined,target:msg.reset?undefined:recall.target});
         if(msg.text)resume(msg.text);
-        else flash=window.setTimeout(()=>resume(""),1800);
+        else {
+          processing=false;
+          flash=window.setTimeout(()=>resume(""),1800);
+        }
       }else if(continuous && msg.type==="navigate"){
         detach();update({preview:undefined,target:undefined});
         switching?.controller.abort();
@@ -308,9 +375,9 @@ export function callVoice(mode:Mode,events:CallEvents){
         };
         navigating=true;
         void openVoiceView(msg,controller.signal,events.link).then(ok=>{
-          if(ok)destination=topicId;
+          if(ok&&!controller.signal.aborted)destination=topicId;
           receipt(ok);
-        },()=>receipt(false)).finally(()=>{navigating=false;});
+        },()=>receipt(false)).finally(()=>{if(!controller.signal.aborted)navigating=false;});
       }else if(msg.type==="navigationExpired"&&switching?.id===msg.requestId){
         switching?.controller.abort();switching=undefined;
       }
@@ -322,6 +389,7 @@ export function callVoice(mode:Mode,events:CallEvents){
         if(failed)voiceFeedback();
       }
     };
+    channel.onmessage=receive;
     channel.onclose=channel.onerror=()=>{
       if(!ended){finish("已断开");voiceFeedback();}
     };
@@ -345,7 +413,10 @@ export function callVoice(mode:Mode,events:CallEvents){
   window.addEventListener("ff:voice-stop",cancel);
   window.addEventListener("ff:voice-layout",layout);
   if(dictation){
+    window.addEventListener("blur",cancel);
     expiry=window.setTimeout(release,55000);
+    dictation.field.addEventListener("blur",checkSelection);
+    dictation.field.addEventListener("select",checkSelection);
     document.addEventListener("selectionchange",checkSelection);
   }
   void capture();

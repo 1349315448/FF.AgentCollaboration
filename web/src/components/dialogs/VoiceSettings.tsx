@@ -17,7 +17,7 @@ interface ServiceFields {
 interface Profile extends ServiceFields { id:string; name:string }
 interface Options extends ServiceFields {
   addressAs?:string;style?:string;tone?:string;
-  enabled:boolean; defaultMode:string; silenceHangupSeconds:number; maxCallSeconds:number;
+  enabled:boolean; dictationEnabled:boolean; defaultMode:string; silenceHangupSeconds:number; maxCallSeconds:number;
   allowRemoteVoice:boolean; allowedTopicIds:string[];
   profileId:string;profileName:string;profiles?:Profile[];version:string;
 }
@@ -139,12 +139,14 @@ function Service(){
   }
   return <form className="ui-section" onSubmit={e=>{e.preventDefault();void save();}}>
     <fieldset disabled={!local||busy}>
-      <div className="voice-row"><strong>语音助手</strong><label><input type="checkbox" checked={data.enabled}
+      {(["enabled","dictationEnabled"] as const).map(key=>
+        <div className="voice-row" key={key}><strong>{key==="enabled"?"语音助手":"语音输入"}</strong>
+        <label><input type="checkbox" checked={data[key]} aria-label={key==="enabled"?"启用语音助手":"启用语音输入"}
         onChange={e=>{
           if(e.target.checked&&!picked&&data.version==="initial"&&!data.allowedTopicIds.length){
-            pick(true);patch({enabled:true,allowedTopicIds:topics.map(t=>t.id)});
-          }else patch({enabled:e.target.checked});
-        }}/> 启用</label></div>
+            pick(true);patch({[key]:true,allowedTopicIds:topics.map(t=>t.id)});
+          }else patch({[key]:e.target.checked});
+        }}/> 启用</label></div>)}
       <small>语音发送至所选服务商，可能产生费用。请在安静环境使用。{!local&&"请在主电脑修改。"}</small>
       <div className="voice-profiles">
         <div className="voice-row"><strong>当前使用</strong><span>{active?.name??data.profileName}</span></div>
@@ -181,7 +183,7 @@ function Service(){
       {data.endpoint&&<label>实时听写地址（同源 WSS）
         <input value={data.asrEndpoint??""} placeholder="自定义线路需填写，不含查询参数"
           onChange={e=>edit({asrEndpoint:e.target.value})}/></label>}
-      <small>波形键只听写。{data.provider==="qwen"?"百炼使用 qwen3-asr-flash-realtime。选 qwen3.8-flash 时，空格指令先转写再分析文字。":"OpenAI 使用 gpt-live-transcribe。"} 空格启动助手，派单只填入草稿，需手动发送。</small>
+      <small>按住麦克风说话，松开只填入文字。{data.provider==="qwen"?"百炼使用 qwen3-asr-flash-realtime。选 qwen3.8-flash 时，空格指令先转写再分析文字。":"OpenAI 使用 gpt-live-transcribe。"} 点波形或按空格启动连续助手，符合条件的草稿可另说「确认发送」。</small>
       <label>API Key {data.hasKey?"····"+(data.keySuffix??""):"未配置"}
         <input autoComplete="new-password" type="password" disabled={clear} value={key}
           placeholder={!local?"仅主电脑可修改":data.hasKey?"留空保留本配置的密钥":"输入此配置的密钥"} onChange={e=>{replace(e.target.value);message("");}}/></label>

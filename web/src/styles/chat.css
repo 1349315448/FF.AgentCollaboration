@@ -282,10 +282,10 @@
 .pane-composer .chat-address {background:color-mix(in srgb, var(--accent) 16%, transparent);border-radius:4px}
 .pane-composer .chat-reference {background:color-mix(in srgb, var(--collab-peer) 16%, transparent);border-radius:4px}
 .pane-composer .chat-composer-tools {flex:none; gap:1px; padding:2px 3px;}
-.pane-composer .chat-composer-tools > .text-button {width:24px;height:24px;}
+.pane-composer :is(.chat-composer-tools,.chat-extra-tools) > .text-button {width:24px;height:24px;}
 .chat-composer-tools {display:flex;align-items:center;gap:3px;padding:2px 6px 4px}
-.chat-composer-tools > .text-button {width:27px;height:27px;display:grid;place-items:center;padding:0;border-radius:5px;font-size:14px}
-.chat-composer-tools > .text-button[aria-expanded=true] {background:var(--raised);color:var(--text)}
+:is(.chat-composer-tools,.chat-extra-tools) > .text-button {width:27px;height:27px;display:grid;place-items:center;padding:0;border-radius:5px;font-size:14px}
+:is(.chat-composer-tools,.chat-extra-tools) > .text-button[aria-expanded=true] {background:var(--raised);color:var(--text)}
 .chat-composer-tools svg {width:16px;height:16px}
 .chat-composer-tools .chat-send {margin-left:auto;min-width:52px;min-height:26px;border-radius:5px;background:var(--raised);border-color:var(--line);font-size:var(--font-control)}
 .chat-composer-tools .chat-send:not(:disabled) {color:var(--accent-text);font-weight:600}
@@ -603,3 +603,5 @@
 .chat-progress-line .chat-trace-live-text {flex:1;text-align:left}
 .chat-trace-panel .chat-trace-answer {border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
 @media(max-width:540px){.chat-progress-line .chat-trace-toggle,.chat-progress-line .progress-alerts {gap:3px;padding-inline:2px;font-size:11px}}
+
+.chat-extra-tools {display:contents}

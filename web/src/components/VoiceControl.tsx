@@ -5,10 +5,11 @@ import {pageId,fullControlWorkbench} from "../services/workbenchPage";
 import type {StepStatus} from "../services/voiceQueue";
 import {callVoice,type RecallState} from "../services/voiceSession";
 import type {Composition} from "../services/voiceEditor";
+import {VoiceHold} from "./VoiceHold";
+import {useMobileViewport} from "../services/mobileViewport";
 import "../styles/voiceControl.css";
 
-
-interface Options {enabled:boolean;addressAs?:string}
+interface Options {enabled:boolean;dictationEnabled:boolean;addressAs?:string}
 function api<T>(route:string,body?:unknown){
   return request<T>("/voice/"+route,{method:body?"POST":"GET",headers:{"X-FF-View":pageId},body});
 }
@@ -64,6 +65,9 @@ function Wave(){
 }
 
 export function VoiceControl({settings}:{settings:boolean}){
+  const mobile=useMobileViewport();
+  const [partial,subtitle]=useState("");
+  const [input,setInput]=useState(false);
   const [enabled,enable]=useState(false),[muted,mute]=useState(false);
   const [link,offer]=useState("");
   const [steps,setSteps]=useState<StepStatus[]>([]),[expanded,expand]=useState(false);
@@ -75,7 +79,7 @@ export function VoiceControl({settings}:{settings:boolean}){
   const call=useRef<ReturnType<typeof callVoice>|null>(null);
   const meter=useRef<HTMLSpanElement>(null);
   function level(value:number){
-    const el=meter.current;
+    const el=call.current?.dictating&&mobile?document.querySelector<HTMLElement>(".hold-wave"):meter.current;
     if(!el)return;
     el.dataset.sound=String(value>0);
     el.style.setProperty("--volume",String(value));
@@ -84,13 +88,15 @@ export function VoiceControl({settings}:{settings:boolean}){
     if(!memory?.preview||window.confirm("未落稿文字将丢弃。结束指令吗？"))call.current?.cancel();
   }
   function done(text:string){
-    call.current=null;remember(undefined);expand(false);label("");note(text);
-    if(text==="额度已尽"||text==="无权限")enable(false);
+    call.current=null;subtitle("");remember(undefined);expand(false);label("");note(text);
+    if(text==="额度已尽"){enable(false);setInput(false);}
   }
   function begin(dictate=false){
-    if(call.current||!enabled||document.hidden||settings)return;
+    if(call.current||!(dictate?input:enabled)||document.hidden||settings)return;
     count(-1);mute(false);note("");offer("");label("连接中");
-    try{call.current=callVoice(dictate?"dictation":"continuous",{end:done,memory:remember,status:label,level,silence:count,link:offer,choose,steps:labels=>{setSteps(labels);if(!labels.length)expand(false);}});}
+    try{call.current=callVoice(dictate?"dictation":"continuous",{end:done,partial:subtitle,memory:remember,status:label,level,silence:count,link:offer,choose,steps:labels=>{setSteps(labels);if(!labels.length)expand(false);}});
+      return call.current;
+    }
     catch(e){done((e as Error).message||"此浏览器不支持语音通话");}
   }
   useEffect(()=>{
@@ -119,13 +125,14 @@ export function VoiceControl({settings}:{settings:boolean}){
       if(locked)return;
       const version=++seq;
       if(!pageId||document.getElementById("connection")?.dataset.state!=="online"){
-        close();enable(false);return;
+        close();enable(false);setInput(false);return;
       }
       void api<Options>("availability").then(data=>{
         if(version!==seq)return;
-        if(!data.enabled)close();
+        if(!(call.current?.dictating?data.dictationEnabled:data.enabled))close();
+        setInput(data.dictationEnabled);
         enable(data.enabled);
-      }).catch(()=>{if(version===seq){enable(false);close();}});
+      }).catch(()=>{if(version===seq){enable(false);setInput(false);close();}});
     }
     const el=document.getElementById("connection");
     let online=el?.dataset.state==="online";
@@ -134,7 +141,7 @@ export function VoiceControl({settings}:{settings:boolean}){
       if(next!==online){online=next;refresh();}
     });
     let locked=false;
-    function lock(){locked=true;seq++;enable(false);close();}
+    function lock(){locked=true;seq++;enable(false);setInput(false);close();}
     function unlock(){if(locked){locked=false;refresh();}}
     window.addEventListener("ff:page-retired",lock);
     // main.tsx unmounts the workbench synchronously in its bubble listener.
@@ -166,7 +173,7 @@ export function VoiceControl({settings}:{settings:boolean}){
       }
       if(e.repeat||e.defaultPrevented||!enabled||settings||e.code!=="Space"||e.ctrlKey||e.metaKey||
         document.querySelector("dialog[open]"))return;
-      if((e.target as Element)?.closest?.("#open-settings"))return;
+      if(call.current?.dictating||(e.target as Element)?.closest?.("#open-settings,.voice-toggle"))return;
       if(!e.altKey&&(e.target as Element)?.closest?.("input,textarea,select,button,[contenteditable],.xterm"))return;
       e.preventDefault();
       if(call.current)stop();else begin();
@@ -176,17 +183,27 @@ export function VoiceControl({settings}:{settings:boolean}){
   });
   const manual=!!link;
   const dictating=call.current?.dictating;
+  const assistant=slot?.closest(".chat-compose-box")?.querySelector("#assistant-slot");
+  const surface=slot?.closest(".chat-compose-box")?.querySelector("#voice-surface");
   const [head,next]=steps;
   const state=choices||expanded||memory?.preview?"choices":notice||manual&&!status?"notice":head?"queue":muted?"muted":status.length>7?"result":"listening";
   const caption=muted?"已静音":head?.label??status;
+  const listening=caption==="聆听中"||!!head&&!head.running;
   const pending=!expanded && head?.running && next ? "待执行 "+next.label : "";
   return <>
-    {enabled&&slot&&createPortal(<><button type="button" className="voice-toggle"
-      aria-label={dictating?"完成听写":"语音听写"} aria-pressed={!!dictating}
-      title={dictating?"完成听写":"听写到光标处 · 空格启动语音助手"} disabled={!!status&&!dictating}
-      onMouseDown={e=>e.preventDefault()} onClick={()=>dictating?call.current?.release():begin(true)}><Wave/></button>
-      <button type="button" className="voice-command" disabled={!!status} onClick={()=>begin()} aria-label="语音指令">指令</button></>,slot)}
-    {(notice||status||manual)&&<VoiceIsland kind={state}>
+    {mobile&&assistant&&dictating&&createPortal(<span className="voice-inline-status" role="status">{status}</span>,assistant)}
+    {enabled&&assistant&&createPortal(<>
+      {mobile&&status&&!dictating&&(partial||listening||muted)&&<span className="assistant-bubble" title={partial||(muted?"已静音":"正在聆听")}><Wave/>
+        <span>{partial||(muted?"已静音":"正在聆听")}</span></span>}
+      <button type="button" className="voice-command" disabled={!!dictating}
+      aria-pressed={!!status&&!dictating} aria-label="语音助手" title={status?"结束语音助手":"连续语音助手 · Space"}
+      onMouseDown={e=>e.preventDefault()} onClick={()=>call.current?stop():begin()}><Wave/>{!mobile&&"助手"}</button></>,assistant)}
+    {input&&slot&&createPortal(<VoiceHold mode={mobile?"append":"desktop"} begin={()=>begin(true)}
+      disabled={!!status&&!dictating}/>,slot)}
+    {input&&mobile&&surface&&createPortal(<VoiceHold mode="surface" begin={()=>begin(true)}
+      disabled={!!status&&!dictating}/>,surface)}
+    {!(mobile&&dictating)&&(notice||status||manual)&&<VoiceIsland kind={state}>
+      {!mobile&&partial&&<span className="voice-caption">{partial}</span>}
       {manual&&<a className="voice-link" href={link} target="_blank" rel="noopener noreferrer" onClick={()=>offer("")}>打开链接</a>}
       {!choices&&memory?.preview&&<div className="voice-options voice-preview">
         <strong>未落稿 · 结束前请复制</strong>
@@ -212,8 +229,8 @@ export function VoiceControl({settings}:{settings:boolean}){
         <button type="button" onMouseDown={e=>e.preventDefault()} onClick={stop}>移除待办并结束指令</button>
       </div>}
       {manual&&!status?null:notice?<span className="voice-notice" title={notice}>{notice}</span>:<>
-        <button type="button" className="voice-body" onMouseDown={e=>e.preventDefault()} aria-label={dictating?"完成听写":muted?"取消静音":"静音"} aria-pressed={muted}
-          title={dictating?"完成听写":muted?"取消静音":"静音"} onClick={()=>{if(dictating){call.current?.release();return;}call.current?.setMuted(!muted);mute(!muted);}}>
+        <button type="button" className="voice-body" onMouseDown={e=>e.preventDefault()} disabled={dictating} aria-label={dictating?"语音输入":muted?"取消静音":"静音"} aria-pressed={muted}
+          title={dictating?"松开转写":muted?"取消静音":"静音"} onClick={()=>{call.current?.setMuted(!muted);mute(!muted);}}>
           <span ref={meter} className="voice-wave voice-meter" aria-hidden="true"><i/><i/><i/><i/><i/></span>
           <span className="voice-state" data-running={!!head?.running}>
             <span className="voice-current" title={head?.label}>

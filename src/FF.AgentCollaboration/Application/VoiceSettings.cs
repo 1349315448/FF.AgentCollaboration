@@ -9,7 +9,11 @@ internal record VoiceOptions(bool Enabled=false,string Provider="openai",string?
     int MaxCallSeconds=120,decimal? MonthlyBudgetHint=null,bool AllowRemoteVoice=false,
     string[]? AllowedTopicIds=null,string? ApiKey=null,bool ClearKey=false,
     string? ProfileId=null,string? ProfileName=null,string? Version=null,
-    string? AddressAs=null,string? Style=null,string? Tone=null,string? AsrEndpoint=null);
+    string? AddressAs=null,string? Style=null,string? Tone=null,string? AsrEndpoint=null,bool? DictationEnabled=null)
+{
+    // Existing installations used one switch for both modes.
+    internal bool InputEnabled=>DictationEnabled??Enabled;
+}
 
 // The selected service stays in the original fields. Only the protected store can supply other keys.
 internal sealed record VoiceStore : VoiceOptions
@@ -43,7 +47,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
     }
 
     internal static object View(VoiceStore value,bool local) => new {
-        value.Enabled,value.Provider,value.Model,
+        value.Enabled,dictationEnabled=value.InputEnabled,value.Provider,value.Model,
         value.Endpoint,value.AsrEndpoint,value.WorkspaceId,value.DefaultMode,value.AddressAs,style=value.Style??"concise",value.Tone,
         value.SilenceHangupSeconds,value.MaxCallSeconds,value.MonthlyBudgetHint,value.AllowRemoteVoice,
         value.AllowedTopicIds,hasKey=value.ApiKey!=null,keySuffix=VoiceProfile.Suffix(value.ApiKey),
@@ -52,7 +56,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
     };
 
     internal void Disable(WorkbenchStore db,VoiceStore current)=>
-        setting.Save(db,current with {Enabled=false,Version=Guid.NewGuid().ToString("N")});
+        setting.Save(db,current with {Enabled=false,DictationEnabled=false,Version=Guid.NewGuid().ToString("N")});
 
     internal const string KeyMismatch="更换服务商、地址或 Workspace ID 时，请重新输入或清空本配置的密钥";
     private static WorkbenchError Stale()=>new("语音配置已变更，请重新打开设置后再试",WorkbenchFailure.Conflict);
@@ -111,7 +115,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
             ProfileId=prior?.Id??Guid.NewGuid().ToString("N"),ProfileName=name,Version=Guid.NewGuid().ToString("N"),
             Provider=input.Provider,AsrEndpoint=asr,Endpoint=endpoint,Model=model,WorkspaceId=workspace,ApiKey=key,
             MonthlyBudgetHint=input.MonthlyBudgetHint,Alternatives=profiles.Where(p=>p.Id!=id).ToArray(),
-            Enabled=input.Enabled,AllowedTopicIds=ids,AllowRemoteVoice=input.AllowRemoteVoice,
+            Enabled=input.Enabled,DictationEnabled=input.DictationEnabled??old.DictationEnabled??input.Enabled,AllowedTopicIds=ids,AllowRemoteVoice=input.AllowRemoteVoice,
             DefaultMode=input.DefaultMode,SilenceHangupSeconds=input.SilenceHangupSeconds,MaxCallSeconds=input.MaxCallSeconds
         };
         setting.Save(db,saved);

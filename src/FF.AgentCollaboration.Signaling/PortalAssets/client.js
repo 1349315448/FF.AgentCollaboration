@@ -405,6 +405,7 @@ async function connect(ticket,relayOnly=false,fallbackReason) {
     if (response) {
       tunnel.diagnostic=response.diagnostic;
       if(response.rtc) {
+        tunnel.canRtc=!!response.compact && typeof globalThis.RTCPeerConnection==="function";
         try { await tunnel.negotiate(response.iceServers || [],relayOnly || !response.compact,fallbackReason); }
         catch (error) { socket.close(); throw error; }
       }
@@ -482,9 +483,8 @@ function waitForWorkbench(frame,tunnel,reused=false) {
     const signal=tunnel.closed.signal;
     const bar=document.getElementById("transfer");
     const meter=bar.querySelector("progress"),percent=bar.querySelector("output");
-    const delay=document.getElementById("load-delay"),retry=delay.querySelector("button");
-    const start=Date.now();
-    let deadline,elapsed,finished=false,phase=reused?1:0,displayed;
+    const route=document.getElementById("switch-route");
+    let deadline,finished=false,phase=reused?1:0,displayed;
     function draw(text,value){
       progress(text,true);
       if(value===undefined) meter.removeAttribute("value");
@@ -497,18 +497,19 @@ function waitForWorkbench(frame,tunnel,reused=false) {
       draw(next===1?"正在同步工作台…":"正在同步群聊…");
     }
     draw(reused?"正在同步工作台…":"正在加载工作台…");
-    function showDelay(){
-      if(finished)return;
-      delay.hidden=false;
-      delay.querySelector("span").textContent="已等待 "+Math.floor((Date.now()-start)/1000)+" 秒";
-      elapsed=setTimeout(showDelay,1000);
+    // Only switch a negotiated route. Reuse the browser reservation and drafts,
+    // never the old encrypted stream or its in-flight requests.
+    const direct=!!tunnel.rtcChannel;
+    if(direct || tunnel.canRtc){
+      route.textContent=direct?"切换为中继连接":"切换为 WebRTC";
+      route.hidden=false;
+      route.onclick=()=>{
+        if(finished||signal.aborted)return;
+        tunnel.restartRequested=true;
+        tunnel.restartRelay=direct;
+        finish(new Error("正在切换连接…"));
+      };
     }
-    elapsed=setTimeout(showDelay,8000);
-    retry.onclick=()=>{
-      if(finished)return;
-      tunnel.restartRequested=true;
-      finish(new Error("正在重新连接…"));
-    };
     function stalled(){
       if(finished)return;
       if(tunnel.rtcChannel) tunnel.loseRtc("dc_load_timeout");
@@ -559,9 +560,8 @@ function waitForWorkbench(frame,tunnel,reused=false) {
       if(finished)return;
       finished=true;
       clearTimeout(cap);
-      clearTimeout(elapsed);
-      delay.hidden=true;
-      retry.onclick=null;
+      route.hidden=true;
+      route.onclick=null;
       tunnel.onLoadRequest=null;
       clearTimeout(deadline);
       observer?.disconnect();
@@ -655,7 +655,7 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
     loading.hidden=true;
     opening = false;
     button.disabled = false;
-    if (tunnel?.restartRequested) void open(credential,relayOnly,releaseBrowser);
+    if (tunnel?.restartRequested) void open(credential,tunnel.restartRelay,releaseBrowser);
     else if (relayRetry) void open(relayRetry,true,releaseBrowser,tunnel.rtcReason,retried);
     else openFromHash();
   }

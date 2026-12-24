@@ -37,11 +37,16 @@ require('fs').mkdirSync(out,{recursive:true});
    const root=page.locator('.voice-settings');
    await root.locator('input[type=password]').waitFor();
    assert.equal(await root.locator('input[type=password]').inputValue(),'');
-   const enabled=root.getByLabel("启用",{exact:true});
+   const enabled=root.getByLabel("启用语音助手",{exact:true}),typing=root.getByLabel("启用语音输入",{exact:true});
    const own=root.locator("label").filter({hasText:"设计组 ·"}).locator("input"),other=root.locator("label").filter({hasText:"其他组 ·"}).locator("input");
    if(process.argv.includes("--first")){
      assert(!await enabled.isChecked()&&!await own.isChecked()&&!await other.isChecked());
+     assert(!await typing.isChecked());
+     await typing.check();
+     assert(!await enabled.isChecked()&&await own.isChecked());
      await enabled.check();
+     await typing.uncheck();
+     assert(await enabled.isChecked());
      assert(await own.isChecked()&&await other.isChecked());
      await other.uncheck();await enabled.uncheck();await enabled.check();
      assert(!await other.isChecked());

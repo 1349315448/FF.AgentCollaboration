@@ -120,6 +120,33 @@ function mockHost(mode) {
       await page.screenshot({path:path.join(out,mode+".png")});
       await page.close();
     }
+    for(const [width,theme] of [[390,"dark"],[390,"light"],[1440,"dark"],[1440,"light"]]){
+      const page=await browser.newPage({viewport:{width,height:844},hasTouch:true,colorScheme:theme});
+      page.setDefaultTimeout(9000);
+      await page.addInitScript(mockHost,"normal");
+      await page.route("**/*",route=>{
+        const url=new URL(route.request().url());
+        if(url.origin!=="https://fixture.invalid")return route.abort();
+        if(url.pathname==="/portal/app")return route.fulfill({contentType:"text/html",body:"<div></div>"});
+        const file=url.pathname==="/portal"?"index.html":path.basename(url.pathname);
+        return route.fulfill({path:path.join(assets,file),headers:{"Content-Security-Policy":csp}});
+      });
+      await page.goto("https://fixture.invalid/portal");
+      await page.evaluate(()=>window.path="direct-lan");
+      await page.fill("#code","0".repeat(32)+"."+"0".repeat(64));
+      await page.locator("#pair button").click();
+      for(const [i,label] of ["中继连接"," WebRTC","中继连接"].entries()){
+        const button=page.getByRole("button",{name:"切换为"+label});
+        await button.waitFor();
+        assert.equal(await page.locator("#loading button").count(),0);
+        assert((await button.boundingBox()).y<(await page.locator("footer a").boundingBox()).y);
+        await page.screenshot({path:path.join(out,width+"-"+theme+"-"+i+".png")});
+        if(i<2)await button.tap();
+      }
+      assert.deepEqual(await page.evaluate(()=>choices.map(c=>c[0])),[true,false,true]);
+      console.log("PASS negotiated directions",width,theme);
+      await page.close();
+    }
     for(const [routeKind,label] of [["silent",""],["stuck",""],["throws",""],["load-stall",""],["direct-lan","内网直连"],["direct-wan","WebRTC 公网直连"],["turn-relay","TURN 中继"],["empty","加密信令通道"],["late","加密信令通道"]]){
       const direct=routeKind!=="empty" && routeKind!=="late";
       const theme=routeKind==="silent"?"light":direct?"dark":"light";

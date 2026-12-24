@@ -33,11 +33,13 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   update:(d:ChatDraft,finish?:boolean)=>void; sent:()=>void; archived:boolean; switching:boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
+  const lineProbe=useRef<HTMLSpanElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
   const edit = useRef<BeforeEdit|null>(null);
   const compositionStart = useRef<number|null>(null);
   const caret = useRef<number|null>(null);
   const [mode,setMode] = useState<Marker|"emoji"|null>(null);
+  const [more,setMore]=useState(false);
   const [sheet,setSheet] = useState(false);
   const mobile=useMobileViewport();
   const [composing,setComposing]=useState(false);
@@ -176,7 +178,8 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   useEffect(()=>{
     const field=input.current!;
     const stopOnChange=(e:Event)=>{
-      if(e.target!==field && !(e.target as Element).closest("#voice-tools-slot,.chat-send"))stopVoice();
+      if((e.target as Element).closest(".voice-command"))setMore(false);
+      if(e.target!==field && !(e.target as Element).closest("#voice-tools-slot,#assistant-slot,#voice-surface,.chat-send"))stopVoice();
     };
     const onChange=(event:Event)=>{if(event.target!==field)stopVoice();};
     const form=field.form!;
@@ -471,7 +474,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
       if(draft.text.trim()===mentionText(draft.mentions.find(m=>m.marker==="@")!) &&
         !draft.files.length&&!reused.length){setError("请继续口述或输入消息");input.current?.focus();return;}
     }
-    stopVoice();
+    if(!spoken)stopVoice();
     const expiredReused=reused.filter(a=>a.expired);
     if (expiredReused.length) {
       setError(`原附件已过期，请先点击「×」移除过期附件（${expiredReused.map(a=>a.name).join("、")}），再重新选择或直接发送。`);
@@ -521,6 +524,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
       if (!input.current?.isConnected || !canSendChat(topic.id)) return;
       await post("/topics/"+topic.id+"/chat",body,requestId);
       if(spoken)toast("消息已入列","success");
+      return true;
     } catch(e) {setError((e as Error).message);}
     finally {submitting.current=false;setBusy(false);}
   }
@@ -552,10 +556,31 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     return layout;
   },[topic.id]);
 
+  // Keep measuring the compact column when expanded so a line cannot toggle between both layouts.
+  function fitMobileDraft(){
+    const field=input.current,probe=lineProbe.current;
+    if(!field||!probe?.clientWidth)return;
+    probe.parentElement!.toggleAttribute("data-wide",field.value.includes("\n")||probe.scrollWidth>probe.clientWidth);
+    field.style.height="auto";
+    if(field.value)field.style.height=field.scrollHeight+"px";
+  }
+  useLayoutEffect(fitMobileDraft,[mobile,draft.text]);
+  useLayoutEffect(()=>{
+    const field=input.current,probe=lineProbe.current;
+    if(!field||!probe)return;
+    const box=probe.parentElement!;
+    const observer=new ResizeObserver(fitMobileDraft);
+    observer.observe(probe);
+    return ()=>{observer.disconnect();box.removeAttribute("data-wide");field.style.removeProperty("height");};
+  },[mobile]);
+  const recipientButton=<button type="button" className="text-button chat-at" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
+          aria-expanded={pickerMarker==="@"}
+          onClick={()=>openMembers("@")}>@</button>;
+  const label=busy?"发送中…":pendingDispatch?"补投":pendingForward?"转发":"发送";
   return <form className="chat-composer" onSubmit={send} onDragOver={event=>event.preventDefault()} onDrop={event=>{
     event.preventDefault();if (!disabled && !busy) addFiles(event.dataTransfer.files);
   }}>
-    {preview&&<div className="dictation-preview" role="status">{preview}</div>}
+    {!mobile&&preview&&<div className="dictation-preview" role="status">{preview}</div>}
     {undoable&&<div className="chat-followup-bar"><span className={voiceAddition?"voice-added":undefined}>{voiceAddition||(draft.voiceTarget?"已填入草稿，检查后发送":"听写已插入")}</span>
       <button type="button" className="text-button" onClick={undoVoice}>撤销</button></div>}
     {(draft.files.length>0 || (draft.reusedAttachments?.length ?? 0)>0) && <div className="chat-chips" aria-label="待发送的附件">
@@ -614,43 +639,53 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
       <button type="button" className="text-button" aria-label="取消转发" disabled={busy} onClick={()=>{setPendingForward(null);setMode(null);setSheet(false);}}>×</button>
     </div>}
     <div className="chat-compose-box">
+      {mobile&&<span ref={lineProbe} className="chat-line-probe" aria-hidden="true">{draft.text}</span>}
+      {mobile&&<button type="button" className="chat-more" aria-label="更多消息工具" aria-expanded={more}
+        onClick={()=>{setMore(!more);setMode(null);}} onMouseDown={e=>e.preventDefault()}><WorkspaceIcon name="moreCircle"/></button>}
       <div className="chat-editor" data-highlight={(draft.mentions.length>0||projectMarks.length>0)&&!composing}>
         <div className="chat-editor-highlight" ref={highlight} aria-hidden="true">
           <ChatMarkedText text={draft.text} marks={[...projectMarks,...draft.mentions.map(mention=>({start:mention.start,text:mentionText(mention)}))]}/>
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
-        <textarea id="group-chat-input" ref={input} rows={3} aria-label="群聊消息" disabled={disabled} readOnly={busy} aria-busy={busy}
-        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):"@ 选收件人 · # 引用成员 · / 引用技能"} value={draft.text}
+        <textarea id="group-chat-input" ref={input} rows={mobile?1:3} aria-label="群聊消息" disabled={disabled} readOnly={busy} aria-busy={busy}
+        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):mobile?"输入消息":"@ 选收件人 · # 引用成员 · / 引用技能"} value={draft.text}
         aria-expanded={!!pickerMarker || skills.open} aria-controls={skills.open?skills.id:pickerMarker?"chat-recipients":undefined}
         onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
         onCompositionEnd={()=>setComposing(false)}
         onScroll={event=>{if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}
         onChange={event=>changeText(event.currentTarget)} onSelect={event=>{skills.selectionChanged(event.currentTarget);setCursor(event.currentTarget.selectionStart);}}
           onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
+        <div id="voice-surface" data-available={!disabled&&!busy&&!pendingForward&&!pendingDispatch&&
+          !draft.text&&!replyTarget&&!followup&&!draft.files.length&&!draft.reusedAttachments?.length}/>
       </div>
+      {mobile&&recipientButton}
       {skills.panel}
       {pickerMarker && <MemberPicker key={pickerMarker+search} id="chat-recipients" marker={pickerMarker}
         choices={matches} active={active} setActive={setActive} choose={member=>choose(member,pickerMarker)}
         presentation={mobile ? sheet ? "sheet" : "keyboard" : "inline"} anchor={input}
         close={()=>{setMode(null);setSheet(false);}} hideKeyboard={()=>{input.current?.blur();setSheet(true);}}/>}
       {mode==="emoji" && <EmojiPicker choose={put}/>}
-      <div className="chat-composer-tools" role="group" aria-label="消息工具">
-        <div id="voice-tools-slot" onClick={()=>setMode(null)}/>
+      <div className="chat-composer-tools" data-more={more} role="group" aria-label="消息工具">
+        <div className="chat-extra-tools">
         <button type="button" className="text-button" title="表情" aria-label="表情" aria-expanded={mode==="emoji"} disabled={disabled || busy}
           onClick={()=>setMode(mode==="emoji"?null:"emoji")}><WorkspaceIcon name="smile"/></button>
         <button type="button" className="text-button" title="选择图片或文件" aria-label="选择图片或文件" disabled={disabled || busy || !!human || !!pendingForward}
           onClick={()=>picker.current?.click()}><WorkspaceIcon name="attachment"/></button>
-        <button type="button" className="text-button" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
-          aria-expanded={pickerMarker==="@"}
-          onClick={()=>openMembers("@")}>@</button>
+        {!mobile&&recipientButton}
         <button type="button" className="text-button" title="引用用户或 Agent（只写入正文）" aria-label="引用成员" disabled={disabled || busy}
           aria-expanded={pickerMarker==="#"}
           onClick={()=>openMembers("#")}>#</button>
         {!pendingForward && !pendingDispatch && skills.button}
         <input ref={picker} type="file" multiple hidden onChange={e=>{if(e.target.files)addFiles(e.target.files);e.target.value="";}}/>
+        <div id="voice-tools-slot" onClick={()=>setMode(null)}/>
+        </div>
+        <div className="voice-dock">
+          {mobile&&preview&&<div className="dictation-preview" role="status">{preview}</div>}
+          <div id="assistant-slot"/>
+        </div>
         {delayed&&receipt?<button type="button" className="button compact chat-send" disabled={disabled}
           onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>:<button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
-          title="回车发送 · Shift+回车换行">{busy?"发送中…":pendingDispatch?"补投":pendingForward?"转发":"发送"}</button>}
+          aria-label={label} title="回车发送 · Shift+回车换行">{mobile&&label==="发送"?<WorkspaceIcon name="sendUp"/>:label}</button>}
       </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

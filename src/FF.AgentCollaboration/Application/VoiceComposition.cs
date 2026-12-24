@@ -19,6 +19,7 @@ internal sealed class VoiceComposition(bool continuous)
     private VoiceRecipient? chosen;
     private long updatedAt;
     internal string? ReplyPost {get;set;}
+    internal VoiceComposition Snapshot()=>(VoiceComposition)MemberwiseClone();
     internal bool Waiting=>pendingTask!=null;
     internal VoiceRecipient? Target=>chosen;
     internal string? Preview=>pendingTask?.Body;
@@ -196,7 +197,7 @@ internal sealed partial class VoiceMap
     // This is a fidelity check for direct and recovered drafts, not intent routing.
     // Accept the whole utterance or strip only a verifiable address + message marker.
     // Starting at the first marker keeps every clause, including qualifiers and negation.
-    internal bool CompleteRecovery(string transcript,VoiceRequest q)
+    internal bool CompleteRecovery(string transcript,VoiceRequest q,string? earlier=null)
     {
         static string TrimEnd(string value)
         {
@@ -206,6 +207,24 @@ internal sealed partial class VoiceMap
         }
         var line=TrimEnd(transcript);
         var body=TrimEnd(q.Body??"");
+        // Only the exact, previously finalized prefix of an interrupted utterance
+        // is a trusted boundary. Never scan arbitrary quoted text for a new address.
+        if(earlier!=null && body.Length>0 && q.Operation is null or "write"){
+            var first=TrimEnd(earlier);
+            if(first.Length>0 && line.StartsWith(first,StringComparison.Ordinal)){
+                var rest=line[first.Length..].TrimStart('。','，',',',' ','.','！','!');
+                if(rest.StartsWith("不对，",StringComparison.Ordinal))rest=rest[3..];
+                if(q.AgentName is {} to && members.Any(m=>Same(m.Name,to)) &&
+                    q.TopicName==null && q.ProjectName==null && q.AgentRef==null &&
+                    rest=="改发给"+to+"，"+body)return true;
+                const string add="补一句，";
+                if(rest.StartsWith(add,StringComparison.Ordinal) && rest.Length>add.Length){
+                    var suffix=rest[add.Length..];
+                    if(body.EndsWith("，"+suffix,StringComparison.Ordinal))
+                        return CompleteRecovery(first,q with {Body=body[..^(suffix.Length+1)]});
+                }
+            }
+        }
         if(body.Length==0 || !line.EndsWith(body,StringComparison.Ordinal))return false;
         if(line==body)return true;
         foreach(var lead in new[]{"补一句","再加一句","加一句","问一下","追加"})
@@ -293,7 +312,7 @@ internal sealed partial class VoiceGateway
         }
     }
     internal object Compose(VoiceScope owner,VoiceRequest input,VoiceRefs refs,VoiceComposition draft,
-        string? current,CancellationToken revoked,string? recovery=null)
+        string? current,CancellationToken revoked,string? recovery=null,string? earlier=null)
     {
         lock(gate)
         {
@@ -302,7 +321,7 @@ internal sealed partial class VoiceGateway
             var config=Authorize(db,owner);
             var start=clock.GetTimestamp();
             var map=Map(db,config,refs);
-            if(recovery!=null && !map.CompleteRecovery(recovery,input))
+            if(recovery!=null && !map.CompleteRecovery(recovery,input,earlier))
                 return new VoicePrompt("incomplete","未记下完整正文，请重说");
             var result=draft.Prepare(map,db,input,current,config.Version??"initial");
             if(draft.Waiting && result is VoiceEdit or VoicePrompt {Code:"pending_recipient" or "scope_narrowed"})

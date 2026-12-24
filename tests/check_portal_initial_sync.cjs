@@ -24,10 +24,12 @@ const requests = [];
 const snapshots = [];
 let hold = true, holdSnapshot = false;
 const body = readFileSync(join(portal,"client.js"),"utf8") + `
-  connect=async()=>({
-    credential:"fixture",
-    tunnel:{closed:new AbortController(),socket:{close(){}}}
-  });
+  window.routes=[];
+  connect=async(_,relay)=>{
+    window.routes.push(relay);
+    return {credential:"fixture",tunnel:{closed:new AbortController(),socket:{close(){}},
+      canRtc:true,rtcChannel:!relay,probe:async()=>{}}};
+  };
   bindPortalWorker=async()=>{};
   window.testOpen=()=>open("fixture");
   window.testChunk=path=>{
@@ -182,11 +184,14 @@ const server=createServer((request,response)=>{
     await page.evaluate(()=>window.testChunk("/api/state?recent=30"));
     await phase("同步工作台","state");
     if(proof){
-      await mask.getByRole("button",{name:"重新连接"}).waitFor({timeout:12000});
-      await phase("同步工作台","delay");
-      await mask.getByRole("button",{name:"重新连接"}).tap();
-      await page.locator("#load-delay").waitFor({state:"hidden"});
-      await phase("同步工作台","manual");
+      assert.equal(await mask.locator("button").count(),0);
+      await page.getByRole("button",{name:"切换为中继连接"}).tap();
+      await page.getByRole("button",{name:"切换为 WebRTC"}).waitFor();
+      await phase("同步工作台","relay");
+      await page.getByRole("button",{name:"切换为 WebRTC"}).tap();
+      await page.getByRole("button",{name:"切换为中继连接"}).waitFor();
+      await phase("同步工作台","direct");
+      assert.deepEqual(await page.evaluate(()=>window.routes),[false,false,true,false]);
       assert.equal(await frame.locator("#group-chat-input").inputValue(),"未发送草稿");
     }
     holdSnapshot=false;

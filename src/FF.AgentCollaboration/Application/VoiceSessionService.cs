@@ -128,6 +128,8 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
         return false;
     }
 
+    private sealed class Interrupted(bool merge):Exception {internal bool Merge=>merge;}
+
     private async Task<End> Relay(VoiceScope owner,string mode,VoiceOptions options,string? topicId,string view,
         WebSocket browser,VoiceDiagnostic diagnostic,CancellationToken disconnected,CancellationToken ct)
     {
@@ -161,21 +163,42 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
             await Send(browser,new {type="compose",seq=sequence,history=turn.History,edit=JsonSerializer.SerializeToElement(edit,JsonSerializerOptions.Web),
                 manualOnly=turn.ManualOnly,ticket=offered?.Token},ct);
         }
-        Task Stage(string text)=>Send(browser,new {type="stage",text},ct);
+        Task Stage(string text)=>Send(browser,new {type="stage",text,seq=sequence},ct);
+        using var caption=new VoiceCaption();
+        CancellationTokenSource? running=null;
+        VoiceTurn? checkpoint=null;
+        bool InterruptedBy(JsonObject command)=>mode=="continuous" && (string?)command["type"]=="interrupt";
+        void Abandon()
+        {
+            armed=offered=null;
+            candidates=0;
+            caption.Dispose();
+            if(checkpoint!=null)turn=checkpoint;
+            checkpoint=null;
+        }
         async Task<JsonObject> Wait(Task<JsonObject> response)
         {
             while(await Task.WhenAny((Task)client,response)==client)
             {
                 var cmd=await client;
                 if(cmd==null || (string?)cmd["type"]=="cancel")throw new OperationCanceledException();
-                if((string?)cmd["type"]!="navigated")throw new JsonException();
                 client=Read(browser,32768,disconnected);
+                if(InterruptedBy(cmd))
+                {
+                    running!.Cancel();
+                    caption.Dispose();
+                    try{await response;}
+                    catch(Exception e) when(running.IsCancellationRequested && e is OperationCanceledException or IOException or HttpRequestException or WebSocketException or ObjectDisposedException)
+                    { /* The cancelled upstream is drained before reuse of the diagnostic state. */ }
+                    throw new Interrupted((string?)cmd["data"]=="merge");
+                }
+                if((string?)cmd["type"]!="navigated")throw new JsonException();
             }
             return await response;
         }
         async Task<string?> TranscribeOnce(byte[] audio)
         {
-            try{return (string?)(await Wait(Recognize(options,provider.Endpoint(),diagnostic,audio,ct)))["text"];}
+            try{return (string?)(await Wait(Recognize(options,provider.Endpoint(),diagnostic,audio,running!.Token)))["text"];}
             catch(Exception e) when(!ct.IsCancellationRequested && diagnostic.Code==null && diagnostic.Http is not 429 &&
                 e is WebSocketException or HttpRequestException or TaskCanceledException or WorkbenchError or JsonException or IOException)
             {
@@ -187,12 +210,13 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
         {
             var requestId=Guid.NewGuid().ToString("N");
             var deadline=Task.Delay(8000,ct);
-            await Send(browser,new {type="navigate",requestId,topicId=nav.Id,view=nav.View,item=nav.Item==null?null:new {post=nav.Item.Post,key=nav.Item.Key,link=nav.Item.Link,name=nav.Item.Name}},ct);
+            await Send(browser,new {type="navigate",seq=sequence,requestId,topicId=nav.Id,view=nav.View,item=nav.Item==null?null:new {post=nav.Item.Post,key=nav.Item.Key,link=nav.Item.Link,name=nav.Item.Name}},ct);
             while(await Task.WhenAny(deadline,client)==client)
             {
                 var ack=await client;
                 if(ack==null || (string?)ack["type"]=="cancel")throw new OperationCanceledException();
                 client=Read(browser,32768,disconnected);
+                if(InterruptedBy(ack))throw new Interrupted(false);
                 if((string?)ack["type"]!="navigated" || (string?)ack["requestId"]!=requestId)continue;
                 if((bool?)ack["ready"]==true && (string?)ack["topicId"]==nav.Id)activeTopic=nav.Id;
                 return gateway.Switched(owner,nav,(string?)ack["topicId"]==nav.Id &&
@@ -208,12 +232,17 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
         var last=Clock.GetTimestamp();
         var countdown=-1;
         var heard=false;
+        string? earlier=null;
+        // A compose frame can cross an interrupt during the client's onset check.
+        // Keep one short-lived copy only until its editor receipt or next input.
+        (byte[] Audio,string? Final,long At)? proposed=null;
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
         var tick=timer.WaitForNextTickAsync(ct).AsTask();
         while(true)
         {
             ct.ThrowIfCancellationRequested();
             var next=await Task.WhenAny(client,tick);
+            if(proposed is {} old && Clock.GetElapsedTime(old.At).TotalSeconds>1)proposed=null;
             if(turn.Expire())
             {
                 armed=offered=null;
@@ -238,12 +267,30 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
             }
             if((string?)input["type"]=="cancel")return Cancelled;
             client=Read(browser,32768,disconnected);
+            var crossed=proposed;
+            proposed=null;
             switch((string?)input["type"])
             {
                 case "navigated":continue;
+                case "interrupt" when mode=="continuous":
+                    Abandon();
+                    earlier=null;pcm.SetLength(0);heard=false;
+                    if(crossed is {} draft && (string?)input["data"]=="merge"){
+                        pcm.Write(draft.Audio);earlier=draft.Final;heard=true;
+                    }
+                    continue;
+                case "listen" when mode=="continuous" && !caption.Active:
+                    if(armed?.Token!=(string?)input["ticket"])armed=null;
+                    offered=null;
+                    if(provider.TextOnly || armed!=null){
+                        await caption.Start(options,provider.Endpoint(),diagnostic,ct);
+                        if(pcm.Length>0)
+                            foreach(var part in AdaptCapture(pcm.ToArray(),caption.Rate).Chunk(3200))await caption.Append(part);
+                    }
+                    continue;
                 case "reply":turn.ReplyTo((string?)input["data"]);continue;
                 case "forget":
-                    turn.Forget();candidates=0;armed=offered=null;
+                    checkpoint=null;turn.Forget();candidates=0;armed=offered=null;
                     await Send(browser,new {type="turn",text="已清除记忆，保留草稿",reset=true,history=turn.History},ct);
                     continue;
                 case "undo":
@@ -255,6 +302,7 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
                     continue;
                 case "composed":
                     if(pcm.Length!=0 || (int?)input["seq"] is int ack && ack!=sequence){armed=offered=null;continue;}
+                    checkpoint=null;
                     revision=(int?)input["revision"]??0;
                     activeTopic=(string?)input["data"]??"";
                     turn.Composed(activeTopic,(bool?)input["filled"]);
@@ -269,13 +317,15 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
                         await Present(choice);
                     else await Send(browser,new {type="turn",text="候选已失效，请重新指定"},ct);
                     continue;
-                case "discard":pcm.SetLength(0);heard=false;continue;
+                case "discard":earlier=null;caption.Dispose();pcm.SetLength(0);heard=false;continue;
                 case "audio":
                     var block=Convert.FromBase64String((string?)input["data"]??"");
                     if(block.Length is 0 or >16384 || block.Length%2!=0 ||
                         pcm.Length+block.Length>VoiceProvider.Rate*2*30)return Error;
                     if(HasSound(block)){heard=true;last=Clock.GetTimestamp();}
                     pcm.Write(block);
+                    if(caption.Active && await caption.Append(AdaptCapture(block,caption.Rate)) is {} partial)
+                        await Send(browser,new {type="partial",seq=sequence+1,text=partial},ct);
                     continue;
                 case "commit":
                     if(!Accept(input))return Error;
@@ -284,52 +334,81 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
                     break;
                 default:return Error;
             }
-            var pending=armed;
-            armed=offered=null;
-            VoiceResult result;
-            if(!heard || pcm.Length<VoiceProvider.Rate*2*.12)result=new("未识别");
-            else
+            using var operation=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            running=operation;
+            string? transcript=null;
+            checkpoint=turn;
+            turn=turn.Snapshot();
+            try
             {
-                var began=Clock.GetTimestamp();
-                await Stage("理解中");
-                string? transcript=null;
-                if(provider.TextOnly || pending!=null)
+                var pending=armed;
+                armed=offered=null;
+                VoiceResult result;
+                if(!heard || pcm.Length<VoiceProvider.Rate*2*.12)result=new("未识别");
+                else
                 {
-                    try{transcript=(string?)(await Wait(Recognize(options,provider.Endpoint(),diagnostic,pcm.ToArray(),ct)))["text"];}
-                    catch(Exception e) when(pending!=null && !ct.IsCancellationRequested && e is WebSocketException or
-                        HttpRequestException or OperationCanceledException or WorkbenchError or JsonException or IOException)
+                    var began=Clock.GetTimestamp();
+                    await Stage("理解中");
+                    if(provider.TextOnly || pending!=null)
                     {
-                        if(diagnostic.Code!=null)throw;
-                        return new("blocked","无法核实语音，请手动发送");
+                        try{transcript=(string?)(await Wait(caption.Active?caption.Complete():Recognize(options,provider.Endpoint(),diagnostic,pcm.ToArray(),running.Token)))["text"];}
+                        catch(Exception e) when(pending!=null && !ct.IsCancellationRequested && e is WebSocketException or
+                            HttpRequestException or OperationCanceledException or WorkbenchError or JsonException or IOException)
+                        {
+                            if(diagnostic.Code!=null)throw;
+                            return new("blocked","无法核实语音，请手动发送");
+                        }
+                    }
+                    caption.Dispose();
+                    if(earlier==null && pending is {} check && IsSendConfirmation(transcript))
+                    {
+                        if(check.To.TopicId!=activeTopic || Clock.GetElapsedTime(check.Started)>TimeSpan.FromSeconds(15))
+                            return new("blocked","确认过期，请手动发送");
+                        ct.ThrowIfCancellationRequested();
+                        gateway.CheckRecipient(owner,check.To);
+                        gateway.Step(owner,began,$"{job}/{sequence} 核实确认语句 · 转写1 推理0");
+                        // A confirmed phrase consumes the draft, not the call. The browser
+                        // resumes capture only after the normal chat endpoint acknowledges it.
+                        checkpoint=null;
+                        turn.FinishDraft();
+                        revision=0;
+                        await Send(browser,new {type="confirmed",seq=sequence,ticket=check.Token},ct);
+                        earlier=null;pcm.SetLength(0);heard=false;last=Clock.GetTimestamp();
+                        diagnostic.Stage="capture";diagnostic.Http=null;
+                        continue;
+                    }
+                    var audio=pcm.ToArray();
+                    result=await turn.Execute(audio,Stage,Navigate,Wait,running.Token,transcript,
+                        asrAvailable && transcript==null?()=>TranscribeOnce(audio):null,earlier);
+                    if(mode=="continuous"){
+                        var phase=result.Edit!=null?turn.Candidates>1?"等待选人":"核对草稿":
+                            result.ResetDraft?"停止":result.Text?.Contains("正文")==true?"核对正文":
+                            turn.Candidates>0?"保留候选":turn.Preview!=null?"待补收件人":"返回";
+                        gateway.Step(owner,began,$"{job}/{sequence} {phase} · 候选{turn.Candidates} 原稿{(revision>0?1:0)} 转写{turn.Recognitions} 推理{turn.Calls} 输入{turn.InputBytes}B");
                     }
                 }
-                if(pending is {} check && IsSendConfirmation(transcript))
-                {
-                    if(check.To.TopicId!=activeTopic || Clock.GetElapsedTime(check.Started)>TimeSpan.FromSeconds(15))
-                        return new("blocked","确认过期，请手动发送");
-                    ct.ThrowIfCancellationRequested();
-                    gateway.CheckRecipient(owner,check.To);
-                    gateway.Step(owner,began,$"{job}/{sequence} 核实确认语句 · 转写1 推理0");
-                    await Send(browser,new {type="confirmed",ticket=check.Token},ct);
-                    return new("executed","已核实确认语句");
+                if(result.Hangup)return Cancelled;
+                if(result.Edit is {} edit){
+                    proposed=(pcm.ToArray(),transcript,Clock.GetTimestamp());
+                    await Present(edit);
                 }
-                var audio=pcm.ToArray();
-                result=await turn.Execute(audio,Stage,Navigate,Wait,ct,transcript,
-                    asrAvailable && transcript==null?()=>TranscribeOnce(audio):null);
-                if(mode=="continuous"){
-                    var phase=result.Edit!=null?turn.Candidates>1?"等待选人":"核对草稿":
-                        result.ResetDraft?"停止":result.Text?.Contains("正文")==true?"核对正文":
-                        turn.Candidates>0?"保留候选":turn.Preview!=null?"待补收件人":"返回";
-                    gateway.Step(owner,began,$"{job}/{sequence} {phase} · 候选{turn.Candidates} 原稿{(revision>0?1:0)} 转写{turn.Recognitions} 推理{turn.Calls} 输入{turn.InputBytes}B");
+                else
+                    await Send(browser,new {type="turn",seq=sequence,text=result.Text,reset=result.ResetDraft,preview=result.Fallback??turn.Preview,history=turn.History},ct);
+                if(mode=="ptt")return new("executed","已完成");
+                if(result.Edit==null)checkpoint=null;
+            }
+            catch(Interrupted interruption)
+            {
+                Abandon();
+                // Only unfinished speech can be extended. A merged utterance has no ticket.
+                if(interruption.Merge && pcm.Length<=VoiceProvider.Rate*2*25){
+                    earlier=transcript;
+                    diagnostic.Stage="capture";diagnostic.Http=null;
+                    continue;
                 }
             }
-            if(result.Hangup)return Cancelled;
-            if(result.Edit is {} edit)
-                await Present(edit);
-            else
-                await Send(browser,new {type="turn",seq=sequence,text=result.Text,reset=result.ResetDraft,preview=result.Fallback??turn.Preview,history=turn.History},ct);
-            if(mode=="ptt")return new("executed","已完成");
-            pcm.SetLength(0);heard=false;last=Clock.GetTimestamp();
+            finally{caption.Dispose();running=null;}
+            earlier=null;pcm.SetLength(0);heard=false;last=Clock.GetTimestamp();
             diagnostic.Stage="capture";diagnostic.Http=null;
         }
     }

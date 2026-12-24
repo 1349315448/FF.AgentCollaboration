@@ -44,7 +44,10 @@ def run(tmp,exe):
                 subprocess.run(["node",Path(__file__).with_name("check_voice_"+name+".cjs"),base,*args],check=True,timeout=145)
                 assert not answers,len(answers)
             all_tests=len(sys.argv)<4
-            if all_tests:
+            if all_tests or "hold" in sys.argv:
+                edge("hold",str(Path(sys.argv[2]).resolve()))
+                assert not requests
+            if all_tests or "views" in sys.argv:
                 answers.extend([tool("open_view",v=v) for v in ("collab","kb","workstation")])
                 answers.extend([preview,item,tool("map_overview",k="items",tn="研发组"),item])
                 edge("actions")
@@ -53,10 +56,13 @@ def run(tmp,exe):
                 assert len(schema)==8 and all(not v["additionalProperties"] for v in schema.values())
                 assert set(schema["voice_open_item"]["required"])=={"ref","act"}
                 print("PASS real browser page actions, local preview, redacted link, no follow-up calls")
+            if all_tests or "live" in sys.argv:
                 for width in (390,1440):
+                    server.finals.extend(["让全栈修登录，先别发布","修登录，先别发布","明天提交"])
                     answers.extend([dict(content="当前组一位成员"),tool("prepare_message",mn="小林",op="talk"),
                         tool("prepare_message",op="append",b="修登录，先别发布"),tool("prepare_message",op="append",b="明天提交")])
                 edge("live",str(Path(sys.argv[2]).resolve()))
+                assert not server.finals
                 assert db.execute("select count(*) from inbox").fetchone()[0]==2
             target=tmp/"Another"
             target.mkdir()
@@ -66,7 +72,7 @@ def run(tmp,exe):
                 assert stream.readline()
                 assert http(base,"/api/voice/settings",dict(enabled=True,allowedTopicIds=[topic,other],
                     endpoint=endpoint,provider="openai",apiKey=key,asrEndpoint="wss://127.0.0.1:%d/asr"%server.server_port),"PUT",**{"X-FF-View":page})[0]==200
-            if all_tests:
+            if all_tests or "navigation" in sys.argv:
                 answers.extend(tool("switch_topic",tn="目标") for _ in range(3))
                 edge("navigation",other)
             agent(db,other,target,"小林")
@@ -87,13 +93,40 @@ def run(tmp,exe):
                 # Two indistinguishable names. Read their presented order in the browser.
                 for _ in range(2):
                     answers.extend([tool("prepare_message",mn="小林",b="查回执，先别改"),tool("prepare_message",op="choose",n="2")])
-                    server.finals.extend(["查回执，先别改","确认发送。"])
+                    server.finals.extend(["查回执，先别改","确认发送。","另查一项","确认发送"])
+                    answers.extend([dict(content="没有待确认的草稿"),tool("prepare_message",mn="小齐",b="另查一项")])
                 for _ in range(4):answers.append(tool("prepare_message",mn="小齐",b="请检查"))
                 server.finals.extend(["请检查"]*4+["确认发送"])
                 edge("confirm",str(Path(sys.argv[2]).resolve()),other)
                 assert not server.finals
-                assert db.execute("select count(*) from inbox").fetchone()[0]==before+2
-                print("PASS two new queue entries, no automatic retry or extra inference")
+                assert db.execute("select count(*) from inbox").fetchone()[0]==before+4
+                print("PASS two independent sends per session, no automatic retry or extra inference")
+            if all_tests or "realtime" in sys.argv:
+                import time
+                page=http(base,"/api/page",{},**{"X-FF-Page":"open"})[1]
+                with urlopen(base+"/api/events?page="+page,timeout=30) as stream:
+                    assert stream.readline()
+                    assert http(base,"/api/voice/settings",dict(enabled=True,allowedTopicIds=[topic],
+                        endpoint=endpoint,provider="qwen",model="qwen3.8-flash",apiKey=key,
+                        asrEndpoint="wss://127.0.0.1:%d/asr"%server.server_port),"PUT",**{"X-FF-View":page})[0]==200
+                agent(db,topic,folder,"小李")
+                db.commit()
+                before=db.execute("select count(*) from inbox").fetchone()[0]
+                first="给小林发消息，先核对三项"
+                def slow(_):
+                    time.sleep(3.2)
+                    return tool("prepare_message",op="write",mn="小林",b="先核对三项")
+                for tail,name,body in [
+                    ("不对，改发给小李，先不发布","小李","先不发布"),
+                    ("补一句，先不发布","小林","先核对三项，先不发布"),
+                    ("不对，改发给小李，先不发布","小李","发布"),
+                    ("补一句，先不发布","小林","核对，先不发布")]:
+                    server.finals.extend([first,first+"。"+tail])
+                    answers.extend([slow,tool("prepare_message",op="write",mn=name,b=body)])
+                answers.extend([slow,slow])
+                server.finals.extend([first,first])
+                edge("realtime",str(Path(sys.argv[2]).resolve()))
+                assert not server.finals and db.execute("select count(*) from inbox").fetchone()[0]==before
             server.shutdown()
 
 if __name__=="__main__":

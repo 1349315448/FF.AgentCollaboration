@@ -28,7 +28,8 @@ internal sealed partial class VoiceGateway(WorkbenchStartup startup,WorkbenchEve
         Active(owner);
         using var db=new WorkbenchStore(startup.Root);
         var opt=settings.Read(db);
-        return new {enabled=opt.Enabled && (owner.Local || opt.AllowRemoteVoice),opt.DefaultMode,opt.AddressAs};
+        var allowed=owner.Local || opt.AllowRemoteVoice;
+        return new {enabled=opt.Enabled && allowed,dictationEnabled=opt.InputEnabled && allowed,opt.DefaultMode,opt.AddressAs};
     }
 
     internal (VoiceOptions Options,CancellationToken Revoked) Start(VoiceScope owner,string? requiredTopic=null)
@@ -36,7 +37,7 @@ internal sealed partial class VoiceGateway(WorkbenchStartup startup,WorkbenchEve
         lock(gate)
         {
             using var db=new WorkbenchStore(startup.Root);
-            var config=Authorize(db,owner);
+            var config=Authorize(db,owner,requiredTopic!=null);
             Allowed(db,config,requiredTopic);
             return (config,revision.Token);
         }
@@ -98,7 +99,7 @@ internal sealed partial class VoiceGateway(WorkbenchStartup startup,WorkbenchEve
             }
             // 切换服务时旧引用和确认卡一起作废。
             if(old.Selected.Id!=saved.Selected.Id || old.Selected!=saved.Selected ||
-                old.Enabled!=saved.Enabled ||
+                old.Enabled!=saved.Enabled || old.InputEnabled!=saved.InputEnabled ||
                 old.AllowRemoteVoice!=saved.AllowRemoteVoice || old.DefaultMode!=saved.DefaultMode ||
                 old.SilenceHangupSeconds!=saved.SilenceHangupSeconds || old.MaxCallSeconds!=saved.MaxCallSeconds ||
                 !(old.AllowedTopicIds??[]).ToHashSet().SetEquals(saved.AllowedTopicIds??[]))
@@ -138,11 +139,11 @@ internal sealed partial class VoiceGateway(WorkbenchStartup startup,WorkbenchEve
         return db.VoiceHistory(limit);
     }
 
-    private VoiceOptions Authorize(WorkbenchStore db,VoiceScope owner)
+    private VoiceOptions Authorize(WorkbenchStore db,VoiceScope owner,bool dictation=false)
     {
         Active(owner);
         var value=settings.Read(db);
-        if(!value.Enabled || (!owner.Local && !value.AllowRemoteVoice)) throw Denied();
+        if(!(dictation?value.InputEnabled:value.Enabled) || (!owner.Local && !value.AllowRemoteVoice)) throw Denied();
         return value;
     }
 

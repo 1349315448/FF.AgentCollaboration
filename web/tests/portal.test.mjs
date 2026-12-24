@@ -28,7 +28,7 @@ function loadGate(id, onRequest, saved = null) {
     document: { getElementById(id) {
       if (!nodes.has(id)) {
         const children=new Map();
-        nodes.set(id, ["transfer","loading","load-delay"].includes(id)?{...node,querySelector(key){
+        nodes.set(id, ["transfer","loading"].includes(id)?{...node,querySelector(key){
           if(!children.has(key)) children.set(key,{removeAttribute(name){delete this[name];}});
           return children.get(key);
         }}:{...node});
@@ -617,7 +617,7 @@ test("static bytes renew only the 30s stall deadline, not the three minute cap",
   assert.equal(context.document.getElementById("transfer").querySelector("output").textContent,"50%");
   assert.ok(timers.has(cap));
   assert.ok(!timers.has(first));
-  assert.equal(timers.size,3);
+  assert.equal(timers.size,2);
   cap();
   await assert.rejects(result,/加载超时/);
   assert.equal(tunnel.reason,"dc_load_timeout");
@@ -628,7 +628,7 @@ test("reused sync counts real state/chat bytes, ignores stale requests and never
   const {context,nodes}=loadGate("reused");
   const timers=new Map();
   const frame=new EventTarget();
-  const tunnel={closed:new AbortController()};
+  const tunnel={closed:new AbortController(),canRtc:true};
   Object.assign(context,{frame,tunnel,
     setTimeout(fn,ms){const handle=()=>{timers.delete(handle);fn();};timers.set(handle,ms);return handle;},
     clearTimeout(fn){timers.delete(fn);}});
@@ -655,12 +655,21 @@ test("reused sync counts real state/chat bytes, ignores stale requests and never
   assert.notEqual(find(30000),next);
   assert.equal(percent(),"");
   assert.equal(find(180000),cap);
-  find(8000)();
-  nodes.get("load-delay").querySelector("button").onclick();
-  await assert.rejects(pending,/重新连接/);
+  assert.equal(find(8000),undefined);
+  const route=nodes.get("switch-route");
+  assert.equal(route.textContent,"切换为 WebRTC");
+  const switchNow=route.onclick;
+  switchNow();switchNow();
+  await assert.rejects(pending,/切换连接/);
+  assert.equal(route.hidden,true);
+  assert.equal(tunnel.restartRelay,false);
   assert.equal(tunnel.restartRequested,true);
   assert.equal(timers.size,0);
+  tunnel.canRtc=false;
   const fresh=wait(),timeout=find(30000);
+  assert.equal(route.hidden,true);
+  assert.equal(route.onclick,null);
+  switchNow();
   chat(data);
   assert.equal(find(30000),timeout);
   assert.match(text(),/同步工作台/);

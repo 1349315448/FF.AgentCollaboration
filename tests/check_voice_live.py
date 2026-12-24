@@ -207,6 +207,20 @@ def run(tmp,exe):
                 return connect("ws"+base[4:]+"/api/voice/session?page="+page+"&mode=dictation&topic="+a,origin=base,proxy=None)
             with dictate() as ws:
                 assert "WSS" in json.loads(ws.recv(12))["message"]
+            assert api("availability")["dictationEnabled"]
+            for assistant,typing in [(False,True),(True,False),(False,False)]:
+                api("settings",dict(settings,provider="openai",enabled=assistant,dictationEnabled=typing),"PUT")
+                view=api("availability")
+                assert (view["enabled"],view["dictationEnabled"])==(assistant,typing)
+                for mode,ok in [("dictation",typing),("continuous",assistant)]:
+                    with connect("ws"+base[4:]+"/api/voice/session?page="+page+"&mode="+mode+"&topic="+a,origin=base,proxy=None) as ws:
+                        first=json.loads(ws.recv(12))
+                        assert first["type"]==("ready" if ok else "end"),first
+                        if ok:
+                            ws.send('{"type":"cancel"}')
+                            assert json.loads(ws.recv(12))["type"]=="end"
+            print("PASS independent assistant and dictation gates, inherited legacy settings")
+            settings.update(dictationEnabled=True)
             for provider,rate in [("openai",24000),("qwen",16000)]:
                 api("settings",dict(settings,provider=provider),"PUT")
                 api("settings",dict(settings,provider=provider,asrEndpoint="wss://example.org/asr"),"PUT",400)
@@ -251,10 +265,13 @@ def run(tmp,exe):
                         else:
                             ws.send(json.dumps(dict(type="audio",data=base64.b64encode(pcm).decode())))
                             ws.send('{"type":"commit"}')
-                            frames=[json.loads(ws.recv(12)) for _ in range(3)]
-                            assert [f["type"] for f in frames]==["stage","confirmed","end"],frames
+                            frames=[json.loads(ws.recv(12)) for _ in range(2)]
+                            assert [f["type"] for f in frames]==["stage","confirmed"],frames
                             assert frames[1]["ticket"]==draft["ticket"] and len(requests)==old
                         assert not server.finals
+                    if provider=="qwen":server.finals.append("确认发送")
+                    assert turn(dict(content="没有待确认的草稿"))["type"]=="turn"
+                    assert len(requests)==old+1
                 assert not db.execute("select count(*) from inbox").fetchone()[0]
                 print("PASS",provider,"5 non-confirmations, untrusted generated text, standalone final bypasses model, no direct post")
             api("settings",dict(settings,provider="qwen",model="qwen3.8-flash"),"PUT")
