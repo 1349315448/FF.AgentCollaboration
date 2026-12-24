@@ -39,20 +39,24 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
   useLayoutEffect(()=>{jump.current=onJump;},[onJump]);
   useLayoutEffect(()=>{
     const records=(fullControlWorkbench?alerts??[]:[]).filter(a=>!seen.includes(a.id));
-    syncScopedNotices("workbench",records.map(a=>({
-      ...a,subtitle:a.project.split(/[\\/]/).pop()+" · "+a.topicName,
-      sticky:a.kind==="approval" || a.kind==="interrupt",
-      actionLabel:a.kind==="approval"?"去处理":"查看",
-      onAction:async()=>{
-        await jump.current(a);
-        if(selectedTopicId!==a.topicId){toast("未能打开目标小组","error");return;}
-        if(a.kind==="interrupt"){
-          const next=[a.id,...seen].slice(0,100);
-          setSeen(next);
-          try{sessionStorage.setItem(key,JSON.stringify(next));}catch{/* 本页仍保留已读状态 */}
+    syncScopedNotices("workbench",records.map(a=>{
+      const project=a.project.split(/[\\/]/).pop();
+      return {
+        ...a,subtitle:project+" · "+a.topicName,
+        listSubtitle:[a.topicName,project].filter(Boolean).join(" · "),
+        sticky:a.kind==="approval" || a.kind==="interrupt",
+        actionLabel:a.kind==="approval"?"去处理":"查看",
+        onAction:async()=>{
+          await jump.current(a);
+          if(selectedTopicId!==a.topicId){toast("未能打开目标小组","error");return;}
+          if(a.kind==="interrupt"){
+            const next=[a.id,...seen].slice(0,100);
+            setSeen(next);
+            try{sessionStorage.setItem(key,JSON.stringify(next));}catch{/* 本页仍保留已读状态 */}
+          }
         }
-      }
-    })));
+      };
+    }));
   },[alerts,seen]);
   const items=useSyncExternalStore(subscribeNotices,currentNotices);
   const known=useRef<Set<string>|null>(null);
@@ -109,7 +113,7 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
 
   const eligible=items.filter(a=>inIsland(a) && (!viewed || a.topicId!==viewed || (a.sticky && recent.includes(a.id))));
   const past=(a:GlobalNotice)=>a.kind==="approval" && expires(a)<now;
-  const old=eligible.filter(past).length;
+  const old=eligible.filter(past);
   const rows=eligible.filter(a=>!past(a) && (a.sticky || recent.includes(a.id)));
   const flash=rows.find(a=>a.id===recent[0])??rows.find(a=>recent.includes(a.id));
   const duration=flash?.durationMs??4500;
@@ -120,11 +124,11 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
   const latest=!open && (!leaving || !stickies.length)?flash:undefined;
   useEffect(()=>{
     setLeaving(false);
-    if(!recent.length || paused || !visible)return;
+    if(!recent.length || open || paused || !visible)return;
     const shrink=setTimeout(()=>setLeaving(true),Math.max(0,duration-220));
     const timer=setTimeout(()=>{finishFlash(recent);setRecent([]);setOpen(false);},duration);
     return ()=>{clearTimeout(shrink);clearTimeout(timer);};
-  },[recent,paused,visible,duration]);
+  },[recent,open,paused,visible,duration]);
   useEffect(()=>{
     if(!rows.length){setOpen(false);pause(false);}
   },[rows.length]);

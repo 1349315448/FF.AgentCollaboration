@@ -33,7 +33,7 @@ export interface PluginSummary {
 export interface PluginCatalog { plugins:PluginSummary[]; projects:string[]; secrets:SecretMetadata[] }
 export interface PluginToolGrant {
   id:string; project:string; profile:string; enabled:boolean; windowId:string; windowName:string;
-  pluginId:string; server:string; tool:string;
+  pluginId:string; server:string; tool:string; description?:string;
 }
 export interface PluginPreview {previewId:string; sha256:string; manifest:PluginManifest; upgrade:boolean; skillNames:string[]; catalog:PluginSummary}
 interface PluginChange {plugin:PluginSummary; issues:string[]}
@@ -79,12 +79,15 @@ export async function exportPlugin(id:string) {
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-export type Operation = {server:string;tool:string;selected:string[]};
+export type Operation = {server:string;tool:string;description?:string;selected:string[]};
 export interface OperationCatalog {
   version:string; enabled:boolean; tools:Operation[]; windows:{id:string;name:string}[];
 }
 export const discoverOperations=(id:string,project:string,profile:string,signal:AbortSignal)=>
   request<OperationCatalog>("/plugins/"+id+"/operations/discover",{method:"POST",body:{project,profile},headers:viewHeaders(),signal});
 export const saveOperations=(id:string,project:string,profile:string,version:string,enabled:boolean,
-  changes:{server:string;tool:string;allow:boolean}[])=>
+  changes:{server:string;tool:string;allow:boolean;windows?:string[]}[])=>
   request<void>("/plugins/"+id+"/operations",{method:"PUT",headers:viewHeaders(),body:{project,profile,version,enabled,changes}});
+
+export const editGrants=(project:string,ids:string[],plugin?:string,enabled?:boolean)=>
+  request<void>("/plugins/tool-grants",{method:"PUT",body:{project,ids,plugin,enabled},headers:viewHeaders()});

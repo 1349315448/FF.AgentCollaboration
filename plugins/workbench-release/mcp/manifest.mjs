@@ -4,7 +4,9 @@ import { lstat, readFile, readdir, realpath, rename, unlink, writeFile } from 'n
 import path from 'node:path';
 import { assert, versionNumber } from './stdio.mjs';
 
-const platforms = ['win-x64', 'linux-x64', 'linux-arm64', 'osx-x64', 'osx-arm64'];
+const supported = ['win-x64', 'linux-x64', 'linux-arm64'];
+const platforms = (process.env.PLATFORMS?.trim() || supported.join(',')).split(',').map(x => x.trim());
+assert(platforms.every(x => supported.includes(x)) && new Set(platforms).size === platforms.length, '发布平台为空、重复或不受支持');
 const inputName = 'release-input.json';
 export const signedName = 'ff-acp-update.json';
 export const manifestLimit = 256 * 1024;
@@ -62,9 +64,10 @@ async function optionallyRead(file) {
   }
 }
 
-async function packageFiles(directory, repo, version) {
-  return Promise.all(platforms.map(async rid => {
-    const name = archiveName(rid);
+async function packageFiles(directory, repo, version, product = 'workbench') {
+  const signal = product === 'signaling';
+  return Promise.all((signal ? ['linux-x64'] : platforms).map(async rid => {
+    const name = signal ? 'FF.AgentCollaboration.Signaling-linux-x64.tar.gz' : archiveName(rid);
     const file = path.join(directory, name);
     const size = await inspectFile(file, assetLimit);
     const digest = createHash('sha256');
@@ -76,7 +79,7 @@ async function packageFiles(directory, repo, version) {
     }
     assert(bytes === size, '发布包在校验期间有变更，请重新准备');
     return { file, name, size, asset: {
-      product: 'workbench', rid, url: publicUrl(repo, version, name).href, sha256: digest.digest('hex'),
+      product, rid, url: publicUrl(repo, version, name).href.replace('/download/v', signal ? '/download/signaling-v' : '/download/v'), sha256: digest.digest('hex'),
     } };
   }));
 }
@@ -166,7 +169,7 @@ export async function prepare({ directory: input, version, notes, cleanOldArchiv
   };
 }
 
-export async function verifyLocal({ directory: input, version }) {
+export async function verifyLocal({ directory: input, version, product }) {
   if (version !== undefined) versionNumber(version);
   const directory = await releaseDirectory(input), repo = repository(), key = await publicKey();
   const manifestFile = path.join(directory, signedName);
@@ -177,11 +180,11 @@ export async function verifyLocal({ directory: input, version }) {
   versionNumber(release?.version);
   assert(version === undefined || release.version === version, '签名清单版本与指定版本不一致');
   notesText(release.notes);
-  const files = await packageFiles(directory, repo, release.version);
-  assert(Array.isArray(release.assets) && release.assets.length === platforms.length &&
+  const files = await packageFiles(directory, repo, release.version, product);
+  assert(Array.isArray(release.assets) && release.assets.length === files.length &&
     files.every(({ asset }) => release.assets.some(row => row?.product === asset.product && row.rid === asset.rid &&
       row.url === asset.url && typeof row.sha256 === 'string' && row.sha256.toLowerCase() === asset.sha256)),
-    '签名清单的五平台下载地址或 SHA-256 与本地产物不一致');
+    '签名清单的指定平台下载地址或 SHA-256 与本地产物不一致');
   return {
     repo, key, raw, release, files, manifestFile, manifestSha256: hash(raw), payloadSha256: hash(payload),
   };

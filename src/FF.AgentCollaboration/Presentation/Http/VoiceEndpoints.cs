@@ -7,7 +7,7 @@ namespace FF.AgentCollaboration.Presentation.Http;
 
 internal static class VoiceEndpoints
 {
-    private static VoiceScope Page(HttpContext http) =>
+    internal static VoiceScope Page(HttpContext http) =>
         SecretEndpoints.Page(http) is { } page && !http.Request.Headers.ContainsKey("X-FF-Access")
         ? new(page.Id,page.Device) : throw new WorkbenchError("请使用已解锁的全控页面",WorkbenchFailure.Forbidden);
 
@@ -38,6 +38,7 @@ internal static class VoiceEndpoints
         group.MapGet("/tools",(VoiceGateway gateway,HttpContext http)=>gateway.Discover(Page(http)));
         group.MapPost("/tools/{tool}",(VoiceGateway gateway,HttpContext http,string tool,VoiceRequest input)=>
             gateway.Call(Page(http),tool,input));
+        group.MapPost("/target",(VoiceGateway gateway,HttpContext http,VoiceRecipient target)=>gateway.CheckRecipient(Page(http),target));
         group.MapPost("/eligible",(VoiceGateway gateway,HttpContext http,VoiceCard card)=>gateway.Eligible(Page(http),card));
         group.MapPost("/confirm",(VoiceGateway gateway,HttpContext http,VoiceCard card)=>gateway.Decide(Page(http),card,true));
         group.MapPost("/cancel",(VoiceGateway gateway,HttpContext http,VoiceCard card)=>gateway.Decide(Page(http),card,false));

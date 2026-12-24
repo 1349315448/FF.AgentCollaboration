@@ -1,3 +1,4 @@
+import { ActionProgress } from "./ActionProgress";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { copyText } from "../../services/clipboard";
@@ -21,6 +22,22 @@ function LinkText({text}:{text:string}) {
   return <>{parts}{text.slice(end)}</>;
 }
 
+function callTarget(card:UserConfirmation){
+  const fields=card.request.fields??[];
+  const project=card.project?.split(/[\\/]/).filter(Boolean).at(-1);
+  const target=fields.filter(f=>!f.role&&!["插件","工具","窗口","有效期"].includes(f.label)).map(f=>f.value);
+  const params=fields.find(f=>f.role==="arguments")?.value;
+  if(params){
+    try{
+      const values=JSON.parse(params);
+      for(const key of ["target","action","version","repository","repo","path","file","item","mode","dryRun"]){
+        if(["string","boolean","number"].includes(typeof values[key])) target.push(key+"="+values[key]);
+      }
+    }catch{ /* Redacted parameters are shown verbatim in the disclosure. */ }
+  }
+  return [project,fields.find(f=>f.label==="窗口")?.value,...target].filter(Boolean).join(" · ");
+}
+
 export function projectPreview(card:UserConfirmation) {
   const path=card.request.operation?.projectFile;
   if(card.request.kind!=="plugin_call" || !card.project || !path || /[:\\]/.test(path) ||
@@ -41,6 +58,9 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
   const secretCard=action.kind==="secret_create";
   const scheduleCard=action.kind==="schedule_create";
   const pluginCard=action.kind.startsWith("plugin_");
+  const flow=action.kind==="plugin_call"&&action.fields?.some(f=>f.role==="step");
+  const compact=action.kind==="plugin_call"&&!!action.fields?.length;
+  const plan=action.operation?.tool==="action_plan"&&!action.pluginId;
   const rememberPluginCall=action.kind==="plugin_call" && action.canRemember===true;
   const pluginCommands=action.plugin?.commands;
   const pluginReadiness=result?.plugin ?? action.plugin;
@@ -68,25 +88,30 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
   }
   const preview=projectPreview(card);
   const working=locked || card.status==="running" || busy;
-  return <section className="chat-confirmation" aria-label={action.title} aria-busy={working}>
-    <div className="chat-confirmation-heading">
-      <strong>{action.title}</strong>
+  return <section className="chat-confirmation" data-compact={compact||undefined} aria-label={action.title} aria-busy={working}>
+    {!flow&&<div className="chat-confirmation-heading">
+      <strong>{compact?(action.operation?.tool??action.title):action.title}</strong>
       <span role="status" data-status={card.status}>{busy && card.status==="pending" ? "处理中…" : confirmationStatus(card)}</span>
-    </div>
-    <p><LinkText text={action.summary}/></p>
+    </div>}
+    {!compact&&<p><LinkText text={action.summary}/></p>}
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
     {preview && <button type="button" className="text-button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",
       {detail:{project:card.project,path:preview}}))}>查看文件 · {preview.split("/").at(-1)}</button>}
     {action.details && !scheduleCard && <LazyMarkdownBody content={action.details}/>}
-    {!!action.fields?.length && <dl>
-      {action.fields.filter(f=>action.kind!=="plugin_call" || f.role!=="audit").map((field,index)=><Fragment key={index}>
+    {flow&&<ActionProgress card={card} route={route} notice={notice} interactive={!reviewOnly&&!locked}/>}
+    {compact&&!flow&&<>
+      <p className="flow-focus">{action.pluginId} · {callTarget(card)}</p>
+      {action.operation?.review&&!action.riskNote&&<p className="chat-confirmation-risk">可能变更数据或服务，请核对目标和参数</p>}
+      <details><summary aria-label="参数与授权详情">详情</summary><p>{action.summary}</p>
+        {action.fields?.map((f,i)=><p key={i}>{f.label} · {f.value}</p>)}
+      </details>
+    </>}
+    {!compact&&!!action.fields?.length && <dl>
+      {action.fields.map((field,index)=><Fragment key={index}>
         <dt>{field.label}</dt><dd>{field.code ? <code>{field.value}</code> : <LinkText text={field.value}/>}</dd>
       </Fragment>)}
     </dl>}
-    {action.kind==="plugin_call" && action.fields?.some(f=>f.role==="audit") && <details><summary>工作目录与插件校验</summary>
-      {action.fields?.filter(f=>f.role==="audit").map(f=><p key={f.label}>{f.label} · {f.value}</p>)}
-    </details>}
     {!!pluginCommands?.length && <details className="chat-plugin-commands" open>
       <summary>MCP 命令与参数</summary>
       {pluginCommands.map(({name,command,args})=><div key={name}>
@@ -101,8 +126,8 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
       <button type="button" className="text-button" onClick={()=>void copyText(action.command!).then(()=>notice("已复制命令"),error=>notice(error.message))}>复制命令</button>
     </div>}
     {action.riskNote && <p className="chat-confirmation-risk">{action.riskNote}</p>}
-    {result && <div className="chat-confirmation-result">
-      <p>{result.summary}{result.exitCode!=null && ` · 退出码 ${result.exitCode}`}</p>
+    {result && !(flow&&card.status==="running") && <div className="chat-confirmation-result">
+      <p>{result.summary}{!flow&&result.exitCode!=null && ` · 退出码 ${result.exitCode}`}</p>
       {action.kind==="plugin_grant" && card.status==="completed" && result.plugin?.ready && <p className="chat-confirmation-hint">目标 Agent 现在可以通过工作台调用插件工具。</p>}
       {result.manifestPath && <dl>
         <dt>更新清单</dt><dd>{result.manifestPath}</dd>
@@ -127,7 +152,8 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
         <button className="ui-button ui-button--primary ui-button--compact" disabled={working}>{action.confirmLabel}</button>
       </div>
     </form> : <>
-      {rememberPluginCall && <p className="chat-confirmation-hint">「始终允许此工具」仅限本项目、本窗口和当前配置。后续参数可变，预览和实际执行可能使用同一操作，可能写入或删除数据；可随时在「设置 → 插件管理」撤销。</p>}
+      {flow ? <p className="chat-confirmation-hint">{plan?(rememberPluginCall?"仅本窗口相同配置与目标 · 不回滚":"仅本次 · 不回滚"):"不含部署 · 已生效操作不回滚"}</p> :
+        rememberPluginCall && <p className="chat-confirmation-hint">限本窗口及配置 · 参数可变，可能写入或删除</p>}
       <div className="chat-confirmation-actions">
       {action.choices?.length && onCustomReply ? <button type="button" className="ui-button ui-button--ghost ui-button--compact"
           disabled={working} onClick={onCustomReply}>自定义回复</button> : null}
@@ -136,7 +162,7 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
         disabled={working} onClick={()=>void decide("choose",choice.id)}>{choice.label}</button>) : rememberPluginCall ? <>
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>拒绝</button>
         <button type="button" className="ui-button ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>仅允许本次</button>
-        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm",undefined,true)}>始终允许此工具</button>
+        <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm",undefined,true)}>{plan?"始终允许这些目标":"始终允许此工具"}</button>
       </> : <>
         <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={working} onClick={()=>void decide("reject")}>{action.rejectLabel}</button>
         <button type="button" className="ui-button ui-button--primary ui-button--compact" disabled={working} onClick={()=>void decide("confirm")}>{action.confirmLabel}</button>

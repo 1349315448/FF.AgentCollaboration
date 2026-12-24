@@ -27,6 +27,7 @@ internal static class WorkbenchEndpoints
         TeamEndpoints.Map(app, startup);
         AgentCommandEndpoints.Map(app, startup);
         StorageCleanupEndpoints.Map(app, startup);
+        TopicCacheEndpoints.Map(app, startup);
         app.MapGet("/api/initialize", startup.Status);
         app.MapPost("/api/initialize", (InitializeWorkbench paths) =>
         {

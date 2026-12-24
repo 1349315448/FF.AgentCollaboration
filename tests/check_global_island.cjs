@@ -32,16 +32,16 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
    const card=find('.global-island');
    async function checkChatHeader(){
      const header=await find('.chat-header').boundingBox(),pill=await card.boundingBox();
-     assert(pill.y>=header.y+header.height+5);
+     assert(pill.y+pill.height<=header.y || pill.y>=header.y+header.height);
      assert(Math.abs(pill.x+pill.width/2-width/2)<1);
      assert(await find('.chat-header-title small').isVisible());
      assert(await find('.chat-header-title strong').evaluate(e=>e.scrollWidth<=e.clientWidth));
      assert(await find('.chat-header-actions').evaluate(e=>e.scrollWidth<=e.clientWidth));
      console.log('mobile',JSON.stringify({header,pill}));
    }
-   let active='first',decisions=0;
+   let active='first',decisions=0,currentPost;
    preview.on('pageerror',e=>errors.push(e.message));
-   const alert=(id,age)=>({id,kind:'approval',messageId:id,topicId:'external',topicName:'设计组',project:'ProjectC',
+   const alert=(id,age)=>({id,kind:'approval',messageId:id,topicId:'external',topicName:'设计组',project:'FF.AgentCollaboration',
      sender:'开发',title:'待审批',createdAt:new Date(Date.now()-age).toISOString()});
    const old=Array.from({length:14},(_,i)=>alert('past-'+i,86400000+60000+i));
    await preview.route('**/*',async route=>{
@@ -52,7 +52,7 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
      if(url.pathname==='/api/access/privacy')return route.fulfill({json:{locked:true,others:0}});
      if(url.pathname==='/api/state'){
        const res=await route.fetch(),json=await res.json();
-       json.alerts=active==='current'?[{...alert(active,0),topicId:topic}]:active==='reply'?[{...alert(active,0),kind:'reply',title:'回复了你'},...old]:active?[alert(active,60000),...old]:old;
+       json.alerts=active==='current'?[{...alert(active,0),topicId:topic,messageId:currentPost}]:active==='reply'?[{...alert(active,0),kind:'reply',title:'回复了你'},...old]:active?[alert(active,60000),...old]:old;
        return route.fulfill({json});
      }
      if(url.pathname.includes('/confirmations/') && route.request().method()!=='GET')decisions++;
@@ -78,7 +78,7 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
      assert.equal(box.height,28);
      assert.equal(await find('.workspace').evaluate(e=>getComputedStyle(e).marginTop),'0px');
      if(mobile){
-       assert(box.y>=head.y+head.height+4);
+       assert(box.y>=7);
        await checkChatHeader();
        await find('.chat-header [aria-label="小组设置"]').click({trial:true,timeout:3000});
        for(const label of ['定时任务','协作','群概览','解除锁屏']){
@@ -93,13 +93,50 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
      console.log(w,JSON.stringify({head,box}));
      await snap('pill');
      await find('.island-heading').click();
-     assert.equal(await find('.island-body button').count(),1);
-     assert.match(await card.innerText(),/另有 14 条 24h 前旧审批/);
+     await preview.waitForTimeout(450);
+     assert.equal(await find('.island-body button:visible').count(),1);
+     assert.equal(await card.evaluate(e=>getComputedStyle(e).borderRadius),'10px');
+     if(mobile){
+       const rect=await card.boundingBox();
+       assert(Math.abs(rect.x-12)<1 && rect.y>=head.y+head.height);
+       assert.equal((await find('.workbench-head').boundingBox()).height,head.height);
+     }
+     assert.match(await card.innerText(),/历史审批（14）/);
+     assert.equal(await find('.island-source small').first().innerText(),'设计组 · FF.AgentCollaboration');
      await snap('list');
+     await find('.island-history summary').click();
+     assert.equal(await find('.island-body button:visible').count(),15);
+     assert(await find('.island-body').evaluate(e=>e.scrollHeight>e.clientHeight));
+     await snap("history");
+     const y=mobile?660:620;
+     const point=mobile?preview.touchscreen.tap.bind(preview.touchscreen):preview.mouse.click.bind(preview.mouse);
+     await find('body').evaluate(el=>{
+       const btn=el.ownerDocument.createElement("button");
+       btn.style.cssText="position:fixed;left:0;top:590px;width:70px;height:100px;z-index:9999";
+       btn.addEventListener("click",()=>el.dataset.misclick="1");
+       el.append(btn);
+     });
+     assert(await find('body').evaluate((el,y)=>el.ownerDocument.elementFromPoint(30,y)===el.lastElementChild,y));
+     await point(30,y);
+     await find('.global-island[data-open=false]').waitFor();
+     assert.equal(await find('body').getAttribute('data-misclick'),null);
+     await find('.island-heading').click();
      await find('.island-dismiss').click();
      await card.waitFor({state:'detached',timeout:2000});
      await load();assert.equal(await card.count(),0);
      active='second';await load();assert.equal(await card.count(),1);
+     if(!mobile){
+       await find('#open-settings').click();
+       await find('#settings-dialog[open]').waitFor();
+       await find('.island-heading').click();
+       await snap("settings");
+       const placement=await card.boundingBox();
+       assert(Math.abs(placement.x+placement.width/2-width/2)<1);
+       assert(await card.evaluate(e=>e.closest('dialog')?.id==='settings-dialog'));
+       await find('.island-heading').click();
+       await preview.keyboard.press('Escape');
+       await find('#settings-dialog[open]').waitFor({state:"detached"});
+     }
      active='';await load();assert.equal(await card.count(),0);await snap('old-only');
      if(mobile){
        const refresh=async()=>preview.frames()[1].evaluate(()=>window.dispatchEvent(new Event('ff:portal-resync')));
@@ -113,6 +150,12 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
        active='reply';await refresh();await find('.island-latest').waitFor({timeout:4000});
        assert.equal(await card.evaluate(e=>getComputedStyle(e).animationName),'none');
        await card.waitFor({state:'detached',timeout:6500});
+       // Only a real, visible current-topic card is silent. A fabricated id is offscreen.
+       currentPost=await find('.chat-message:not(.chat-fold)').evaluateAll(nodes=>nodes.find(el=>{
+         const r=el.getBoundingClientRect();
+         return r.height>26 && el.contains(el.ownerDocument.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+       })?.dataset.message);
+       assert(currentPost);
        active='current';await refresh();await preview.waitForTimeout(500);
        assert.equal(await card.count(),0);
        await find('.mobile-navigation button').filter({hasText:'设置'}).click();
@@ -137,6 +180,7 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
    assert.equal((await island.boundingBox()).height,30);
    assert.match(await el('.island-latest').innerText(),/ProjectA · 开发组 · @/);
    assert(!await el('.island-body').isVisible());
+   const chatBefore=await el('.chat-header').boundingBox();
    await el('.island-expand').click();
    await el('.island-body [data-kind=interrupt]').waitFor();
    await page.waitForTimeout(4700);
@@ -144,6 +188,8 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
    assert(rows.every(a=>a.topicId===topic && Object.keys(a).sort().join()==='createdAt,id,kind,messageId,project,sender,title,topicId,topicName'));
    assert(!JSON.stringify(rows).includes('摘要不应外传'));
    await shot('expanded');
+   assert.deepEqual(await el('.chat-header').boundingBox(),chatBefore);
+   assert(await el('.island-body').evaluate(e=>e.scrollHeight>e.clientHeight && e.clientHeight<=186));
    await el('.island-heading').click();await shot('compact');
    const direct=width===1040;
    if(!direct)await el('.island-expand').click();

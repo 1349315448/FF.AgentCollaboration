@@ -21,6 +21,7 @@ internal sealed partial class WorkbenchStore
             created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         );
         CREATE INDEX IF NOT EXISTS chat_post_topic ON chat_post(topic,created_at);
+        CREATE INDEX IF NOT EXISTS chat_post_page ON chat_post(topic,created_at,id);
         CREATE TABLE IF NOT EXISTS chat_delivery(
             id TEXT PRIMARY KEY, post TEXT NOT NULL, topic TEXT NOT NULL,
             target TEXT NOT NULL, name TEXT NOT NULL, remote INTEGER NOT NULL DEFAULT 0

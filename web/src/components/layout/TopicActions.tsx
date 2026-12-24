@@ -3,7 +3,7 @@ import {openGroupCollaboration} from "../../services/permanentGroups";
 import {useWorkbench,type Topic} from "../../store/workbenchStore";
 import {RowActions} from "./RowActions";
 
-export function TopicActions({topic}:{topic:Topic}) {
+export function TopicActions({topic,onCache}:{topic:Topic;onCache?:()=>void}) {
   const {snapshot}=useWorkbench();
   const active=topic.status==="active";
   const proposal=snapshot?.teamProposals?.some(item=>item.topicId===topic.id&&item.status==="pending");
@@ -11,6 +11,7 @@ export function TopicActions({topic}:{topic:Topic}) {
     <button type="button" onClick={()=>navigation.editTopic(topic.id)}>小组设置</button>
     {active&&<>
       <button type="button" onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}>协作</button>
+      {onCache&&<button type="button" onClick={onCache}>物理缓存清理</button>}
       {proposal&&<button type="button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:team-proposal",{detail:topic.id}))}>团队提案</button>}
     </>}
     <button type="button" onClick={()=>navigation.archiveTopic(topic.id)}>{active?"归档":"重开"}</button>

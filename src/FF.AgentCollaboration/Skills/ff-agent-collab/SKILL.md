@@ -12,6 +12,8 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 收到 `【项目技能：来源/名称】` 时，用 `collab_call` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。平台内置技能同样按完整键读取，如 `platform/ff-code-review`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
 
+需要可丢弃的临时文件时，用 `collab_call` 调 `create_topic_cache`，只在返回的 `output/.ff-cache/<topicId>/<cacheId>.tmp` 原位写入。关闭文件且确认所有任务都不再使用、无引用后，原窗口调 `release_topic_cache` 传 `cacheId`。仅标为可清理，删除由用户在群聊顶部「… → 物理缓存清理」预览确认。不得放入用户文件、交付包、验收证据、依赖或需要保留的内容。
+
 **群聊自包含**。回复 @工作台用户 时，假设用户不看终端。把结论、建议和需要选择的方案完整写进群聊。终端详情仅作补充。
 
 ## 收件、回信与状态
@@ -38,7 +40,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 ## 用户确认与离线邮件
 
-- 决策、签名、本机执行、密钥、定时任务和插件操作用 `request_user_confirmation`。卡片写清目标和影响。用户确认后再推进。登录由用户在厂商页面完成。凭据由用户在「设置 → 变量配置」或卡片中提交。
+- 同一任务多步操作优先用 `action_plan` 一次预检并原号提交，只等原卡。禁止自动重跑。只有用户明确要求，原申请 Agent 才能用 `resumeFrom` 预检剩余步骤，结果不明先核实。发布专用 `release_plan` 不串部署。见 [插件操作](references/plugins.md)。单工具用 `call_plugin_tool`。独立决策、签名、本机执行、密钥和定时任务用 `request_user_confirmation`。卡片写清目标和影响。用户确认后再推进。登录由用户在厂商页面完成。凭据由用户在「设置 → 变量配置」或卡片中提交。
 - 先在原话题通知用户，再考虑 `notify_user_email`。仅用于等决策 `decision_needed`、确认卡 `confirmation_card`、交付整项任务 `task_completed` 和需用户排除阻塞 `blocked`。
 - 内部派单、审核、测试往来和普通进度禁止发邮件。`not_configured`、`ui_active` 和 `cooldown` 无需重试。
 

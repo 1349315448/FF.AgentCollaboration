@@ -10,6 +10,7 @@ internal static class CollaborationTools
     internal const string ListSchedules = "list_schedules";
     internal const string ListPlugins = "list_plugins";
     internal const string ListPluginTools = "list_plugin_tools";
+    internal const string ActionPlan = "action_plan";
     internal const string CallPluginTool = "call_plugin_tool";
     internal const string NotifyUserEmail = "notify_user_email";
     internal const string Receive = "receive_message";
@@ -22,6 +23,8 @@ internal static class CollaborationTools
     internal const string ReadDocument = "read_handoff_doc";
     internal const string FinishTopic = "finish_topic";
     internal const string ReadSkill = "read_collaboration_skill";
+    internal const string CreateTopicCache = "create_topic_cache";
+    internal const string ReleaseTopicCache = "release_topic_cache";
     internal const string ReadProjectSkill = "read_project_skill";
     internal const string ReadTeamSkill = "read_team_skill";
     internal const string ReadDevelopmentSkill = "read_development_skill";
@@ -36,5 +39,5 @@ internal static class CollaborationTools
     internal const string UpdateTeam = "update_team_context";
     internal static readonly string[] Names =
         [ListWindows, ListTopicChat, Send, Receive, ReportTask, ResumeAfterRestart, ContinueSession, WorkbenchUpdate, ShowExternalApproval, SendPeerFiles, ReadDocument, FinishTopic, ReadSkill,
-         KnowledgeSearch, KnowledgeRead, KnowledgeCreate, KnowledgeWrite, KnowledgeTeam, ReadKnowledgeSkill, ReadTeamSkill, ReadDevelopmentSkill, ReadProjectSkill, AvailableEngines, ProposeTeam, UpdateTeam];
+         KnowledgeSearch, KnowledgeRead, KnowledgeCreate, KnowledgeWrite, KnowledgeTeam, ReadKnowledgeSkill, ReadTeamSkill, ReadDevelopmentSkill, ReadProjectSkill, CreateTopicCache, ReleaseTopicCache, AvailableEngines, ProposeTeam, UpdateTeam];
 }

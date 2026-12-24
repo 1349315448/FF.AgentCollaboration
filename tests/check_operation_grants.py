@@ -8,7 +8,7 @@ import sqlite3
 import sys
 import tempfile
 
-from check_plugins import PLUGIN, agent, host, http, make_zip, multipart, page, status
+from check_plugins import WORKER, PLUGIN, agent, host, http, make_zip, multipart, page, status
 
 
 def basic(spec):
@@ -23,7 +23,13 @@ def verify(exe, root):
     other.mkdir()
     state = root/"state"
     dbfile = state/"workbench.sqlite"
-    archive = make_zip(manifest_edit=basic)
+    worker = WORKER.replace('[{name:"inspect",inputSchema:{type:"object"}}]', """[
+        {name:"inspect",description:{invalid:true},inputSchema:{type:"object"}},
+        {name:"inspect",description:"  核对运行状态。  ",inputSchema:{type:"object"}},
+        {name:"inspect",description:"重复",inputSchema:{type:"object"}},
+        {name:"short",description:"   ",inputSchema:{type:"object"}},
+        {name:"long",description:"a".repeat(510)+"😀余",inputSchema:{type:"object"}}]""")
+    archive = make_zip(manifest_edit=basic,worker=worker)
     ops = "/api/plugins/"+PLUGIN+"/operations"
     grants = "/api/plugins/tool-grants"
 
@@ -58,6 +64,11 @@ def verify(exe, root):
             route=f"/api/topics/{topic}/confirmations/{card}/decide"
             assert api(route,dict(decision="confirm",remember=True))["status"]=="completed"
             api(route,dict(decision="confirm",remember=True),expected=409)
+            assert len(api(grants))==1 and api(grants)[0].get("description") is None
+            preview=api(ops+"/discover",dict(project=str(project)))
+            assert {r["tool"]:r["description"] for r in preview["tools"]} == {
+                "inspect":"核对运行状态。","short":"","long":"a"*510+"…"}
+            assert api(grants)[0]["description"]=="核对运行状态。"
             assert len(api(grants))==1
             db.execute("INSERT INTO plugin_tool_grants SELECT id,project,window_id,plugin,server,tool,scope_hash FROM plugin_operations")
             db.execute("DELETE FROM plugin_operations")

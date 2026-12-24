@@ -7,14 +7,15 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed partial class WorkbenchStore
 {
-    private const string ChatRows = """
+    private static string ChatRows(bool byId) => $"""
         SELECT p.id,p.topic,p.source,p.sender,p.project,p.body,p.created_at,p.reply_to,p.files,
                'post' AS kind,NULL AS peer,NULL AS application,NULL AS target,NULL AS recipient,NULL AS state,NULL AS work,
                0 AS acknowledged,original.topic AS reply_topic,group_mail.id IS NOT NULL AS group_incoming,
                0 AS retry_count,NULL AS stalled_reason,NULL AS delivered_by,p.forwarded_from
         FROM chat_post p LEFT JOIN chat_post original ON original.id=p.reply_to AND original.topic<>p.topic
         LEFT JOIN fed_group_mail group_mail ON group_mail.id=p.id AND group_mail.incoming=1
-        WHERE p.topic=$p0 OR EXISTS(SELECT 1 FROM chat_delivery d WHERE d.post=p.id AND d.topic=$p0)
+        WHERE {(byId ? "p.id IN (SELECT value FROM json_each($p4)) AND" : "")}
+            (p.topic=$p0 OR EXISTS(SELECT 1 FROM chat_delivery WHERE topic=$p0 AND post=p.id))
         UNION ALL
         SELECT i.id,coalesce(s.topic_id,i.topic_id),i.source,i.sender,s.project,i.text,
                coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',i.created_at),'1970-01-01T00:00:00.000Z'),
@@ -24,7 +25,8 @@ internal sealed partial class WorkbenchStore
                     WHEN i.native_offer IN ('queued','immediate','manual') AND i.state='pending' THEN 'offered' ELSE i.state END,
                i.work_state,i.acknowledged,NULL,0,i.retry_count,i.stalled_reason,i.delivered_by,NULL
         FROM inbox i JOIN windows t ON t.id=i.target LEFT JOIN windows s ON s.id=i.source
-        WHERE (i.topic_id=$p0 OR s.topic_id=$p0) AND i.source NOT IN ('peer-mailbox',$p5,$p6)
+        WHERE {(byId ? "i.id IN (SELECT value FROM json_each($p4)) AND" : "")}
+          (i.topic_id=$p0 OR i.source IN (SELECT id FROM windows WHERE topic_id=$p0)) AND i.source NOT IN ('peer-mailbox',$p5,$p6)
           AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
           AND NOT EXISTS(SELECT 1 FROM fed_mail f WHERE f.task_id=i.id AND f.topic=$p0)
         UNION ALL
@@ -35,7 +37,8 @@ internal sealed partial class WorkbenchStore
                     ELSE recipient.name END,NULL,NULL,0,NULL,0,0,NULL,NULL,NULL
         FROM fed_mail m LEFT JOIN windows sender ON m.kind IN ('reply-out','outgoing') AND sender.id=m.source
         LEFT JOIN windows recipient ON recipient.id=m.target
-        WHERE m.topic=$p0 AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=m.task_id AND d.remote=1)
+        WHERE {(byId ? "m.seq IN (SELECT CAST(substr(value,6) AS INTEGER) FROM json_each($p4) WHERE value LIKE 'peer:%') AND" : "")}
+          m.topic=$p0 AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=m.task_id AND d.remote=1)
         """;
 
     private sealed record ChatRow(string Id, string Topic, string Source, string Sender, string? Project, string Body,
@@ -51,8 +54,36 @@ internal sealed partial class WorkbenchStore
     {
         RegisteredProject(Topic(topic).Project);
         if (before?.Length > 90 || exact?.Length > 64) throw new WorkbenchError("消息编号无效");
+        if(changes==null && exact==null && !ownTopicOnly && query==null && sender==null)
+        {
+            // Rank keys only. Recheck visibility in ChatRows before projecting bodies or attachments.
+            changes=Read("""
+                WITH visible(id,position) AS (
+                    SELECT * FROM (
+                        SELECT p.id,p.created_at||'/'||p.id FROM chat_post p
+                        WHERE p.topic=$p0 AND ($p1 IS NULL OR p.created_at||'/'||p.id<$p1)
+                        ORDER BY p.created_at DESC,p.id DESC LIMIT $p2
+                    )
+                    UNION ALL
+                    SELECT p.id,p.created_at||'/'||p.id FROM chat_post p
+                    WHERE p.topic<>$p0 AND p.id IN (SELECT post FROM chat_delivery WHERE topic=$p0)
+                    UNION ALL
+                    SELECT i.id,coalesce(strftime('%Y-%m-%dT%H:%M:%fZ',i.created_at),'1970-01-01T00:00:00.000Z')||'/'||i.id
+                    FROM inbox i JOIN windows t ON t.id=i.target
+                    WHERE (i.topic_id=$p0 OR i.source IN (SELECT id FROM windows WHERE topic_id=$p0))
+                      AND i.source NOT IN ('peer-mailbox',$p3,$p4)
+                      AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=i.id)
+                      AND NOT EXISTS(SELECT 1 FROM fed_mail f WHERE f.task_id=i.id AND f.topic=$p0)
+                    UNION ALL
+                    SELECT 'peer:'||m.seq,strftime('%Y-%m-%dT%H:%M:%fZ',m.created)||'/peer:'||m.seq
+                    FROM fed_mail m WHERE m.topic=$p0
+                      AND NOT EXISTS(SELECT 1 FROM chat_delivery d WHERE d.id=m.task_id AND d.remote=1)
+                ) SELECT id FROM visible WHERE $p1 IS NULL OR position<$p1 ORDER BY position DESC LIMIT $p2
+                """,r=>r.GetString(0),topic,before,limit,InboxItem.PaneUser,InboxItem.ConfirmationSource).ToArray();
+            if(changes.Length==0)return [];
+        }
         return Read($"""
-            WITH rows AS ({ChatRows}), marked AS (SELECT *, created_at||'/'||id AS position FROM rows)
+            WITH rows AS ({ChatRows(changes!=null || exact!=null)}), marked AS (SELECT *, created_at||'/'||id AS position FROM rows)
             SELECT * FROM marked WHERE ($p1 IS NULL OR position<$p1) AND ($p2 IS NULL OR id=$p2)
             AND ($p4 IS NULL OR id IN (SELECT value FROM json_each($p4)))
             AND (NOT $p7 OR topic=$p0)
@@ -64,7 +95,7 @@ internal sealed partial class WorkbenchStore
                 r.GetString(9),r.IsDBNull(10) ? null : r.GetInt64(10),Optional(r,11),
                 r.IsDBNull(14) ? null : new(r.GetString(0),r.GetString(12),r.GetString(13),r.GetString(14),
                     Optional(r,15),r.GetBoolean(16),r.GetInt32(19),Optional(r,20),Optional(r,21)), Optional(r,17),r.GetBoolean(18),Optional(r,13),Optional(r,22)),
-                topic,before,exact,limit,changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser,InboxItem.ConfirmationSource,
+                topic,before,exact,limit,exact!=null ? JsonSerializer.Serialize(new[]{exact}) : changes == null ? null : JsonSerializer.Serialize(changes),InboxItem.PaneUser,InboxItem.ConfirmationSource,
                 ownTopicOnly,query,sender);
     }
 
@@ -119,6 +150,7 @@ internal sealed partial class WorkbenchStore
             throw new WorkbenchError("最多刷新 40 条消息");
         var rows = ChatRecords(topic,before,null,40,changes);
         var postIds = rows.Where(row=>row.Kind=="post").Select(row=>row.Id).ToArray();
+        var deliveries=PageReceipts(postIds,topic);
         var approvals=UpdateApprovals(postIds);
         var confirmations = Confirmations(topic, postIds);
         var addresses = ChatAddresses(topic,postIds);
@@ -126,7 +158,7 @@ internal sealed partial class WorkbenchStore
         Dictionary<long,PeerMail> peerReceipts = peerRows.Length == 0 ? [] : RecentPeerMail(topic,peerRows).ToDictionary(mail => mail.Seq);
         return rows.Select(row =>
         {
-            ChatReceipt[] receipts = row.Kind == "post" ? Receipts(row.Id,topic,row.Topic)
+            ChatReceipt[] receipts = row.Kind == "post" ? deliveries[row.Id].ToArray()
                 : row.Receipt != null ? [row.Receipt]
                 : row.Peer is long seq && peerReceipts.TryGetValue(seq,out var mail) && mail.DeliveryState is string state &&
                     mail.Kind is not ("reply-in" or "human-in")
@@ -157,7 +189,9 @@ internal sealed partial class WorkbenchStore
         return recipients.Length==0 && row.Source!=InboxItem.ChatUser ? ["工作台用户"] : recipients;
     }
 
-    private ChatReceipt[] Receipts(string message,string topic,string origin) => Read("""
+    private ChatReceipt[] Receipts(string message,string topic,string origin) => PageReceipts([message],topic)[message].ToArray();
+
+    private ILookup<string,ChatReceipt> PageReceipts(string[] messages,string topic) => Read("""
         SELECT d.id,d.target,coalesce(w.name,d.name),
             CASE WHEN g.id IS NOT NULL THEN g.delivery WHEN d.remote=1 THEN coalesce((
                 SELECT substr(e.body,10) FROM fed_received e
@@ -169,16 +203,16 @@ internal sealed partial class WorkbenchStore
             CASE WHEN g.id IS NOT NULL THEN g.work WHEN d.remote=1 THEN (
                 SELECT substr(e.body,6) FROM fed_received e WHERE e.remote=d.target AND e.request_id=d.id
                 AND e.kind='receipt' AND e.body LIKE 'work:%' ORDER BY e.seq DESC LIMIT 1)
-                ELSE i.work_state END,coalesce(i.acknowledged,0),coalesce(i.retry_count,0),i.stalled_reason,i.delivered_by
-        FROM chat_delivery d LEFT JOIN inbox i ON i.id=d.id AND d.remote=0 LEFT JOIN windows w ON w.id=d.target
+                ELSE i.work_state END,coalesce(i.acknowledged,0),coalesce(i.retry_count,0),i.stalled_reason,i.delivered_by,d.post
+        FROM chat_delivery d JOIN chat_post p ON p.id=d.post LEFT JOIN inbox i ON i.id=d.id AND d.remote=0 LEFT JOIN windows w ON w.id=d.target
         LEFT JOIN fed_group_mail g ON g.id=d.id AND g.incoming=0
         LEFT JOIN fed_outbox o ON o.id=d.id AND d.remote=1
         LEFT JOIN fed_chat_outbox h ON h.id=d.id AND d.remote=1
-        WHERE d.post=$p0 AND (d.topic=$p1 OR $p1=$p2) AND (i.id IS NOT NULL OR d.remote=1)
+        WHERE d.post IN (SELECT value FROM json_each($p0)) AND (d.topic=$p1 OR p.topic=$p1) AND (i.id IS NOT NULL OR d.remote=1)
         ORDER BY d.rowid
-        """,r=>new ChatReceipt(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),r.GetBoolean(5),
-            r.GetInt32(6),Optional(r,7),Optional(r,8)),
-        message,topic,origin).ToArray();
+        """,r=>(Post:r.GetString(9),Receipt:new ChatReceipt(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),Optional(r,4),r.GetBoolean(5),
+            r.GetInt32(6),Optional(r,7),Optional(r,8))),
+        JsonSerializer.Serialize(messages),topic).ToLookup(x=>x.Post,x=>x.Receipt);
 
     private sealed record ChatFileEntry(string Key,string Name,string? FullPath,long? ExpiresAt=null);
 

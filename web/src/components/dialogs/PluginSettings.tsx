@@ -3,11 +3,13 @@ import { useWorkbench, type Agent, type Topic } from "../../store/workbenchStore
 import { fullControlWorkbench } from "../../services/workbenchPage";
 import { projectKey } from "../../services/navigation";
 import {
-  configurePlugin, exportPlugin, installPlugin, pluginCatalog, pluginToolGrants, previewPlugin, requestPluginSecret, revokePluginToolGrant, uninstallPlugin,
+  configurePlugin, exportPlugin, installPlugin, pluginCatalog, pluginToolGrants, previewPlugin, requestPluginSecret, uninstallPlugin,
   type PluginBinding, type PluginCatalog, type PluginPreview, type PluginSummary, type PluginToolGrant,
 } from "../../services/plugins";
 import "./plugins.css";
-import { PluginOperations } from "./PluginOperations";
+import {SettingsTabs} from "./SettingsTabs";
+import {GrantList} from "./GrantList";
+import { bindingFor,PluginOperations } from "./PluginOperations";
 import { PanelLoading } from "../common/PanelLoading";
 import { PluginProfiles } from "./PluginProfiles";
 
@@ -24,6 +26,10 @@ export function PluginSettings() {
   const {snapshot,selectedTopicId}=useWorkbench();
   const topic=snapshot?.topics.find(t=>t.id===selectedTopicId && t.status==="active");
   const project=topic?.project;
+  const [tab,setTab]=useState(0);
+  const [more,details]=useState("");
+  const [managed,manage]=useState("");
+  useEffect(()=>{manage("");details("");setEditor(undefined);},[project]);
   const [catalog,setCatalog]=useState<PluginCatalog>();
   const [grants,setGrants]=useState<PluginToolGrant[]>();
   const [grantsError,setGrantsError]=useState("");
@@ -57,11 +63,18 @@ export function PluginSettings() {
 
   if(!fullControlWorkbench) return <p>请在本机或已绑定的远程工作台管理插件。</p>;
   if(!catalog) return <PanelLoading error={error} retry={()=>{setRefresh(n=>n+1);}}/>;
+  const rows=(grants??[]).filter(g=>sameProject(g.project,project??null));
+  const selected=catalog.plugins.find(p=>p.manifest.id===managed);
+  if(selected&&project)return <section className="plugin-settings">
+    <PluginOperations key={project+managed+selected.revision} plugin={selected} project={project} back={()=>{manage("");setRefresh(n=>n+1);}}
+      saved={()=>{setNote("操作授权已保存");setRefresh(n=>n+1);}}/>
+  </section>;
   return <section className="plugin-settings">
+    {grantsError&&<p role="alert">{grantsError}</p>}
     <header className="plugin-heading">
       <div>
         <h3>插件管理</h3>
-        <p className="plugin-subtitle">平台统一导入 ZIP 插件，按项目启用并绑定密钥。</p>
+        <p className="plugin-subtitle" title={project}>当前项目 · {project?shortProject(project):"请先选择项目"}</p>
       </div>
       <div className="plugin-actions">
         <input ref={input} type="file" accept=".zip,application/zip" aria-label="选择插件 ZIP" hidden onChange={event=>{
@@ -82,71 +95,34 @@ export function PluginSettings() {
     {note && <p role="status" className="plugin-status-note">{note}</p>}
     {busy && <p role="status" className="plugin-status-note">正在处理插件…</p>}
     {!catalog&&!error && <p role="status" className="plugin-status-note">正在读取插件列表…</p>}
-    {catalog?.plugins.length===0 && <div className="plugin-empty">
-      <strong>暂无已安装插件</strong>
-      <small>点击右上角「导入插件」选择 .zip 插件包，预览确认后即可安装。</small>
-    </div>}
-    {catalog?.plugins.map(plugin=>{
-      const {manifest,bindings}=plugin;
-      const enabled=bindings.filter(item=>item.binding.enabled);
-      const status=enabled.length===0?(bindings.length===0?"仅安装":"已停用"):enabled.some(item=>!item.status.ready)?"待补全":"就绪";
-      const stateKey=status==="就绪"?"ready":status==="待补全"?"pending":"idle";
-      return <article className="plugin-row" key={manifest.id}>
-        <div className="plugin-row-top">
-          <div className="plugin-title-group">
-            <strong>{manifest.name}</strong>
-            <span className="plugin-version">v{manifest.version}</span>
-            <span className="plugin-badge" data-state={stateKey}>{status}</span>
-          </div>
-          <div className="plugin-actions">
-            <button type="button" className="ui-button ui-button--compact" disabled={busy} onClick={()=>setEditor({plugin})}>配置</button>
-            <button type="button" className="ui-button ui-button--ghost ui-button--compact" disabled={busy} onClick={()=>void run(()=>exportPlugin(manifest.id))}>导出 ZIP</button>
-            <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy} onClick={()=>setEditor({plugin,remove:true})}>卸载</button>
-          </div>
-        </div>
-        {manifest.description && <p className="plugin-desc">{manifest.description}</p>}
-        <div className="plugin-meta">{manifest.skills.length} 个 Skill · {manifest.mcps.length} 个 MCP</div>
-        {bindings.length>0 && <ul className="plugin-scopes">{bindings.map(({binding,status:entryStatus})=>{
-          const missing=[...entryStatus.missingSecrets,...entryStatus.missingEnv];
-          const scopeState=binding.enabled?(entryStatus.ready?"ready":"pending"):"idle";
-          return <li key={binding.projectPath??""} data-state={scopeState} title={binding.projectPath?projectLabel(binding.projectPath):"全局"}>
-            <span>{binding.projectPath?shortProject(binding.projectPath):"全局"}</span>
-            <small>{binding.enabled?"启用":"停用"}{binding.enabled&&!entryStatus.ready?` · 待补全 ${missing.join("、")}`:""}</small>
-          </li>;
-        })}</ul>}
-        {!!manifest.mcps.length && <PluginOperations key={[plugin.revision,project,grants?.map(g=>g.id)].join(":")}
-          plugin={plugin} project={project} saved={()=>{setNote("操作授权已保存");setRefresh(n=>n+1);}}/>}
-      </article>;
-    })}
-    {catalog && <section className="plugin-grants" aria-label="长期工具授权">
-      <header className="plugin-grants-head">
-        <h4>长期工具授权</h4>
-        <p className="plugin-subtitle">按窗口查看或撤销。修改项目策略请展开插件的「操作授权」。</p>
-      </header>
-      {grantsError && <p role="alert" className="form-error">{grantsError}</p>}
-      {!grants && !grantsError && <p role="status" className="plugin-status-note">正在读取长期授权…</p>}
-      {grants?.length===0 && <p className="plugin-grants-empty">暂无长期授权的工具</p>}
-      {!!grants?.length && <ul className="plugin-grants-list">
-        {grants.map(grant=><li key={grant.id} className="plugin-grant-row">
-          <div className="plugin-grant-main">
-            <div className="plugin-title-group">
-              <strong>{grant.tool}</strong>
-              <code className="plugin-version">{grant.server}</code>
-              <span className="plugin-badge">{grant.pluginId}</span>
-            </div>
-            <small className="plugin-grant-scope" title={grant.project}>
-              {grant.windowName || grant.windowId} · {shortProject(grant.project)} · {grant.profile||"默认配置"} · {grant.enabled?"始终允许":"总开关已关"}
-            </small>
-          </div>
-          <button type="button" className="ui-button ui-button--danger ui-button--compact" disabled={busy}
-            onClick={()=>void run(async ()=>{
-              await revokePluginToolGrant(grant.id);
-              setGrants(current=>current?.filter(item=>item.id!==grant.id));
-              setNote(`已撤销 ${grant.windowName || grant.windowId} 对 ${grant.tool} 的长期授权`);
-            })}>撤销</button>
-        </li>)}
-      </ul>}
-    </section>}
+    <SettingsTabs label="插件管理" titles={["已安装 "+catalog.plugins.length,"已授权 "+rows.length]} index={tab} onSelect={setTab}>
+      <>
+      {!catalog.plugins.length&&<p>暂无插件，请导入 ZIP。</p>}
+      {catalog.plugins.map(plugin=>{
+        const m=plugin.manifest,b=bindingFor(plugin,project||"");
+        const saved=rows.filter(r=>r.pluginId===m.id);
+        const members=snapshot?.windows.map(v=>v.agent).filter(w=>sameProject(w.project,project??null)&&!w.dedicatedReadOnly&&
+          (b?.binding.allowedWindows==null||b.binding.allowedWindows.includes(w.id))&&(!m.profiles||b?.binding.profiles?.some(p=>p.allowedWindows.includes(w.id))))??[];
+        const active=b?.binding.enabled&&b.status.ready;
+        return <article key={m.id} className="plugin-row">
+          <div className="plugin-heading"><div className="plugin-title-group"><strong>{m.name}</strong><small>v{m.version}</small></div>
+            <span className="plugin-badge" data-state={active?"ready":"idle"}>{active?"已启用":b?.binding.enabled?"待补全":"未启用"}</span></div>
+          <p className="plugin-desc">{m.description}</p>
+          <div className="op-line"><small>{active&&members.length?members.map(w=>w.name).join("、"):"无可用窗口"}</small>
+            <div className="plugin-actions">
+              <button type="button" className="ui-button" onClick={()=>setEditor({plugin})}>配置</button>
+              {!!m.mcps.length&&<button type="button" className="ui-button op-enter" disabled={!project||!active||!members.length}
+                onClick={()=>manage(m.id)}>操作授权 · {saved.length}{saved.some(g=>!g.enabled)?" 已暂停":""}</button>}
+              <button className="ui-button" aria-expanded={more===m.id} onClick={()=>details(more===m.id?"":m.id)}>更多 {more===m.id?"⌃":"⌄"}</button>
+            </div></div>
+          {more===m.id&&<div className="plugin-actions"><small>{m.skills.length} 个 Skill · {m.mcps.length} 个 MCP</small>
+            <button className="ui-button" disabled={busy} onClick={()=>void run(()=>exportPlugin(m.id))}>导出 ZIP</button>
+            <button className="ui-button ui-button--danger" disabled={busy} onClick={()=>setEditor({plugin,remove:true})}>卸载</button></div>}
+        </article>;
+      })}
+      </>
+      {tab===1&&project&&<GrantList key={project} project={project} plugins={catalog.plugins} rows={rows} refresh={()=>setRefresh(n=>n+1)}/>}
+    </SettingsTabs>
     {editor && catalog && <PluginDialog editor={editor} catalog={catalog} topic={topic}
       agents={snapshot?.windows.map(view=>view.agent)??[]} dismiss={()=>setEditor(undefined)}
       changed={issues=>{

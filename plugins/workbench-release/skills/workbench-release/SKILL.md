@@ -19,16 +19,19 @@ FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --s
 - 缺 `GITHUB_TOKEN` 时，在插件配置页点「发群聊创建卡片」。新建 Fine-grained Token 时先选仓库所属账号，再选 **Only select repositories** 并勾选发布仓库。打开 **Repository permissions**（或点 **Add permissions**），将 **Contents** 设为 **Read and write**。生成的令牌只填密钥卡。[创建令牌](https://github.com/settings/personal-access-tokens/new)
 - 发布认证只用密钥管理器注入的令牌，发布操作走 GitHub REST API。
 
-## 每次发布
+## 发布计划与操作授权
 
-制作支持本地更新的工作台包时，在第 1 步后先按仓库 docs/updates.md 运行 scripts/offline-update.mjs，依次 prepare、离线清单签署、embed、verify。第 2 步必须对嵌入签名后的五包执行，在线清单单独签署。
+在「设置 → 插件管理 → 已安装」打开当前项目的「操作授权」，选定配置和窗口，分别核对每个操作。未勾选的操作每次询问。授权参数可变，涉及签名、推送和发布时只选受信任的运维窗口。在「已授权」中按配置、窗口和用途搜索，暂停保留选择，撤销删除选择。一次批准计划不会新增长期授权。升级插件后重新核对。
 
-1. 获得本次构建和发布授权后，将五平台包放进同一个固定发布目录，默认 `output/`。重复发布覆盖 `FF.AgentCollaboration-win-x64.zip` 和 `FF.AgentCollaboration-<rid>.tar.gz`。tar.gz 的运行时为 `linux-x64`、`linux-arm64`、`osx-x64`、`osx-arm64`。固定目录随版本复用，历史版本在 GitHub Releases 留档。
-2. 调用 `prepare_release_manifest`，传 `version`、中文 `notes` 和可选的固定 `directory`。它计算五包 SHA-256 并覆盖同一份 `release-input.json`。可传 `cleanOldArchives: true` 清理该目录内名称明确、版本更旧的工作台压缩包。遇到载荷更新，旧签名清单会清理以便重新签署。相同输入的签名可复用。
-3. 把工具返回的 `payloadPath`、`expectedSha256` 和版本填入 `request_user_confirmation(kind: "release_sign")`。等用户实际通过签署卡片，再调用 `verify_signed_manifest`。签署使用现有本机 CNG 卡片流程，私钥由用户环境保管。
-4. 核对已经获准并推送的版本标签与提交。调用 `publish_github_release`，先传 `dryRun: true` 查看仓库、提交和资产，再传 `dryRun: false` 生成执行确认卡。用户批准后，工作台上传、验证并公开版本。收到 `awaiting_user` 就等原卡结果。结果待核对时先查看 GitHub 发布状态。提交和推送另行授权。发布说明使用中文。
-5. 调用 `verify_release_urls`，报告五包 206 响应和公开清单验签结果，并附发布页链接。当前 5186 工作台的更新和重启另由用户决定。
+工作台发布插件 1.2.0 使用工作台网关 `call_plugin_tool`，传 `pluginId=ff-workbench-release`、`server=workbench-release`、`tool=release_plan`。参数示例仅供预检。
 
-## 清理历史缓存
+```json
+{"product":"workbench","version":"1.2.3","notes":"修复问题","steps":"package_local,sign_offline,sign_online"}
+```
 
-使用 `clean_release_cache` 预览当前项目 `output/` 的历史发布目录和 `.build-cache`。把清单发到群聊，再用 `dryRun: false` 生成执行确认卡。固定发布产物与插件 ZIP 继续从原位置使用。
+1. 先取得发布授权。绑定仓库 `RELEASE_REPO`、凭据 `GITHUB_TOKEN` 和公钥 `docs/update-public.pem`。工作台默认 `PLATFORMS=win-x64,linux-x64,linux-arm64`，仅可从中选取。按顺序列出需要的操作原名，逗号分隔，不重复。工作台使用 `output/workbench-release/<版本>/`，信令使用 `output/signal-release/<版本>/`，不同输入使用空目录，禁止覆盖已签结果。
+2. 首次不传 `planId`。核对返回的仓库、步骤、待批项和摘要，再以相同参数附加一次性 `planId` 交执行。预检凭据有效期 10 分钟。需要询问的步骤合为一张卡，等原卡回执。拒绝、超时、权限或内容变化即停。已执行的操作不会自动回滚，部分完成先核实结果，禁止盲目重试。计划本身不可整体设为始终允许。
+3. `package_local` 只归档项目 `output/<rid>/` 中已构建且已检查的工作台程序，不运行脚本。已有固定名称包可省略此步。`sign_offline` 仅适用于未嵌签的工作台包，签署并嵌入离线凭证。`sign_online` 签署最终包摘要，输出 `ff-acp-update.json`。签名限本机 Windows CNG 和固定信任锚点，勿传任意载荷、路径或私钥。
+4. `git_commit_push` 使用上述产品目录的 `git-input.json`，含 `base`（main 的 40 位提交号）与 `files`（每项有项目相对 `path`、`sha256`）。白名单限 src、web、docs、tests、plugins 内的常规源码和文档。最多 256 个文件，每个 2 MiB，总计含清单 16 MiB。通过 GitHub 数据接口创建提交并快进 main，不改本地 Git，不支持删除、强推、执行脚本或任意分支。先取得并核实新提交号，再预检公开步骤。
+5. 公开步骤须附加 `commit`（40 位小写十六进制），可与归档签名合为同一计划。工作台用 `publish_github_release`，信令用 `product=signaling` 和 `publish_signaling_release`，信令包名 `FF.AgentCollaboration.Signaling-linux-x64.tar.gz`。仅在对应 v版本或 signaling-v版本标签确实不存在且 main 与授权提交完全一致时补建，错标即停。信令不抢 Latest。发布后核对清单与下载。
+6. 服务器升级另属 `ff-signaling-updater` 的 `apply_signaling_update`，单独授权。只对绑定的 HTTPS 服务器先预检，再带同一版本执行，核验操作号与健康状态。发布不包含部署。旧版独立签名卡仍每次询问，不得用通用命令绕过计划。

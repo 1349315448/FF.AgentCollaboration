@@ -99,6 +99,10 @@ internal static class ChatEndpoints
             UserConfirmationDecision input,HttpContext http,UserConfirmations confirmations)=>
             confirmations.Decide(topic,id,input,SecretEndpoints.Page(http)))
             .RequireFullControlPage("请在本机工作台页面处理确认卡片");
+        app.MapPost("/api/topics/{topic}/confirmations/{id}/flow", (string topic,string id,
+            PluginToolGateway.FlowDecision input,HttpContext http,PluginToolGateway tools)=>
+            tools.ControlFlow(WorkbenchInput.Id(topic),WorkbenchInput.Id(id),input,SecretEndpoints.Page(http)))
+            .RequireFullControlPage("请在已解锁的工作台操作流程");
         chat.MapGet("/links",(string id) =>
         {
             using var db = new WorkbenchStore(startup.Root);
@@ -124,7 +128,7 @@ internal static class ChatEndpoints
             db.ConfigureChatLinks(WorkbenchInput.Id(id),input);
             return Results.NoContent();
         });
-        chat.MapPost("", async (string id,HttpRequest request,WorkbenchEvents events,CancellationToken ct) =>
+        chat.MapPost("", async (string id,HttpRequest request,WorkbenchEvents events,VoiceGateway voice,CancellationToken ct) =>
         {
             var bodySize = request.HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodySize is { IsReadOnly:false }) bodySize.MaxRequestBodySize = WorkbenchStore.TemporaryChatLimit + 1024 * 1024;
@@ -153,7 +157,16 @@ internal static class ChatEndpoints
                 bool reuse=input.ReuseFrom!=null || input.AttachmentKeys is {Length:>0};
                 if (input.AnswerChoice && !WorkbenchAccess.IsLoopback(request.HttpContext)) return Results.StatusCode(403);
                 if ((reuse || input.AnswerChoice) && !ActiveChatPage(request.HttpContext,events)) return Results.StatusCode(403);
-                var post = reuse ? db.ReuseChatAttachments(topic,input,uploads) : db.PostUserChat(topic,input,uploads.ToArray());
+                Action? validate=null;
+                if(input.VoiceTarget is {} target)
+                {
+                    if(target.TopicId!=topic || input.HumanPeer!=null || input.Targets is not [var to] || to!=target.Id ||
+                        !ActiveChatPage(request.HttpContext,events))return Results.StatusCode(403);
+                    var owner=VoiceEndpoints.Page(request.HttpContext);
+                    validate=()=>voice.CheckRecipient(owner,target,db);
+                }
+                var post = reuse ? db.ReuseChatAttachments(topic,input,uploads,validate)
+                    : db.PostUserChat(topic,input,uploads.ToArray(),validateDispatch:validate);
                 return Results.Ok(new { id = post });
             }
             catch (JsonException) { return Results.BadRequest(new { error = "聊天消息格式无效" }); }

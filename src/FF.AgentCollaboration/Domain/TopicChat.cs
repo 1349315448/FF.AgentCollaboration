@@ -1,7 +1,8 @@
 namespace FF.AgentCollaboration.Domain;
 
+internal sealed record VoiceRecipient(string Id,string Name,string TopicId,string Topic,string Project,string? Node,string Version);
 internal sealed record ChatInput(string? Text, string[]? Targets, string[]? Files, bool RequestReply = false, string? HumanPeer = null, bool Temporary = false, string? RequestId = null,
-    string? ReplyTo = null, string? ReuseFrom = null, string[]? AttachmentKeys = null, bool AnswerChoice = false);
+    string? ReplyTo = null, string? ReuseFrom = null, string[]? AttachmentKeys = null, bool AnswerChoice = false, VoiceRecipient? VoiceTarget = null);
 internal sealed record ChatDispatchInput(string RequestId,string[]? Targets,string? HumanPeer=null);
 internal sealed record ChatForwardInput(string[]? Targets,string? HumanPeer,string? RequestId,string? Note=null);
 internal sealed record ChatCancelSkip(string Id,string Target,string Reason);

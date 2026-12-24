@@ -12,6 +12,13 @@ pin="""AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
             cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256)==Environment.GetEnvironmentVariable("MOCK_CERT")"""
 assert text.count("AllowAutoRedirect=false,UseCookies=false")==1
 source.write_text(text.replace("AllowAutoRedirect=false,UseCookies=false",pin),encoding="utf8")
+asr=target.parent/"VoiceTranscriber.test.cs"
+tls="""AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
+        SslOptions=new() {RemoteCertificateValidationCallback=(_,cert,_,_)=>cert!=null &&
+            cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256)==Environment.GetEnvironmentVariable("MOCK_CERT")}"""
+asr.write_text((project/"Application/VoiceTranscriber.cs").read_text("utf8")
+    .replace("AllowAutoRedirect=false,UseCookies=false",tls)
+    .replace("await ws.ConnectAsync(Address(),", 'if(Address().Host!="127.0.0.1")throw new InvalidOperationException();await ws.ConnectAsync(Address(),'),encoding="utf8")
 subprocess.run(["dotnet","build",project,"--no-restore","-c","Debug","-o",target,
     "-p:CustomAfterMicrosoftCommonTargets="+str(Path(__file__).resolve().with_name("voice-loopback.targets")),
-    "-p:VoiceTestSource="+str(source)],check=True)
+    "-p:VoiceTestSource="+str(source),"-p:AsrTestSource="+str(asr)],check=True)

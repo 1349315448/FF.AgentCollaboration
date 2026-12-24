@@ -5,6 +5,7 @@ from contextlib import closing
 import os,sqlite3,sys,tempfile,subprocess,time,json
 
 dll,out=map(lambda x:Path(x).resolve(),sys.argv[1:3])
+out.mkdir(exist_ok=True,parents=True)
 for width in map(int,sys.argv[3:] or [1440,1040,390]):
  with tempfile.TemporaryDirectory() as tmp:
     folder=Path(tmp)
@@ -52,6 +53,6 @@ for width in map(int,sys.argv[3:] or [1440,1040,390]):
             assert 'alerts' not in http(base,'/api/state')[1]
             wait("expand")
             chat("刷新后仍保持展开",[])
-            assert proc.wait(timeout=70)==0
+            assert proc.wait(timeout=125)==0
         finally:
             if proc.poll() is None:proc.terminate();proc.wait()

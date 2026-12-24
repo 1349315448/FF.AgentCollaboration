@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
 import { ChatActivity } from "./ChatActivity";
@@ -12,6 +12,7 @@ import { ChatComposer, emptyDraft, type ChatDraft } from "./ChatComposer";
 import { ChatThread } from "./ChatThread";
 import { replaceText } from "./chatDraft";
 const ScheduleDialog = lazy(() => import("./ScheduleDialog").then(m => ({ default: m.ScheduleDialog })));
+import { TopicCacheDialog } from "./TopicCacheDialog";
 import { TopicActions } from "../layout/TopicActions";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { chatArrivals, chatTargets, groupLinks, mergePosts, position, recentRecipientKeys, type ChatArrival, type ChatFlight, type ChatPost, type ChatPresence } from "./chatModel";
@@ -24,23 +25,40 @@ interface Jump { target?:Destination; clearTarget: (value:undefined)=>void }
 export function GroupChat({sentApplication,visible,target,clearTarget}:Jump & {visible:boolean;sentApplication?:{topic:string;id:string}}) {
   const {topic} = useWorkbench(), drafts=useRef(new Map<string,ChatDraft>());
   // The request belongs to its originating topic, even if its composer is remounted before the ACK.
-  const [,redraw]=useState(0);
-  const changed=useCallback(()=>redraw(v=>v+1),[]);
+  const listener=useRef<(()=>void)|null>(null);
+  const changed=useCallback(()=>listener.current?.(),[]);
   const wasVisible=useRef(visible);
   useLayoutEffect(()=>{
     if (remoteWorkbench && visible && !wasVisible.current && topic)
       void chatReads.get(topic.id)?.refresh(true);
     wasVisible.current=visible;
   },[visible,topic]);
-  return topic ? <Group target={target?.topic===topic.id?target:undefined} clearTarget={clearTarget} key={topic.id} topic={topic} visible={visible} drafts={drafts.current} changed={changed} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
+  return topic ? <Group target={target?.topic===topic.id?target:undefined} clearTarget={clearTarget} key={topic.id} topic={topic} visible={visible} drafts={drafts.current} listener={listener} changed={changed} sentApplication={sentApplication?.topic===topic.id?sentApplication.id:undefined}/> : null;
 }
 
-function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}:Jump & {topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;changed:()=>void;sentApplication?:string}) {
+type Listener={current:(()=>void)|null};
+type DraftStore={drafts:Map<string,ChatDraft>; listener:Listener};
+// Keep the shared drafts alive across topic changes, but subscribe only the editor to typing.
+function DraftComposer({drafts,listener,displayed,...props}:DraftStore & {
+  displayed:ChatPost[];
+} & Omit<ComponentProps<typeof ChatComposer>,"draft"|"storedDraft"|"rendered">){
+  const [,redraw]=useState(0);
+  useLayoutEffect(()=>{
+    listener.current=()=>redraw(v=>v+1);
+    return ()=>{listener.current=null;};
+  },[listener]);
+  const topic=props.topic.id;
+  const draft=drafts.get(topic)??emptyDraft();
+  const id=draft.delivery?.id;
+  return <ChatComposer {...props} draft={draft} storedDraft={()=>drafts.get(topic)}
+    rendered={!!id&&displayed.some(p=>p.id===id&&p.topic===topic&&p.source==="workbench-user")}/>;
+}
+
+function Group({topic,visible,drafts,listener,changed,sentApplication,target,clearTarget}:Jump & {topic:Topic;visible:boolean;drafts:Map<string,ChatDraft>;listener:Listener;changed:()=>void;sentApplication?:string}) {
   const [collapsed,setCollapsed]=useState(false);
   const [recentDrawer,setRecentDrawer]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const {snapshot,rosters,selectedTopicId,switchingTopic,workspaceMode} = useWorkbench();
-  const draft=drafts.get(topic.id)??emptyDraft();
   const updateDraft=(value:ChatDraft,finish=false)=>{
     const current=drafts.get(topic.id);
     if(current?.delivery && current.requestId!==value.requestId)return;
@@ -51,6 +69,7 @@ function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}
   const [syncError,setSyncError]=useState("");
   const [syncing,setSyncing]=useState(true), [syncedOnce,setSyncedOnce]=useState(false);
   const [notice,setNotice]=useState(""), [unread,setUnread]=useState(0);
+  const [cacheOpen,setCacheOpen]=useState(false);
   const [schedules,setSchedules]=useState(false);
   const list = useRef<HTMLDivElement>(null), atBottom=useRef(true);
   const known=useRef<Set<string>|null>(null), restoreTop=useRef<{height:number;top:number}|null>(null);
@@ -71,6 +90,15 @@ function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}
     const receipt=drafts.get(topic.id)?.delivery?.id;
     if(receipt && data.length===40 && !data.some(p=>p.id===receipt) && !refresh.includes(receipt))
       refresh.push(receipt);
+    if(signal?.aborted)return;
+    // Render the newest page before waiting on any older receipts. The existing
+    // per-topic reader still serializes refreshes and rejects cancelled reads.
+    const previous=displayedRef.current;
+    const publish=()=>{
+      setHistory(current=>data.length<40 ? [] : [...new Map([...older,...current].map(post=>[post.id,post])).values()]);
+      setPosts(data);if(data.length<40)setMore(false);
+    };
+    if(refresh.length)publish();
     const batches:Promise<ChatPost[]>[]=[];
     for(let offset=0;offset<refresh.length;offset+=40)
       batches.push(request<ChatPost[]>(route+"?refresh="+encodeURIComponent(refresh.slice(offset,offset+40).join(",")),{headers:viewHeaders(),signal}));
@@ -80,12 +108,12 @@ function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}
       older.push(changed.get(receipt)!);
     if(known.current){
       const recent=new Map([...data,...changed.values()].map(post=>[post.id,post]));
-      pendingArrivals.current.push(...chatArrivals(displayedRef.current,recent.values()));
+      pendingArrivals.current.push(...chatArrivals(previous,recent.values()));
       // 同一秒内来自不同队列的新消息可能排在已显示消息之前。满页时排除删除消息后补入的旧记录。
       const newPosts=data.filter(post=>!known.current!.has(post.id) && position(post)>=previousFloor.current);
       if(newPosts.length && !atBottom.current) setUnread(count=>count+newPosts.length);
       if (newPosts.length) {
-        const alreadyReplied=new Set(displayedRef.current.flatMap(post=>post.receipts
+        const alreadyReplied=new Set(previous.flatMap(post=>post.receipts
           .filter(receipt=>receipt.work==="replied").map(receipt=>receipt.id)));
         const flights=newPosts.map(post=>{
           // 本机回给用户的结果用原任务的最终回执标识。按新到旧，同一任务只选最新一条。
@@ -103,9 +131,9 @@ function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}
     previousFloor.current=data.length===40 && earliest?position(earliest):"";
     const refreshed=new Set(refresh);
     const commit=()=>{
-      setHistory(current=>data.length<40 ? [] : [...new Map([...current,...older].map(post=>[post.id,post])).values()]
+      if(!refresh.length){publish();return;}
+      setHistory(current=>[...new Map([...older,...current].map(post=>[post.id,post])).values()]
         .filter(post=>!refreshed.has(post.id)||changed.has(post.id)).map(post=>changed.get(post.id)??post));
-      setPosts(data);if(data.length<40)setMore(false);
     };
     if (remoteWorkbench || document.body.hasAttribute("data-starting")) flushSync(commit);
     else commit();
@@ -302,14 +330,16 @@ function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}
           onClick={()=>navigation.editTopic(topic.id)}>
           <WorkspaceIcon name="settings"/>
         </button>
-        <TopicActions topic={topic}/>
+        <TopicActions topic={topic} onCache={fullControlWorkbench?()=>setCacheOpen(true):undefined}/>
         {chatMode && <>
           <button className="activity-toggle activity-wide" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>群概览</button>
           <button className="activity-toggle activity-small" aria-expanded={drawer} onClick={()=>{setRecentDrawer(false);setDrawer(true);}}>群概览</button>
         </>}
       </div>
     </header>
+    {fullControlWorkbench && active && cacheOpen && <TopicCacheDialog topic={topic} close={()=>setCacheOpen(false)}/>}
     {schedules && <Suspense fallback={null}><ScheduleDialog topic={topic.id} archived={!active} close={()=>setSchedules(false)} preset={template=>{
+      const draft=drafts.get(topic.id)??emptyDraft();
       const value=replaceText(draft,draft.text.length,draft.text.length,(draft.text?"\n":"")+template);
       updateDraft(value);
       requestAnimationFrame(()=>document.getElementById("group-chat-input")?.focus());
@@ -328,10 +358,8 @@ function Group({topic,visible,drafts,changed,sentApplication,target,clearTarget}
       onScroll={()=>{const el=list.current;if(!el)return;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<48;if(atBottom.current)setUnread(0);}}/>
     {unread>0&&<button type="button" className="chat-jump button compact" onClick={bottom}>{unread} 条新消息 ↓</button>}
     <p className="chat-notice" role="status" hidden={!notice}>{notice}<button type="button" className="text-button" onClick={()=>setNotice("")}>知道了</button></p>
-    <ChatComposer topic={topic} targets={targets} recentKeys={recentKeys} archived={topic.status!=="active"}
-      switching={switchingTopic || topic.id!==selectedTopicId} draft={draft}
-      update={updateDraft}
-      rendered={!!draft.delivery?.id && displayed.some(p=>p.id===draft.delivery?.id && p.topic===topic.id && p.source==="workbench-user")}
+    <DraftComposer listener={listener} drafts={drafts} displayed={displayed} topic={topic} targets={targets} recentKeys={recentKeys} archived={topic.status!=="active"}
+      switching={switchingTopic || topic.id!==selectedTopicId} update={updateDraft}
       thread={list} sent={()=>{bottom();void chatReads.get(topic.id)?.refresh();}}/>
   </section>
   {chatMode && <ChatActivity topic={topic} posts={displayed} targets={targets} presence={presence} collapsed={collapsed} drawer={drawer}

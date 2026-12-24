@@ -25,7 +25,8 @@ async function fakeInput(p){
   });
 }
 async function speak(p){
-  await p.locator(".voice-toggle").click();
+  await p.locator(".voice-toggle").waitFor();
+  await p.keyboard.press("Alt+Space");
   await p.locator(".voice-state").filter({hasText:"聆听中"}).waitFor();
   await p.evaluate(()=>window.framesLeft=9);
 }

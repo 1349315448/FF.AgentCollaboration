@@ -30,7 +30,11 @@
 .global-island:has(.island-top [data-kind=approval]) {--island-ring:rgb(255 192 98 / 22%)}
 .global-island:has(.island-top [data-kind=interrupt]) {--island-ring:rgb(255 115 122 / 22%)}
 .ui-toast:not([data-kind=error]) {position:fixed;top:var(--notice-top,50px);padding:5px 11px;line-height:16px}
-.global-island[data-open=true] {width:min(360px,calc(100vw - 20px));max-width:none;border-radius:10px}
+.global-island[data-open=true], :root:not([data-theme="light"]) .global-island[data-open=true] {
+  width:min(380px,calc(100vw - 24px)); max-width:none; border-radius:10px;
+  background:var(--elevated); color:var(--text); border:1px solid var(--line-hover);
+  box-shadow:var(--shadow-floating); font-size:13px; box-sizing:border-box;
+}
 .global-island button {background:transparent;border:0;color:inherit;font:inherit;cursor:pointer;display:flex;align-items:center;gap:6px;padding:0 11px}
 .global-island button:hover,.global-island button:focus-visible{background:#ffffff14;outline-offset:-3px}
 .island-top {display:flex;align-items:center}
@@ -42,28 +46,21 @@
 .island-heading {justify-content:center;white-space:nowrap;min-height:26px;flex:1;flex-wrap:wrap}
 .global-island[data-open=true] .island-heading {justify-content:flex-start;padding:9px 14px}
 .global-island[data-open=true] svg {transform:rotate(180deg)}
-.global-island .island-dismiss {flex:none;color:#dbe3ee;border-radius:999px;background:#ffffff12;padding:5px 9px;margin-right:8px}
-.global-island[data-open=false] .island-body {width:0;visibility:hidden}
-.island-history {padding:8px 14px;color:#c3c7d1;border-top:1px solid #ffffff1c}
+.global-island .island-dismiss {flex:none;color:var(--muted);border-radius:6px;background:var(--surface);padding:6px 10px;margin-right:8px}
+.global-island[data-open=true] button:is(:hover,:focus-visible),.island-history summary:hover {background:var(--wash)}
 .global-island [data-kind]{display:flex;align-items:center;gap:6px;flex:none}
 .global-island [data-kind]::before {content:"";background:#58dec8;border-radius:50%;width:6px;height:6px}
 .global-island [data-kind=approval]::before {background:#ffc062}
 .global-island [data-kind=interrupt]::before {background:#ff737a}
 .global-island [data-kind=completed]::before {background:#78e39a}
-.island-body {display:grid;grid-template-rows:0fr}
-.global-island[data-open=true] .island-body {grid-template-rows:1fr}
-.island-body>div {min-height:0;max-height:38dvh;overflow-y:auto;overscroll-behavior:contain}
-.island-body button {width:100%;padding:8px 14px;gap:12px;text-align:left;border-top:1px solid #ffffff1c}
+.island-body {max-height:min(38dvh,186px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.island-body button {width:100%;height:62px;padding:8px 14px;gap:10px;text-align:left;border-top:1px solid var(--line)}
 .island-source {flex:1;min-width:0}
 .island-body strong,.island-body small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.island-body small {color:#c3c7d1;margin-top:3px}
-.island-body button>span:last-child {color:#a6dfff;flex:none}
-.global-island[data-single=true][data-open=true] {width:min(460px,calc(100vw - 20px));border-radius:999px}
-.global-island[data-single=true] .island-body {flex:1;min-width:0}
-.global-island[data-single=true] .island-body button {border:0;gap:7px;padding:10px 9px 10px 14px}
-.global-island[data-single=true] button>span:nth-child(2) {flex:1;min-width:0;overflow-wrap:anywhere}
-.global-island[data-single=true] .island-dismiss {margin:0}
-.global-island[data-single=true] .island-heading {flex:none;padding:12px}
+.island-body small {color:var(--muted);margin-top:4px;font-size:12px}
+.island-kind {color:var(--muted);font-size:12px;flex:none}
+.island-action {color:var(--accent-text);flex:none;font-weight:500}
+.island-history summary {padding:10px 14px;cursor:pointer;color:var(--muted);border-top:1px solid var(--line);font-size:12px}
 @media (prefers-reduced-motion:no-preference) {
   .global-island,.ui-toast:not([data-kind=error]) {
     --island-spring:cubic-bezier(.34,1.38,.64,1);
@@ -80,7 +77,7 @@
   .global-island button:active {transform:scale(.97)}
   .global-island[data-exit=true] {animation:island-exit var(--island-out) forwards}
   .ui-toast:not([data-kind=error]) {animation:island-enter var(--island-motion),island-exit var(--island-out) 1780ms forwards}
-  .island-body {transition:grid-template-rows var(--island-motion)}
+  .island-body {animation:island-reveal 160ms ease-out backwards}
   @keyframes island-reveal {from {opacity:0}}
   @keyframes island-enter {from {opacity:0;transform:translateX(var(--island-x,-50%)) scale(.65) translateY(-10px)}}
   @keyframes island-exit {to {opacity:0;transform:translateX(var(--island-x,-50%)) scale(.72) translateY(-8px)}}
@@ -94,10 +91,14 @@
     --mobile-islands-bottom:calc(var(--mobile-voice-top) + var(--mobile-voice-height,0px));
   }
   /* Wide cards start below the top bar. Viewport panning moves overlays only. */
-  :root:has(.voice-island:is([data-state=confirm],[data-state=notice])) {
+  :root:has(.voice-island:is([data-state=choices],[data-state=notice],[data-state=result],[data-state=queue])) {
     --voice-min-top:50px;
   }
   .global-island {top:var(--mobile-island-top)}
+  .global-island[data-open=true], :root:not([data-theme="light"]) .global-island[data-open=true] {
+    width:calc(100vw - 24px);
+    top:calc(var(--vv-top,0px) + max(var(--panel-y,50px),var(--mobile-islands-bottom) + 6px));
+  }
   /* Keep compact pills between the project selector and the inspector. */
   :root {--mobile-pill-width:max(128px,calc(100vw - 212px))}
   body:has(.global-island,.voice-island) .topbar .project-switcher-button {

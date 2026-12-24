@@ -21,6 +21,7 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
 
     internal async Task<JsonObject> Run(string grant,string command,JsonObject input,CancellationToken ct)
     {
+        if(command==CollaborationTools.ActionPlan) return await ActionPlan(grant,input,ct);
         string pluginId=PluginManifest.ValidateId((string?)input["pluginId"]);
         if(command==CollaborationTools.ListPluginTools)
         {
@@ -50,6 +51,8 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
         try { frozen=JsonNode.Parse(encoded,documentOptions:new JsonDocumentOptions{MaxDepth=StdioMcpClient.JsonDepth})!.AsObject(); }
         catch(JsonException) { throw new WorkbenchError("插件参数 JSON 层级超过上限"); }
         var call=new Call(pluginId,(string)input["server"]!,(string)input["tool"]!,frozen);
+        if(pluginId==ReleaseInputs.Plugin && call.Tool==ReleaseInputs.Tool)
+            return await ReleasePlan(grant,call,ct);
         string revision;
         Pending expected;
         string? allowed;
@@ -62,6 +65,9 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
                 return Mask(PluginProfiles.List(schema,context.Binding,context.Window.Id,context.Project,context.Secrets,call.Arguments),
                     new SecretResponseMask([],[]));
             var server=Server(db,context,call.Server,call);
+            if(PlanPlugin(context.Plugin) && ReleaseInputs.Operations.Contains(call.Tool) &&
+               !(call.Tool=="publish_github_release" && (!frozen.ContainsKey("dryRun") || frozen["dryRun"]?.ToJsonString()=="true")))
+                throw new WorkbenchError("请通过 release_plan 预检及提交，不能单独调用发布写操作");
             revision=Revision(context,server);
             var digest=PluginToolPolicy.TargetDigest(context.Plugin,context.Window,call.Tool,call.Arguments);
             var operation=PluginToolPolicy.Operation(context.Plugin,context.Window,server,call.Tool,call.Arguments,revision);
@@ -92,9 +98,10 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
             if(pending.Count>=32 || pending.Values.Count(item=>item.Window==context.Window.Id)>=16)
                 throw new WorkbenchError("插件待审批已满（每窗口 16 项，工作台共 32 项）。请等待用户处理已有卡片后再发，勿连续重试。",WorkbenchFailure.Conflict);
             var fields=PluginToolPolicy.Fields(context.Plugin,context.Window,server,call.Tool,call.Arguments,targetDigest,approval.Expiry);
-            bool remember=db.OperationsEnabled(context.Project,call.Plugin);
+            bool planOnly=PlanPlugin(context.Plugin)&&ReleaseInputs.Operations.Contains(call.Tool);
+            bool remember=!planOnly && db.OperationsEnabled(context.Project,call.Plugin);
             id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作",
-                remember ? "请核对本次调用的参数和目标。" : "始终允许已关闭，批准后执行一次。",
+                planOnly ? "仅允许本次预检。长期授权请使用插件管理。" : remember ? "请核对本次调用的参数和目标。" : "始终允许已关闭，批准后执行一次。",
                 ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields,PluginId:call.Plugin){CanRemember=remember,Operation=operation});
             pending.Add(id,approval);
             events.Changed();
@@ -104,11 +111,13 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
 
     internal void Reject(string id)
     {
-        lock(vault.LaunchGate) pending.Remove(id);
+        lock(vault.LaunchGate) { pending.Remove(id); awaitingActions.Remove(id); }
     }
 
     internal async Task<UserConfirmationResult> ExecuteApproved(UserConfirmation card,bool remember=false)
     {
+        if(card.Request.Operation?.Tool==CollaborationTools.ActionPlan && card.Request.PluginId==null)
+            return await ApproveAction(card,remember);
         Pending approval;
         lock(vault.LaunchGate)
         {
@@ -118,7 +127,12 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
             approval=saved;
             executing.Add(card.Id,saved);
         }
-        try { return await CompleteApproved(card,approval,remember); }
+        try
+        {
+            if(approval.Call.Plugin==ReleaseInputs.Plugin && approval.Call.Tool==ReleaseInputs.Tool)
+                return await RunFlow(new(card.Id,null,approval),false,CancellationToken.None);
+            return await CompleteApproved(card,approval,remember);
+        }
         finally { lock(vault.LaunchGate) executing.Remove(card.Id); }
     }
 
@@ -148,7 +162,7 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
         return new(failed?"插件报告调用失败，请按返回信息核对":remembered?"插件调用已返回，已记住此工具授权":remember?"已执行，授权状态已变，未保存长期授权":"插件调用已返回",failed?1:0,output);
     }
 
-    private async Task<JsonObject> Invoke(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct,Discovery? discovery=null)
+    private async Task<JsonObject> Invoke(string grant,string pluginId,string name,Call? call,Pending? expected,CancellationToken ct,Discovery? discovery=null,Action<JsonArray>? beforeCall=null)
     {
         if(!await capacity.WaitAsync(0,ct))
             throw new WorkbenchError("插件正在执行其他调用，请稍后再试",WorkbenchFailure.Conflict);
@@ -184,6 +198,8 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
                     return Mask(new(){["tools"]=entries},process.Mask);
                 }
 
+                lifetime.Token.ThrowIfCancellationRequested();
+                if(beforeCall!=null) beforeCall(await rpc.List(lifetime.Token));
                 lifetime.Token.ThrowIfCancellationRequested();
                 submitted=true;
                 var reply=await rpc.Call(call.Tool,call.Arguments,lifetime.Token);
@@ -275,15 +291,27 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
         lock(vault.LaunchGate)
         {
             using var db=new WorkbenchStore(startup.Root);
-            return db.ToolGrants().Where(item=>{
-                try
-                {
-                    var context=Resolve(db,db.Window(item.WindowId),item.PluginId);
-                    return Scope(context,ForProfile(db,context,item.Server,item.Profile),item.Tool)==item.ScopeHash;
-                }
-                catch (WorkbenchError) { return false; } // Disabled, unbound or missing prerequisite.
-            }).ToArray();
+            return ValidGrants(db);
         }
+    }
+
+    private static WorkbenchStore.ToolGrant[] ValidGrants(WorkbenchStore db)
+    {
+        var contexts=new Dictionary<(string,string),Context>();
+        return db.ToolGrants().Concat(db.TargetGrants()).Where(item=>{
+            try
+            {
+                if(item.PluginId==Platform)
+                    return item.TargetRevision==PlatformRevision(db.Window(item.WindowId),item.Project);
+                var key=(item.WindowId,item.PluginId);
+                if(!contexts.TryGetValue(key,out var context))
+                    contexts[key]=context=Resolve(db,db.Window(item.WindowId),item.PluginId);
+                var server=ForProfile(db,context,item.Server,item.Profile);
+                return item.TargetRevision!=null ? item.TargetRevision==TargetRevision(db,context,server) :
+                    Scope(context,server,item.Tool)==item.ScopeHash;
+            }
+            catch(WorkbenchError) { return false; } // Disabled, unbound or missing prerequisite.
+        }).ToArray();
     }
 
     internal void Forget(SecretPage? page,string id)

@@ -130,6 +130,14 @@ internal static class AgentOperations
         new { name=CollaborationTools.ListPluginTools, description="Discover tools of an authorized workbench plugin. Use list_plugins to find the plugin ID.",
             inputSchema=new { type="object", properties=new { pluginId=new {type="string",maxLength=64} },
                 required=new[]{"pluginId"}, additionalProperties=false } },
+        new { name=CollaborationTools.ActionPlan, description="同一件事先传 requestId 和 steps 预检，再只传原 requestId 与 planId 提交。只传 requestId 查询。已有卡等原回执，仅在用户明确要求续办时，由原申请窗口用新 requestId 和 resumeFrom 原卡 ID 重新预检未完成步骤，不得自动重试。平台步骤省略 pluginId 和 server，仅 list_windows、list_schedules、create_topic_cache。",
+            inputSchema=new { type="object", properties=new {
+                requestId=new {type="string",description="本任务稳定唯一编号，8–64 位英文、数字、下划线或短横线"},
+                planId=new {type="string"},resumeFrom=new {type="string"},steps=new {type="array",minItems=1,maxItems=8,items=new {
+                    type="object",properties=new {pluginId=new {type="string"},server=new {type="string"},
+                        tool=new {type="string"},arguments=new {type="object",additionalProperties=true}},
+                    required=new[]{"tool"},additionalProperties=false}}
+            },required=new[]{"requestId"},additionalProperties=false } },
         new { name=CollaborationTools.CallPluginTool, description="Call a workbench plugin tool. An awaiting_user result means one confirmation card was created. Wait for its receipt.",
             inputSchema=new { type="object", properties=new { pluginId=new { type="string",maxLength=64 },
                 server=new {type="string",maxLength=100}, tool=new {type="string",maxLength=128},
@@ -181,6 +189,8 @@ internal static class AgentOperations
                 topic=new {type="string",@enum=CollaborationSkill.Topics(PlatformSkill.Collaboration).Select(item=>item.Id).ToArray()}
             },additionalProperties=false}
         },
+        Mcp.Tool(CollaborationTools.CreateTopicCache, "在本组项目 output 创建空的可丢弃临时缓存。仅原位写入返回的 path，用完后 release_topic_cache。禁止存放交付物、依赖及证据。"),
+        Mcp.Tool(CollaborationTools.ReleaseTopicCache, "仅本窗口停止使用且无引用后，按 cacheId 标记临时缓存可清理。不会删除文件。", "cacheId"),
         Mcp.Tool(CollaborationTools.ReadProjectSkill, "Read a project or built-in SKILL.md for this window. Pass the exact key from 【项目技能：key】, including its source prefix.", "key"),
         Mcp.Tool(CollaborationTools.ReadKnowledgeSkill, "Read the ff-acp-knowledge skill for finding and preserving knowledge and requesting clarification."),
         Mcp.Tool(CollaborationTools.ReadTeamSkill, "Read this window's current leader or member guide for team assignments, shared and personal records, and leadership handover."),
@@ -397,6 +407,9 @@ internal static class AgentOperations
                 return JsonSerializer.Serialize(new {status});
             case CollaborationTools.ReadSkill:
                 return CollaborationSkill.Read((string?)input["topic"]);
+            case CollaborationTools.CreateTopicCache:
+            case CollaborationTools.ReleaseTopicCache:
+                return JsonSerializer.Serialize(TopicCache.Manage(state,caller,name,input),KnowledgeJson);
             case CollaborationTools.ReadProjectSkill:
                 return ProjectSkills.Read(state,caller,WorkbenchInput.Text((string?)input["key"],"项目技能",160));
             case CollaborationTools.ReadTeamSkill:

@@ -34,6 +34,7 @@
 | `list-schedules` | 空参数。查本组任务、启停、次数和下次触发。专用审阅窗不可查。 |
 | `list-plugins` | 空参数。查插件元数据、项目启用、窗口授权与缺项。专用审阅窗不可查。 |
 | `list-plugin-tools` | `--pluginId ff-workbench-release`。查已授权插件的服务名、工具名和参数。 |
+| `action-plan` | 用 `--stdin` 传 JSON。先 `requestId + steps` 预检，再 `requestId + planId` 提交，仅传 `requestId` 查状态。用户明确要求续办才由原窗口传新 `requestId + resumeFrom` 预检剩余步骤。见 [插件操作](plugins.md)。 |
 | `call-plugin-tool` | `--pluginId ff-workbench-release --server workbench-release --tool verify_signed_manifest`。参数用 `--arguments` 或 `--stdin` 传 JSON。返回 `awaiting_user` 时等原卡回执。 |
 | `continue-session` | 用 CLI 实际占用。80% 起保存个人检查点，90% 起先用原生压缩。复测仍高、压缩失败或已满时，带交接摘要和个人记录路径安排空闲接续。返回 `checkpoint`、`prefer_native_compaction` 或 `awaiting_idle` 等状态。 |
 | `resume-after-restart` / `workbench-update` | 登记重启接续，或查版本、申请更新和重启。见 `cards-and-workflows`。 |
@@ -42,6 +43,7 @@
 | `list-available-engines` | 空参数。查安装、缓存的登录、额度和模型。未检查项显示未知。 |
 | `propose-team-agents` | 本组长使用。填 `summary` 和 1 至 8 名 `members`。成员名须组内唯一，填 `name`、`role`（≤ 200 字）和 `taskSummary`（≤ 500 字）。可给 `suggestedEngine`、`suggestedModel`、`suggestedEffort`。返回 `proposalId`、`count` 和待确认状态。 |
 | `update-team-context` | 本组长使用。`goal` 改目标，或用 `roles` 改成员职责，每项填 `agentId`、`role`。成功返回 updated。 |
+| `create-topic-cache` / `release-topic-cache` | 创建本组临时文件，原位写返回的 `path`。关闭且无引用后原窗口用 `--json '{"cacheId":"返回的编号"}'` 释放。仅用户确认才能删除，不支持传路径。 |
 | `kb-create-record` | 传 `title`、`content`，默认写本话题自己的记录目录，勿拼记录路径或 YAML。`kb-read` 直接用返回的 `path`；`send-to-agent` 的 `document` 须填 `.ff-acp-knowledge/<返回的 path>`。 |
 | `kb-team-context` / `kb-search` / `kb-read` / `kb-write` | 查组内上下文，或按授权读写知识。先读 `read-knowledge-skill`。 |
 | `read-collaboration-skill` | 不传 `topic` 读取主目录。指定该目录列出的编号可读专题。 |

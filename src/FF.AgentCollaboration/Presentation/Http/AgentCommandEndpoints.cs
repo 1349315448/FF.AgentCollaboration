@@ -27,10 +27,10 @@ internal static class AgentCommandEndpoints
                 if (reply.Hint is { } hint) context.Response.Headers[DeliveryInbox.HintHeader]=DeliveryInbox.EncodeHint(hint);
                 return text ? Results.Json(new {text=reply.Body}) : Results.Text(reply.Body,"application/json");
             }
-            if (name is CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool)
+            if (name is CollaborationTools.ActionPlan or CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool)
             {
                 var result=await pluginTools.Run(grant,name,input,context.RequestAborted);
-                if (result["confirmationId"]?.GetValue<string>() is { } pending)
+                if (result["status"]?.ToString()=="awaiting_user" && result["confirmationId"]?.GetValue<string>() is { } pending)
                     notifications.QueueConfirmation(caller.TopicId,pending,"确认插件操作");
                 return Respond(DeliveryInbox.Describe(state,caller.Id,result.ToJsonString()));
             }

@@ -13,7 +13,7 @@ internal sealed record VoiceCard(string ConfirmCardId,string TopicId,string Reci
 internal sealed record VoiceDraft(VoiceCard Card,string Topic,string Recipient,string? Node);
 internal sealed record VoiceNavigation(string Id,string Project,string Ref,long Start,string Label,string? View,VoiceItem? Item=null);
 
-internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents events,VoiceSettings settings,
+internal sealed partial class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents events,VoiceSettings settings,
     TimeProvider clock,Microsoft.Extensions.Logging.ILogger<VoiceGateway> logger,WorkbenchSnapshotQuery.WindowProjection project) : IDisposable
 {
     private sealed record Pending(VoiceScope Owner,VoiceCard Card,string Project,string Mode,
@@ -31,13 +31,13 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
         return new {enabled=opt.Enabled && (owner.Local || opt.AllowRemoteVoice),opt.DefaultMode,opt.AddressAs};
     }
 
-    internal (VoiceOptions Options,CancellationToken Revoked) Start(VoiceScope owner)
+    internal (VoiceOptions Options,CancellationToken Revoked) Start(VoiceScope owner,string? requiredTopic=null)
     {
         lock(gate)
         {
             using var db=new WorkbenchStore(startup.Root);
             var config=Authorize(db,owner);
-            Allowed(db,config,null);
+            Allowed(db,config,requiredTopic);
             return (config,revision.Token);
         }
     }
@@ -58,7 +58,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
                     disabled=true;
                 }
             }
-            Log(db,owner,mode,"voice_session",null,null,null,outcome,start,reason);
+            Log(db,owner,mode=="dictation"?"ptt":mode,mode=="dictation"?"voice_dictation":"voice_session",null,null,null,outcome,start,reason);
             return disabled;
         }
     }
@@ -185,7 +185,7 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
             var mode=callMode??config.DefaultMode;
             var start=clock.GetTimestamp();
             var needsSession=input.Kind!=null || tool is "voice_switch_topic" or "voice_open_view" or "voice_open_item" or "voice_hangup";
-            if(!VoiceTools.Supports(tool) || (session==null && needsSession))
+            if(input.Operation!=null || input.Ordinal!=null || !VoiceTools.Supports(tool) || (session==null && needsSession))
             {
                 Log(db,owner,mode,"voice_tool",null,null,null,"blocked",start,"unsupported_action");
                 if(session==null)throw Denied();
@@ -312,6 +312,14 @@ internal sealed class VoiceGateway(WorkbenchStartup startup,WorkbenchEvents even
             mode,topic==null?"global":"topic:"+topic,tool,topic,recipient,card,outcome,
             (long)clock.GetElapsedTime(start).TotalMilliseconds,clock.GetUtcNow().ToString("O"),reason));
 
+    internal void Step(VoiceScope owner,long started,string metadata)
+    {
+        lock(gate){
+            using var db=new WorkbenchStore(startup.Root);
+            Authorize(db,owner);
+            Log(db,owner,"continuous","voice_step",null,null,null,"executed",started,metadata);
+        }
+    }
     private void LogCard(WorkbenchStore db,Pending item,string outcome)=>Log(db,item.Owner,item.Mode,
         "voice_prepare_message",item.Card.TopicId,item.Card.RecipientId,item.Card.ConfirmCardId,outcome,item.Started,
         item.Card.External && outcome=="blocked"?"external_denied":null);

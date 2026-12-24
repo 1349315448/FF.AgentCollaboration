@@ -3,5 +3,7 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FF.AgentCollaboration'">
     <Compile Remove="Application/VoiceProvider.cs" />
     <Compile Include="$(VoiceTestSource)" />
+    <Compile Remove="Application/VoiceTranscriber.cs" />
+    <Compile Include="$(AsrTestSource)" />
   </ItemGroup>
 </Project>

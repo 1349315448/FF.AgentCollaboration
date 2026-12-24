@@ -19,7 +19,7 @@ internal static class PluginToolPolicy
         arguments["dryRun"] is JsonValue value && value.TryGetValue<bool>(out bool preview) && preview;
 
     internal static TimeSpan Budget(string? tool,bool approved) => approved
-        ? TimeSpan.FromMinutes(tool=="publish_github_release"?20:2)
+        ? TimeSpan.FromMinutes(tool is "publish_github_release" or "publish_signaling_release" or "git_commit_push"?20:2)
         : TimeSpan.FromSeconds(60);
 
     internal static string? TargetDigest(ManagedPlugin plugin,AgentWindow window,string tool,JsonObject arguments)
@@ -83,10 +83,14 @@ internal static class PluginToolPolicy
         foreach(string key in new[]{"RELEASE_REPO","SIGNALING_BASE_URL"})
             if(server.Env.TryGetValue(key,out var value) && !string.IsNullOrWhiteSpace(value) && !SecretReference.IsReference(value))
                 fields.Add(new(key=="RELEASE_REPO"?"发布仓库":"信令服务器",DiagnosticText.EngineMessage(value),true));
+        if(tool==ReleaseInputs.Tool && plugin.Manifest.Id==ReleaseInputs.Plugin &&
+           arguments["steps"]?.ToString().Contains("publish_")==true)
+            fields.Add(new("发布标签",(arguments["product"]?.ToString()=="signaling"?"signaling-v":"v")+
+                arguments["version"]+"（仅当 main 与计划提交一致才补建缺失标签，不覆盖已有标签）"));
         string display=arguments.ToJsonString(new JsonSerializerOptions{Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping});
         if(display.Length>4000) throw new WorkbenchError("待确认参数过长，请缩短后重新申请");
         fields.Add(new("参数",DiagnosticText.EngineMessage(display),true,"arguments"));
-        if(digest!=null) fields.Add(new("已签清单 SHA-256",digest,true));
+        if(digest!=null) fields.Add(new(tool==ReleaseInputs.Tool?"计划 SHA-256":"已签清单 SHA-256",digest,true));
         fields.Add(new("有效期",expiry.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz")));
         return [..fields];
     }

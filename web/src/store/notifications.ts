@@ -3,6 +3,7 @@ export interface GlobalNotice {
   kind:"approval"|"interrupt"|"reply"|"completed"|"info"|"success"|"warning"|"error";
   title:string;
   subtitle?:string;
+  listSubtitle?:string;
   sender?:string;
   actionLabel?:string;
   topicId?:string;

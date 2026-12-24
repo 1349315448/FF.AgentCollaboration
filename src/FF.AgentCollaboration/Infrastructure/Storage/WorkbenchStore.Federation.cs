@@ -138,6 +138,7 @@ internal sealed partial class WorkbenchStore
                     WHERE f.local=NEW.id AND g.status='approved' AND g.paused=0;
                 END;
                 """);
+        Exec("CREATE INDEX IF NOT EXISTS fed_mail_task_topic ON fed_mail(task_id,topic)");
     }
 
     internal string? Setting(string key) => Read("SELECT value FROM settings WHERE key=$p0", r => r.GetString(0), key).SingleOrDefault();

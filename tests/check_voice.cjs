@@ -63,13 +63,9 @@ require('fs').mkdirSync(out,{recursive:true});
     assert.ok(await root.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&document.documentElement.scrollWidth<=innerWidth));
     await page.screenshot({path:out+'/'+width+'-'+name+'-'+colorScheme+'.png'});
    }
-   const auto=root.getByLabel('免点击自动发送（3 秒可撤回）');
-   assert.equal(await auto.isChecked(),false);
+   assert.equal(await root.getByText(/免点击自动发送/).count(),0);
    assert.equal(await root.getByText("默认模式").count(),0);
-   await auto.check();
-   assert.equal(await page.evaluate(()=>localStorage.getItem("ff.voiceAutoSend.v1")),"true");
    await shot('settings');
-   await auto.uncheck();
    async function check(fn){
      for(let i=0;i<150;i++){if(await page.evaluate(fn))return;await page.waitForTimeout(60);}
      throw Error(String(fn));

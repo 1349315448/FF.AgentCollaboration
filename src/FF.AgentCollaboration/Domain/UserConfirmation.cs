@@ -3,7 +3,9 @@ using System.Text.Json.Serialization;
 namespace FF.AgentCollaboration.Domain;
 
 internal sealed record ConfirmationField(string Label, string Value, bool? Code = null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Role=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Role=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? StepTool=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Focus=null);
 internal sealed record PluginOperation(string Tool,string? BatchKey,bool Review,string? ProjectFile);
 internal sealed record ConfirmationChoice(string Id, string Label, string? Style = null);
 
@@ -61,7 +63,8 @@ internal sealed record UserConfirmationResult(string Summary, int? ExitCode = nu
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SecretMetadata? Secret = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ScheduleCreated? Schedule = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmationResult? Plugin = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Resolution = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Resolution = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? StepStatuses = null);
 
 internal sealed record UserConfirmationDecision(string? Decision, string? ChoiceId = null,bool Remember=false)
 {

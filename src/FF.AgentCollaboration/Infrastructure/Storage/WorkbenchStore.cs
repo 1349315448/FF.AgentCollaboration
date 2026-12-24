@@ -68,6 +68,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeConfirmations();
             InitializePluginConfirmations();
             InitializeSchedules();
+            InitializeTopicCache();
             InitializeVoiceAudit();
             InitializeSecrets();
             InitializeEmailWindows();
@@ -82,6 +83,7 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeManagedMcps();
             InitializeManagedSkills();
             InitializePlugins();
+            InitializeActionPlans();
             if (!columns.Contains("auto_start")) Exec("ALTER TABLE windows ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 0");
             if (!columns.Contains("allow_platform_update")) Exec("ALTER TABLE windows ADD COLUMN allow_platform_update INTEGER NOT NULL DEFAULT 0");
             InitializeRestartTasks();

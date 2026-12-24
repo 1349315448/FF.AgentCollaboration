@@ -30,3 +30,12 @@ iframe{position:fixed;inset:0;width:100%;height:100dvh;border:0;background:#1113
 [hidden]{display:none!important}
 
 #relay{width:100%;margin-bottom:12px;color:inherit;background:transparent;font-weight:500}
+
+#transfer output:empty{display:none}
+#transfer progress:indeterminate{background:linear-gradient(90deg,transparent,#399dcb,transparent) no-repeat #818c9938;background-size:45% 100%;background-position:center}
+@media(prefers-reduced-motion:no-preference){
+  #transfer progress:indeterminate{animation:portal-progress 1.5s ease-in-out infinite alternate}
+  @keyframes portal-progress{from{background-position:-75%}to{background-position:175%}}
+}
+#load-delay{display:flex;align-items:center;gap:12px;font-size:14px}
+#load-delay button{background:transparent;color:inherit}

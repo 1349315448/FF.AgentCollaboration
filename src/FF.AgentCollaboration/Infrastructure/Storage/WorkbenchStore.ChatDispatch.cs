@@ -53,7 +53,7 @@ internal sealed partial class WorkbenchStore
 
     private static WorkbenchError MissingChatFile() => new("原附件已过期或已清理，请先移除失效附件，再重新选择或发送。",WorkbenchFailure.Conflict);
 
-    internal string ReuseChatAttachments(string topic,ChatInput input,List<ChatUpload> uploads)
+    internal string ReuseChatAttachments(string topic,ChatInput input,List<ChatUpload> uploads,Action? validateDispatch=null)
     {
         string post=WorkbenchInput.Id(input.ReuseFrom);
         string request=WorkbenchInput.Id(input.RequestId);
@@ -76,7 +76,7 @@ internal sealed partial class WorkbenchStore
             uploads.Add(new(name,ProjectFileBrowser.OpenVerified(path)));
             expires??=file.ExpiresAt;
         }
-        return PostUserChat(topic,input with {Temporary=input.Temporary || expires.HasValue},uploads.ToArray(),reusedExpiry:expires);
+        return PostUserChat(topic,input with {Temporary=input.Temporary || expires.HasValue},uploads.ToArray(),reusedExpiry:expires,validateDispatch:validateDispatch);
     }
 
     private void DispatchRecipients(WorkbenchTopic topic,string post,ChatOrigin source,ChatInput input,

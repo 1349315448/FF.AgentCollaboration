@@ -5,6 +5,9 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed partial class WorkbenchStore
 {
+    internal string? VoiceReplyAuthor(string topic,string post)=>Read(
+        "SELECT source FROM chat_post WHERE topic=$p0 AND id=$p1",r=>r.GetString(0),topic,post).SingleOrDefault();
+
     // 不读取消息正文。先按授权话题过滤，再按时间排序，避免被其他项目的告警挤掉。
     internal List<(string Topic,string Kind,string Sender,string Id)> VoiceAlerts(string[] topics)=>Read("""
         WITH items AS (

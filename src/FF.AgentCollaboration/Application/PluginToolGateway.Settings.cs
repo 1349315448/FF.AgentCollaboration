@@ -8,12 +8,12 @@ namespace FF.AgentCollaboration.Application;
 
 internal sealed partial class PluginToolGateway
 {
-    internal sealed record ToolChoice(string Server,string Tool,bool Allow);
+    internal sealed record ToolChoice(string Server,string Tool,bool Allow,string[]? Windows=null);
     internal sealed record SettingsInput(string Project,string Profile="",string? Version=null,bool? Enabled=null,ToolChoice[]? Changes=null);
     private sealed record Discovery(string Window,string Profile,string Revision);
     private sealed record Audience(string Project,ManagedPlugin Plugin,Context[] Windows,string Version,bool Enabled);
     private sealed record ToolName(string Server,string Tool);
-    private sealed record Preview(string Version,HashSet<ToolName> Names,DateTimeOffset Until);
+    private sealed record Preview(string Version,Dictionary<ToolName,string> Names,DateTimeOffset Until);
     private readonly Dictionary<string,Preview> previews=new();
 
     private static WorkbenchError Changed() => new("操作授权或配置已变化，请重新加载",WorkbenchFailure.Conflict);
@@ -52,7 +52,7 @@ internal sealed partial class PluginToolGateway
         var version=WorkbenchStore.Hash(JsonSerializer.Serialize(new {project,id,input.Profile,enabled,
             scopes=windows.Select(c=>new {c.Window.Id,c.Window.Name,servers=plugin.Manifest.Mcps!.Select(m=>
                 Revision(c,ForProfile(db,c,m.Name,input.Profile),true))}),
-            grants=db.ToolGrants().Where(g=>g.Project==project && g.PluginId==id).Select(g=>g.Id)}));
+            grants=db.ToolGrants().Concat(db.TargetGrants()).Where(g=>g.Project==project && g.PluginId==id).Select(g=>g.Id)}));
         return new(project,plugin,windows.ToArray(),version,enabled);
     }
 
@@ -71,14 +71,21 @@ internal sealed partial class PluginToolGateway
         }
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(30));
-        var names=new HashSet<ToolName>();
+        var names=new Dictionary<ToolName,string>();
         foreach(var (name,request) in requests)
         {
             var result=await Invoke("",id,name,null,null,deadline.Token,request);
             foreach(var item in result["tools"]!.AsArray())
             {
                 string tool=(string)item!["name"]!;
-                if(tool!=audience.Plugin.Manifest.Profiles?.ListTool) names.Add(new(name,tool));
+                if(PlanPlugin(audience.Plugin) && tool==ReleaseInputs.Tool) continue;
+                if(tool!=audience.Plugin.Manifest.Profiles?.ListTool) {
+                    var key=new ToolName(name,tool);
+                    if(!string.IsNullOrEmpty(names.GetValueOrDefault(key))) continue;
+                    string text=item["description"] is JsonValue value && value.TryGetValue<string>(out var raw)
+                        ? raw.Trim() : "";
+                    names[key]=text.Length>512 ? text[..(char.IsHighSurrogate(text[510])?510:511)]+"…" : text;
+                }
             }
         }
         vault.RequirePage(page);
@@ -89,8 +96,13 @@ internal sealed partial class PluginToolGateway
             var grants=db.ToolGrants().ToDictionary(g=>g.ScopeHash);
             var scopes=requests.Keys.ToDictionary(server=>server,server=>audience.Windows.Select(c=>
                 (c.Window.Id,Revision:Revision(c,ForProfile(db,c,server,input.Profile),true))).ToArray());
-            var tools=names.Select(n=>new {n.Server,n.Tool,selected=scopes[n.Server].Where(c=>
+            var tools=names.Keys.Select(n=>new {n.Server,n.Tool,description=names[n],selected=scopes[n.Server].Where(c=>
                 grants.ContainsKey(ScopeKey(c.Id,id,n.Server,n.Tool,c.Revision))).Select(c=>c.Id).ToArray()}).ToArray();
+            db.ChangePlugin(()=>{
+                foreach(var tool in tools)
+                    foreach(var scope in scopes[tool.Server].Where(s=>tool.selected.Contains(s.Id)))
+                        db.SaveToolDescription(ScopeKey(scope.Id,id,tool.Server,tool.Tool,scope.Revision),tool.description);
+            });
             string version=Guid.NewGuid().ToString("N");
             var now=DateTimeOffset.UtcNow;
             foreach(var key in previews.Where(p=>p.Value.Until<=now).Select(p=>p.Key).ToArray()) previews.Remove(key);
@@ -116,15 +128,51 @@ internal sealed partial class PluginToolGateway
                 foreach(var change in input.Changes??[])
                 {
                     var name=new ToolName(change.Server,change.Tool);
-                    if(!preview.Names.Contains(name) || !seen.Add(name)) throw Changed();
-                    foreach(var context in audience.Windows)
+                    if(!preview.Names.ContainsKey(name) || !seen.Add(name)) throw Changed();
+                    var selected=change.Windows??audience.Windows.Select(c=>c.Window.Id).ToArray();
+                    if(selected.Length==0 || selected.Except(audience.Windows.Select(c=>c.Window.Id)).Any()) throw Changed();
+                    foreach(var context in audience.Windows.Where(c=>selected.Contains(c.Window.Id)))
                     {
                         var server=ForProfile(db,context,name.Server,input.Profile);
-                        if(change.Allow) SaveGrant(db,context,server,name.Tool);
-                        else if(grants.TryGetValue(Scope(context,server,name.Tool),out var grant)) db.ForgetTool(grant.Id);
+                        if(change.Allow)
+                        {
+                            SaveGrant(db,context,server,name.Tool);
+                            db.SaveToolDescription(Scope(context,server,name.Tool),preview.Names[name]);
+                        }
+                        else
+                        {
+                            if(grants.TryGetValue(Scope(context,server,name.Tool),out var grant)) db.ForgetTool(grant.Id);
+                            db.RemoveTargets(audience.Project,context.Window.Id,id,input.Profile,name.Server,name.Tool);
+                        }
                     }
                 }
                 db.SetOperations(audience.Project,id,input.Enabled.Value);
+            });
+        }
+    }
+
+    internal sealed record GrantEdit(string Project,string[] Ids,string? Plugin=null,bool? Enabled=null);
+    internal void EditGrants(SecretPage? page,GrantEdit input)
+    {
+        vault.RequirePage(page);
+        lock(vault.LaunchGate)
+        {
+            using var db=new WorkbenchStore(startup.Root);
+            db.ChangePlugin(()=>{
+                string project=db.RegisteredProject(db.LogicalProject(input.Project));
+                if(input.Ids is not {Length:>0} || input.Ids.Distinct().Count()!=input.Ids.Length) throw Changed();
+                var grants=ValidGrants(db).Where(g=>g.Project==project).ToArray();
+                if(input.Enabled is bool enabled)
+                {
+                    var ids=grants.Where(g=>g.PluginId==input.Plugin).Select(g=>g.Id).ToHashSet();
+                    if(!ids.SetEquals(input.Ids)) throw Changed();
+                    db.SetOperations(project,input.Plugin!,enabled);
+                }
+                else
+                {
+                    if(input.Ids.Except(grants.Select(g=>g.Id)).Any()) throw Changed();
+                    foreach(string id in input.Ids) db.ForgetTool(id);
+                }
             });
         }
     }

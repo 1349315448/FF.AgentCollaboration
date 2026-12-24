@@ -6,7 +6,7 @@ using FF.AgentCollaboration.Domain;
 namespace FF.AgentCollaboration.Application;
 
 // One paid upstream for the entire host. The browser never speaks provider protocol.
-internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents events)
+internal sealed partial class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents events)
 {
     private int occupied;
     private long retryAfter;
@@ -19,7 +19,7 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
 
     internal async Task Run(VoiceScope owner,string mode,WebSocket browser,CancellationToken disconnected,string? topicId,string view)
     {
-        if(mode is not ("ptt" or "continuous")){await Finish(browser,new("blocked","无效通话模式"));return;}
+        if(mode is not ("ptt" or "continuous" or "dictation")){await Finish(browser,new("blocked","无效通话模式"));return;}
         if(Interlocked.CompareExchange(ref occupied,1,0)!=0)
         {await Finish(browser,new("blocked","已有语音通话，请先挂断"));return;}
         var start=Clock.GetTimestamp();
@@ -30,7 +30,7 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         var diagnostic=new VoiceDiagnostic();
         try
         {
-            var (options,revoked)=gateway.Start(owner);
+            var (options,revoked)=gateway.Start(owner,mode=="dictation"?topicId??"":null);
             revision=revoked;
             profileId=options.ProfileId;
             opened=true;
@@ -42,7 +42,9 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
                 lifetime.CancelAfter(TimeSpan.FromSeconds(options.MaxCallSeconds));
                 try
                 {
-                    end=await Relay(owner,mode,options,topicId,view,browser,diagnostic,disconnected,lifetime.Token);
+                    end=mode=="dictation"
+                        ?await Dictate(browser,options,new VoiceProvider(options,Array.Empty<object>(),diagnostic).Endpoint(),diagnostic,disconnected,lifetime.Token)
+                        :await Relay(owner,mode,options,topicId,view,browser,diagnostic,disconnected,lifetime.Token);
                 }
                 finally
                 {
@@ -101,10 +103,10 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         {browser.Abort();}
     }
 
-    private static Task Send(WebSocket socket,object payload,CancellationToken ct)=>
+    internal static Task Send(WebSocket socket,object payload,CancellationToken ct)=>
         socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(payload).AsMemory(),WebSocketMessageType.Text,true,ct).AsTask();
 
-    private static async Task<JsonObject?> Read(WebSocket socket,int limit,CancellationToken ct)
+    internal static async Task<JsonObject?> Read(WebSocket socket,int limit,CancellationToken ct)
     {
         var buffer=new byte[8192];
         using var bytes=new MemoryStream();
@@ -132,6 +134,33 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         var provider=new VoiceProvider(options,gateway.Discover(owner),diagnostic);
         var turn=new VoiceTurn(gateway,owner,options,provider,provider.Endpoint(),diagnostic,mode,topicId,view);
         var client=Read(browser,32768,disconnected);
+        // A grant never enters the prompt. Only the focused editor can arm it for the next utterance.
+        (VoiceRecipient To,string Token,long Started)? offered=null,armed=null;
+        var activeTopic=topicId;
+        var sequence=0;
+        var revision=0;
+        var candidates=0;
+        var job=Guid.NewGuid().ToString("N")[..8];
+        bool Accept(JsonObject input){
+            var number=(int?)input["seq"]??sequence+1;
+            if(number!=sequence+1)return false;
+            sequence=number;
+            turn.Scene(input["scene"] as JsonObject);
+            return true;
+        }
+        var asrAvailable=true;
+        try{using var recognizer=new VoiceTranscriber(options,provider.Endpoint(),diagnostic);recognizer.Address();}
+        catch(WorkbenchError) when(!provider.TextOnly){asrAvailable=false;}
+        async Task Present(VoiceEdit edit)
+        {
+            offered=null;
+            if(mode=="continuous" && !turn.ManualOnly && asrAvailable && edit.Choices is [{Node:null} to] &&
+                edit.Operation is not ("reply" or "talk" or "clear"))
+                offered=(to,Guid.NewGuid().ToString("N"),Clock.GetTimestamp());
+            candidates=edit.Choices.Length>1?sequence:0;
+            await Send(browser,new {type="compose",seq=sequence,history=turn.History,edit=JsonSerializer.SerializeToElement(edit,JsonSerializerOptions.Web),
+                manualOnly=turn.ManualOnly,ticket=offered?.Token},ct);
+        }
         Task Stage(string text)=>Send(browser,new {type="stage",text},ct);
         async Task<JsonObject> Wait(Task<JsonObject> response)
         {
@@ -144,6 +173,16 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
             }
             return await response;
         }
+        async Task<string?> TranscribeOnce(byte[] audio)
+        {
+            try{return (string?)(await Wait(Recognize(options,provider.Endpoint(),diagnostic,audio,ct)))["text"];}
+            catch(Exception e) when(!ct.IsCancellationRequested && diagnostic.Code==null && diagnostic.Http is not 429 &&
+                e is WebSocketException or HttpRequestException or TaskCanceledException or WorkbenchError or JsonException or IOException)
+            {
+                // Optional recovery failed. Never substitute generated text for an ASR final.
+                return null;
+            }
+        }
         async Task<object> Navigate(VoiceNavigation nav)
         {
             var requestId=Guid.NewGuid().ToString("N");
@@ -155,6 +194,7 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
                 if(ack==null || (string?)ack["type"]=="cancel")throw new OperationCanceledException();
                 client=Read(browser,32768,disconnected);
                 if((string?)ack["type"]!="navigated" || (string?)ack["requestId"]!=requestId)continue;
+                if((bool?)ack["ready"]==true && (string?)ack["topicId"]==nav.Id)activeTopic=nav.Id;
                 return gateway.Switched(owner,nav,(string?)ack["topicId"]==nav.Id &&
                     (bool?)ack["ready"]==true && (string?)ack["view"]==nav.View && !deadline.IsCompleted,mode,ct);
             }
@@ -173,7 +213,13 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
         while(true)
         {
             ct.ThrowIfCancellationRequested();
-            if(await Task.WhenAny(client,tick)==tick)
+            var next=await Task.WhenAny(client,tick);
+            if(turn.Expire())
+            {
+                armed=offered=null;
+                await Send(browser,new {type="forgotten"},ct);
+            }
+            if(next==tick)
             {
                 await tick;
                 tick=timer.WaitForNextTickAsync(ct).AsTask();
@@ -195,6 +241,34 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
             switch((string?)input["type"])
             {
                 case "navigated":continue;
+                case "reply":turn.ReplyTo((string?)input["data"]);continue;
+                case "forget":
+                    turn.Forget();candidates=0;armed=offered=null;
+                    await Send(browser,new {type="turn",text="已清除记忆，保留草稿",reset=true,history=turn.History},ct);
+                    continue;
+                case "undo":
+                    if(!Accept(input))return Error;
+                    armed=offered=null;
+                    var undo=turn.Undo(ct);
+                    if(undo.Edit is {} editBack)await Present(editBack);
+                    else await Send(browser,new {type="turn",text=undo.Text},ct);
+                    continue;
+                case "composed":
+                    if(pcm.Length!=0 || (int?)input["seq"] is int ack && ack!=sequence){armed=offered=null;continue;}
+                    revision=(int?)input["revision"]??0;
+                    activeTopic=(string?)input["data"]??"";
+                    turn.Composed(activeTopic,(bool?)input["filled"]);
+                    armed=offered is {} offer && offer.To.TopicId==activeTopic && offer.Token==(string?)input["ticket"]
+                        ?offer with {Started=Clock.GetTimestamp()}:null;
+                    offered=null;
+                    continue;
+                case "choose":
+                    if(heard || candidates==0 || ((int?)input["batch"]??candidates)!=candidates || !Accept(input))return Error;
+                    candidates=0;
+                    if(turn.Pick((string?)input["data"]??"",ct).Edit is {} choice)
+                        await Present(choice);
+                    else await Send(browser,new {type="turn",text="候选已失效，请重新指定"},ct);
+                    continue;
                 case "discard":pcm.SetLength(0);heard=false;continue;
                 case "audio":
                     var block=Convert.FromBase64String((string?)input["data"]??"");
@@ -203,25 +277,57 @@ internal sealed class VoiceSessionService(VoiceGateway gateway,WorkbenchEvents e
                     if(HasSound(block)){heard=true;last=Clock.GetTimestamp();}
                     pcm.Write(block);
                     continue;
-                case "commit":break;
+                case "commit":
+                    if(!Accept(input))return Error;
+                    candidates=0;
+                    if(revision!=0 && (int?)input["revision"]!=revision)armed=null;
+                    break;
                 default:return Error;
             }
+            var pending=armed;
+            armed=offered=null;
             VoiceResult result;
             if(!heard || pcm.Length<VoiceProvider.Rate*2*.12)result=new("未识别");
             else
             {
+                var began=Clock.GetTimestamp();
                 await Stage("理解中");
-                result=await turn.Execute(pcm.ToArray(),Stage,Navigate,Wait,ct);
+                string? transcript=null;
+                if(provider.TextOnly || pending!=null)
+                {
+                    try{transcript=(string?)(await Wait(Recognize(options,provider.Endpoint(),diagnostic,pcm.ToArray(),ct)))["text"];}
+                    catch(Exception e) when(pending!=null && !ct.IsCancellationRequested && e is WebSocketException or
+                        HttpRequestException or OperationCanceledException or WorkbenchError or JsonException or IOException)
+                    {
+                        if(diagnostic.Code!=null)throw;
+                        return new("blocked","无法核实语音，请手动发送");
+                    }
+                }
+                if(pending is {} check && IsSendConfirmation(transcript))
+                {
+                    if(check.To.TopicId!=activeTopic || Clock.GetElapsedTime(check.Started)>TimeSpan.FromSeconds(15))
+                        return new("blocked","确认过期，请手动发送");
+                    ct.ThrowIfCancellationRequested();
+                    gateway.CheckRecipient(owner,check.To);
+                    gateway.Step(owner,began,$"{job}/{sequence} 核实确认语句 · 转写1 推理0");
+                    await Send(browser,new {type="confirmed",ticket=check.Token},ct);
+                    return new("executed","已核实确认语句");
+                }
+                var audio=pcm.ToArray();
+                result=await turn.Execute(audio,Stage,Navigate,Wait,ct,transcript,
+                    asrAvailable && transcript==null?()=>TranscribeOnce(audio):null);
+                if(mode=="continuous"){
+                    var phase=result.Edit!=null?turn.Candidates>1?"等待选人":"核对草稿":
+                        result.ResetDraft?"停止":result.Text?.Contains("正文")==true?"核对正文":
+                        turn.Candidates>0?"保留候选":turn.Preview!=null?"待补收件人":"返回";
+                    gateway.Step(owner,began,$"{job}/{sequence} {phase} · 候选{turn.Candidates} 原稿{(revision>0?1:0)} 转写{turn.Recognitions} 推理{turn.Calls} 输入{turn.InputBytes}B");
+                }
             }
             if(result.Hangup)return Cancelled;
-            if(result.Draft is {} draft)
-            {
-                await Stage("待确认");
-                await Send(browser,new {type="card",card=JsonSerializer.SerializeToElement(draft.Card,JsonSerializerOptions.Web),
-                    topic=draft.Topic,recipient=draft.Recipient,node=draft.Node},ct);
-                return Cancelled;
-            }
-            await Send(browser,new {type="turn",text=result.Text},ct);
+            if(result.Edit is {} edit)
+                await Present(edit);
+            else
+                await Send(browser,new {type="turn",seq=sequence,text=result.Text,reset=result.ResetDraft,preview=result.Fallback??turn.Preview,history=turn.History},ct);
             if(mode=="ptt")return new("executed","已完成");
             pcm.SetLength(0);heard=false;last=Clock.GetTimestamp();
             diagnostic.Stage="capture";diagnostic.Http=null;

@@ -37,9 +37,10 @@ function refresh() {
   if (pageRetired || !connection) return Promise.resolve();
   if (!refreshing) {
     const requestedTopic = selectedTopicId;
+    const requestVersion = portalSyncVersion;
     const query = selectedTopicId ? "?topic=" + encodeURIComponent(selectedTopicId) + "&recent=30" : "";
     refreshing = request("/state" + query, {headers:pageId ? {"X-FF-View":pageId} : undefined}).then(data => {
-      if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
+      if (requestVersion !== portalSyncVersion || pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
       const formOpen = isDialogOpen("new-dialog");
       const samePanes = data.windows.length === panes.size && data.windows.every(w => {
         const pane = panes.get(w.agent.id);
@@ -68,7 +69,7 @@ function refresh() {
       clearTimeout(retrySnapshot);
       return data;
     }).catch(error => {
-      if (pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
+      if (requestVersion !== portalSyncVersion || pageRetired || !connection.isConnected || selectedTopicId !== requestedTopic) return;
       const retrying = remoteWorkbench && error.transientRead;
       stateFailures = retrying ? stateFailures + 1 : 0;
       const label = retrying ? "重连中" : "连接中断";
@@ -93,6 +94,7 @@ async function syncPortal(reconnect = false) {
   const current = () => !pageRetired && version === portalSyncVersion;
   clearTimeout(retrySnapshot);
   clearTimeout(retryPortalSync);
+  document.body.dataset.portalStage = "state";
   document.body.setAttribute("data-starting", "");
   if (reconnect) await refreshing;
   if (!current()) return;
@@ -102,6 +104,7 @@ async function syncPortal(reconnect = false) {
   if (state && topic && snapshot.timelineTopic !== topic && current()) state = await refresh();
   if (!current()) return;
   const reads = topic && chatReads.get(topic);
+  if (state && reads && snapshot.timelineTopic === topic) document.body.dataset.portalStage = "chat";
   const synced = state && (!topic || (snapshot.timelineTopic === topic &&
     await (reconnect ? reads?.refresh(true) : reads?.initial)));
   const pendingState = nextRefresh ?? refreshing;

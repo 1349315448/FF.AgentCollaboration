@@ -26,7 +26,13 @@ function loadGate(id, onRequest, saved = null) {
   const replaced = [];
   const context = createContext({
     document: { getElementById(id) {
-      if (!nodes.has(id)) nodes.set(id, { ...node });
+      if (!nodes.has(id)) {
+        const children=new Map();
+        nodes.set(id, ["transfer","loading","load-delay"].includes(id)?{...node,querySelector(key){
+          if(!children.has(key)) children.set(key,{removeAttribute(name){delete this[name];}});
+          return children.get(key);
+        }}:{...node});
+      }
       return nodes.get(id);
     } },
     window,
@@ -604,14 +610,61 @@ test("static bytes renew only the 30s stall deadline, not the three minute cap",
   const result=runInContext("waitForWorkbench(frame,tunnel,false)",context);
   const find=ms=>Array.from(timers).find(([,time])=>time===ms)?.[0];
   const cap=find(180000),first=find(30000);
-  tunnel.onTransfer(0,500000);
+  const file=tunnel.onLoadRequest({method:"GET",path:"/assets/app.js"});
+  file({type:"response",status:200,staticBytes:500000});
   assert.equal(find(30000),first);
-  tunnel.onTransfer(1000,0);
+  file({type:"data",data:new Uint8Array(250000)});
+  assert.equal(context.document.getElementById("transfer").querySelector("output").textContent,"50%");
   assert.ok(timers.has(cap));
   assert.ok(!timers.has(first));
-  assert.equal(timers.size,2);
+  assert.equal(timers.size,3);
   cap();
   await assert.rejects(result,/加载超时/);
   assert.equal(tunnel.reason,"dc_load_timeout");
+  assert.equal(timers.size,0);
+});
+
+test("reused sync counts real state/chat bytes, ignores stale requests and never claims a download",async()=>{
+  const {context,nodes}=loadGate("reused");
+  const timers=new Map();
+  const frame=new EventTarget();
+  const tunnel={closed:new AbortController()};
+  Object.assign(context,{frame,tunnel,
+    setTimeout(fn,ms){const handle=()=>{timers.delete(handle);fn();};timers.set(handle,ms);return handle;},
+    clearTimeout(fn){timers.delete(fn);}});
+  const wait=()=>runInContext("waitForWorkbench(frame,tunnel,true)",context);
+  const find=ms=>Array.from(timers).find(([,time])=>time===ms)?.[0];
+  const request=path=>tunnel.onLoadRequest({method:"GET",path});
+  const data={type:"data",data:new Uint8Array(192*1024)};
+  const pending=wait(),cap=find(180000),initial=find(30000);
+  const text=()=>nodes.get("loading").querySelector(".portal-spinner + span").textContent;
+  const percent=()=>nodes.get("transfer").querySelector("output").textContent;
+  assert.match(text(),/同步工作台/);
+  assert.equal(request("/api/events"),undefined);
+  assert.equal(request("/assets/app.js"),undefined);
+  const failed=request("/api/state");
+  failed({type:"response",status:503});failed(data);
+  assert.equal(find(30000),initial);
+  const state=request("/api/state?recent=30");
+  state({type:"response",status:200});state(data);
+  assert.notEqual(find(30000),initial);
+  const next=find(30000);
+  const chat=request("/api/topics/"+"a".repeat(32)+"/chat?limit=30");
+  assert.match(text(),/同步群聊/);
+  chat({type:"response",status:200});chat(data);
+  assert.notEqual(find(30000),next);
+  assert.equal(percent(),"");
+  assert.equal(find(180000),cap);
+  find(8000)();
+  nodes.get("load-delay").querySelector("button").onclick();
+  await assert.rejects(pending,/重新连接/);
+  assert.equal(tunnel.restartRequested,true);
+  assert.equal(timers.size,0);
+  const fresh=wait(),timeout=find(30000);
+  chat(data);
+  assert.equal(find(30000),timeout);
+  assert.match(text(),/同步工作台/);
+  timeout();
+  await assert.rejects(fresh,/加载超时/);
   assert.equal(timers.size,0);
 });

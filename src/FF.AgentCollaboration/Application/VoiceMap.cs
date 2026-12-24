@@ -23,7 +23,11 @@ internal sealed record VoiceRequest(
     [property:JsonPropertyName("k")] string? Kind=null,
     [property:JsonPropertyName("ref")] string? ItemRef=null,
     [property:JsonPropertyName("act")] string? Action=null,
-    [property:JsonPropertyName("v")] string? View=null);
+    [property:JsonPropertyName("v")] string? View=null,
+    [property:JsonPropertyName("op")] string? Operation=null,
+    [property:JsonPropertyName("n")] string? Ordinal=null,
+    [property:JsonPropertyName("fresh")] string? Fresh=null,
+    [property:JsonPropertyName("old")] string? Original=null);
 internal sealed record VoiceFailure([property:JsonPropertyName("er")] string Reason,
     [property:JsonPropertyName("i")] object[] Candidates)
 {
@@ -34,6 +38,7 @@ internal sealed record VoiceFailure([property:JsonPropertyName("er")] string Rea
         "external_denied"=>"外协未开放、已暂停或额度不足，无法派发",
         "switch_unconfirmed"=>"未确认切换成功，请勿自动重试",
         "unknown_target"=>"授权范围内未找到唯一目标",
+        "too_many"=>"匹配人数过多，请指定项目或小组",
         _=>"不支持此操作"
     };
 }
@@ -41,6 +46,7 @@ internal sealed record VoiceFailure([property:JsonPropertyName("er")] string Rea
 // 引用表仅存在于本轮请求。每次查询从当前授权重建可见集，不能凭旧引用扩大范围。
 internal sealed class VoiceRefs
 {
+    internal (string Topic,string Member)? LastMember;
     internal readonly Dictionary<string,VoiceItem> Items=[];
     internal readonly HashSet<string> Manual=[];
     private readonly string nonce=Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(5));
@@ -54,7 +60,7 @@ internal sealed class VoiceRefs
     }
 }
 
-internal sealed class VoiceMap
+internal sealed partial class VoiceMap
 {
     private static readonly JsonSerializerOptions Wire=new(JsonSerializerDefaults.Web) {Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     internal static string Json(object value)=>JsonSerializer.Serialize(value,Wire);
@@ -116,6 +122,7 @@ internal sealed class VoiceMap
         var tasks=db.WorkingTaskActivity();
         foreach(var a in db.Windows().Where(a=>byId.ContainsKey(a.TopicId)))
         {
+            if(!string.IsNullOrWhiteSpace(a.Role))roles[a.Id]=a.Role;
             var w=project(a,[],false,false,null,tasks.GetValueOrDefault(a.Id));
             members.Add(new(refs.For('m',a.Id,a.TopicId),Label(a.Name),byId[a.TopicId],a.Id,null,
                 w.Agent.Online,State(w),!a.DedicatedReadOnly));
@@ -266,7 +273,7 @@ internal sealed class VoiceMap
                 mn=Label(a.Sender),k=a.Kind,d=a.Kind=="approval"?"待审批":"异常停工"}),q.Cursor,true);
         }
         var who=q.AgentName!=null||q.AgentRef!=null;
-        var found=Find(members.Where(m=>ts.Contains(m.Topic)),q.AgentRef,q.AgentName,m=>m.Ref,m=>m.Name)
+        var found=Named(members.Where(m=>ts.Contains(m.Topic)),q)
             .OrderBy(m=>m.Name,StringComparer.Ordinal).ToArray();
         if(who && found.Length==0)return Missing();
         if(who && found.Length>1)return Ambiguous(found.Select(m=>new {m=m.Ref,n=m.Name,tn=m.Topic.Name,t=m.Topic.Ref,
@@ -279,6 +286,8 @@ internal sealed class VoiceMap
             var m=found[0];
             return m.CanSend?m:new VoiceFailure(m.External?"external_denied":"unsupported_action",[]);
         }
+        if(found.Length==1 && found[0].CanSend && (q.State==null||found[0].State==q.State))
+            refs.LastMember=(found[0].Topic.Source.Id,found[0].Id);
         return Page(found.Where(m=>q.State==null||m.State==q.State).Select(Agent),q.Cursor,who||q.State!=null);
     }
 }

@@ -28,6 +28,11 @@ internal sealed partial class WorkbenchStore
         END;
         CREATE TRIGGER IF NOT EXISTS remove_window_operations AFTER UPDATE OF access ON secret_permissions WHEN NEW.access=0
             BEGIN DELETE FROM plugin_operations WHERE window_id=NEW.window_id; END;
+        CREATE TABLE IF NOT EXISTS plugin_tool_descriptions(scope_hash TEXT PRIMARY KEY,description TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS clear_old_description AFTER DELETE ON plugin_tool_grants
+            BEGIN DELETE FROM plugin_tool_descriptions WHERE scope_hash=OLD.scope_hash; END;
+        CREATE TRIGGER IF NOT EXISTS clear_tool_description AFTER DELETE ON plugin_operations
+            BEGIN DELETE FROM plugin_tool_descriptions WHERE scope_hash=OLD.scope_hash; END;
         CREATE TABLE IF NOT EXISTS plugin_access_epochs(window_id TEXT PRIMARY KEY, revision TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS revoke_plugin_previews AFTER UPDATE OF access ON secret_permissions
             WHEN OLD.access=1 AND NEW.access=0 BEGIN
@@ -39,7 +44,11 @@ internal sealed partial class WorkbenchStore
         "SELECT revision FROM plugin_access_epochs WHERE window_id=$p0",row=>row.GetString(0),id).SingleOrDefault();
 
     internal sealed record ToolGrant(string Id,string Project,string WindowId,string WindowName,string PluginId,
-        string Server,string Tool,[property:System.Text.Json.Serialization.JsonIgnore] string ScopeHash,string Profile,bool Enabled);
+        string Server,string Tool,[property:System.Text.Json.Serialization.JsonIgnore] string ScopeHash,string Profile,bool Enabled,string? Description,
+        [property:System.Text.Json.Serialization.JsonIgnore] string? TargetRevision=null);
+
+    internal void SaveToolDescription(string scope,string text) =>
+        Exec("INSERT OR REPLACE INTO plugin_tool_descriptions VALUES($p0,$p1)",scope,text);
 
     internal bool OperationsEnabled(string project,string plugin) => Read(
         "SELECT enabled FROM plugin_operation_switch WHERE project=$p0 AND plugin=$p1",r=>r.GetBoolean(0),project,plugin)
@@ -53,11 +62,11 @@ internal sealed partial class WorkbenchStore
 
 
     internal ToolGrant[] ToolGrants() => Read(AllGrants+"""
-        SELECT g.id,g.project,g.window_id,w.name,g.plugin,g.server,g.tool,g.scope_hash,g.profile,coalesce(s.enabled,1)
-        FROM grants g JOIN windows w ON w.id=g.window_id LEFT JOIN plugin_operation_switch s
+        SELECT g.id,g.project,g.window_id,w.name,g.plugin,g.server,g.tool,g.scope_hash,g.profile,coalesce(s.enabled,1),d.description
+        FROM grants g LEFT JOIN plugin_tool_descriptions d ON d.scope_hash=g.scope_hash JOIN windows w ON w.id=g.window_id LEFT JOIN plugin_operation_switch s
         ON s.project=g.project AND s.plugin=g.plugin WHERE w.closed=0 ORDER BY g.id
         """,r=>new ToolGrant(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),
-            r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetBoolean(9))).ToArray();
+            r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetBoolean(9),Optional(r,10))).ToArray();
 
     internal string? GrantedTool(string hash) => Read(AllGrants+"""
         SELECT g.id FROM grants g LEFT JOIN plugin_operation_switch s ON s.project=g.project AND s.plugin=g.plugin
@@ -74,6 +83,7 @@ internal sealed partial class WorkbenchStore
 
     internal void ForgetTool(string id)
     {
+        Exec("DELETE FROM action_targets WHERE id=$p0",id);
         Exec("DELETE FROM plugin_tool_grants WHERE id=$p0",id);
         Exec("DELETE FROM plugin_operations WHERE id=$p0",id);
     }

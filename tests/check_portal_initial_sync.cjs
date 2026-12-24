@@ -6,6 +6,8 @@ const { join, resolve, extname } = require("node:path");
 const { chromium } = require("playwright");
 
 const dist = resolve(process.argv[2]);
+const proof=process.argv[3];
+if(proof)require("node:fs").mkdirSync(proof,{recursive:true});
 const portal = resolve(__dirname, "../src/FF.AgentCollaboration.Signaling/PortalAssets");
 const topic = "a".repeat(32), project = "D:\\project";
 const secondTopic="b".repeat(32), secondProject="D:\\second";
@@ -28,6 +30,13 @@ const body = readFileSync(join(portal,"client.js"),"utf8") + `
   });
   bindPortalWorker=async()=>{};
   window.testOpen=()=>open("fixture");
+  window.testChunk=path=>{
+    const pending=new Map();
+    Tunnel.prototype.route.call({seq:0,entries:pending,send:async()=>{},onLoadRequest:active.onLoadRequest},
+      {path,method:"GET"},{postMessage(){},close(){}},false);
+    pending.get(1)({type:"response",status:200,staticBytes:384*1024});
+    pending.get(1)({type:"data",data:btoa("x".repeat(192*1024))});
+  };
   window.testReconnect=()=>{
     const releaseBrowser=active.releaseBrowser;
     active.closed.abort();
@@ -109,8 +118,22 @@ const server=createServer((request,response)=>{
     page.setDefaultTimeout(7000);
     await page.goto(`http://127.0.0.1:${server.address().port}/portal`);
     const frame=page.frameLocator("iframe"), mask=page.locator("#loading");
+    let releaseNavigation;
+    if(proof){
+      const held=new Promise(resolve=>{releaseNavigation=resolve;});
+      await page.route("**/portal/app?*",async r=>{await held;await r.continue();});
+    }
     await page.evaluate(()=>{void window.testOpen();});
     await mask.waitFor();
+    if(proof){
+      await page.locator("#transfer").waitFor();
+      assert.equal(await mask.locator("output").textContent(),"");
+      await page.screenshot({path:join(proof,"unknown.png")});
+      await page.evaluate(()=>window.testChunk("/assets/test.js"));
+      assert.equal(await mask.locator("output").textContent(),"50%");
+      await page.screenshot({path:join(proof,"download.png")});
+      releaseNavigation();
+    }
     await frame.locator("#topic-shell").waitFor({state:"attached"});
     async function nextResponse(stage, queue=requests) {
       await new Promise((resolve,reject)=>{
@@ -147,9 +170,32 @@ const server=createServer((request,response)=>{
     const input=frame.getByRole("textbox",{name:"群聊消息"});
     await input.fill("未发送草稿");
 
+    holdSnapshot=true;
     await page.evaluate(()=>{void window.testReconnect();});
+    const sendState=await nextResponse("reused state",snapshots);
+    const phase=async (word,name)=>{
+      await mask.getByText(word,{exact:false}).waitFor();
+      assert.equal(await mask.locator("output").textContent(),"");
+      assert.equal(await mask.locator("progress").getAttribute("value"),null);
+      if(proof)await page.screenshot({path:join(proof,name+".png")});
+    };
+    await page.evaluate(()=>window.testChunk("/api/state?recent=30"));
+    await phase("同步工作台","state");
+    if(proof){
+      await mask.getByRole("button",{name:"重新连接"}).waitFor({timeout:12000});
+      await phase("同步工作台","delay");
+      await mask.getByRole("button",{name:"重新连接"}).tap();
+      await page.locator("#load-delay").waitFor({state:"hidden"});
+      await phase("同步工作台","manual");
+      assert.equal(await frame.locator("#group-chat-input").inputValue(),"未发送草稿");
+    }
+    holdSnapshot=false;
+    sendState();
+    snapshots.splice(0).forEach(send=>send());
     const reconnect=await nextResponse("reconnect");
     assert(await mask.isVisible(),"reconnect displayed the previous document before syncing");
+    await page.evaluate(t=>window.testChunk("/api/topics/"+t+"/chat"),topic);
+    await phase("同步群聊","chat");
     json(reconnect,{error:"fixture transient failure"},503);
     const retry=await nextResponse("chat retry");
     assert(await mask.isVisible(),"a failed chat response withdrew the loading mask");

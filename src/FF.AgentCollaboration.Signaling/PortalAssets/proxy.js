@@ -28,13 +28,9 @@ async function proxy(request, parent, tab, path) {
   const get=request.method==="GET";
   const hashed=get && /^\/assets\/[\w.-]+-[\w-]{8,}\.(?:js|css|webp|svg)$/.test(path);
   const vendor=get && /^\/vendor\/[\w./-]+$/.test(path) && !path.includes("..");
-  const transfer=(bytes,expected=0)=>{
-    if(hashed||vendor||path==="/")parent.postMessage({type:"portal-transfer",tab,bytes,expected},[]);
-  };
   const key=hashed && parent.id+":"+tab+":"+path;
   const cached=key && assets.get(key);
   if(cached && request.cache!=="reload" && request.cache!=="no-store" && !request.headers.has("range")){
-    transfer(cached.blob.size,cached.blob.size);
     return new Response(cached.blob,{headers:cached.headers});
   }
   let parts,assetHeaders,size=0;
@@ -94,7 +90,6 @@ async function proxy(request, parent, tab, path) {
       }else if(!vendor || data.status!==200 || !headers.has("Cache-Control")){
         headers.set("Cache-Control","no-store");
       }
-      if(data.status===200 && data.staticBytes>0)transfer(0,data.staticBytes);
       if(path==="/" && request.mode==="navigate")
         headers.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'none'");
       const empty = request.method === "HEAD" || [204,205,304].includes(data.status);
@@ -103,7 +98,6 @@ async function proxy(request, parent, tab, path) {
     } else if (data.type === "data") {
       if(streamOpen && responded){
         const n=data.data.byteLength;
-        transfer(n);
         size+=n;
         if(size>8*1024*1024)parts=null;
         parts?.push(data.data);

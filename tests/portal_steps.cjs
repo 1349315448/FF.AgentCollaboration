@@ -6,6 +6,14 @@ const out=process.argv[2];
 const assets=path.resolve(__dirname,"../src/FF.AgentCollaboration.Signaling/PortalAssets");
 const csp="default-src 'self'; connect-src 'self' wss:; frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
+async function waitForFallback(page,timeout){
+  const deadline=Date.now()+timeout;
+  while(await page.evaluate(()=>choices.length<2)){
+    assert.ok(Date.now()<deadline,"未在规定时间内回落");
+    await page.waitForTimeout(50);
+  }
+}
+
 function mockHost(mode) {
   if(window!==top)return;
   window.steps=[];window.choices=[];
@@ -28,6 +36,12 @@ function mockHost(mode) {
     static OPEN=1;
     readyState=1;
     count=0;
+    replies=0;
+    async encrypt(message){
+      const iv=new Uint8Array(12);
+      new DataView(iv.buffer).setBigUint64(4,BigInt(++this.replies));
+      return crypto.subtle.encrypt({name:"AES-GCM",iv},this.key,encoder.encode(JSON.stringify(message)));
+    }
     constructor(){window.ws=this;window.connected=true;setTimeout(()=>this.onopen(),80);}
     close(){this.readyState=3;this.onclose({code:1006,reason:"unsafe token=private"});}
     async send(data){
@@ -45,11 +59,22 @@ function mockHost(mode) {
       const iv=new Uint8Array(12);
       new DataView(iv.buffer).setBigUint64(4,BigInt(++this.count));
       const request=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv},this.guest,data)));
+      if(request.type==="request" && request.path==="/assets/fixture.js"){
+        for(const frame of [{type:"response",status:200,staticBytes:8192},{type:"data",data:btoa("x".repeat(4096))}]){
+          const packet=await this.encrypt({...frame,id:request.id});
+          if(choices.at(-1)[0]){
+            const part=new Uint8Array(packet.byteLength+1);
+            part.set(new Uint8Array(packet),1);
+            channel.onmessage({data:part.buffer});
+          }else this.onmessage({data:packet});
+        }
+        return;
+      }
       if(request.type==="transport" && !request.offer)choices.push([request.switch,request.reason]);
       const msg=request.type==="transport-ping"?{type:"transport-pong"}:this.count===1?{type:"connected",rtc:true,compact:true}:request.offer?
         {type:"transport-answer",sdp:"fixture"}:{type:"transport-ready",rtc:request.switch,
           diagnostic:{transport:request.switch?window.path:"encrypted-relay",reason:request.reason,extra:"secret.local 10.0.0.1 token=unsafe"}};
-      const packet=await crypto.subtle.encrypt({name:"AES-GCM",iv},this.key,encoder.encode(JSON.stringify(msg)));
+      const packet=await this.encrypt(msg);
       if(request.type==="transport-ping"){
         const part=new Uint8Array(packet.byteLength+1);
         part.set(new Uint8Array(packet),1);
@@ -100,7 +125,7 @@ function mockHost(mode) {
       const theme=routeKind==="silent"?"light":direct?"dark":"light";
       const expected="正在加载工作台…";
       const cause=routeKind==="direct-wan"?"数据通道持续拥塞":routeKind==="turn-relay"?"网络连通性检查失败":"数据通道断开";
-      const relay=expected;
+      const relay="正在同步工作台…";
       const page=await browser.newPage({viewport:{width:390,height:844},colorScheme:theme,isMobile:true});
       const errors=[];
       page.on("pageerror",e=>errors.push(e.message));
@@ -141,7 +166,7 @@ function mockHost(mode) {
       const fault={silent:"dc_probe_timeout",stuck:"dc_probe_timeout",throws:"dc_send_error","load-stall":"dc_load_timeout"}[routeKind];
       if(fault){
         releaseApp();
-        await page.waitForFunction(()=>choices.length>=2,null,{timeout:38000});
+        await waitForFallback(page,38000);
         await page.locator("#loading").waitFor({state:"hidden"});
         await page.frameLocator("iframe").locator("#root").waitFor();
         const elapsed=Date.now()-started;
@@ -169,8 +194,18 @@ function mockHost(mode) {
         assert.equal(await loading.locator(".portal-spinner + span").textContent(),expected);
         assert.equal(await page.locator("iframe").getAttribute("allow"),"microphone");
         assert.ok(await footer.isVisible());
-        await page.evaluate(()=>window.fromWorker({data:{type:"portal-transfer",tab:window.workerTab,bytes:524288,expected:655360}}));
-        assert.equal(await page.locator("#transfer output").textContent(),"69%");
+        const meter=page.locator("#transfer progress");
+        assert.ok(await meter.isVisible());
+        assert.equal(await meter.getAttribute("value"),null);
+        assert.equal(await page.locator("#transfer output").textContent(),"");
+        await page.evaluate(()=>{
+          const {port1,port2}=new MessageChannel();
+          window.fromWorker({data:{type:"portal-fetch",tab:window.workerTab,method:"GET",path:"/assets/fixture.js"},ports:[port1]});
+          port2.start();
+        });
+        await page.locator("#transfer output").filter({hasText:"50%"}).waitFor({timeout:3000});
+        assert.equal(await meter.getAttribute("value"),"50");
+        assert.equal(await loading.locator(".portal-spinner + span").textContent(),"正在下载工作台资源（当前文件）…");
         const colors=await loading.evaluate(el=>{
           const style=getComputedStyle(el);
           return [style.backgroundColor,style.color,getComputedStyle(document.querySelector("iframe")).backgroundColor];
@@ -199,7 +234,7 @@ function mockHost(mode) {
         }else if(routeKind==="turn-relay"){
           await page.evaluate(()=>{peer.iceConnectionState="failed";peer.oniceconnectionstatechange();});
         }else await page.evaluate(()=>window.channel.onclose());
-        await page.waitForFunction(()=>choices.length>=2,null,{timeout:16000});
+        await waitForFallback(page,16000);
         assert.match(await page.locator("#result").textContent(),new RegExp(cause));
         if(routeKind==="direct-lan")assert.equal(await page.locator("#result").getAttribute("data-reason"),"rtc_closed");
         if(routeKind==="direct-wan")assert(Date.now()-start>=10000);

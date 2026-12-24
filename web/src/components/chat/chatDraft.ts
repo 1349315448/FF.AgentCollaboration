@@ -1,9 +1,10 @@
+import type {Recipient} from "../../services/voiceEditor";
 import type { ChatTarget } from "./chatModel";
 
 export type Marker = "@"|"#";
 interface Mention { start:number; target:ChatTarget; marker:Marker }
 export interface ReusedAttachment { key:string; name:string; expired?:boolean }
-export interface ChatDraft { text:string; mentions:Mention[]; files:File[]; reuseFrom?:string; reusedAttachments?:ReusedAttachment[]; requestId?:string; delivery?:{id?:string;receivedAt?:number} }
+export interface ChatDraft { voiceTarget?:Recipient; text:string; mentions:Mention[]; files:File[]; reuseFrom?:string; reusedAttachments?:ReusedAttachment[]; requestId?:string; delivery?:{id?:string;receivedAt?:number} }
 export interface BeforeEdit { text:string; start:number }
 
 export const mentionText=(mention:Mention)=>mention.marker+mention.target.name.slice(1);
@@ -16,7 +17,9 @@ export function replaceText(draft:ChatDraft,start:number,end:number,value:string
     if (mention.start>=end) return [{...mention,start:mention.start+shift}];
     return [];
   });
-  return {...draft,text:draft.text.slice(0,start)+value+draft.text.slice(end),mentions,requestId:undefined};
+  const next={...draft};
+  if(next.voiceTarget && !mentions.some(m=>m.marker==="@" && m.target.key===next.voiceTarget?.id))delete next.voiceTarget;
+  return {...next,text:draft.text.slice(0,start)+value+draft.text.slice(end),mentions,requestId:undefined};
 }
 
 export function applyInput(draft:ChatDraft,text:string,caret:number,previous?:BeforeEdit|null):ChatDraft {

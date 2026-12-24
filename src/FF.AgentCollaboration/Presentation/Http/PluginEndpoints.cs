@@ -23,6 +23,11 @@ internal static class PluginEndpoints
             gateway.SaveOperations(SecretEndpoints.Page(http),id,input);
             return Results.NoContent();
         }).RequireFullControlPage();
+        group.MapPut("/tool-grants",(HttpContext http,PluginToolGateway.GrantEdit input,PluginToolGateway gateway)=>{
+            if(http.Request.Headers.ContainsKey("X-FF-Window-Grant")) return Results.StatusCode(403);
+            gateway.EditGrants(SecretEndpoints.Page(http),input);
+            return Results.NoContent();
+        }).RequireFullControlPage();
         group.MapGet("/tool-grants",(HttpContext http,PluginToolGateway gateway)=>{
             if (http.Request.Headers.ContainsKey("X-FF-Window-Grant")) return Results.StatusCode(403);
             return Results.Ok(gateway.Grants(SecretEndpoints.Page(http)));

@@ -2,6 +2,20 @@
 .voice-settings fieldset {border:0;padding:0;margin:0}
 .voice-tabs,.voice-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .voice-row {justify-content:space-between}
+.voice-history {padding-inline:4px;grid-template-columns:minmax(0,1fr)}
+.voice-history .voice-row {gap:4px;font-size:13px}
+.voice-log-actions {display:flex;gap:5px;margin-left:auto}
+.voice-log-actions button {padding-inline:7px;font-size:12px}
+.voice-history summary {display:grid;grid-template-columns:10px minmax(0,1fr) auto;
+  column-gap:6px;align-items:center;list-style:none;line-height:1.6}
+.voice-history summary::-webkit-details-marker {display:none}
+.voice-history summary::before {content:"";width:5px;height:5px;border:solid var(--muted);
+  border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.voice-history details[open] summary::before {transform:rotate(45deg)}
+.voice-history .voice-outcome {padding:0 7px;line-height:1.7;
+  font-size:12px;font-weight:500;color:var(--accent);background:var(--wash);border-radius:6px}
+.voice-history summary small {grid-column:2/-1;margin-top:3px;font-weight:400;font-variant-numeric:tabular-nums}
+.voice-history summary small span {white-space:nowrap}
 .voice-tabs [aria-pressed=true] {color:var(--accent);background:var(--wash);border-color:var(--line)}
 .voice-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
 .voice-settings label {display:flex;align-items:center;gap:6px;min-width:0}

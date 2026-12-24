@@ -127,7 +127,13 @@ def github(token):
                 return self.json(200, [item for item, _ in assets.values()])
             if route.path == base + "/releases/7" and self.command == "PATCH":
                 body = json.loads(self.body())
-                assert body["draft"] is False and len(assets) == 6 and body["make_latest"] == "true"
+                assert body["draft"] is False and body["make_latest"] == "true"
+                assert set(assets) == {
+                    "FF.AgentCollaboration-win-x64.zip",
+                    "FF.AgentCollaboration-linux-x64.tar.gz",
+                    "FF.AgentCollaboration-linux-arm64.tar.gz",
+                    "ff-acp-update.json",
+                }
                 assert body["target_commitish"] == COMMIT and body["tag_name"] == release["tag_name"]
                 release.update(body)
                 return self.json(200, release)

@@ -5,8 +5,8 @@ const file = document.getElementById("file");
 const result = document.getElementById("result");
 const gate = document.getElementById("gate");
 const loading = document.getElementById("loading");
-function progress(text) {
-  document.getElementById("transfer").hidden=text!=="正在加载工作台…";
+function progress(text,showMeter=false) {
+  document.getElementById("transfer").hidden=!showMeter;
   const label=loading.querySelector(".portal-spinner + span");
   if (label.textContent!==text) label.textContent=text;
 }
@@ -334,12 +334,15 @@ class Tunnel {
 
   route(data,port,socket) {
     const id=++this.seq;
+    // Bind progress to this encrypted connection and request, never to a reusable tab ID.
+    const track=!socket && this.onLoadRequest?.(data);
     const end=()=>{ this.entries.delete(id); port.close(); };
     this.entries.set(id,message=>{
       if (message.data) {
         message.data=fromBase64(message.data);
         if(socket && !message.binary) message.data=decoder.decode(message.data);
       }
+      if(track) track(message);
       port.postMessage(message);
       if (message.type==="end" || message.type==="error") end();
     });
@@ -479,33 +482,87 @@ function waitForWorkbench(frame,tunnel,reused=false) {
     const signal=tunnel.closed.signal;
     const bar=document.getElementById("transfer");
     const meter=bar.querySelector("progress"),percent=bar.querySelector("output");
-    let received=0,total=0,value=0,deadline;
-    function draw(n){
-      meter.value=n;
-      percent.textContent=n+"%";
+    const delay=document.getElementById("load-delay"),retry=delay.querySelector("button");
+    const start=Date.now();
+    let deadline,elapsed,finished=false,phase=reused?1:0,displayed;
+    function draw(text,value){
+      progress(text,true);
+      if(value===undefined) meter.removeAttribute("value");
+      else meter.value=value;
+      percent.textContent=value===undefined?"":value+"%";
     }
-    draw(0);
+    function sync(next){
+      if(next<=phase)return;
+      phase=next;
+      draw(next===1?"正在同步工作台…":"正在同步群聊…");
+    }
+    draw(reused?"正在同步工作台…":"正在加载工作台…");
+    function showDelay(){
+      if(finished)return;
+      delay.hidden=false;
+      delay.querySelector("span").textContent="已等待 "+Math.floor((Date.now()-start)/1000)+" 秒";
+      elapsed=setTimeout(showDelay,1000);
+    }
+    elapsed=setTimeout(showDelay,8000);
+    retry.onclick=()=>{
+      if(finished)return;
+      tunnel.restartRequested=true;
+      finish(new Error("正在重新连接…"));
+    };
     function stalled(){
+      if(finished)return;
       if(tunnel.rtcChannel) tunnel.loseRtc("dc_load_timeout");
       finish(new Error("工作台加载超时，请重新连接。若内置浏览器限制页面加载，请用系统浏览器打开。"));
     }
     const cap=setTimeout(stalled,180000);
     deadline=setTimeout(stalled,30000);
-    tunnel.onTransfer=(bytes,expected)=>{
-      total+=expected;
-      if(bytes<=0)return;
-      clearTimeout(deadline);
-      deadline=setTimeout(stalled,30000);
-      received+=bytes;
-      // Resource discovery is incremental. Reserve the last 5% for mounting.
-      const next=Math.min(95,Math.floor(95*received/(Math.max(received,total)+65536)));
-      if(next>value)draw(value=next);
+    tunnel.onLoadRequest=({method,path})=>{
+      if(finished || method!=="GET")return;
+      const url=path.split("?")[0];
+      const stage=url==="/api/state"?1:/^\/api\/topics\/[a-f0-9]{32}\/chat$/i.test(url)?2:0;
+      if(!stage && (reused || !(url==="/" || url.startsWith("/assets/") || url.startsWith("/vendor/"))))return;
+      sync(stage);
+      let ok=false,size=0,total=0;
+      const file={};
+      return message=>{
+        if(finished)return;
+        if(message.type==="response"){
+          ok=message.status===200;
+          // Only a single file's size is known. Never invent a total for the whole page.
+          if(ok && !stage && !phase && Number.isSafeInteger(message.staticBytes) && message.staticBytes>0){
+            total=message.staticBytes;
+            if(!displayed || displayed.total<total){
+              displayed={file,total};
+              draw("正在加载工作台…");
+            }
+          }
+        }else if(ok && message.type==="data" && message.data?.byteLength>0){
+          clearTimeout(deadline);
+          deadline=setTimeout(stalled,30000);
+          size+=message.data.byteLength;
+          if(!phase && displayed?.file===file){
+            const n=Math.floor(100*size/total);
+            if(n>0 && size<=total)draw("正在下载工作台资源（当前文件）…",n);
+            else draw("正在加载工作台…");
+          }
+        }else if(message.type==="end" || message.type==="error"){
+          ok=false;
+          if(displayed?.file===file){
+            displayed=undefined;
+            if(!phase)draw("正在加载工作台…");
+          }
+        }
+      };
     };
     const disconnect=()=>finish(new Error("远程连接已断开，可重新连接。"));
     function finish(error) {
+      if(finished)return;
+      finished=true;
       clearTimeout(cap);
-      tunnel.onTransfer=null;
-      if(!error)draw(100);
+      clearTimeout(elapsed);
+      delay.hidden=true;
+      retry.onclick=null;
+      tunnel.onLoadRequest=null;
       clearTimeout(deadline);
       observer?.disconnect();
       signal.removeEventListener("abort",disconnect);
@@ -522,13 +579,14 @@ function waitForWorkbench(frame,tunnel,reused=false) {
     function inspect() {
       observer?.disconnect();
       const doc=frame.contentDocument;
-      if (!doc?.body) return;
+      if (finished || !doc?.body) return;
+      if(doc.body.dataset?.portalStage==="chat")sync(2);
       if (doc.getElementById("root")?.firstElementChild && !doc.body.hasAttribute("data-starting")) {
         finish();
         return;
       }
       observer=new MutationObserver(inspect);
-      observer.observe(doc.body,{attributes:true,attributeFilter:["data-starting"],childList:true,subtree:true});
+      observer.observe(doc.body,{attributes:true,attributeFilter:["data-starting","data-portal-stage"],childList:true,subtree:true});
     }
     if (signal.aborted) { disconnect(); return; }
     signal.addEventListener("abort",disconnect,{once:true});
@@ -581,7 +639,7 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
     await waitForWorkbench(frame,tunnel,reused);
     tunnel.ready=true;
   } catch(error) {
-    if (!relayOnly && tunnel?.rtcLost) relayRetry=credential;
+    if (!relayOnly && tunnel?.rtcLost && !tunnel.restartRequested) relayRetry=credential;
     const priorDisconnect=tunnel?.disconnectMessage;
     const failed=active;
     active=null;
@@ -593,20 +651,17 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
     if(retried) result.textContent=result.textContent.replace("，即将重连…","")+"。重连失败，请手动重连。";
     else result.textContent=fallbackReason ? disconnectText(fallbackReason)+"。"+detail : detail;
   } finally {
-    if (!active && !relayRetry) releaseBrowser?.();
+    if (!active && !relayRetry && !tunnel?.restartRequested) releaseBrowser?.();
     loading.hidden=true;
     opening = false;
     button.disabled = false;
-    if (relayRetry) void open(relayRetry,true,releaseBrowser,tunnel.rtcReason,retried);
+    if (tunnel?.restartRequested) void open(credential,relayOnly,releaseBrowser);
+    else if (relayRetry) void open(relayRetry,true,releaseBrowser,tunnel.rtcReason,retried);
     else openFromHash();
   }
 }
 
 worker?.addEventListener?.("message",event=>{
-  if(tab && event.data?.type==="portal-transfer" && event.data.tab===tab){
-    active?.onTransfer?.(event.data.bytes,event.data.expected);
-    return;
-  }
   const port = event.ports[0];
   if (!tab || !port || event.data?.tab !== tab) return;
   if (event.data.type === "portal-locate") {

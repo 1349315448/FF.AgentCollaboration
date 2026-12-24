@@ -1,0 +1,13 @@
+.topic-cache .dialog-body { display:flex; flex-direction:column; gap:14px; line-height:1.55; overflow-wrap:anywhere; }
+.topic-cache .dialog-body > * { flex:none; min-width:0; }
+.topic-cache .cache-scope, .topic-cache .cache-total { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.topic-cache .cache-scope select { width:auto; flex:none; }
+.topic-cache .cache-total { padding:12px 14px; background:var(--surface); border:1px solid var(--line); border-radius:10px; }
+.topic-cache .cache-total b { font-size:18px; white-space:nowrap; }
+.topic-cache p, .topic-cache code, .topic-cache .cache-entry span { margin:0; color:var(--muted); font-size:13px; }
+.topic-cache code { display:block; white-space:normal; overflow-wrap:anywhere; }
+.topic-cache summary { cursor:pointer; }
+.topic-cache .cache-entry { border-bottom:1px solid var(--line); padding:6px 0; }
+.topic-cache [role=alert] { color:var(--danger); }
+.topic-cache .cache-confirm { width:100%; display:flex; flex-wrap:wrap; gap:10px; }
+.topic-cache .cache-confirm strong { flex-basis:100%; overflow-wrap:anywhere; font-size:14px; line-height:1.5; }

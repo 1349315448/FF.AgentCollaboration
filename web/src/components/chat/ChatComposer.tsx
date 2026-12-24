@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {bindEditor} from "../../services/voiceEditor";
 import { request } from "../../services/api";
-import { confirmAction } from "../../services/feedback";
+import { confirmAction,toast } from "../../services/feedback";
 import { canSendChat, type Topic } from "../../store/workbenchStore";
 import { chatReads, navigation } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
@@ -13,6 +14,10 @@ import { useProjectSkills } from "./ProjectSkillPicker";
 import { useMobileViewport } from "../../services/mobileViewport";
 
 export { emptyDraft, type ChatDraft } from "./chatDraft";
+interface ReplyContext {id:string;sender:string;summary:string;questionTarget?:string}
+interface FollowupContext {id:string;summary:string}
+// A switch may unmount this composer. Keep references only as long as its exact draft lives.
+const references=new WeakMap<ChatDraft,{reply:ReplyContext|null;followup:FollowupContext|null}>();
 const limitBytes = 200 * 1024 * 1024;
 const temporaryLimit = 1024 * 1024 * 1024;
 
@@ -21,9 +26,10 @@ function mentionQuery(text:string,cursor:number) {
   return match&&{marker:match[1] as Marker,term:match[2],start:cursor-match[2].length-1};
 }
 
-export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent, rendered, thread, archived, switching}:{
+export function ChatComposer({topic, targets, recentKeys=[], draft, update, storedDraft, sent, rendered, thread, archived, switching}:{
   topic:Topic; targets:ChatTarget[]; recentKeys?:string[]; draft:ChatDraft;
   rendered:boolean; thread:{current:HTMLDivElement|null};
+  storedDraft:()=>ChatDraft|undefined;
   update:(d:ChatDraft,finish?:boolean)=>void; sent:()=>void; archived:boolean; switching:boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
@@ -37,16 +43,18 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   const [composing,setComposing]=useState(false);
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
   const [working,setBusy] = useState(false), [error,setError] = useState("");
-  const [followup,setFollowup] = useState<{id:string;summary:string}|null>(null);
+  const [followup,setFollowup] = useState<FollowupContext|null>(()=>references.get(draft)?.followup??null);
   const [pendingForward,setPendingForward] = useState<{
     postId:string;summary:string;attachmentCount:number;textOnly:boolean;
   }|null>(null);
   const [pendingDispatch,setPendingDispatch] = useState<{
     postId:string;summary:string;textOnly:boolean;
   }|null>(null);
-  const [replyTarget,setReplyTarget] = useState<{
-    id:string;sender:string;summary:string;questionTarget?:string;
-  }|null>(null);
+  const [replyTarget,setReplyTarget]=useState<ReplyContext|null>(()=>references.get(draft)?.reply??null);
+  useLayoutEffect(()=>{
+    if(replyTarget||followup)references.set(draft,{reply:replyTarget,followup});
+    else references.delete(draft);
+  },[draft,replyTarget,followup]);
   const [needRecipient,setNeedRecipient] = useState(false);
   const [reedit,setReedit] = useState<{
     postId:string;text:string;recipientKeys:string[];attachments:ReusedAttachment[];
@@ -133,6 +141,55 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     setCursor(position);setMode(null);setSheet(false);setError("");
     update(value);
   }
+
+  const [preview,setPreview]=useState("");
+  const [undo,remember]=useState<{before:ChatDraft;after:ChatDraft;pos:number}>();
+  const undoable=undo && draft===undo.after && !busy && !disabled;
+  function undoVoice(){
+    if(!undoable)return;
+    stopVoice();write(undo.before,undo.pos);remember(undefined);
+  }
+  const [voiceAddition,markVoice]=useState("");
+  useEffect(()=>{
+    if(!voiceAddition)return;
+    const timer=setTimeout(()=>markVoice(""),850);
+    return ()=>clearTimeout(timer);
+  },[voiceAddition]);
+  function stopVoice(){window.dispatchEvent(new Event("ff:voice-stop"));}
+  useLayoutEffect(()=>{
+    const field=input.current;
+    if(!field)return;
+    return bindEditor({topic:topic.id,field,draft,targets,preview:setPreview,highlight:markVoice,reply:replyTarget?.id,
+      submit:()=>send(undefined,false,true),
+      storedDraft,
+      clearIf(expected){
+        if(storedDraft()!==expected || expected.delivery)return false;
+        update(emptyDraft());
+        return true;
+      },
+      constrained:!!replyTarget||!!followup,ready:!busy&&!disabled&&!pendingForward&&!pendingDispatch&&!composing,
+      write:(next,pos)=>{
+        remember({before:draft,after:next,pos:field.selectionStart});
+        setNeedRecipient(false);write(next,pos);
+      }});
+  });
+  useEffect(()=>{
+    const field=input.current!;
+    const stopOnChange=(e:Event)=>{
+      if(e.target!==field && !(e.target as Element).closest("#voice-tools-slot,.chat-send"))stopVoice();
+    };
+    const onChange=(event:Event)=>{if(event.target!==field)stopVoice();};
+    const form=field.form!;
+    const routes=["ff:chat-recipient","ff:chat-followup","ff:chat-reply","ff:chat-forward-compose","ff:chat-dispatch-compose","ff:chat-reedit-ready"];
+    routes.forEach(name=>window.addEventListener(name,stopVoice,true));
+    form.addEventListener("click",stopOnChange,true);
+    form.addEventListener("change",onChange,true);
+    return ()=>{
+      routes.forEach(name=>window.removeEventListener(name,stopVoice,true));
+      form.removeEventListener("click",stopOnChange,true);
+      form.removeEventListener("change",onChange,true);
+    };
+  },[]);
 
   function choose(choice:ChatTarget,marker:Marker,completeQuery=true) {
     const field=input.current;
@@ -281,9 +338,10 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       window.removeEventListener("ff:chat-reedit-ready",onReeditReady);
     };
   });
-  useEffect(()=>{setPendingForward(null);setPendingDispatch(null);setFollowup(null);setNeedRecipient(false);setReedit(null);},[topic.id]);
+  useEffect(()=>{setPendingForward(null);setPendingDispatch(null);setNeedRecipient(false);setReedit(null);},[topic.id]);
 
   function changeText(field:HTMLTextAreaElement) {
+    stopVoice();
     const previous=edit.current;
     edit.current=null;
     const text=field.value, position=field.selectionStart;
@@ -346,11 +404,12 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     write(next,pos);
     if (expiredNames.length) setError(`原附件已过期，请先点击「×」移除过期附件（${expiredNames.join("、")}），再重新选择或直接发送。`);
   }
-  async function send(event?:FormEvent, allowGroupOnly=false) {
+  async function send(event?:FormEvent, allowGroupOnly=false, spoken=false) {
     event?.preventDefault();
     if (busy || disabled || submitting.current || !canSendChat(topic.id)) return;
     skills.close();
     if (pendingDispatch) {
+      stopVoice();
       if (!recipients.length) {
         setError("请先 @ 选择要补投的收件人。");
         setActive(0);setMode("@");setSheet(mobile);
@@ -374,6 +433,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       return;
     }
     if (pendingForward) {
+      stopVoice();
       if (!recipients.length) {
         setError("请先 @ 选择要转发的收件人。");
         setActive(0);setMode("@");setSheet(mobile);
@@ -403,6 +463,15 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     }
     const reused=draft.reusedAttachments??[];
     if (!draft.text.trim() && !draft.files.length && !reused.length) return;
+    if(draft.voiceTarget){
+      const to=draft.voiceTarget;
+      if(recipients.length!==1 || recipients[0].key!==to.id || topic.id!==to.topicId){
+        setError("语音草稿仅能发给已选成员，请重新选择收件人");return;
+      }
+      if(draft.text.trim()===mentionText(draft.mentions.find(m=>m.marker==="@")!) &&
+        !draft.files.length&&!reused.length){setError("请继续口述或输入消息");input.current?.focus();return;}
+    }
+    stopVoice();
     const expiredReused=reused.filter(a=>a.expired);
     if (expiredReused.length) {
       setError(`原附件已过期，请先点击「×」移除过期附件（${expiredReused.map(a=>a.name).join("、")}），再重新选择或直接发送。`);
@@ -431,7 +500,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
     const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
     const text=followup ? `【追加补充（原消息 ${followup.id.slice(0,8)}）：${followup.summary}】\n${draft.text}` : draft.text;
     const payload = {
-      requestId,temporary,text,
+      requestId,temporary,text,voiceTarget:draft.voiceTarget,
       targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),
       humanPeer:human?.key,
       ...(followup ? {replyTo:followup.id} : replyTarget ? {replyTo:replyTarget.id} : {}),
@@ -451,12 +520,16 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
       if (temporary && !await confirmAction("附件超过 200 MiB。使用临时传输，文件在上传完成后 24 小时有效。继续发送？", {confirmLabel:"发送"})) return;
       if (!input.current?.isConnected || !canSendChat(topic.id)) return;
       await post("/topics/"+topic.id+"/chat",body,requestId);
+      if(spoken)toast("消息已入列","success");
     } catch(e) {setError((e as Error).message);}
     finally {submitting.current=false;setBusy(false);}
   }
   function onKey(event:KeyboardEvent<HTMLTextAreaElement>) {
     if(busy)return;
     if (event.nativeEvent.isComposing || event.keyCode===229) return;
+    if(undoable && (event.ctrlKey||event.metaKey) && !event.shiftKey && event.key.toLowerCase()==="z"){
+      event.preventDefault();undoVoice();return;
+    }
     if (event.key==="Enter" && !canSendChat(topic.id)) {event.preventDefault();return;}
     if (event.key==="Enter" && event.shiftKey) return;
     if (skills.onKey(event)) return;
@@ -482,6 +555,9 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, sent
   return <form className="chat-composer" onSubmit={send} onDragOver={event=>event.preventDefault()} onDrop={event=>{
     event.preventDefault();if (!disabled && !busy) addFiles(event.dataTransfer.files);
   }}>
+    {preview&&<div className="dictation-preview" role="status">{preview}</div>}
+    {undoable&&<div className="chat-followup-bar"><span className={voiceAddition?"voice-added":undefined}>{voiceAddition||(draft.voiceTarget?"已填入草稿，检查后发送":"听写已插入")}</span>
+      <button type="button" className="text-button" onClick={undoVoice}>撤销</button></div>}
     {(draft.files.length>0 || (draft.reusedAttachments?.length ?? 0)>0) && <div className="chat-chips" aria-label="待发送的附件">
       {(draft.reusedAttachments??[]).map(item=>
         <button type="button" key={"reuse:"+item.key} className="chat-chip" data-expired={item.expired||undefined} disabled={busy}

@@ -1,16 +1,17 @@
+import {SettingsTabs} from "./SettingsTabs";
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
 import { confirmAction } from "../../services/feedback";
 import { pageId, remoteWorkbench, fullControlWorkbench } from "../../services/workbenchPage";
 import { useWorkbench } from "../../store/workbenchStore";
 import { chimeSettings, saveChimes, previewChime, type ChimeKind } from "../../services/notificationChime";
-import {autoEnabled,autoKey} from "../../services/voiceDelivery";
+
 import {VoiceMicrophone} from "./VoiceMicrophone";
 import "./voice.css";
 
 const models={openai:"gpt-audio-mini",qwen:"qwen3.8-omni-flash"};
 interface ServiceFields {
-  provider:keyof typeof models; model:string; endpoint?:string; workspaceId?:string;
+  provider:keyof typeof models; model:string; endpoint?:string; asrEndpoint?:string; workspaceId?:string;
   hasKey:boolean; keySuffix?:string; monthlyBudgetHint?:number;
 }
 interface Profile extends ServiceFields { id:string; name:string }
@@ -31,7 +32,7 @@ const labels:Record<string,string>={voice_map_overview:"查看项目与小组",v
   unknown_target:"未找到授权目标",ambiguous_target:"存在重名",unsupported_action:"不支持的操作",external_denied:"外协不可用",
   switch_unconfirmed:"未确认切换成功",key_mismatch:"需重新输入密钥",voice_session:"语音通话",executed:"已执行",cancelled:"已取消",expired:"已过期",blocked:"已阻止",
   quota_exhausted:"额度用尽",rate_limited:"请求过多",error:"失败",voice_status:"查看状态",voice_summary:"小组概况",
-  voice_members:"查询成员",voice_prepare_message:"拟定消息",voice_confirm:"确认发送",voice_cancel:"取消发送"};
+  voice_step:"指令步骤",pending_recipient:"待补收件人",voice_members:"查询成员",voice_prepare_message:"拟定消息",voice_confirm:"确认发送",voice_cancel:"取消发送"};
 
 function Sounds(){
   const [values,set]=useState(chimeSettings),[note,message]=useState("");
@@ -67,15 +68,16 @@ function Records(){
       .then(data=>{if(!signal.aborted)set(data);}).catch(e=>{if(!signal.aborted)fail(e.message);});
     return ()=>controller.abort();
   },[version]);
-  return <section className="ui-section">
-    <div className="voice-row"><strong>最近 100 条</strong><button type="button" className={ghost}
+  return <section className="ui-section voice-history">
+    <div className="voice-row"><strong>最近 100 条</strong><div className="voice-log-actions"><button type="button" className={ghost}
       onClick={()=>{set(undefined);fail("");reload(version+1);}}>刷新</button>
-      {!remoteWorkbench&&fullControlWorkbench&&<button type="button" className={ghost} disabled={clearing||!rows?.length} onClick={()=>void clear()}>清空本地日志</button>}</div>
+      {!remoteWorkbench&&fullControlWorkbench&&<button type="button" className={ghost} disabled={clearing||!rows?.length} onClick={()=>void clear()}>清空本地日志</button>}</div></div>
     <small>仅记录操作信息，不保存音频和转写正文。</small>
     {error||(!rows?"正在读取…":!rows.length?"暂无操作记录":rows.map(a=><details key={a.traceId}>
-      <summary>{labels[a.toolName]??a.toolName} · {labels[a.outcome]??a.outcome}
-        <small>{new Date(a.timestampUtc).toLocaleString()} · {a.durationMs} ms</small></summary>
-      {a.reason&&<div>{labels[a.reason]??a.reason}</div>}
+      <summary><span>{labels[a.toolName]??a.toolName}</span>
+        <span className="voice-outcome">{a.toolName==="voice_step"?"已记录":a.reason==="pending_recipient"?labels.pending_recipient:labels[a.outcome]??a.outcome}</span>
+        <small>{new Date(a.timestampUtc).toLocaleString()} · <span>{a.durationMs} ms</span></small></summary>
+      {a.reason&&a.reason!=="pending_recipient"&&<div>{labels[a.reason]??a.reason}</div>}
       设备 {a.deviceId} · {a.scope} · {a.mode}<br/>工具 {a.toolName}<br/>追踪 ID {a.traceId}
       {a.targetTopicId && <div>小组 {a.targetTopicId}</div>}{a.targetRecipientId && <div>成员 {a.targetRecipientId}</div>}
       {a.confirmCardId && <div>确认卡 {a.confirmCardId}</div>}
@@ -111,7 +113,7 @@ function Service(){
     const provider=profile?.provider??"openai";
     replace("");remove(false);edited(false);
     patch({profileId:id,profileName:profile?.name??"",provider,model:profile?.model??models[provider],
-      endpoint:profile?.endpoint??"",workspaceId:profile?.workspaceId??"",monthlyBudgetHint:profile?.monthlyBudgetHint,
+      asrEndpoint:profile?.asrEndpoint??"",endpoint:profile?.endpoint??"",workspaceId:profile?.workspaceId??"",monthlyBudgetHint:profile?.monthlyBudgetHint,
       hasKey:profile?.hasKey??false,keySuffix:profile?.keySuffix});
   }
   async function deleteProfile(){
@@ -164,7 +166,7 @@ function Service(){
       <div className="voice-fields">
         <label>服务商<select value={data.provider} onChange={e=>{
           const provider=e.target.value as Options["provider"];replace("");remove(false);
-          edit({provider,model:models[provider],endpoint:"",workspaceId:""});
+          edit({provider,model:models[provider],endpoint:"",asrEndpoint:"",workspaceId:""});
         }}><option value="openai">OpenAI</option><option value="qwen">通义千问</option></select></label>
         <label>模型 ID<input required value={data.model} onChange={e=>edit({model:e.target.value})}/></label>
         <label>每月预算提示<input type="number" min="0" step="any" placeholder="选填，仅作提示" value={data.monthlyBudgetHint??""}
@@ -174,9 +176,12 @@ function Service(){
         {data.provider==="qwen"&&<label>Workspace ID（无代理时必填）<input value={data.workspaceId??""}
           onChange={e=>edit({workspaceId:e.target.value})}/></label>}
         <label>Endpoint（HTTPS 完整地址，选填）<input value={data.endpoint??""} placeholder={data.provider==="qwen"?"留空自动用北京地域":"默认地址"}
-          onChange={e=>edit({endpoint:e.target.value})}/></label>
+          onChange={e=>edit({endpoint:e.target.value,asrEndpoint:e.target.value?data.asrEndpoint:""})}/></label>
       </div>
-      <small>语音片段按回合提交，仅返回文字。旧 Realtime 模型已改用 {models[data.provider]}，自定义端点请核对 Chat Completions 完整地址。</small>
+      {data.endpoint&&<label>实时听写地址（同源 WSS）
+        <input value={data.asrEndpoint??""} placeholder="自定义线路需填写，不含查询参数"
+          onChange={e=>edit({asrEndpoint:e.target.value})}/></label>}
+      <small>波形键只听写。{data.provider==="qwen"?"百炼使用 qwen3-asr-flash-realtime。选 qwen3.8-flash 时，空格指令先转写再分析文字。":"OpenAI 使用 gpt-live-transcribe。"} 空格启动助手，派单只填入草稿，需手动发送。</small>
       <label>API Key {data.hasKey?"····"+(data.keySuffix??""):"未配置"}
         <input autoComplete="new-password" type="password" disabled={clear} value={key}
           placeholder={!local?"仅主电脑可修改":data.hasKey?"留空保留本配置的密钥":"输入此配置的密钥"} onChange={e=>{replace(e.target.value);message("");}}/></label>
@@ -216,26 +221,13 @@ function Service(){
   </form>;
 }
 
-function DeliveryPreference(){
-  const [enabled,set]=useState(autoEnabled),[error,fail]=useState(false);
-  return <section className="ui-section">
-    <label><input type="checkbox" checked={enabled} onChange={e=>{
-      const value=e.target.checked;
-      try{
-        localStorage.setItem(autoKey,String(value));set(value);fail(false);
-        window.dispatchEvent(new Event("ff:voice-preference"));
-      }catch{fail(true);}
-    }}/> 免点击自动发送（3 秒可撤回）</label>
-    <small>仅本设备。限明确单一收件人的简短回执、进度或排期确认。外协、重名、高风险及其他消息仍需手动确认。</small>
-    {error&&<span role="alert">无法保存本设备的语音偏好</span>}
-  </section>;
-}
 
 export function VoiceSettings(){
-  const [audit,select]=useState(false);
+  const [tab,select]=useState(0);
   return <div className="voice-settings">
-    <div className="voice-tabs">{["语音设置","操作记录"].map((title,i)=>
-      <button type="button" key={title} className={ghost} aria-pressed={audit===!!i} onClick={()=>select(!!i)}>{title}</button>)}</div>
-    {audit?<Records/>:<><VoiceMicrophone/><DeliveryPreference/><Sounds/><Service/></>}
+    <SettingsTabs label="语音助手" titles={["语音设置","操作记录"]} index={tab} onSelect={select}>
+      <>{tab===0&&<VoiceMicrophone/>}<Sounds/><Service/></>
+      {tab===1&&<Records/>}
+    </SettingsTabs>
   </div>;
 }

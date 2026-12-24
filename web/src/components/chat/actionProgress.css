@@ -1,0 +1,32 @@
+.flow-progress {display:grid;grid-template-columns:minmax(0,1fr);gap:2px;min-width:0;font-size:var(--font-caption)}
+.flow-track {display:flex;position:relative;overflow-x:auto;overscroll-behavior-x:contain;gap:4px;scrollbar-width:none}
+.flow-track>div {flex:1 0 auto;display:grid;gap:1px;padding:0 6px;line-height:16px;border-radius:5px;white-space:nowrap}
+.flow-track span,.flow-progress summary {color:var(--muted)}
+.flow-track [data-phase="进行中"] {color:var(--accent-text);background:color-mix(in srgb,var(--accent-text) 9%,transparent)}
+.flow-track [data-phase="已完成"] span {color:var(--accent-text)}
+.flow-progress progress {display:block;width:100%;appearance:none;border:0;border-radius:8px;overflow:hidden;height:3px;background:var(--line);accent-color:var(--accent-text)}
+.flow-progress progress::-webkit-progress-bar {background:var(--line)}
+.flow-progress progress::-webkit-progress-value {background:var(--accent-text);border-radius:8px}
+.flow-progress details {max-width:100%;min-width:0}
+.chat-confirmation[data-compact] {position:relative;gap:2px;margin-top:3px;padding:0;border:0;background:none;line-height:16px;grid-template-columns:minmax(0,1fr)}
+.chat-confirmation[data-compact] details[open] {overflow:auto;max-height:12em;overscroll-behavior:contain}
+.chat-confirmation[data-compact] .flow-focus {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.chat-confirmation[data-compact] .chat-confirmation-actions {gap:4px}
+.chat-confirmation[data-compact] .ui-button {padding-inline:7px}
+.chat-confirmation[data-compact] .chat-confirmation-hint {margin:0;font-size:var(--font-caption);color:var(--muted)}
+
+.chat-confirmation[data-compact] .chat-confirmation-heading {justify-content:flex-start;min-height:24px;flex-wrap:nowrap;padding-right:58px}
+.chat-confirmation[data-compact] .chat-confirmation-heading strong {white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.chat-confirmation[data-compact] .chat-confirmation-heading span {white-space:nowrap}
+.chat-confirmation[data-compact] .flow-stop {margin-left:auto;color:var(--danger);padding:0 6px;min-height:28px}
+.chat-confirmation[data-compact] details:not(.chat-confirmation-result details)>summary {
+  position:absolute;right:0;top:0;cursor:pointer;line-height:24px;padding:0 3px;color:var(--muted);font-size:var(--font-caption)
+}
+.chat-confirmation[data-compact] details:not([open]):not(.chat-confirmation-result details) {height:0}
+.chat-confirmation[data-compact] .chat-confirmation-actions .ui-button {min-height:32px;height:auto;padding-block:3px}
+.chat-confirmation[data-compact] .chat-confirmation-result {padding-top:2px;border:0}
+.chat-message-body:has(> .chat-confirmation[data-compact])>header {flex-wrap:nowrap;gap:4px}
+.chat-message-body:has(> .chat-confirmation[data-compact])>header time {white-space:nowrap}
+@media (width<540px) {
+  .chat-message-body:has(> .chat-confirmation[data-compact])>header .chat-msg-id {display:none}
+}

@@ -24,10 +24,10 @@ from ops_plugin_fixture import REPO, github, openssl, signaling, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE, SIGNAL = "ff-workbench-release", "ff-signaling-updater"
-PLUGIN_VERSION = "1.0.1"
+PLUGIN_VERSION = {SIGNAL:"1.0.1",RELEASE:"1.2.0"}
 VERSION = "1.0.50"
 PACKAGE_NAMES = ["FF.AgentCollaboration-win-x64.zip", *(
-    f"FF.AgentCollaboration-{rid}.tar.gz" for rid in ("linux-x64", "linux-arm64", "osx-x64", "osx-arm64"))]
+    f"FF.AgentCollaboration-{rid}.tar.gz" for rid in ("linux-x64", "linux-arm64"))]
 
 
 def accepted(reply, code=200):
@@ -75,7 +75,7 @@ def operator(entry, prohibited, environment=None):
         try:
             session = request("initialize", {"protocolVersion":"2024-11-05","capabilities":{}})
             assert session["protocolVersion"] == "2024-11-05"
-            assert session["serverInfo"]["version"] == PLUGIN_VERSION
+            assert session["serverInfo"]["version"] == PLUGIN_VERSION["ff-"+session["serverInfo"]["name"]]
             request("notifications/initialized", notice=True)
             yield call, {row["name"] for row in request("tools/list")["tools"]}
         finally:
@@ -98,7 +98,8 @@ def signed_payload(directory, private):
 
 def verify_release(call, tools, project, private, approve, github_state):
     assert tools == {"prepare_release_manifest","verify_signed_manifest","publish_github_release","verify_release_urls",
-                     "clean_release_cache"}
+                     "clean_release_cache","release_plan","package_local","git_commit_push","sign_offline",
+                     "sign_online","publish_signaling_release"}
     calls, release, assets, faults = github_state
     directory = project / "output"
     args = {"version": VERSION}
@@ -122,7 +123,7 @@ def verify_release(call, tools, project, private, approve, github_state):
     payload = (directory/"release-input.json").read_bytes()
     assert payload != prior and prepared["expectedSha256"] == sha256(payload).hexdigest()
     assert prepared["payloadPath"] == "output/release-input.json"
-    assert len(prepared["assets"]) == 5
+    assert len(prepared["assets"]) == 3
     call("verify_signed_manifest",args,error=True)
     manifest = signed_payload(directory,private)
     assert not call("prepare_release_manifest",dict(args,notes="本次发布用于隔离验收"))["removedStaleManifest"]
@@ -137,18 +138,18 @@ def verify_release(call, tools, project, private, approve, github_state):
     tampered.write_bytes(data)
 
     test = call("publish_github_release",args)
-    assert test["dryRun"] and len(test["pendingAssets"]) == 6 and all(method=="GET" for method,_ in calls)
+    assert test["dryRun"] and len(test["pendingAssets"]) == 4 and all(method=="GET" for method,_ in calls)
     faults["upload"] = 1
     err = call("publish_github_release",dict(args,dryRun=False),error=True)
     assert "502" in err and "fixture echo" not in err
     assert release["draft"] and len(assets) == 1
     published = call("publish_github_release",dict(args,dryRun=False))
-    assert published["published"] and not release["draft"] and len(assets) == 6
+    assert published["published"] and not release["draft"] and len(assets) == 4
     writes = sum(method!="GET" for method,_ in calls)
     assert call("publish_github_release",dict(args,dryRun=False))["reused"]
     assert sum(method!="GET" for method,_ in calls) == writes
     public = call("verify_release_urls",args)
-    assert public["manifestVerified"] and [item["status"] for item in public["ranges"]] == [206]*5
+    assert public["manifestVerified"] and [item["status"] for item in public["ranges"]] == [206]*3
     faults["public"] = True
     call("verify_release_urls",args,error=True)
     print("PASS release tools, fixed directory overwrite, synthetic signed manifest, dry run, approved writes, draft retry and public ranges")
@@ -281,7 +282,7 @@ def check(workbench, signal_folder, case):
     openssl("pkey","-in",private,"-pubout","-out",public)
     for name in PACKAGE_NAMES:
         (output/name).write_bytes(os.urandom(90) + name.encode())
-    zips = {name:ROOT/"output"/"plugins"/f"{name}-{PLUGIN_VERSION}.zip" for name in (RELEASE,SIGNAL)}
+    zips = {name:ROOT/"output"/"plugins"/f"{name}-{PLUGIN_VERSION[name]}.zip" for name in (RELEASE,SIGNAL)}
     token, admin = "fixture_GitHub_" + os.urandom(20).hex(), os.urandom(32).hex()
     with github(token) as (mock,calls,release,assets,faults), signaling(signal_folder,case,admin) as (origin,pem,hits,restart):
         env = dict(NODE_OPTIONS=mock_node(case,mock),LOCALAPPDATA=str(case/"local"))
@@ -317,17 +318,34 @@ def check(workbench, signal_folder, case):
                     names={row["name"] for row in command("list_plugin_tools",{"pluginId":plugin_id})["tools"]}
                     def call(name,args=None,error=False):
                         payload=dict(pluginId=plugin_id,server=server,tool=name,arguments=args or {})
+                        planned = name=="publish_github_release" and (args or {}).get("dryRun") is False
+                        if planned:
+                            import shutil
+                            folder = output/"workbench-release"/VERSION
+                            folder.mkdir(parents=True,exist_ok=True)
+                            for file in [*PACKAGE_NAMES,"ff-acp-update.json","release-input.json"]:
+                                shutil.copyfile(output/file,folder/file)
+                            payload.update(tool="release_plan",arguments=dict(steps=name,product="workbench",version=VERSION,
+                                notes="本次发布用于隔离验收",commit="a"*40))
+                            payload["arguments"]["planId"]=command("call_plugin_tool",payload)["planId"]
                         requests=(len(calls),len(hits))
                         response=command("call_plugin_tool",payload)
                         if response.get("status")=="awaiting_user":
                             assert requests==(len(calls),len(hits))
                             ident=response["confirmationId"]
-                            assert command("call_plugin_tool",payload)["confirmationId"]==ident
+                            if planned:
+                                command("call_plugin_tool",payload,code=409)
+                            else:
+                                assert command("call_plugin_tool",payload)["confirmationId"]==ident
                             route=f"/api/topics/{topic}/confirmations/{ident}/decide"
                             result=api(route,{"decision":"confirm"})
                             assert result["request"]["kind"]=="plugin_call"
                             api(route,{"decision":"confirm"},code=409)
+                            if planned:
+                                assert result["result"]["stepStatuses"]==["待核实" if error else "已完成"],result["status"]
                             response=json.loads(result["result"]["output"])
+                        if planned and "results" in response:
+                            response=dict(content=response["results"][name],isError=False)
                         text=response["content"][0]["text"]
                         assert all(value not in text for value in prohibited)
                         assert response["isError"]==error,(name,text)
@@ -369,6 +387,18 @@ def check(workbench, signal_folder, case):
                 bind(SIGNAL,dict(sig_bind,SIGNALING_TLS_SHA256=" : ".join(pin[index:index+2] for index in range(0,64,2))))
                 call,tools=gateway(SIGNAL,"signaling-updater")
                 verify_signaling(call,tools,origin,pem,hits,lambda:None,restart)
+                # One workflow against the TLS loopback only. Preview and health checks do not restart anything.
+                steps=[dict(pluginId=SIGNAL,server="signaling-updater",tool=name,arguments=args) for name,args in [
+                    ("check_signaling_update",{}),("apply_signaling_update",dict(action="restart",dryRun=True)),
+                    ("check_signaling_health",{})]]
+                before=len(hits)
+                ticket=command("action_plan",dict(requestId="signal-test",steps=steps))
+                plan=command("action_plan",dict(requestId="signal-test",planId=ticket["planId"]))
+                assert plan["status"]=="awaiting_user" and len(hits)==before
+                result=api(f"/api/topics/{topic}/confirmations/{plan['confirmationId']}/decide",dict(decision="confirm"))
+                assert result["status"]=="completed" and result["result"]["stepStatuses"]==["已完成"]*3,result
+                assert len(hits)>before and all(method=="GET" for method,_,_ in hits[before:])
+                print("PASS TLS check, maintenance dry run and health as one action_plan without writes")
                 bind(SIGNAL,dict(sig_bind,SIGNALING_TLS_SHA256="0"*64))
                 before = len(hits)
                 assert "指纹不匹配" in call("check_signaling_update",error=True)

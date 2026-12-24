@@ -9,20 +9,20 @@ internal record VoiceOptions(bool Enabled=false,string Provider="openai",string?
     int MaxCallSeconds=120,decimal? MonthlyBudgetHint=null,bool AllowRemoteVoice=false,
     string[]? AllowedTopicIds=null,string? ApiKey=null,bool ClearKey=false,
     string? ProfileId=null,string? ProfileName=null,string? Version=null,
-    string? AddressAs=null,string? Style=null,string? Tone=null);
+    string? AddressAs=null,string? Style=null,string? Tone=null,string? AsrEndpoint=null);
 
 // The selected service stays in the original fields. Only the protected store can supply other keys.
 internal sealed record VoiceStore : VoiceOptions
 {
     public VoiceProfile[] Alternatives {get;init;}=[];
     internal VoiceProfile Selected=>new(ProfileId??"default",ProfileName??"默认配置",Provider,Model,
-        Endpoint,WorkspaceId,ApiKey,MonthlyBudgetHint);
+        Endpoint,WorkspaceId,ApiKey,MonthlyBudgetHint,AsrEndpoint);
 }
 
 internal sealed record VoiceProfile(string Id,string Name,string Provider,string? Model,
-    string? Endpoint,string? WorkspaceId,string? ApiKey,decimal? MonthlyBudgetHint)
+    string? Endpoint,string? WorkspaceId,string? ApiKey,decimal? MonthlyBudgetHint,string? AsrEndpoint=null)
 {
-    internal object View()=>new {Id,Name,Provider,Model,Endpoint,WorkspaceId,MonthlyBudgetHint,
+    internal object View()=>new {Id,Name,Provider,Model,Endpoint,AsrEndpoint,WorkspaceId,MonthlyBudgetHint,
         hasKey=ApiKey!=null,keySuffix=Suffix(ApiKey)};
     internal static string? Suffix(string? key)=>key is {Length:>=8}?key[^4..]:null;
 }
@@ -44,7 +44,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
 
     internal static object View(VoiceStore value,bool local) => new {
         value.Enabled,value.Provider,value.Model,
-        value.Endpoint,value.WorkspaceId,value.DefaultMode,value.AddressAs,style=value.Style??"concise",value.Tone,
+        value.Endpoint,value.AsrEndpoint,value.WorkspaceId,value.DefaultMode,value.AddressAs,style=value.Style??"concise",value.Tone,
         value.SilenceHangupSeconds,value.MaxCallSeconds,value.MonthlyBudgetHint,value.AllowRemoteVoice,
         value.AllowedTopicIds,hasKey=value.ApiKey!=null,keySuffix=VoiceProfile.Suffix(value.ApiKey),
         profileId=value.Selected.Id,profileName=value.Selected.Name,version=value.Version??"initial",
@@ -86,7 +86,11 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
         if(endpoint!=null && (!Uri.TryCreate(endpoint,UriKind.Absolute,out var uri) ||
             uri.Scheme!="https" || uri.AbsolutePath.Contains("/realtime",StringComparison.OrdinalIgnoreCase) || uri.UserInfo!="" || uri.Query!="" || uri.Fragment!=""))
             throw new WorkbenchError("请填写不含凭据、查询参数或片段的 HTTPS Chat Completions 完整地址");
+        var asr=Optional(input.AsrEndpoint,512);
+        VoiceTranscriber.CheckAddress(asr,endpoint);
         string model=Optional(input.Model,128)??VoiceProvider.Default(input.Provider);
+        if(input.Provider!="qwen" && model.StartsWith("qwen3.8-flash",StringComparison.OrdinalIgnoreCase))
+            throw new WorkbenchError("qwen3.8-flash 为文本模型，请选择百炼并配置实时听写");
         if(VoiceProvider.Legacy(model))throw new WorkbenchError("请选择支持音频输入与工具调用的非 Realtime 模型");
         var ids=(input.AllowedTopicIds??old.AllowedTopicIds??[]).Distinct().ToArray();
         var active=db.Topics().Where(t=>t.Status=="active").Select(t=>t.Id).ToHashSet();
@@ -95,7 +99,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
         var workspace=Optional(input.WorkspaceId,128);
         if(key==null && !input.ClearKey && prior?.ApiKey!=null)
         {
-            if(prior.Provider!=input.Provider || prior.Endpoint!=endpoint ||
+            if(prior.Provider!=input.Provider || prior.Endpoint!=endpoint || prior.AsrEndpoint!=asr ||
                 (input.Provider=="qwen" && prior.WorkspaceId!=workspace))
                 throw new WorkbenchError(KeyMismatch);
             key=prior.ApiKey;
@@ -105,7 +109,7 @@ internal sealed class VoiceSettings(IDataProtectionProvider protection)
         var saved=new VoiceStore {
             AddressAs=Phrase(input.AddressAs??old.AddressAs,12),Style=style,Tone=Phrase(input.Tone??old.Tone,80),
             ProfileId=prior?.Id??Guid.NewGuid().ToString("N"),ProfileName=name,Version=Guid.NewGuid().ToString("N"),
-            Provider=input.Provider,Endpoint=endpoint,Model=model,WorkspaceId=workspace,ApiKey=key,
+            Provider=input.Provider,AsrEndpoint=asr,Endpoint=endpoint,Model=model,WorkspaceId=workspace,ApiKey=key,
             MonthlyBudgetHint=input.MonthlyBudgetHint,Alternatives=profiles.Where(p=>p.Id!=id).ToArray(),
             Enabled=input.Enabled,AllowedTopicIds=ids,AllowRemoteVoice=input.AllowRemoteVoice,
             DefaultMode=input.DefaultMode,SilenceHangupSeconds=input.SilenceHangupSeconds,MaxCallSeconds=input.MaxCallSeconds
