@@ -87,26 +87,34 @@
   :root {
     --mobile-island-inset:calc(env(safe-area-inset-top,0px) + 8px);
     --mobile-island-top:calc(var(--vv-top,0px) + var(--mobile-island-inset));
+    --mobile-flash-y:var(--mobile-bar-y,calc(env(safe-area-inset-top,0px) + var(--topbar-size) + 6px));
     --mobile-voice-top:max(var(--voice-min-top,0px),calc(var(--mobile-island-inset) + var(--mobile-notice-height,0px)));
     --mobile-islands-bottom:calc(var(--mobile-voice-top) + var(--mobile-voice-height,0px));
+  }
+  :root:has(.global-island[data-flash=true][data-open=false]) {
+    --mobile-voice-top:calc(var(--mobile-flash-y) + var(--mobile-notice-height,0px));
   }
   /* Wide cards start below the top bar. Viewport panning moves overlays only. */
   :root:has(.voice-island:is([data-state=choices],[data-state=notice],[data-state=result],[data-state=queue])) {
     --voice-min-top:50px;
   }
   .global-island {top:var(--mobile-island-top)}
+  .global-island[data-flash=true][data-open=false] {
+    top:calc(var(--vv-top,0px) + var(--mobile-flash-y));
+    max-width:calc(100vw - 24px);
+  }
   .global-island[data-open=true], :root:not([data-theme="light"]) .global-island[data-open=true] {
     width:calc(100vw - 24px);
     top:calc(var(--vv-top,0px) + max(var(--panel-y,50px),var(--mobile-islands-bottom) + 6px));
   }
   /* Keep compact pills between the project selector and the inspector. */
   :root {--mobile-pill-width:max(128px,calc(100vw - 212px))}
-  body:has(.global-island,.voice-island) .topbar .project-switcher-button {
+  body:has(.global-island:not([data-flash=true]),.voice-island) .topbar .project-switcher-button {
     max-width:calc((100vw - var(--mobile-pill-width)) / 2 - 15px)
   }
-  .global-island[data-open=false] {max-width:var(--mobile-pill-width)}
+  .global-island[data-open=false]:not([data-flash=true]) {max-width:var(--mobile-pill-width)}
   body:has(.global-island,.voice-island) .workbench-head .topbar {
-    margin-bottom:max(0px,calc(var(--mobile-islands-bottom) - var(--topbar-size)));
+    margin-bottom:max(0px,calc(var(--mobile-islands-bottom) - var(--mobile-bar-height,var(--topbar-size)) - env(safe-area-inset-top,0px)));
   }
   /* Only large modals host this inset. Keep centred confirmations and bottom sheets in place. */
   dialog:modal:is(#group-collaboration-dialog,#settings-dialog,#pane-session-dialog,#new-dialog,.schedule-dialog):has(> :is(.global-island,.voice-island)) {

@@ -178,7 +178,7 @@ const [base,out,w,folder,topic]=process.argv.slice(2),width=Number(w);
    await shot('flash');
    assert.equal(await island.getAttribute('data-open'),'false');
    assert.equal((await island.boundingBox()).height,30);
-   assert.match(await el('.island-latest').innerText(),/ProjectA · 开发组 · @/);
+   assert.match(await el('.island-latest').innerText(),/· @.+ · ProjectA · 开发组/);
    assert(!await el('.island-body').isVisible());
    const chatBefore=await el('.chat-header').boundingBox();
    await el('.island-expand').click();

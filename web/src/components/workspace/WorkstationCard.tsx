@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useEngineQuota } from "../../services/engineQuota";
+import { isLowQuota, useEngineQuota } from "../../services/engineQuota";
 import { navigation } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import type { OfficeStyle } from "../../services/officeStyle";
@@ -26,11 +26,6 @@ export interface DeskMember extends AgentSupervision {
   workingSince?:string|null;
   inboxCount?:number;
   open:()=>void;
-}
-
-function isLowQuota(value?: string) {
-  const match = value?.match(/(\d+(?:\.\d+)?)%/);
-  return match ? Number(match[1]) <= 20 : false;
 }
 
 export function WorkstationCard({ member, x, y, away, styleMode = "chibi" }: {

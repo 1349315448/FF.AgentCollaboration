@@ -246,7 +246,7 @@ export function callVoice(mode:Mode,events:CallEvents){
     }
     append(data);
     quiet=level===0?quiet+data.length:0;
-    if(continuous && quiet>context.sampleRate*1.25){
+    if(continuous && quiet>context.sampleRate*0.75){
       if(submitting){queued=true;capturing=false;quiet=onset=0;}
       else commit();
     }
@@ -351,7 +351,7 @@ export function callVoice(mode:Mode,events:CallEvents){
           resume("");
           if(queued&&!capturing)commit();
         }});
-      }else if(msg.type==="stage"){
+      }else if(msg.type==="stage"||msg.type==="delta"){
         clearTimeout(flash);
         events.status(msg.text);
       }else if(msg.type==="turn"){

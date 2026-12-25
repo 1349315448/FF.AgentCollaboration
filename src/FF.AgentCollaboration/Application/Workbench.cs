@@ -8,6 +8,7 @@ using FF.AgentCollaboration.Engines;
 using FF.AgentCollaboration.Infrastructure.Files;
 using FF.AgentCollaboration.Infrastructure.Storage;
 using FF.AgentCollaboration.Infrastructure.Terminal;
+using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Application;
 
@@ -235,7 +236,7 @@ internal sealed partial class Workbench : BackgroundService
         string? session = EmptyToNull(request.Session);
         if (request.NewSession && session != null) throw new WorkbenchError("请选择新建或一个历史会话");
         if (request.ForkSession && session == null) throw new WorkbenchError("请选择用于创建分支的历史会话");
-        return new AgentWindow(Guid.NewGuid().ToString("N"), name, engine, project, Option(request.Model, "模型", engine == MiniMaxEngine.Id),
+        return new AgentWindow(Guid.NewGuid().ToString("N"), name, engine, project, Option(request.Model, "模型", model: true),
             request.ForkSession ? null : session, Option(request.Effort, "推理档位"), EmptyToNull(request.Mode),
             AutoReceive: true, Online: false, TopicId: topic.Id)
         {
@@ -331,11 +332,11 @@ internal sealed partial class Workbench : BackgroundService
                     throw new WorkbenchError("所选引擎暂不支持专用审阅终端，请先关闭专用审阅");
                 var mode = EmptyToNull(input.Mode);
                 if (mode != null && !adapter.Capabilities.Modes.Any(m => m.Id == mode)) throw new WorkbenchError("该引擎不支持所选模式");
-                updated = updated with { Engine = engine, Model = Option(input.Model,"模型", engine == MiniMaxEngine.Id), Effort = Option(input.Effort,"推理档位"),
+                updated = updated with { Engine = engine, Model = Option(input.Model,"模型", model: true), Effort = Option(input.Effort,"推理档位"),
                     Mode = mode, Approval = ValidateApproval(input.Approval), Session = null, SessionTitle = null, NewSessionPending = true, LaunchModelPending = true };
             }
             else if (input.UpdateModel)
-                updated = updated with { Model = input.Model==current.Model ? current.Model : Option(input.Model, "模型", engine == MiniMaxEngine.Id),
+                updated = updated with { Model = input.Model==current.Model ? current.Model : Option(input.Model, "模型", model: true),
                     Effort = input.Effort==current.Effort ? current.Effort : Option(input.Effort, "推理档位"), LaunchModelPending = true };
             if (input.SessionMode is not (null or "new" or "resume") || (input.SessionMode == "resume") != !string.IsNullOrWhiteSpace(input.SessionId))
                 throw new WorkbenchError("请选择新建或一个历史会话");
@@ -692,11 +693,10 @@ internal sealed partial class Workbench : BackgroundService
         finally { lifecycle.Release(); }
     }
 
-    private static string? Option(string? option, string label, bool allowVariant = false)
+    private static string? Option(string? option, string label, bool model = false)
     {
         string? value = EmptyToNull(option);
-        if (value != null && (value.Length > 140 || value.StartsWith('-') ||
-            value.Any(character => !(char.IsAsciiLetterOrDigit(character) || "._:/-()".Contains(character) || allowVariant && character == '#'))))
+        if (value != null && !PlatformOptionText.ValidId(value, model))
             throw new WorkbenchError($"{label}格式不正确");
         return value;
     }

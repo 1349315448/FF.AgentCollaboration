@@ -171,7 +171,7 @@ export function VoiceControl({settings}:{settings:boolean}){
         call.current.cancel();
         return;
       }
-      if(e.repeat||e.defaultPrevented||!enabled||settings||e.code!=="Space"||e.ctrlKey||e.metaKey||
+      if(e.repeat||e.defaultPrevented||!enabled||mobile||settings||e.code!=="Space"||e.ctrlKey||e.metaKey||
         document.querySelector("dialog[open]"))return;
       if(call.current?.dictating||(e.target as Element)?.closest?.("#open-settings,.voice-toggle"))return;
       if(!e.altKey&&(e.target as Element)?.closest?.("input,textarea,select,button,[contenteditable],.xterm"))return;
@@ -183,25 +183,22 @@ export function VoiceControl({settings}:{settings:boolean}){
   });
   const manual=!!link;
   const dictating=call.current?.dictating;
-  const assistant=slot?.closest(".chat-compose-box")?.querySelector("#assistant-slot");
-  const surface=slot?.closest(".chat-compose-box")?.querySelector("#voice-surface");
+  const assistant=slot?.closest(".chat-composer")?.querySelector("#assistant-slot");
   const [head,next]=steps;
   const state=choices||expanded||memory?.preview?"choices":notice||manual&&!status?"notice":head?"queue":muted?"muted":status.length>7?"result":"listening";
   const caption=muted?"已静音":head?.label??status;
-  const listening=caption==="聆听中"||!!head&&!head.running;
   const pending=!expanded && head?.running && next ? "待执行 "+next.label : "";
   return <>
-    {mobile&&assistant&&dictating&&createPortal(<span className="voice-inline-status" role="status">{status}</span>,assistant)}
-    {enabled&&assistant&&createPortal(<>
-      {mobile&&status&&!dictating&&(partial||listening||muted)&&<span className="assistant-bubble" title={partial||(muted?"已静音":"正在聆听")}><Wave/>
-        <span>{partial||(muted?"已静音":"正在聆听")}</span></span>}
+    {!mobile&&enabled&&assistant&&createPortal(<>
       <button type="button" className="voice-command" disabled={!!dictating}
       aria-pressed={!!status&&!dictating} aria-label="语音助手" title={status?"结束语音助手":"连续语音助手 · Space"}
-      onMouseDown={e=>e.preventDefault()} onClick={()=>call.current?stop():begin()}><Wave/>{!mobile&&"助手"}</button></>,assistant)}
-    {input&&slot&&createPortal(<VoiceHold mode={mobile?"append":"desktop"} begin={()=>begin(true)}
+      onMouseDown={e=>e.preventDefault()} onClick={()=>call.current?stop():begin()}><Wave/>助手</button></>,assistant)}
+    {mobile&&input&&assistant&&createPortal(<>
+      {dictating&&<span className="voice-inline-status" role="status">{status}</span>}
+      <VoiceHold mode="mic" begin={()=>begin(true)} disabled={!!status&&!dictating}/>
+    </>,assistant)}
+    {!mobile&&input&&slot&&createPortal(<VoiceHold mode="desktop" begin={()=>begin(true)}
       disabled={!!status&&!dictating}/>,slot)}
-    {input&&mobile&&surface&&createPortal(<VoiceHold mode="surface" begin={()=>begin(true)}
-      disabled={!!status&&!dictating}/>,surface)}
     {!(mobile&&dictating)&&(notice||status||manual)&&<VoiceIsland kind={state}>
       {!mobile&&partial&&<span className="voice-caption">{partial}</span>}
       {manual&&<a className="voice-link" href={link} target="_blank" rel="noopener noreferrer" onClick={()=>offer("")}>打开链接</a>}

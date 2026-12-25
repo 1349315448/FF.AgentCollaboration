@@ -22,7 +22,7 @@ internal sealed class AntigravityEngine(string cwd) : Engine
 
     internal override EngineCapabilities Capabilities { get; } = new("审批权限",
         [new("auto", "自动审批"), new("accept-edits", "自动接受编辑"), new("plan", "计划模式"),
-         new("skip-permissions", "完全放行（原生终端）")], ["new", "resume"], NativeArchive: false, Efforts: false);
+         new("skip-permissions", "完全放行（原生终端）")], ["new", "resume"], NativeArchive: false, Efforts: true);
     internal override bool CreatesSessionBeforeLaunch => false;
     internal override bool SupportsDedicatedReader => false;
     internal override string[] LoginArguments => [];
@@ -37,6 +37,16 @@ internal sealed class AntigravityEngine(string cwd) : Engine
 
     internal override async Task<IReadOnlyList<ModelChoice>> ListModels(CancellationToken ct)
     {
+        try
+        {
+            var models = await StandardAcpDriver.ListModels(Name, cwd, ct);
+            if (models.Count > 0) return models;
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested &&
+            error is WorkbenchError or EngineRpcError or IOException or JsonException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // 旧版 CLI 或最小测试夹具未提供 ACP configOptions 时回退到 CLI 输出。
+        }
         var (code, output) = await EngineAuthentication.Command(Name, cwd, ["models"], ct);
         if (code != 0) throw new WorkbenchError("无法读取 Antigravity 模型，请在原生终端用 /model 查看");
         return Models(output).DistinctBy(model => model.Id, StringComparer.Ordinal).ToArray();
@@ -87,6 +97,7 @@ internal sealed class AntigravityEngine(string cwd) : Engine
         var args = new List<string>();
         if (window.Session != null) args.AddRange(["--conversation", window.Session]);
         if (window.Model is { } model) args.AddRange(["--model", model]);
+        if (window.Effort is { } effort) args.AddRange(["--effort", effort]);
         if (window.Mode == "strict")
             args.AddRange(["--settings", """{"toolPermission":"strict"}"""]);
         else if (window.Mode == "skip-permissions")

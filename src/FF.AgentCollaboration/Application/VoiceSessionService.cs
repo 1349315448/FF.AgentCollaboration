@@ -44,7 +44,9 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
                 {
                     end=mode=="dictation"
                         ?await Dictate(browser,options,new VoiceProvider(options,Array.Empty<object>(),diagnostic).Endpoint(),diagnostic,disconnected,lifetime.Token)
-                        :await Relay(owner,mode,options,topicId,view,browser,diagnostic,disconnected,lifetime.Token);
+                        :options.Realtime
+                            ?await RelayRealtime(owner,mode,options,topicId,view,browser,diagnostic,disconnected,lifetime.Token)
+                            :await Relay(owner,mode,options,topicId,view,browser,diagnostic,disconnected,lifetime.Token);
                 }
                 finally
                 {
@@ -378,8 +380,14 @@ internal sealed partial class VoiceSessionService(VoiceGateway gateway,Workbench
                         continue;
                     }
                     var audio=pcm.ToArray();
+                    long lastDelta=0;
                     result=await turn.Execute(audio,Stage,Navigate,Wait,running.Token,transcript,
-                        asrAvailable && transcript==null?()=>TranscribeOnce(audio):null,earlier);
+                        asrAvailable && transcript==null?()=>TranscribeOnce(audio):null,earlier,
+                        text=>{
+                            if(Clock.GetElapsedTime(lastDelta)<TimeSpan.FromMilliseconds(90))return Task.CompletedTask;
+                            lastDelta=Clock.GetTimestamp();
+                            return Send(browser,new {type="delta",seq=sequence,text},running.Token);
+                        });
                     if(mode=="continuous"){
                         var phase=result.Edit!=null?turn.Candidates>1?"等待选人":"核对草稿":
                             result.ResetDraft?"停止":result.Text?.Contains("正文")==true?"核对正文":

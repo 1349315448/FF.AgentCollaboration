@@ -31,16 +31,23 @@ function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogEleme
       if(innerWidth<768){
         dialog?.style.removeProperty("--notice-clearance");
         root.style.setProperty("--vv-top",Math.max(0,Math.round(viewport?.offsetTop??0))+"px");
-        // The list floats over content. Preserve the compact slot used by the voice pill and chat.
+        // Keep mobile flash bar below the topbar using the bar's own box to avoid ResizeObserver loops.
+        const bar=head.querySelector(".topbar")??head;
+        const barHeight=bar.getBoundingClientRect().height;
+        const barInset=Math.max(0,bar.getBoundingClientRect().top-(viewport?.offsetTop??0));
+        root.style.setProperty("--mobile-bar-height",Math.round(barHeight)+"px");
+        root.style.setProperty("--mobile-bar-y",Math.round(barInset+barHeight+6)+"px");
         if(island && !expanded)pillHeight.current=island.offsetHeight;
         root.style.setProperty("--mobile-notice-height",(island?pillHeight.current+6:0)+"px");
-        island?.style.setProperty("--panel-y",head.getBoundingClientRect().bottom+6+"px");
+        island?.style.setProperty("--panel-y",bar.getBoundingClientRect().bottom+6+"px");
         island?.style.removeProperty("top");
         island?.style.removeProperty("left");
         island?.style.removeProperty("max-width");
         return;
       }
       root.style.removeProperty("--mobile-notice-height");
+      root.style.removeProperty("--mobile-bar-height");
+      root.style.removeProperty("--mobile-bar-y");
       const box=head.getBoundingClientRect();
       if(island && dialog && header && title && wide){
         // The popover stays in the modal's top layer but uses viewport coordinates.
@@ -70,6 +77,8 @@ function useIslandPosition(shown:boolean,expanded:boolean,dialog:HTMLDialogEleme
       viewport?.removeEventListener("scroll",position);
       root.style.removeProperty("--vv-top");
       root.style.removeProperty("--mobile-notice-height");
+      root.style.removeProperty("--mobile-bar-height");
+      root.style.removeProperty("--mobile-bar-y");
       observer.disconnect();
       dialog?.style.removeProperty("--notice-clearance");
       dialog?.removeEventListener("animationend",position);
@@ -122,7 +131,7 @@ export function GlobalIsland(props:IslandProps){
       {latest ? <>
         <button className="island-latest" disabled={busy} onClick={()=>void activate(latest)}>
           <span data-kind={latest.kind} aria-hidden="true"/>
-          <span aria-live="polite">{<> {latest.subtitle && latest.subtitle+" · "}{latest.sender && "@"+latest.sender.replace(/^@/,"")+" "}{latest.title}</>}</span>
+          <span aria-live="polite">{latest.title}{latest.sender && " · @"+latest.sender.replace(/^@/,"")}{latest.subtitle && " · "+latest.subtitle}</span>
         </button>
         <button className="island-expand" aria-label="展开通知列表" aria-expanded={false} onClick={()=>setOpen(v=>!v)}>
           {rows.length>1 && <small>+{rows.length-1}</small>}{arrow}

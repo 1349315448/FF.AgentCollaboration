@@ -53,8 +53,9 @@ internal sealed class VoiceProvider(VoiceOptions options,object definitions,Voic
         if(options.Endpoint is { } custom)
         {
             var uri=new Uri(custom);
-            if(uri.Scheme!="https" || uri.AbsolutePath.Contains("/realtime",StringComparison.OrdinalIgnoreCase))
-                throw new WorkbenchError("请在主电脑改用 HTTPS Chat Completions 地址");
+            if(options.Realtime ? uri.Scheme is not ("https" or "wss")
+                : uri.Scheme!="https" || uri.AbsolutePath.Contains("/realtime",StringComparison.OrdinalIgnoreCase))
+                throw new WorkbenchError(options.Realtime?"Realtime 线路需使用 HTTPS 或 WSS 地址":"请在主电脑改用 HTTPS Chat Completions 地址");
             return uri;
         }
         if(options.Provider=="openai")return new("https://api.openai.com/v1/chat/completions");
@@ -78,28 +79,92 @@ internal sealed class VoiceProvider(VoiceOptions options,object definitions,Voic
         .Select(t=>new {type="function",function=new {name=t.GetProperty("name"),description=t.GetProperty("description"),
             parameters=t.GetProperty("inputSchema")}}).ToArray();
 
-    internal async Task<JsonObject> Complete(Uri url,List<object> messages,CancellationToken ct)
+    internal async Task<JsonObject> Complete(Uri url,List<object> messages,CancellationToken ct,Func<string,Task>? onDelta=null)
     {
         diagnostic.Stage="request";diagnostic.Http=null;diagnostic.Code=null;
-        var body=new Dictionary<string,object?> {["model"]=options.Model,["messages"]=messages,["tools"]=tools,["stream"]=false};
+        var body=new Dictionary<string,object?> {["model"]=options.Model,["messages"]=messages,["tools"]=tools,["stream"]=true};
         if(options.Provider=="qwen")body["enable_thinking"]=false;
         else body["modalities"]=new[]{"text"};
         using var request=new HttpRequestMessage(HttpMethod.Post,url){Content=JsonContent.Create(body)};
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",options.ApiKey);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         if(options.Provider=="qwen" && options.WorkspaceId!=null)
             request.Headers.Add("X-DashScope-WorkSpace",options.WorkspaceId);
-        using var response=await Client.SendAsync(request,ct);
+        using var response=await Client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
         diagnostic.Http=(int)response.StatusCode;
         diagnostic.Stage="response";
-        JsonNode? json;
-        try{json=JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(ct));}
-        catch(JsonException) when(!response.IsSuccessStatusCode){json=null;}
-        if(!response.IsSuccessStatusCode||json?["error"]!=null){
-            diagnostic.Failure(json?["error"]??json);
-            throw new HttpRequestException();
+        var media=response.Content.Headers.ContentType?.MediaType;
+        if(!response.IsSuccessStatusCode || !string.Equals(media,"text/event-stream",StringComparison.OrdinalIgnoreCase))
+        {
+            JsonNode? json;
+            try{json=JsonNode.Parse(await response.Content.ReadAsByteArrayAsync(ct));}
+            catch(JsonException) when(!response.IsSuccessStatusCode){json=null;}
+            if(!response.IsSuccessStatusCode||json?["error"]!=null){
+                diagnostic.Failure(json?["error"]??json);
+                throw new HttpRequestException();
+            }
+            var choice=json?["choices"]?.AsArray().FirstOrDefault();
+            if(choice?["finish_reason"]?.ToString() is "length" or "content_filter")throw new JsonException();
+            return choice?["message"]?.AsObject()??throw new JsonException();
         }
-        var choice=json?["choices"]?.AsArray().FirstOrDefault();
-        if(choice?["finish_reason"]?.ToString() is "length" or "content_filter")throw new JsonException();
-        return choice?["message"]?.AsObject()??throw new JsonException();
+        return await ReadStream(response,onDelta,ct);
+    }
+
+    private async Task<JsonObject> ReadStream(HttpResponseMessage response,Func<string,Task>? onDelta,CancellationToken ct)
+    {
+        using var stream=await response.Content.ReadAsStreamAsync(ct);
+        using var reader=new StreamReader(stream);
+        var content=new System.Text.StringBuilder();
+        var calls=new SortedDictionary<int,(string? Id,string? Name,System.Text.StringBuilder Args)>();
+        string? finish=null;
+        long bytes=0;
+        while(await reader.ReadLineAsync(ct) is { } line)
+        {
+            bytes+=line.Length+1;
+            if(bytes>512*1024)throw new JsonException();
+            if(!line.StartsWith("data:",StringComparison.Ordinal))continue;
+            var payload=line[5..].Trim();
+            if(payload.Length==0)continue;
+            if(payload=="[DONE]")break;
+            var chunk=JsonNode.Parse(payload)??throw new JsonException();
+            if(chunk["error"]!=null){
+                diagnostic.Failure(chunk["error"]);
+                throw new HttpRequestException();
+            }
+            var choice=chunk["choices"]?.AsArray().FirstOrDefault();
+            if(choice==null)continue;
+            if(choice["finish_reason"]?.ToString() is {Length:>0} reason)finish=reason;
+            var delta=choice["delta"];
+            if(delta?["content"]?.ToString() is {Length:>0} piece){
+                content.Append(piece);
+                if(onDelta!=null && calls.Count==0 && content.Length<=240)
+                    await onDelta(content.ToString());
+            }
+            if(delta?["tool_calls"] is JsonArray deltas){
+                foreach(var entry in deltas){
+                    if(entry==null)continue;
+                    var idx=entry["index"]?.GetValue<int>()??calls.Count;
+                    if(!calls.TryGetValue(idx,out var slot))slot=(null,null,new());
+                    if(entry["id"]?.ToString() is {Length:>0} id)slot.Id=id;
+                    if(entry["function"]?["name"]?.ToString() is {Length:>0} name)slot.Name=name;
+                    if(entry["function"]?["arguments"]?.ToString() is {Length:>0} args)slot.Args.Append(args);
+                    calls[idx]=slot;
+                }
+            }
+        }
+        if(finish is "length" or "content_filter")throw new JsonException();
+        var message=new JsonObject {["role"]="assistant"};
+        if(content.Length>0)message["content"]=content.ToString();
+        if(calls.Count>0){
+            var arr=new JsonArray();
+            foreach(var (_,slot) in calls)
+                arr.Add(new JsonObject {
+                    ["id"]=slot.Id??"",
+                    ["type"]="function",
+                    ["function"]=new JsonObject {["name"]=slot.Name??"",["arguments"]=slot.Args.ToString()}
+                });
+            message["tool_calls"]=arr;
+        }
+        return message;
     }
 }

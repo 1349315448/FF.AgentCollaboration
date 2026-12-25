@@ -16,7 +16,7 @@ interface ServiceFields {
 }
 interface Profile extends ServiceFields { id:string; name:string }
 interface Options extends ServiceFields {
-  addressAs?:string;style?:string;tone?:string;
+  addressAs?:string;style?:string;tone?:string;duplexMode?:"stream"|"realtime";
   enabled:boolean; dictationEnabled:boolean; defaultMode:string; silenceHangupSeconds:number; maxCallSeconds:number;
   allowRemoteVoice:boolean; allowedTopicIds:string[];
   profileId:string;profileName:string;profiles?:Profile[];version:string;
@@ -201,11 +201,16 @@ function Service(){
       <small>只影响语气，不改变授权。修改后无需重填密钥。</small>
       <strong className="voice-shared">通话与权限 · 所有配置共用</strong>
       <div className="voice-fields">
+        <label>通话通道<select value={data.duplexMode??"stream"} onChange={e=>edit({duplexMode:e.target.value as "stream"|"realtime"})}>
+          <option value="stream">流式回合（默认 · 省钱）</option>
+          <option value="realtime">Realtime 全双工（可选 · 音频计费）</option>
+        </select></label>
         <label>静音挂断（15–120 秒）<input type="number" required min="15" max="120" value={data.silenceHangupSeconds||""}
           onChange={e=>patch({silenceHangupSeconds:Number(e.target.value)})}/></label>
         <label>单次上限（30–600 秒）<input type="number" required min="30" max="600" value={data.maxCallSeconds||""}
           onChange={e=>patch({maxCallSeconds:Number(e.target.value)})}/></label>
       </div>
+      <small>仅 PC 端支持语音助手（流式模式边收边显并缩短断句等待；Realtime 需对应模型且按音频计费更高）。手机端仅保留麦克风语音输入。</small>
       <label><input type="checkbox" checked={data.allowRemoteVoice} onChange={e=>patch({allowRemoteVoice:e.target.checked})}/> 允许已配对的远程全控页使用语音</label>
       <div className="voice-row"><strong>可访问的小组</strong>
         <button type="button" className={ghost} onClick={()=>{pick(true);patch({allowedTopicIds:topics.map(t=>t.id)});}}>全选全部活跃组</button>

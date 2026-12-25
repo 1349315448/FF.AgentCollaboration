@@ -9,8 +9,19 @@ export interface Topic { id: string; name: string; project: string; status: stri
 export interface Agent { role?: string|null; id: string; name: string; topicId: string; engine: string; model?: string|null; sessionModel?:string|null; online: boolean; project: string; autoReceive: boolean; autoBatch?:boolean; receiveMode?: "queued" | "immediate"; supportsImmediateReceive?:boolean; isLeader?: boolean; dedicatedReadOnly?: boolean; allowSecretManage?:boolean; allowSecretAccess?:boolean }
 type AgentModel = Pick<Agent,"sessionModel"|"model"|"online">;
 export function modelLabel(agent?: AgentModel) {
-  if (agent?.online && agent.sessionModel) return agent.sessionModel;
-  return agent?.model || undefined;
+  const raw = agent?.online && agent.sessionModel ? agent.sessionModel : agent?.model;
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed) && parsed.every(x => typeof x === "string")) {
+        const clean = parsed.map(x => x.trim()).filter(Boolean);
+        if (clean.length) return clean.join(" · ");
+      }
+    } catch { /* Fall back to the raw saved label. */ }
+  }
+  return trimmed;
 }
 export function modelTitle(agent?: AgentModel) {
   const model = modelLabel(agent);

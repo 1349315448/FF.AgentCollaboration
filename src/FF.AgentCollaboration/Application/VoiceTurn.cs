@@ -110,7 +110,7 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
 
     internal async Task<VoiceResult> Execute(byte[] audio,Func<string,Task> stage,
         Func<VoiceNavigation,Task<object>> navigate,Func<Task<JsonObject>,Task<JsonObject>> wait,CancellationToken ct,
-        string? transcript,Func<Task<string?>>? transcribe,string? earlier)
+        string? transcript,Func<Task<string?>>? transcribe,string? earlier,Func<string,Task>? onDelta=null)
     {
         Calls=InputBytes=0;
         Recognitions=transcript==null?0:1;
@@ -140,7 +140,11 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
             ct.ThrowIfCancellationRequested();
             Calls++;
             InputBytes+=JsonSerializer.SerializeToUtf8Bytes(messages,JsonSerializerOptions.Web).Length;
-            var answer=await wait(provider.Complete(url,messages,ct));
+            var answer=await wait(provider.Complete(url,messages,ct,onDelta==null?null:async text=>{
+                var clean=DiagnosticText.EngineMessage(text).Trim();
+                if(clean.Length>0 && !clean.Contains("已发送",StringComparison.Ordinal))
+                    await onDelta(string.Concat(clean.EnumerateRunes().Take(80)));
+            }));
             ct.ThrowIfCancellationRequested();
             if(Expire())return new("已超时，请重新指定",ResetDraft:true);
             if(answer["tool_calls"] is not JsonArray {Count:>0} calls)

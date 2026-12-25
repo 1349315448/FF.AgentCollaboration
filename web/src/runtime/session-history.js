@@ -101,8 +101,41 @@ function configEfforts() {
   setConfigSelectLoading(effort, false);
   const choice=byId("config-model").value;
   const model=configModels.find(m=>choice ? m.id===choice : m.isDefault);
-  effort.replaceChildren(new Option("跟随模型默认",""),...(model?.efforts??[]).map(e=>new Option(e,e)));
+  const items=model?.effortOptions?.length
+    ? model.effortOptions.map(e=>new Option(e.name||e.value,e.value))
+    : (model?.efforts??[]).map(e=>new Option(e,e));
+  effort.replaceChildren(new Option("跟随模型默认",""),...items);
   effort.disabled = false;
+}
+
+async function loadConfigModels(agent, engine, changed, signal) {
+  if (!changed && agent.online && sessionPane.view?.effectiveTerminalMode === "platform") {
+    try {
+      const live = await request("/windows/" + agent.id + "/platform-options", { signal });
+      if (signal.aborted) return null;
+      if (Array.isArray(live?.models) && live.models.length > 0) {
+        const effortOptions = Array.isArray(live.efforts) ? live.efforts : [];
+        const effortValues = effortOptions.map(e => e.value);
+        return {
+          models: live.models.map(item => ({
+            id: item.value,
+            name: item.name || item.value,
+            group: item.group || null,
+            isDefault: item.value === live.currentModel,
+            efforts: effortValues,
+            effortOptions
+          })),
+          currentModel: live.currentModel ?? agent.model ?? null,
+          currentEffort: live.currentEffort ?? agent.effort ?? null
+        };
+      }
+    } catch {
+      if (signal.aborted) return null;
+      // 平台终端尚未上报或刚离线时回退到引擎目录查询。
+    }
+  }
+  const models = await request("/models/" + engine + "?" + new URLSearchParams({ project: agent.project }), { signal });
+  return signal.aborted ? null : { models, currentModel: agent.model ?? null, currentEffort: agent.effort ?? null };
 }
 
 async function updateConfigEngine() {
@@ -147,20 +180,37 @@ async function updateConfigEngine() {
     for(const mode of caps?.modes??[]) byId("config-mode").add(new Option(mode.label,mode.id));
     byId("config-mode").closest("label").hidden=!changed || !caps?.modes?.length;
     byId("config-model-fields").hidden = caps?.models === false;
-    const models=caps?.models===false ? [] : await request("/models/"+engine+"?"+new URLSearchParams({project:agent.project}),{signal:controller.signal});
-    if(controller.signal.aborted) return;
+    const loaded=caps?.models===false ? {models:[],currentModel:null,currentEffort:null} : await loadConfigModels(agent, engine, changed, controller.signal);
+    if(controller.signal.aborted || !loaded) return;
+    const models=loaded.models;
     configModels=models;
     setConfigSelectLoading(modelField, false, "", "跟随引擎默认");
-    for(const m of models) modelField.add(new Option(m.name,m.id));
-    const current = sessionPane.agent;
-    if (!changed && current.model && !models.some(model=>model.id===current.model))
-      modelField.add(new Option(current.model, current.model));
-    modelField.value = changed ? "" : current.model ?? "";
+    const groups=new Map();
+    for(const m of models) {
+      const option=new Option(m.name,m.id);
+      if (m.group) {
+        let group=groups.get(m.group);
+        if (!group) {
+          group=document.createElement("optgroup");
+          group.label=m.group;
+          groups.set(m.group,group);
+          modelField.append(group);
+        }
+        group.append(option);
+      } else {
+        modelField.add(option);
+      }
+    }
+    const activeModel = changed ? "" : (loaded.currentModel ?? "");
+    const activeEffort = changed ? "" : (loaded.currentEffort ?? "");
+    if (!changed && activeModel && !models.some(model=>model.id===activeModel))
+      modelField.add(new Option(activeModel, activeModel));
+    modelField.value = activeModel;
     configEfforts();
-    if (!changed && current.effort) {
-      if (![...effortField.options].some(option=>option.value===current.effort))
-        effortField.add(new Option(current.effort, current.effort));
-      effortField.value = current.effort;
+    if (!changed && activeEffort) {
+      if (![...effortField.options].some(option=>option.value===activeEffort))
+        effortField.add(new Option(activeEffort, activeEffort));
+      effortField.value = activeEffort;
     }
     initialModel = modelField.value || null;
     initialEffort = effortField.value || null;

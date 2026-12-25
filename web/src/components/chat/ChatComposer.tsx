@@ -33,7 +33,6 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   update:(d:ChatDraft,finish?:boolean)=>void; sent:()=>void; archived:boolean; switching:boolean
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
-  const lineProbe=useRef<HTMLSpanElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
   const edit = useRef<BeforeEdit|null>(null);
   const compositionStart = useRef<number|null>(null);
@@ -556,22 +555,20 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     return layout;
   },[topic.id]);
 
-  // Keep measuring the compact column when expanded so a line cannot toggle between both layouts.
+  // Smoothly auto-size the mobile input without switching between two jumping layouts.
   function fitMobileDraft(){
-    const field=input.current,probe=lineProbe.current;
-    if(!field||!probe?.clientWidth)return;
-    probe.parentElement!.toggleAttribute("data-wide",field.value.includes("\n")||probe.scrollWidth>probe.clientWidth);
+    const field=input.current;
+    if(!field)return;
     field.style.height="auto";
     if(field.value)field.style.height=field.scrollHeight+"px";
   }
   useLayoutEffect(fitMobileDraft,[mobile,draft.text]);
   useLayoutEffect(()=>{
-    const field=input.current,probe=lineProbe.current;
-    if(!field||!probe)return;
-    const box=probe.parentElement!;
+    const field=input.current;
+    if(!field)return;
     const observer=new ResizeObserver(fitMobileDraft);
-    observer.observe(probe);
-    return ()=>{observer.disconnect();box.removeAttribute("data-wide");field.style.removeProperty("height");};
+    observer.observe(field);
+    return ()=>{observer.disconnect();field.style.removeProperty("height");};
   },[mobile]);
   const recipientButton=<button type="button" className="text-button chat-at" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
           aria-expanded={pickerMarker==="@"}
@@ -580,7 +577,8 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   return <form className="chat-composer" onSubmit={send} onDragOver={event=>event.preventDefault()} onDrop={event=>{
     event.preventDefault();if (!disabled && !busy) addFiles(event.dataTransfer.files);
   }}>
-    {!mobile&&preview&&<div className="dictation-preview" role="status">{preview}</div>}
+    {preview&&<div className="dictation-preview" role="status">{preview}</div>}
+    <div className="chat-composer-body">
     {undoable&&<div className="chat-followup-bar"><span className={voiceAddition?"voice-added":undefined}>{voiceAddition||(draft.voiceTarget?"已填入草稿，检查后发送":"听写已插入")}</span>
       <button type="button" className="text-button" onClick={undoVoice}>撤销</button></div>}
     {(draft.files.length>0 || (draft.reusedAttachments?.length ?? 0)>0) && <div className="chat-chips" aria-label="待发送的附件">
@@ -639,7 +637,6 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
       <button type="button" className="text-button" aria-label="取消转发" disabled={busy} onClick={()=>{setPendingForward(null);setMode(null);setSheet(false);}}>×</button>
     </div>}
     <div className="chat-compose-box">
-      {mobile&&<span ref={lineProbe} className="chat-line-probe" aria-hidden="true">{draft.text}</span>}
       {mobile&&<button type="button" className="chat-more" aria-label="更多消息工具" aria-expanded={more}
         onClick={()=>{setMore(!more);setMode(null);}} onMouseDown={e=>e.preventDefault()}><WorkspaceIcon name="moreCircle"/></button>}
       <div className="chat-editor" data-highlight={(draft.mentions.length>0||projectMarks.length>0)&&!composing}>
@@ -680,13 +677,13 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
         <div id="voice-tools-slot" onClick={()=>setMode(null)}/>
         </div>
         <div className="voice-dock">
-          {mobile&&preview&&<div className="dictation-preview" role="status">{preview}</div>}
           <div id="assistant-slot"/>
         </div>
         {delayed&&receipt?<button type="button" className="button compact chat-send" disabled={disabled}
           onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>:<button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
           aria-label={label} title="回车发送 · Shift+回车换行">{mobile&&label==="发送"?<WorkspaceIcon name="sendUp"/>:label}</button>}
       </div>
+    </div>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
   </form>;

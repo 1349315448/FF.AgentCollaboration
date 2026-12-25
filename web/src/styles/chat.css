@@ -549,7 +549,12 @@
 .chat-activity-avatar[data-status=working] .chat-activity-dot {background:var(--status-working)}
 .chat-activity-avatar[data-status=idle] .chat-activity-dot {background:var(--status-done)}
 .chat-activity-avatar[data-status=waiting] .chat-activity-dot {background:var(--status-attention)}
-.chat-activity-name {font-size:12.5px;font-weight:500;color:var(--text)}
+.chat-activity-main {display:grid;min-width:0;flex:1;gap:1px;text-align:left}
+.chat-activity-name {font-size:12.5px;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-activity .chat-activity-meta {display:flex;align-items:center;gap:6px;min-width:0;max-width:none;margin-inline-start:0;justify-content:flex-start;font-size:11px;line-height:1.35;color:var(--muted)}
+.chat-activity-model {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-activity-quota {flex:none;font-variant-numeric:tabular-nums;color:var(--muted);padding:0 5px;border-radius:999px;background:var(--wash)}
+.chat-activity-quota[data-low=true] {color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,transparent)}
 .chat-activity-state {padding:1px 6px;border-radius:999px;background:var(--wash)}
 .chat-activity-state[data-status=working] {color:var(--working-text);background:color-mix(in srgb,var(--status-working) 14%,transparent)}
 .chat-activity-state[data-status=idle] {color:var(--done-text);background:color-mix(in srgb,var(--status-done) 14%,transparent)}
