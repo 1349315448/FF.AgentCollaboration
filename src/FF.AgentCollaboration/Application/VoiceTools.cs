@@ -26,10 +26,10 @@ internal static class VoiceTools
         ["m"]="成员 ref，来自成员地图",
         ["mn"]="口述成员全名或唯一简称，优先全名，简称须人工确认；仅用 pn/tn 消歧，勿沿用旧引用",
         ["st"]="筛选 working、waking、starting、reading、waiting、idle、sleeping（自动休眠）、offline（离线）",
-        ["b"]="完整口述正文，保留前半句、问题、限定及否定条件，最多4000字。只选人可省略",
+        ["b"]="整理后的可发送正文，去掉口头禅和给XX发消息等前缀，保留全部真实意思、问题、限定及否定条件，最多4000字。只选人可省略",
         ["fresh"]="仅明确放弃原任务并另起时传yes，单报范围不是新任务",
         ["old"]="edit 局部替换的原词，必须逐字来自本句",
-        ["op"]="undo 撤销，remove_last 删刚加一段，remove_selection 删选区，edit 将 old 换成 b（省略 b 为删除），clear 清空草稿需点按，review 重新核对，hold 暂停发送，forget 清除记忆，recent 最近对象，reselect 重新选人。refine 补充范围或人名，revise 改正文，cancel 取消拟稿，write 派任务或问话，talk 选人续说，append 补一句，replace 换收件人，choose 从候选中选，reply 仅明确回复原消息",
+        ["op"]="undo 撤销，remove_last 删刚加一段，remove_selection 删选区，edit 将 old 换成 b（省略 b 为删除），clear 直接清空正文保留收件人，review 重新核对，hold 暂停发送，forget 清除记忆，recent 最近对象，reselect 重新选人。refine 补充范围或人名，revise 直接替换为完整新正文（保留收件人），cancel 取消拟稿，write 派任务或问话，talk 选人续说，append 补一句，replace 换收件人，choose 从候选中选，reply 仅明确回复原消息",
         ["n"]="choose 时的序号字符串，从 1 开始"
     };
     private static readonly string[] Scope=["p","pn","t","tn","fresh"];

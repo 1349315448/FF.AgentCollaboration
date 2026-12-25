@@ -72,6 +72,7 @@ export function VoiceControl({settings}:{settings:boolean}){
   const [link,offer]=useState("");
   const [steps,setSteps]=useState<StepStatus[]>([]),[expanded,expand]=useState(false);
   const [memory,remember]=useState<RecallState>();
+  const [copied,setCopied]=useState(false);
   const [choices,choose]=useState<Composition>();
   const [notice,note]=useState(""),[status,label]=useState("");
   const [left,count]=useState(-1);
@@ -85,8 +86,9 @@ export function VoiceControl({settings}:{settings:boolean}){
     el.style.setProperty("--volume",String(value));
   }
   function stop(){
-    if(!memory?.preview||window.confirm("未落稿文字将丢弃。结束指令吗？"))call.current?.cancel();
+    if(!memory?.preview||copied||window.confirm("待处理文字将丢弃。结束指令吗？"))call.current?.cancel();
   }
+  useEffect(()=>{setCopied(false);},[memory?.preview]);
   function done(text:string){
     call.current=null;subtitle("");remember(undefined);expand(false);label("");note(text);
     if(text==="额度已尽"){enable(false);setInput(false);}
@@ -203,10 +205,11 @@ export function VoiceControl({settings}:{settings:boolean}){
       {!mobile&&partial&&<span className="voice-caption">{partial}</span>}
       {manual&&<a className="voice-link" href={link} target="_blank" rel="noopener noreferrer" onClick={()=>offer("")}>打开链接</a>}
       {!choices&&memory?.preview&&<div className="voice-options voice-preview">
-        <strong>未落稿 · 结束前请复制</strong>
+        <strong>{memory.expired?"已超时 · 正文已保留":"待指定收件人"}</strong>
         <div>{memory.preview}</div>
+        <button type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>call.current?.insertPreview()}>填入当前输入框</button>
         <button type="button" onClick={async()=>{
-          try{await navigator.clipboard.writeText(memory.preview!);label("已复制");}
+          try{await navigator.clipboard.writeText(memory.preview!);setCopied(true);label("已复制");}
           catch{label("请选中原文复制");}
         }}>复制</button>
         <button type="button" onClick={()=>call.current?.action("forget")}>丢弃</button>

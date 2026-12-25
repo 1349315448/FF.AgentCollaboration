@@ -198,6 +198,21 @@ export function composeSteps(edit:Composition,previous?:ChatDraft,edits?:VoiceEd
   return {steps,result:()=>written};
 }
 
+export function insertDraftText(text:string){
+  const editor=active();
+  if(!editor||!text)return false;
+  const {field,draft}=editor;
+  let start=field.selectionStart??draft.text.length,end=field.selectionEnd??start;
+  if(draft.mentions.some(m=>start<m.start+mentionText(m).length&&end>m.start))
+    start=end=draft.text.length;
+  const prefix=start>0&&!/\s$/.test(draft.text.slice(0,start))&&draft.mentions.some(m=>start===m.start+mentionText(m).length)?" ":"";
+  const next=replaceText(draft,start,end,prefix+text);
+  if(next.text.length>field.maxLength)return false;
+  editor.write(next,start+prefix.length+text.length);
+  field.focus();
+  return true;
+}
+
 export function confirmable(draft:ChatDraft){
   const editor=active();
   const to=draft.voiceTarget;

@@ -122,11 +122,6 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
             }
             return transcript;
         }
-        var direct=transcript?.Trim().TrimEnd('。','！','!','.');
-        if(mode=="continuous" && direct is "算了" or "先别发" or "撤销" or "忘掉刚才的任务")
-            return Local(direct switch {"算了"=>"cancel","先别发"=>"hold","撤销"=>"undo",_=>"forget"},ct);
-        if(composition.Count>1 && direct is "第一个" or "第二个" or "第三个" or "第四个" or "第五个")
-            return Pick(("一二三四五".IndexOf(direct[1])+1).ToString(),ct);
         var refs=new VoiceRefs();
         var overview=gateway.Initial(owner,refs,current,activeView,ct);
         var instructions=VoiceProvider.Instructions(overview,options);
@@ -200,9 +195,8 @@ internal sealed class VoiceTurn(VoiceGateway gateway,VoiceScope owner,VoiceOptio
                     var final=verify?await Final():null;
                     if(verify && string.IsNullOrWhiteSpace(final) || args.Operation is "edit" or "revise" or "clear")
                         ManualOnly=true;
-                    var draft=gateway.Compose(owner,args,refs,composition,current,ct,final,earlier);
-                    if(draft is VoicePrompt {Code:"incomplete"})
-                        return new(recovering?"未记下完整正文，请重说":"正文边界不清，请核对后重说",Fallback:final);
+                    var draft=gateway.Compose(owner,args,refs,composition,current,ct,final,earlier,out var verified);
+                    if(verify && !verified)ManualOnly=true;
                     if(recovering && (composition.Waiting || draft is VoiceEdit))ManualOnly=true;
                     return Presented(draft);
                 }

@@ -8,10 +8,10 @@ import {selectedTopicId} from "../store/workbenchStore";
 import {mentionText,type ChatDraft} from "../components/chat/chatDraft";
 import {VoiceQueue,type StepStatus} from "./voiceQueue";
 import {VoiceEdits} from "./voiceEdits";
-import {scene,composeSteps,confirmable,replyPost,startDictation,type Composition} from "./voiceEditor";
+import {scene,composeSteps,confirmable,insertDraftText,replyPost,startDictation,type Composition} from "./voiceEditor";
 
 export type Mode="dictation"|"continuous";
-export interface RecallState {preview?:string; history:{kind:string;result:string;time:number}[];undo:boolean;target?:string}
+export interface RecallState {preview?:string; expired?:boolean; history:{kind:string;result:string;time:number}[];undo:boolean;target?:string}
 interface CallEvents {
   partial?:(text:string)=>void;
   memory?:(state:RecallState)=>void;
@@ -53,7 +53,8 @@ export function callVoice(mode:Mode,events:CallEvents){
   let snapshot:ReturnType<typeof scene>|undefined;
   let recall:RecallState={history:[],undo:false};
   function update(info:Partial<RecallState>){
-    recall={...recall,...info,undo:edits.count>0};
+    const expired="expired" in info?info.expired:"preview" in info?false:recall.expired;
+    recall={...recall,...info,expired,undo:edits.count>0};
     events.memory?.(recall);
   }
   function detach(){
@@ -263,13 +264,21 @@ export function callVoice(mode:Mode,events:CallEvents){
     if(samples<context.sampleRate*.12){cancel();return;}
     commit();
   }
+  let quietForget=false;
+  function insertPreview(){
+    if(!recall.preview)return;
+    if(!insertDraftText(recall.preview)){events.status("请先打开群聊输入框");return;}
+    if(!ended&&!muted&&!processing){quietForget=true;action("forget");}
+    else{detach();update({preview:undefined,target:undefined});}
+    events.status("已填入输入框");
+  }
   function resume(text:string,hint="聆听中"){
     clearTimeout(flash);
     processing=false;joined=0;events.partial?.("");
     events.status(text||hint);
     if(text)voiceFeedback();
     events.silence(-1);
-    if(text)flash=window.setTimeout(()=>{if(!processing)events.status(recall.preview?"已超时，请复制或丢弃":"聆听中");},4500);
+    if(text)flash=window.setTimeout(()=>{if(!processing)events.status(recall.preview?(recall.expired?"已超时，正文已保留":"待补收件人"):"聆听中");},4500);
   }
   function connect(){
     const channel=openWorkbenchSocket(url);
@@ -303,8 +312,8 @@ export function callVoice(mode:Mode,events:CallEvents){
       }else if(dictation && msg.type==="transcript" && released){
         finish(dictation.insert(msg.text));
       }else if(continuous && msg.type==="forgotten"){
-        detach();update({target:undefined});
-        if(!processing)events.status(recall.preview?"已超时，请复制或丢弃":"聆听中");
+        detach();update({target:undefined,expired:!!recall.preview});
+        if(!processing)events.status(recall.preview?"已超时，正文已保留，可填入或复制":"聆听中");
       }else if(continuous && msg.type==="compose"){
         forget();
         if(!snapshot?.valid()){finish("页面或选区已改变，未写入");return;}
@@ -358,7 +367,9 @@ export function callVoice(mode:Mode,events:CallEvents){
         forget();
         if(msg.reset)detach();
         update({preview:msg.preview??undefined,target:msg.reset?undefined:recall.target});
-        if(msg.text)resume(msg.text);
+        const label=quietForget&&msg.text==="已清除记忆，保留草稿"?"已填入输入框":msg.text;
+        if(quietForget&&msg.text==="已清除记忆，保留草稿")quietForget=false;
+        if(label)resume(label);
         else {
           processing=false;
           flash=window.setTimeout(()=>resume(""),1800);
@@ -420,5 +431,5 @@ export function callVoice(mode:Mode,events:CallEvents){
     document.addEventListener("selectionchange",checkSelection);
   }
   void capture();
-  return {cancel,release,setMuted,choose,action,dictating:!!dictation};
+  return {cancel,release,setMuted,choose,action,insertPreview,dictating:!!dictation};
 }

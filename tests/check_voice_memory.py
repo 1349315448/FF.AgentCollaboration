@@ -155,35 +155,42 @@ def run(tmp,exe,out):
                 for text,cut in [("先别发布","发布"),("查10条","0条"),("等审批后再执行","执行")]:
                     raw="让公司项目的CTO助理"+text
                     server.finals.append(raw)
-                    denied=turn(prepare(pn="公司项目",mn="CTO助理",b=cut))
-                    assert denied["preview"]==raw and not denied.get("ticket") and not denied.get("edit")
+                    draft=turn(prepare(pn="公司项目",mn="CTO助理",b=cut))
+                    check(draft["edit"],cut)
+                    assert draft["manualOnly"] and not draft.get("ticket"),draft
+                filler="嗯，给那个那个那个，哎呀，CTO发消息，就是说你看一下你截图，现在双工流模式容易偏题，嗯，还继续弄吗？还是说是就放弃，还是继续优化？"
+                cleaned="你看一下你截图，现在双工模式容易偏题，还继续弄吗？还是放弃，还是继续优化？"
+                server.finals.append(filler)
+                cto=turn(prepare(pn="公司项目",mn="CTO助理",op="write",b=cleaned))
+                check(cto["edit"],cleaned)
+                assert cto["manualOnly"] and not cto.get("ticket"),cto
+                ws.send(json.dumps(dict(type="composed",data=b)))
+                revised=turn(prepare(op="revise",b="你看一下昨晚那张截图，双工先暂停"))
+                check(revised["edit"],"你看一下昨晚那张截图，双工先暂停")
+                assert revised["manualOnly"] and not revised.get("ticket"),revised
+                cleared=turn(prepare(op="clear"))
+                assert cleared["edit"]["operation"]=="clear" and cleared["manualOnly"] and not cleared.get("ticket")
                 end()
-            print("PASS direct address + verbatim, reported instructions inert, negation/count/condition preview only")
+            print("PASS direct address + verbatim, filler cleanup fills straight in manual-only, revise/clear direct")
             address="请给公司项目的CTO助理发消息，"
             full="先复查，不要发布"
             with start() as ws:
-                for spoken,cut in [(full,"发布"),(full,"不要发布"),(full,"先复查"),("先别发","发"),
-                    ("不要改","改"),("仅测试、不部署","部署"),("仅测试、不部署","不部署"),
-                    ("先复查，不要发布，明天再看","先复查，不要发布"),("先比对再发消息，发布","发布")]:
-                    server.finals.append(address+spoken)
-                    denied=turn(dict(content="要发给谁？"),prepare(pn="公司项目",mn="CTO助理",op="write",b=cut))
-                    assert denied["text"]=="未记下完整正文，请重说" and "edit" not in denied and not denied.get("ticket"),denied
-                assert "edit" not in turn(prepare(op="refine",mn="CTO助理"))
-                server.finals.append(address+full+"。 ")
-                ok=turn(dict(content="要发给谁？"),prepare(pn="公司项目",mn="CTO助理",op="write",b=full))
-                check(ok["edit"],full)
-                assert ok["manualOnly"] and not ok.get("ticket")
+                server.finals.append(address+full)
+                recovered=turn(dict(content="要发给谁？"),prepare(pn="公司项目",mn="CTO助理",op="write",b="发布"))
+                check(recovered["edit"],"发布")
+                assert recovered["manualOnly"] and not recovered.get("ticket"),recovered
                 ws.send(json.dumps(dict(type="composed",data=b)))
                 server.finals.append("明天反馈")
                 edit=turn(prepare(op="append",b="明天反馈"))
                 assert edit["manualOnly"] and not edit.get("ticket")
                 end()
-            print("PASS 9 truncations denied with no draft/ticket; intact, refined and amended recovery manual only")
+            print("PASS recovered drafts fill manual-only with no voice send ticket")
             with start() as ws:
                 server.finals.append("请再说一遍")
-                assert "重说" in turn(dict(content="发给谁？"),prepare(mn="CTO助理",b="凭空捏造"))["text"]
+                again=turn(dict(content="发给谁？"),prepare(mn="CTO助理",b="清理后正文"))
+                assert len(again["edit"]["choices"])==2 and again["manualOnly"] and not again.get("ticket")
                 end()
-            print("PASS PTT single turn and once-only ASR recovery, fabricated body denied")
+            print("PASS PTT single turn and once-only ASR recovery fills manual-only")
             if "quick" not in sys.argv:
                 with start() as ws:
                     assert len(turn(prepare(mn="CTO助理",b=body))["edit"]["choices"])==2

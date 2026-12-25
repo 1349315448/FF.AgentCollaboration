@@ -312,7 +312,11 @@ internal sealed partial class VoiceGateway
         }
     }
     internal object Compose(VoiceScope owner,VoiceRequest input,VoiceRefs refs,VoiceComposition draft,
-        string? current,CancellationToken revoked,string? recovery=null,string? earlier=null)
+        string? current,CancellationToken revoked)=>
+        Compose(owner,input,refs,draft,current,revoked,null,null,out _);
+
+    internal object Compose(VoiceScope owner,VoiceRequest input,VoiceRefs refs,VoiceComposition draft,
+        string? current,CancellationToken revoked,string? recovery,string? earlier,out bool verified)
     {
         lock(gate)
         {
@@ -321,8 +325,9 @@ internal sealed partial class VoiceGateway
             var config=Authorize(db,owner);
             var start=clock.GetTimestamp();
             var map=Map(db,config,refs);
-            if(recovery!=null && !map.CompleteRecovery(recovery,input,earlier))
-                return new VoicePrompt("incomplete","未记下完整正文，请重说");
+            // Natural phrasing and filler words are expected to be cleaned up by the model.
+            // Never reject a draft here; only gate automatic voice-send confirmation tickets.
+            verified=recovery!=null && map.CompleteRecovery(recovery,input,earlier);
             var result=draft.Prepare(map,db,input,current,config.Version??"initial");
             if(draft.Waiting && result is VoiceEdit or VoicePrompt {Code:"pending_recipient" or "scope_narrowed"})
                 Log(db,owner,"continuous","voice_prepare_message",null,null,null,"blocked",start,"pending_recipient");

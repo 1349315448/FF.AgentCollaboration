@@ -32,8 +32,6 @@ export class VoiceEdits {
       return replaceText(draft,a,b,"");
     }
     if(op==="clear"||op==="revise"){
-      if(!window.confirm("将"+(op==="clear"?"清空":"替换")+" @"+edit.choices[0].name+" 的全部正文，保留收件人。继续吗？"))
-        throw Error("已保留原稿");
       return replaceText(draft,body,draft.text.length,edit.body);
     }
     if(op==="edit"&&edit.original){
