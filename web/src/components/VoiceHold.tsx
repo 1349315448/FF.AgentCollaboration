@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 
-type Capture={cancel:()=>void;release:()=>void};
+type Capture={cancel:()=>void;release:()=>void;authorizing?:()=>boolean};
 type Hold={id:number|string;x:number;y:number;timer?:number;call?:Capture;discard?:boolean};
 
 export function VoiceHold({mode,disabled,begin}:{
@@ -21,12 +21,13 @@ export function VoiceHold({mode,disabled,begin}:{
   }
   useEffect(()=>{
     const abort=()=>end(true);
+    const onBlur=()=>{if(!hold.current?.call?.authorizing?.())end(true);};
     function key(e:KeyboardEvent){if(e.key==="Escape")abort();}
-    window.addEventListener("blur",abort);
+    window.addEventListener("blur",onBlur);
     window.addEventListener("keydown",key,true);
     document.addEventListener("visibilitychange",abort);
     return ()=>{
-      window.removeEventListener("blur",abort);
+      window.removeEventListener("blur",onBlur);
       window.removeEventListener("keydown",key,true);
       document.removeEventListener("visibilitychange",abort);
       abort();

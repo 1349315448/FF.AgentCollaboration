@@ -93,7 +93,10 @@ export function callVoice(mode:Mode,events:CallEvents){
   let flash=0;
   let switching:{id:string;controller:AbortController}|undefined;
   let mic:MediaStream|undefined,node:ScriptProcessorNode|undefined;
-  let ended=false,released=false,rate=0,samples=0,processing=false;
+  let ended=false,released=false,rate=0,samples=0,processing=false,authorizing=false;
+  let preSamples=0,pendingCommit=false,preOverflow=false;
+  const preReady:Float32Array[]=[];
+  let listenersBound=false;
   let quiet=0,onset=0,capturing=false;
   let options:Composition|undefined;
   let quietNeeded=0;
@@ -144,11 +147,12 @@ export function callVoice(mode:Mode,events:CallEvents){
     ended=true;forget();reset();clearTimeout(expiry);dictation?.clear();queue.clear();
     window.removeEventListener("ff:voice-stop",cancel);
     window.removeEventListener("ff:voice-layout",layout);
-    if(dictation){
-      window.removeEventListener("blur",cancel);
+    if(dictation&&listenersBound){
+      window.removeEventListener("blur",onDictationBlur);
       dictation.field.removeEventListener("blur",checkSelection);
       dictation.field.removeEventListener("select",checkSelection);
       document.removeEventListener("selectionchange",checkSelection);
+      listenersBound=false;
     }
     events.choose();switching?.controller.abort();
     clearTimeout(connectTimeout);clearTimeout(flash);events.level?.(0);
@@ -213,7 +217,21 @@ export function callVoice(mode:Mode,events:CallEvents){
   }
   // Detect sentence boundaries locally. Send no silent idle stream and never commit a partial muted phrase.
   function push(data:Float32Array){
-    if(ended||released||muted||!rate)return;
+    if(ended||released||muted)return;
+    if(!continuous&&!rate){
+      const level=microphoneLevel(data);
+      events.level?.(level);
+      if(preSamples+data.length>context.sampleRate*12){
+        preOverflow=true;
+        preReady.length=0;preSamples=0;
+        finish("连接过慢，请重新按住说话");
+        return;
+      }
+      preReady.push(data.slice());
+      preSamples+=data.length;
+      return;
+    }
+    if(!rate)return;
     if(!continuous && samples>context.sampleRate*55){release();return;}
     const level=microphoneLevel(data);
     if(quietNeeded>0){
@@ -256,12 +274,26 @@ export function callVoice(mode:Mode,events:CallEvents){
     samples+=data.length;
     send("audio",pcm(data,context.sampleRate/rate));
   }
+  function flushPreReady(){
+    if(!rate||!preReady.length)return;
+    const chunks=preReady.splice(0);
+    preSamples=0;
+    for(const chunk of chunks)append(chunk);
+  }
   function release(){
     if(continuous||released||ended)return;
     released=true;stopMic();
     clearTimeout(expiry);
     expiry=window.setTimeout(()=>finish("听写超时"),12000);
-    if(samples<context.sampleRate*.12){cancel();return;}
+    if(authorizing)return;
+    if(preOverflow){finish("连接过慢，请重新按住说话");return;}
+    if(!rate){
+      if(preSamples<context.sampleRate*.12){finish("按住时间太短");return;}
+      pendingCommit=true;
+      return;
+    }
+    flushPreReady();
+    if(samples<context.sampleRate*.12){finish("按住时间太短");return;}
     commit();
   }
   let quietForget=false;
@@ -306,6 +338,15 @@ export function callVoice(mode:Mode,events:CallEvents){
       if(msg.type==="ready"){
         clearTimeout(connectTimeout);
         rate=msg.rate;
+        if(dictation){
+          flushPreReady();
+          if(pendingCommit){
+            pendingCommit=false;
+            if(samples<context.sampleRate*.12){finish("按住时间太短");return;}
+            commit();
+            return;
+          }
+        }
         events.status(mic?(continuous?"聆听中":"听写中"):"请允许麦克风");
       }else if(dictation && msg.type==="partial"){
         dictation.preview(msg.text);
@@ -405,31 +446,51 @@ export function callVoice(mode:Mode,events:CallEvents){
       if(!ended){finish("已断开");voiceFeedback();}
     };
   }
-  async function capture(){
-    try{
-      await context.resume();
-      if(ended)return;
-      const stream=await openMicrophone();
-      if(ended||released){stream.getTracks().forEach(t=>t.stop());return;}
-      mic=stream;syncMic();
-      mic.getTracks().forEach(t=>t.onended=cancel);
-      const source=context.createMediaStreamSource(stream);
-      node=context.createScriptProcessor(2048,1,1);
-      node.onaudioprocess=e=>push(e.inputBuffer.getChannelData(0));
-      source.connect(node);node.connect(context.destination);
-      if(rate)events.status(continuous?"聆听中":"听写中");
-    }catch{finish("无法使用麦克风，请检查浏览器权限");}
-  }
-  connect();
-  window.addEventListener("ff:voice-stop",cancel);
-  window.addEventListener("ff:voice-layout",layout);
-  if(dictation){
-    window.addEventListener("blur",cancel);
+  function bindDictationGuards(){
+    if(!dictation||listenersBound||ended)return;
+    listenersBound=true;
+    window.addEventListener("blur",onDictationBlur);
     expiry=window.setTimeout(release,55000);
     dictation.field.addEventListener("blur",checkSelection);
     dictation.field.addEventListener("select",checkSelection);
     document.addEventListener("selectionchange",checkSelection);
   }
+  function onDictationBlur(){
+    if(!authorizing)cancel();
+  }
+  async function capture(){
+    // Start getUserMedia synchronously inside the pointer gesture and bind its lifetime
+    // independently of AudioContext.resume() so stopMic()/cancel() always releases tracks immediately.
+    const beganAt=Date.now();
+    authorizing=true;
+    const streamTask=openMicrophone();
+    streamTask.then(stream=>{
+      authorizing=false;
+      if(ended||released){
+        stream.getTracks().forEach(t=>t.stop());
+        if(!ended&&released)finish(Date.now()-beganAt>250?"已允许麦克风，请重新按住说话":"按住时间太短");
+        return;
+      }
+      mic=stream;syncMic();
+      mic.getTracks().forEach(t=>t.onended=cancel);
+    },()=>{authorizing=false;});
+    try{
+      const [stream]=await Promise.all([streamTask,context.resume()]);
+      if(ended||released||mic!==stream){stream.getTracks().forEach(t=>t.stop());return;}
+      const source=context.createMediaStreamSource(stream);
+      node=context.createScriptProcessor(2048,1,1);
+      node.onaudioprocess=e=>push(e.inputBuffer.getChannelData(0));
+      source.connect(node);node.connect(context.destination);
+      bindDictationGuards();
+      if(rate)events.status(continuous?"聆听中":"听写中");
+    }catch{
+      authorizing=false;
+      finish("无法使用麦克风，请检查浏览器权限");
+    }
+  }
+  connect();
+  window.addEventListener("ff:voice-stop",cancel);
+  window.addEventListener("ff:voice-layout",layout);
   void capture();
-  return {cancel,release,setMuted,choose,action,insertPreview,dictating:!!dictation};
+  return {cancel,release,setMuted,choose,action,insertPreview,authorizing:()=>authorizing,dictating:!!dictation};
 }

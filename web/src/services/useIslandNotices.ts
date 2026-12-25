@@ -10,7 +10,7 @@ import {toast} from "./feedback";
 const expires=(a:GlobalNotice)=>Date.parse(a.createdAt??"")+86_400_000;
 const key="ff.seenInterrupts";
 function seenInterrupts():string[]{
-  try{return JSON.parse(sessionStorage.getItem(key)??"[]");}catch{return [];}
+  try{return JSON.parse(localStorage.getItem(key)??"[]");}catch{return [];}
 }
 
 export interface IslandProps {
@@ -52,7 +52,7 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
           if(a.kind==="interrupt"){
             const next=[a.id,...seen].slice(0,100);
             setSeen(next);
-            try{sessionStorage.setItem(key,JSON.stringify(next));}catch{/* 本页仍保留已读状态 */}
+            try{localStorage.setItem(key,JSON.stringify(next));}catch{/* 本页仍保留已读状态 */}
           }
         }
       };
@@ -60,6 +60,7 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
   },[alerts,seen]);
   const items=useSyncExternalStore(subscribeNotices,currentNotices);
   const known=useRef<Set<string>|null>(null);
+  const enteredAt=useRef(Date.now());
   const [recent,setRecent]=useState<string[]>([]);
   const [open,setOpen]=useState(false);
   const [paused,pause]=useState(false);
@@ -75,7 +76,7 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
   useEffect(()=>{
     if(!visible)return;
     let next=Infinity;
-    for(const a of items)if(a.kind==="approval" && expires(a)>=now)next=Math.min(next,expires(a));
+    for(const a of items)if((a.kind==="approval"||a.kind==="interrupt") && expires(a)>=now)next=Math.min(next,expires(a));
     if(!Number.isFinite(next))return;
     const timer=setTimeout(()=>setNow(Date.now()),Math.min(Math.max(1,next-Date.now()+1),86_400_001));
     return ()=>clearTimeout(timer);
@@ -94,7 +95,8 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
     known.current=new Set(items.map(a=>a.id));
     if(!prev)return;
     const fresh=items.filter(a=>inIsland(a) && !prev.has(a.id) &&
-      !(a.kind==="approval" && expires(a)<Date.now()));
+      !((a.kind==="approval"||a.kind==="interrupt") && expires(a)<Date.now()) &&
+      !(!a.sticky && a.createdAt && Date.parse(a.createdAt)<enteredAt.current-15_000));
     if(!fresh.length)return;
     function announce(){
       const live=currentNotices();
@@ -112,7 +114,7 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
   },[items,alerts,viewed]);
 
   const eligible=items.filter(a=>inIsland(a) && (!viewed || a.topicId!==viewed || (a.sticky && recent.includes(a.id))));
-  const past=(a:GlobalNotice)=>a.kind==="approval" && expires(a)<now;
+  const past=(a:GlobalNotice)=>(a.kind==="approval"||a.kind==="interrupt") && expires(a)<now;
   const old=eligible.filter(past);
   const rows=eligible.filter(a=>!past(a) && (a.sticky || recent.includes(a.id)));
   const flash=rows.find(a=>a.id===recent[0])??rows.find(a=>recent.includes(a.id));

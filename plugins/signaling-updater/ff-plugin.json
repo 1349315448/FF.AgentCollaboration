@@ -1,8 +1,8 @@
 {
   "id": "ff-signaling-updater",
   "name": "信令服务器更新",
-  "version": "1.0.1",
-  "description": "检查信令更新、查看进度、提交已授权更新或重启并复核健康。",
+  "version": "1.1.0",
+  "description": "检查信令更新、查看进度、提交已授权更新或重启并复核健康；支持 action_plan 多步进度条编排与 apply_and_verify_update 单卡闭环。",
   "requiredSecrets": [
     {"name": "SIGNALING_ADMIN_KEY", "kind": "text", "description": "信令维护密钥原文，其 UTF-8 SHA-256 写入服务器 Updates:AdminKeyHash。"}
   ],

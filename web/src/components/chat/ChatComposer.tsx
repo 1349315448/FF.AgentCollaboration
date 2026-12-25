@@ -681,7 +681,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
         </div>
         {delayed&&receipt?<button type="button" className="button compact chat-send" disabled={disabled}
           onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>:<button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
-          aria-label={label} title="回车发送 · Shift+回车换行">{mobile&&label==="发送"?<WorkspaceIcon name="sendUp"/>:label}</button>}
+          aria-label={label} aria-busy={busy} title="回车发送 · Shift+回车换行">{mobile?(busy?<span className="chat-send-spinner" aria-hidden="true"/>:label==="发送"?<WorkspaceIcon name="sendUp"/>:label):label}</button>}
       </div>
     </div>
     </div>

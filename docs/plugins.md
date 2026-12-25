@@ -224,7 +224,7 @@ my-plugin.zip
 
 - 一次 1–8 步，共不超过 16 KiB。不支持步骤间动态传值。平台仅允许当前小组的 `list_windows`、`list_schedules`、`create_topic_cache`，不传参数。最后一项会创建托管缓存。
 - 插件步骤指定 `pluginId`、`server`、`tool` 与 `arguments` 对象。先查 `list_plugin_tools`，配置别名按工具定义传入，禁止提交明文凭据。不同插件可混排，参数必须预先确定。工具需在 `tools/list` 唯一声明对象输入，实施失败返回 `isError: true`，外部确认返回明确的 `status: "awaiting_user"`。宿主不理解自由文本里的审批语义。
-- 单独确认的脚本、发布插件及任意本机命令不可嵌套。发布用原 `release_plan`，信令维护另立任务。下例只检查、演练重启并查健康，不实际重启。真实变更须另获明确授权，重新预检。
+- 单独确认的脚本、发布插件及任意本机命令不可嵌套。发布用原 `release_plan`。信令更新插件 `1.1.0` 已支持 `apply_and_verify_update`（提交、轮询进度并核验版本与健康），可与前置检查/预检编入同一 `action_plan`。下例只检查、演练重启并查健康，不实际重启。真实变更须另获明确授权，重新预检。
 
 ```json
 {"requestId":"signal-check-001","steps":[{"pluginId":"ff-signaling-updater","server":"signaling-updater","tool":"check_signaling_update","arguments":{}},{"pluginId":"ff-signaling-updater","server":"signaling-updater","tool":"apply_signaling_update","arguments":{"action":"restart","dryRun":true}},{"pluginId":"ff-signaling-updater","server":"signaling-updater","tool":"check_signaling_health","arguments":{}}]}

@@ -67,6 +67,7 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
   const [posts,setPosts]=useState<ChatPost[]>([]), [history,setHistory]=useState<ChatPost[]>([]);
   const [more,setMore]=useState(true), [loading,setLoading]=useState(false);
   const [syncError,setSyncError]=useState("");
+  const [syncRetrying,setSyncRetrying]=useState(false);
   const [syncing,setSyncing]=useState(true), [syncedOnce,setSyncedOnce]=useState(false);
   const [notice,setNotice]=useState(""), [unread,setUnread]=useState(0);
   const [cacheOpen,setCacheOpen]=useState(false);
@@ -146,12 +147,15 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
     let retry:number|undefined;
     let retryable=false, showFailure=false;
     const scheduleRetry=()=>{
-      if(retryable && !control.signal.aborted && retry===undefined)
-        retry=window.setTimeout(()=>void read(),3000);
+      if(retryable && !control.signal.aborted && retry===undefined){
+        const delay=Math.min(12000,3000*2**Math.min(2,Math.max(0,failures-1)));
+        retry=window.setTimeout(()=>{retry=undefined;void read(true);},delay);
+      }
     };
     const read=(showIndicator=false,manual=false)=>{
       window.clearTimeout(retry);retry=undefined;
       manualPending ||= manual;
+      if(manual) failures=0;
       if(control.signal.aborted)return Promise.resolve(false);
       if(showIndicator) setSyncing(true);
       if(task){pending=true;return task;}
@@ -168,7 +172,7 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
             lastSuccessAt=Date.now();
             window.clearTimeout(trailing);trailing=undefined;
             waiting=retryable=showFailure=false;
-            if(!control.signal.aborted)setSyncError("");
+            if(!control.signal.aborted){setSyncError("");setSyncRetrying(false);}
             success=true;
           } catch(error) {
             success=false;
@@ -178,7 +182,8 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
             failures=retryable ? failures+1 : 0;
             showFailure=userRetry || !retryable || failures>=3;
             waiting=!!failure.transientRead && !showFailure;
-            setSyncError(waiting ? "" : failure.transientRead ? "暂时无法同步" : failure.message);
+            setSyncRetrying(retryable);
+            setSyncError(waiting ? "" : failure.transientRead ? (retryable ? "暂时无法同步，正在自动重试" : "暂时无法同步") : (retryable ? failure.message+"，正在自动重试" : failure.message));
           }
         } while(pending&&!control.signal.aborted);
         return success&&!control.signal.aborted;
@@ -210,6 +215,13 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
     };
     const onResume=()=>{if(document.visibilityState==="visible")scheduleTrailing();};
     const onOnline=scheduleTrailing;
+    let privacyLocked=false;
+    const onLocked=()=>{privacyLocked=true;};
+    const onUnlocked=()=>{
+      if(!privacyLocked)return;
+      privacyLocked=false;
+      failures=0;window.clearTimeout(retry);retry=undefined;void read(true);
+    };
     const settle=async()=>{
       while(!control.signal.aborted && (task || scheduled!=null)){
         if(!await (task ?? read(true)))return false;
@@ -221,12 +233,16 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
     window.addEventListener("ff:state-changed",onStateChanged);
     document.addEventListener("visibilitychange",onResume);
     window.addEventListener("online",onOnline);
+    window.addEventListener("ff:privacy-locked",onLocked);
+    window.addEventListener("ff:privacy-unlocked",onUnlocked);
     return ()=>{
       control.abort();window.clearTimeout(scheduled);window.clearTimeout(retry);window.clearTimeout(trailing);
       if(chatReads.get(topic.id)===reads)chatReads.delete(topic.id);
       window.removeEventListener("ff:state-changed",onStateChanged);
       document.removeEventListener("visibilitychange",onResume);
       window.removeEventListener("online",onOnline);
+      window.removeEventListener("ff:privacy-locked",onLocked);
+      window.removeEventListener("ff:privacy-unlocked",onUnlocked);
     };
   },[sync,topic.id]);
   const bottom=useCallback(()=>{if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);},[]);
@@ -352,11 +368,11 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
       updateDraft(value);
       requestAnimationFrame(()=>document.getElementById("group-chat-input")?.focus());
     }}/></Suspense>}
-    {syncedOnce && syncing && <div className="chat-sync-bar" role="status" aria-live="polite">
-      <span className="chat-sync-spinner" aria-hidden="true"/>正在同步最新消息…
+    {syncing && <div className="chat-sync-bar" role="status" aria-live="polite">
+      <span className="chat-sync-spinner" aria-hidden="true"/>{syncedOnce?"正在同步最新消息…":"正在同步群聊…"}
     </div>}
     {syncError && !syncing && <div className="chat-sync-bar" role="alert">
-      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>
+      {syncError}<button className="text-button" onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>{syncRetrying?"立即重试":"重新同步"}</button>
     </div>}
     <ChatThread topic={topic.id} visible={visible} posts={displayed} busy={loading || (!syncedOnce && syncing)} hasOlder={more&&displayed.length>=40} targets={targets}
       canReply={active&&!switchingTopic&&topic.id===selectedTopicId}

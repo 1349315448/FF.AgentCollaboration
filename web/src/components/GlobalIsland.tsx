@@ -150,7 +150,7 @@ export function GlobalIsland(props:IslandProps){
     {open && <div className="island-body">
       <div>{rows.map(row)}</div>
       {old.length>0 && <details className="island-history">
-        <summary>历史审批（{old.length}）</summary>
+        <summary>历史通知（{old.length}）</summary>
         {old.map(row)}
       </details>}
     </div>}
