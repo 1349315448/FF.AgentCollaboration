@@ -62,4 +62,46 @@ internal sealed partial class WorkbenchStore
     internal void ForgetScratch(WorkbenchTopic group, TopicCacheEntry entry) =>
         Exec("DELETE FROM topic_scratch WHERE id=$p0 AND topic=$p1 AND project=$p2 AND seal=$p3",
             entry.Id,group.Id,group.Project,entry.Seal);
+
+    internal List<TopicCacheEntry> ProjectScratchEntries(string project) => Read("""
+        SELECT id,owner,identity,seal FROM topic_scratch WHERE project=$p0 ORDER BY id
+        """, r => new TopicCacheEntry(r.GetString(0), r.GetString(1), r.GetString(2), Optional(r, 3)), project);
+
+    internal void ForgetProjectScratch(string project, TopicCacheEntry entry) =>
+        Exec("DELETE FROM topic_scratch WHERE id=$p0 AND project=$p1", entry.Id, project);
+
+    // 提取消息、任务与附件中显式引用的 output/ 相对路径，只返回小写相对路径集合，不暴露正文。
+    internal HashSet<string> OutputReferences()
+    {
+        var refs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Read("""
+            WITH refs(value) AS (
+                SELECT files FROM chat_post UNION ALL SELECT body FROM chat_post
+                UNION ALL SELECT files FROM inbox UNION ALL SELECT text FROM inbox
+                UNION ALL SELECT document_ref FROM inbox UNION ALL SELECT message FROM scheduled_tasks
+            ) SELECT value FROM refs WHERE value LIKE '%output/%' OR value LIKE '%output\%'
+            """, row =>
+        {
+            var text = row.GetString(0);
+            int idx = 0;
+            while (idx < text.Length)
+            {
+                int found = text.IndexOf("output", idx, StringComparison.OrdinalIgnoreCase);
+                if (found < 0) break;
+                idx = found + 6;
+                if (idx >= text.Length || text[idx] is not ('/' or '\\')) continue;
+                int start = idx + 1;
+                int end = start;
+                while (end < text.Length && text[end] is not ('"' or '\'' or '`' or ' ' or '\r' or '\n' or '\t' or ')' or ']' or '>' or ',' or ';'))
+                    end++;
+                if (end > start)
+                {
+                    var rel = text[start..end].Replace('\\', '/').TrimEnd('/').ToLowerInvariant();
+                    if (rel.Length is > 0 and <= 260) refs.Add(rel);
+                }
+            }
+            return true;
+        });
+        return refs;
+    }
 }

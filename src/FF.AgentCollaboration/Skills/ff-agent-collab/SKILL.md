@@ -12,7 +12,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 收到 `【项目技能：来源/名称】` 时，用 `collab_call` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。平台内置技能同样按完整键读取，如 `platform/ff-code-review`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
 
-需要可丢弃的临时文件时，用 `collab_call` 调 `create_topic_cache`，只在返回的 `output/.ff-cache/<topicId>/<cacheId>.tmp` 原位写入。关闭文件且确认所有任务都不再使用、无引用后，原窗口调 `release_topic_cache` 传 `cacheId`。仅标为可清理，删除由用户在群聊顶部「… → 物理缓存清理」预览确认。不得放入用户文件、交付包、验收证据、依赖或需要保留的内容。
+需要可丢弃的临时文件时，用 `collab_call` 调 `create_topic_cache`，只在返回的 `output/.ff-cache/<topicId>/<cacheId>.tmp` 原位写入。关闭文件且确认所有任务都不再使用、无引用后，原窗口调 `release_topic_cache` 传 `cacheId`。仅标为可清理，删除由用户在群聊顶部「… → 物理缓存清理」或「设置 → 常规 → 项目输出目录清理（output）」预览确认。不得放入用户文件、交付包、验收证据、依赖或需要保留的内容。
 
 **群聊自包含**。回复 @工作台用户 时，假设用户不看终端。把结论、建议和需要选择的方案完整写进群聊。终端详情仅作补充。
 

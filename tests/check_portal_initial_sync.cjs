@@ -134,6 +134,24 @@ const server=createServer((request,response)=>{
       await page.evaluate(()=>window.testChunk("/assets/test.js"));
       assert.equal(await mask.locator("output").textContent(),"50%");
       await page.screenshot({path:join(proof,"download.png")});
+      const phase=async (word,name)=>{
+        await mask.getByText(word,{exact:false}).waitFor();
+        assert.equal(await mask.locator("output").textContent(),"");
+        assert.equal(await mask.locator("progress").getAttribute("value"),null);
+        await page.screenshot({path:join(proof,name+".png")});
+      };
+      await page.evaluate(()=>window.testChunk("/api/state?recent=30"));
+      await phase("同步工作台","state");
+      assert.equal(await mask.locator("button").count(),0);
+      await page.getByRole("button",{name:"切换为中继连接"}).tap();
+      await page.getByRole("button",{name:"切换为 WebRTC"}).waitFor();
+      await phase("加载工作台","relay");
+      await page.getByRole("button",{name:"切换为 WebRTC"}).tap();
+      await page.getByRole("button",{name:"切换为中继连接"}).waitFor();
+      await phase("加载工作台","direct");
+      assert.deepEqual(await page.evaluate(()=>window.routes),[false,true,false]);
+      await page.evaluate(t=>window.testChunk("/api/topics/"+t+"/chat"),topic);
+      await phase("同步群聊","chat");
       releaseNavigation();
     }
     await frame.locator("#topic-shell").waitFor({state:"attached"});
@@ -175,38 +193,21 @@ const server=createServer((request,response)=>{
     holdSnapshot=true;
     await page.evaluate(()=>{void window.testReconnect();});
     const sendState=await nextResponse("reused state",snapshots);
-    const phase=async (word,name)=>{
-      await mask.getByText(word,{exact:false}).waitFor();
-      assert.equal(await mask.locator("output").textContent(),"");
-      assert.equal(await mask.locator("progress").getAttribute("value"),null);
-      if(proof)await page.screenshot({path:join(proof,name+".png")});
-    };
-    await page.evaluate(()=>window.testChunk("/api/state?recent=30"));
-    await phase("同步工作台","state");
-    if(proof){
-      assert.equal(await mask.locator("button").count(),0);
-      await page.getByRole("button",{name:"切换为中继连接"}).tap();
-      await page.getByRole("button",{name:"切换为 WebRTC"}).waitFor();
-      await phase("同步工作台","relay");
-      await page.getByRole("button",{name:"切换为 WebRTC"}).tap();
-      await page.getByRole("button",{name:"切换为中继连接"}).waitFor();
-      await phase("同步工作台","direct");
-      assert.deepEqual(await page.evaluate(()=>window.routes),[false,false,true,false]);
-      assert.equal(await frame.locator("#group-chat-input").inputValue(),"未发送草稿");
-    }
+    assert(!(await mask.isVisible()),"warm reconnect does not cover the existing document");
+    assert(await input.isVisible(),"group chat composer stays visible during warm reconnect");
+    await input.fill("未发送草稿-可编辑");
+    assert.equal(await input.inputValue(),"未发送草稿-可编辑");
+    await input.fill("未发送草稿");
     holdSnapshot=false;
     sendState();
     snapshots.splice(0).forEach(send=>send());
     const reconnect=await nextResponse("reconnect");
-    assert(await mask.isVisible(),"reconnect displayed the previous document before syncing");
-    await page.evaluate(t=>window.testChunk("/api/topics/"+t+"/chat"),topic);
-    await phase("同步群聊","chat");
+    assert(!(await mask.isVisible()),"warm reconnect keeps existing document visible while revalidating");
     json(reconnect,{error:"fixture transient failure"},503);
     const retry=await nextResponse("chat retry");
-    assert(await mask.isVisible(),"a failed chat response withdrew the loading mask");
+    assert(!(await mask.isVisible()),"a failed warm chat refresh keeps the existing document visible");
     hold=false;
     json(retry,[message(3,"重连后的新消息")]);
-    await mask.waitFor({state:"hidden"});
     await frame.getByText("重连后的新消息",{exact:true}).waitFor();
     assert.equal(await input.inputValue(),"未发送草稿");
     await frame.locator(".activity-toggle.activity-small").click();

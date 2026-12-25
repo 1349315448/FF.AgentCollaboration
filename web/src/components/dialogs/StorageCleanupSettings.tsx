@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
 import { confirmAction } from "../../services/feedback";
+import { useWorkbench } from "../../store/workbenchStore";
 import { fullControlWorkbench, pageId } from "../../services/workbenchPage";
+import { TopicCacheDialog } from "../chat/TopicCacheDialog";
 
 interface CacheTotals {
   files: number;
@@ -32,6 +34,8 @@ export function StorageCleanupSettings() {
   const [logNotice, setLogNotice] = useState("");
   const [cacheVersion, refreshCache] = useState(0);
   const [logVersion, refreshLogs] = useState(0);
+  const { snapshot } = useWorkbench();
+  const [outputOpen, setOutputOpen] = useState(false);
   const [busy, setBusy] = useState<"cache" | "logs">();
 
   useEffect(() => {
@@ -102,6 +106,16 @@ export function StorageCleanupSettings() {
             onClick={() => void cleanCache()}>{busy === "cache" ? "正在清理缓存…" : "清理无引用缓存"}</button>}
       </div>
       <small role="status">{cacheNotice || cacheError}</small>
+    </section>}
+    {fullControlWorkbench && snapshot?.project && <section className="ui-section">
+      <h3>项目输出目录清理（output）</h3>
+      <p>扫描当前项目 <code>output/</code> 全部条目，自动区分建议清理的动态版本包与临时构建、需确认目录，以及固定保留的发布包与引用项。</p>
+      <div className="storage-cleanup-actions">
+        <button type="button" className="ui-button ui-button--secondary" onClick={() => setOutputOpen(true)}>
+          分析并清理 output
+        </button>
+      </div>
+      {outputOpen && <TopicCacheDialog project={snapshot.project} close={() => setOutputOpen(false)} />}
     </section>}
     <section className="ui-section" data-loading={logTotal===undefined&&!logError}>
       <h3>群聊与协作消息清理</h3>

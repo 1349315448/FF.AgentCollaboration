@@ -167,7 +167,7 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 **Portal 通道协商。** 浏览器收集最多 2 秒，宿主的 Portal 组件收集最多 5 秒，收齐提前发，有部分候选仍应答，无候选返回 no_candidates。浏览器等应答 8 秒、等数据通道 10 秒，宿主总限 20 秒、浏览器总限 22 秒。联邦收集仍为 12 秒。按选中的 ICE 候选对标识实际路径，每轮仅切换一次，未选中的进程释放。诊断按 8 位随机号关联，统计 offer 与 answer 的候选行，仅记录枚举、计数、mDNS 标志及耗时，不记录 SDP、地址、凭据和子进程原始输出。
 
-**Portal 远程前端。** 配对前检查 HTTPS、Service Worker、WebCrypto、流式传输、WSS 和本地存储。Worker 按标签页绑定门禁，通过加密隧道向对应工作台请求 /portal/app 的首页、静态资源和业务数据。信令只内嵌门禁资源，不提供工作台前端。直接访问信令的 /portal/app 返回 401。浏览器不支持或无法注册 Worker 时提示使用系统浏览器。换设备销毁旧帧，同设备重连仅恢复订阅和读取，不重放写操作。
+**Portal 远程前端。** 配对前检查 HTTPS、Service Worker、WebCrypto、流式传输、WSS 和本地存储。Worker 按标签页绑定门禁，通过加密隧道向对应工作台请求 /portal/app 的首页、静态资源和业务数据。信令只内嵌门禁资源，不提供工作台前端。直接访问信令的 /portal/app 返回 401。浏览器不支持或无法注册 Worker 时提示使用系统浏览器。换设备销毁旧帧，同设备重连仅恢复订阅和读取，不重放写操作；已有快照时保持页面可见并在后台静默校验刷新（先显缓存、退避重试）。安全只读 JSON 接口由 `ApiEtagMiddleware` 统一生成弱 `ETag`（保持 `Cache-Control: private, no-store`）并支持 `304 Not Modified`，前端仅在标签页内存中按路径暂存（锁屏/退役清空）。
 门禁从本轮 Tunnel 的 GET 回包读取进度，不用可复用的 tab 归并字节。初载仅对已知 staticBytes 的当前文件报百分比。状态和群聊同步只报阶段，复用页面时只用相应成功响应的有效字节续期。加载期间仅在可切换时显示一个线路入口。按本轮数据通道的实际状态选择相反方向，沿用浏览器互斥锁，重新握手并隔离旧回调。30 秒无进展或 180 秒总上限沿用超时回落。页面以本轮快照、群聊和尾随刷新完成后的 data-starting 撤除为准。
 
 **远程首屏。** Portal 在当前小组快照和最近消息都同步后撤下连接遮罩。读取消息时已收到更新通知，先补读最新消息。重连复用原页面和草稿，在新连接上重新订阅状态并同步首屏。
@@ -196,6 +196,8 @@ ZCode 的窗口专属 MCP 配置位于工作台数据目录的 `engine-profiles/
 
 Agent 命令 `create_topic_cache` 和 `release_topic_cache` 仅创建和释放本窗口的独占临时文件。SQLite 的 `topic_scratch` 绑定项目、小组、窗口、文件身份与释放时的长度、修改和变更时间。只从登记项构造 `output/.ff-cache/<topicId>/<cacheId>.tmp`，不扫目录、不接收路径、不复用全局清理。
 全控活跃页 POST `/api/topics/{topic}/output-cache/preview` 传 days（30/15/7/0），按单文件 UTC 最后修改时间严格早于截止点筛选。确认后 POST 同前缀 `/clean` 传 days 和一次性 token，绑定组、项目、设备和页面，有效五分钟。写事务内重新检查清单及跨组消息、附件、待办引用，变化拒绝。逐层拒绝链接，逐文件独占核验，失败项保留登记。Linux 文件锁为协作锁，调用方必须先停止所有读写再释放。
+
+项目级输出空间分析与清理位于 `Domain/OutputCleanup.cs`、`Infrastructure/Files/OutputDirectoryScanner.cs`、`Application/OutputCleanupService.cs`、`Presentation/Http/OutputCleanupEndpoints.cs`：全控活跃页 POST `/api/projects/output-cleanup/preview`（`{ project, days }`）与 `/clean`（`{ project, days, token, paths }`）。扫描跳过符号链接/重解析点并限制最大遍历量，自动区分 `clean`（已释放 `.ff-cache`、临时构建目录与子目录、动态版本包）、`confirm`（其余任务内容与未分类项）、`keep`（固定命名发布包、`.release-work`、未释放 `.ff-cache` 及 `WorkbenchStore.OutputReferences()` / `ScratchReferences()` 命中项）。删除时复验预览 token 与安全相对路径，先删子路径并清理只读属性（非链接）。
 
 ## 群聊驱动的申请与审批
 

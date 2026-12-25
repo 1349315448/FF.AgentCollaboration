@@ -275,6 +275,7 @@ internal static class WorkbenchHost
             }
             await next(context);
         });
+        app.Use(ApiEtagMiddleware.InvokeAsync);
         app.UseDefaultFiles();
         app.UseStaticFiles(new StaticFileOptions
         {
@@ -282,6 +283,11 @@ internal static class WorkbenchHost
                 // 受管更新后资源文件名会变，入口页不能复用上一版本的脚本地址。
                 if(asset.File.Name.Equals("index.html",StringComparison.OrdinalIgnoreCase))
                     asset.Context.Response.Headers.CacheControl="no-store";
+                else if(asset.Context.Request.Path.StartsWithSegments("/assets") &&
+                    System.Text.RegularExpressions.Regex.IsMatch(asset.File.Name,@"-[A-Za-z0-9_-]{8,}\.(?:js|css|webp|svg|woff2?)$"))
+                    asset.Context.Response.Headers.CacheControl="public, max-age=31536000, immutable";
+                else if(asset.Context.Request.Path.StartsWithSegments("/vendor"))
+                    asset.Context.Response.Headers.CacheControl="public, max-age=604800";
             }
         });
 

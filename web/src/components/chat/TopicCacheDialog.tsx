@@ -1,103 +1,301 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Topic } from "../../store/workbenchStore";
-import { cleanCache, previewCache, type CachePreview } from "../../services/topicCache";
+import {
+  cleanOutputCleanup,
+  previewOutputCleanup,
+  type OutputCleanupCategory,
+  type OutputCleanupPreview,
+  type OutputCleanupResult
+} from "../../services/topicCache";
 import "../../styles/topicCache.css";
 
-function size(bytes:number) {
-  if (bytes<1024) return bytes+" B";
-  const unit=Math.min(4,Math.floor(Math.log(bytes)/Math.log(1024)));
-  return (bytes/1024**unit).toFixed(1)+" "+["B","KB","MB","GB","TB"][unit];
+type Filter = "all" | OutputCleanupCategory;
+
+function size(bytes: number) {
+  if (bytes < 1024) return bytes + " B";
+  const unit = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return (bytes / 1024 ** unit).toFixed(1) + " " + ["B", "KB", "MB", "GB", "TB"][unit];
 }
 
-export function TopicCacheDialog({topic,close}:{topic:Topic;close:()=>void}) {
-  const dialog=useRef<HTMLDialogElement>(null);
-  const [days,setDays]=useState(30);
-  const [revision,setRevision]=useState(0);
-  const [preview,setPreview]=useState<CachePreview>();
-  const [error,setError]=useState("");
-  const [result,setResult]=useState("");
-  const [confirm,setConfirm]=useState(false);
-  const [armed,setArmed]=useState(false);
-  useEffect(()=>{
-    if (!confirm) {setArmed(false);return;}
-    const timer=setTimeout(()=>setArmed(true),400);
-    return ()=>clearTimeout(timer);
-  },[confirm]);
-  const [busy,setBusy]=useState(false);
-  useEffect(()=>{dialog.current?.showModal();},[]);
-  useEffect(()=>{
-    const controller=new AbortController();
-    const {signal}=controller;
-    previewCache(topic.id,days,signal).then(data=>{
-      if (!signal.aborted) setPreview(data);
-    }).catch(e=>{if (!signal.aborted) setError(e.message);});
-    return ()=>controller.abort();
-  },[topic.id,days,revision]);
+const categoryMeta: Record<OutputCleanupCategory, { label: string }> = {
+  clean: { label: "建议清理" },
+  confirm: { label: "需确认" },
+  keep: { label: "固定保留" }
+};
 
-  function reload(range:number) {
+export function TopicCacheDialog({
+  topic,
+  project: explicitProject,
+  close
+}: {
+  topic?: Topic;
+  project?: string;
+  close: () => void;
+}) {
+  const project = explicitProject ?? topic?.project ?? "";
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [days, setDays] = useState(0);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [revision, setRevision] = useState(0);
+  const [preview, setPreview] = useState<OutputCleanupPreview>();
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [error, setError] = useState("");
+  const [result, setResult] = useState<OutputCleanupResult>();
+  const [confirm, setConfirm] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!confirm) { setArmed(false); return; }
+    const timer = setTimeout(() => setArmed(true), 400);
+    return () => clearTimeout(timer);
+  }, [confirm]);
+
+  useEffect(() => { dialog.current?.showModal(); }, []);
+
+  useEffect(() => {
+    if (!project) { setError("请先选择一个项目"); return; }
+    const controller = new AbortController();
+    const { signal } = controller;
     setPreview(undefined);
-    setConfirm(false);
-    setResult("");
+    setSelected(new Set());
     setError("");
-    setDays(range);
-    setRevision(v=>v+1);
+    previewOutputCleanup(project, days, signal).then(data => {
+      if (signal.aborted) return;
+      setPreview(data);
+      setSelected(new Set(data.items.filter(item => item.defaultSelected && item.category !== "keep").map(item => item.path)));
+    }).catch(e => {
+      if (!signal.aborted) setError(e instanceof Error ? e.message : "扫描 output 目录失败");
+    });
+    return () => controller.abort();
+  }, [project, days, revision]);
+
+  function reload(nextDays = days) {
+    setConfirm(false);
+    setResult(undefined);
+    setError("");
+    setDays(nextDays);
+    setRevision(v => v + 1);
   }
 
-  async function clean() {
-    if (!preview?.count || busy || !confirm || !armed) return;
+  const visibleItems = useMemo(() => {
+    if (!preview) return [];
+    return filter === "all" ? preview.items : preview.items.filter(item => item.category === filter);
+  }, [preview, filter]);
+
+  const selectedItems = useMemo(() => {
+    if (!preview) return [];
+    return preview.items.filter(item => selected.has(item.path) && item.category !== "keep");
+  }, [preview, selected]);
+
+  const selectedBytes = useMemo(
+    () => selectedItems.reduce((sum, item) => sum + item.bytes, 0),
+    [selectedItems]
+  );
+
+  function toggleItem(path: string) {
+    setSelected(prev => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }
+
+  function selectRecommended() {
+    if (!preview) return;
+    setSelected(new Set(preview.items.filter(item => item.category === "clean").map(item => item.path)));
+  }
+
+  function clearSelection() {
+    setSelected(new Set());
+  }
+
+  async function runClean() {
+    if (!preview || !selectedItems.length || busy || !confirm || !armed) return;
     setBusy(true);
     try {
-      const done=await cleanCache(topic.id,preview);
-      setResult("已清理 "+done.count+" 个文件，共 "+size(done.bytes)+(done.failed?"。另有 "+done.failed+" 个文件变化或无法移除，已跳过。":"。"));
+      const done = await cleanOutputCleanup(
+        project,
+        days,
+        preview.token,
+        selectedItems.map(item => item.path)
+      );
+      setResult(done);
     } catch (e) {
-      setError(e instanceof Error?e.message:"清理结果未确认，请重新预览");
+      setError(e instanceof Error ? e.message : "清理结果未确认，请重新扫描");
     } finally {
       setPreview(undefined);
       setConfirm(false);
+      setSelected(new Set());
       setBusy(false);
     }
   }
 
-  return <dialog ref={dialog} className="ui-dialog ui-dialog--medium topic-cache" aria-labelledby="cache-title"
-    onClose={close} onCancel={event=>{if (busy) event.preventDefault();}}>
-    <header className="dialog-header">
-      <h2 id="cache-title">物理缓存清理</h2>
-      <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}>×</button>
-    </header>
-    <div className="dialog-body">
-      <div className="cache-scope">
-        <strong>{topic.name}</strong>
-        <select aria-label="最近修改时间" value={days} disabled={busy||confirm} onChange={e=>reload(Number(e.target.value))}>
-          {[30,15,7,0].map(d=><option value={d} key={d}>{d?d+" 天前":"全部可清理项"}</option>)}
-        </select>
+  const folderLabel = preview?.folder ?? (project ? `${project.replace(/[\\/]+$/, "")}/output` : "output");
+
+  return (
+    <dialog
+      ref={dialog}
+      className="ui-dialog ui-dialog--large topic-cache"
+      aria-labelledby="cache-title"
+      onClose={close}
+      onCancel={event => { if (busy) event.preventDefault(); }}
+    >
+      <header className="dialog-header">
+        <div>
+          <h2 id="cache-title">项目输出空间清理（output）</h2>
+          <small className="cache-folder" title={folderLabel}>{folderLabel}</small>
+        </div>
+        <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}>×</button>
+      </header>
+      <div className="dialog-body">
+        <div className="cache-scope">
+          <p className="cache-intro">按项目全量扫描 <code>output/</code>：动态版本包与临时构建可清，固定命名发布包及引用项自动保护。</p>
+          <select aria-label="最后修改时间筛选" value={days} disabled={busy || confirm} onChange={e => reload(Number(e.target.value))}>
+            <option value={0}>全部时间</option>
+            <option value={7}>7 天前</option>
+            <option value={15}>15 天前</option>
+            <option value={30}>30 天前</option>
+          </select>
+        </div>
+
+        {error ? (
+          <p role="alert" className="cache-error">{error}</p>
+        ) : result ? (
+          <div className="cache-result" role="status">
+            <strong>
+              已删除 {result.deleted} 项，释放 {size(result.freedBytes)}
+              {result.failed ? `；另有 ${result.failed} 项删除失败或已跳过。` : "。"}
+            </strong>
+            {result.errors.length > 0 && (
+              <ul className="cache-error-list">
+                {result.errors.map(err => <li key={err}>{err}</li>)}
+              </ul>
+            )}
+          </div>
+        ) : !preview ? (
+          <p role="status" className="cache-loading">正在扫描项目 output 目录…</p>
+        ) : (
+          <>
+            <div className="cache-summary" role="status">
+              <div className="cache-tabs" role="tablist" aria-label="分类筛选">
+                {([
+                  ["all", "全部", preview.items.length, preview.totalBytes],
+                  ["clean", "建议清理", preview.cleanCount, preview.cleanBytes],
+                  ["confirm", "需确认", preview.confirmCount, preview.confirmBytes],
+                  ["keep", "固定保留", preview.keepCount, preview.keepBytes]
+                ] as const).map(([key, label, count, bytes]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    className={`cache-tab cache-tab--${key}`}
+                    aria-selected={filter === key}
+                    disabled={confirm}
+                    onClick={() => setFilter(key)}
+                  >
+                    <span>{label}</span>
+                    <small>{count} · {size(bytes)}</small>
+                  </button>
+                ))}
+              </div>
+              <div className="cache-quick">
+                <button type="button" className="text-button" disabled={busy || confirm || !preview.cleanCount} onClick={selectRecommended}>
+                  全选建议清理
+                </button>
+                <button type="button" className="text-button" disabled={busy || confirm || !selectedItems.length} onClick={clearSelection}>
+                  取消全选
+                </button>
+              </div>
+            </div>
+
+            {preview.truncated && (
+              <p className="cache-note">目录文件数量较多，已按上限采样展示部分结果，请分批清理后再扫描。</p>
+            )}
+
+            {visibleItems.length === 0 ? (
+              <div className="cache-empty">当前筛选下没有项目输出条目。</div>
+            ) : (
+              <ul className="cache-list" aria-label="项目输出条目">
+                {visibleItems.map(item => {
+                  const locked = item.category === "keep";
+                  const checked = !locked && selected.has(item.path);
+                  return (
+                    <li key={item.path} className={`cache-row cache-row--${item.category}`} data-selected={checked || undefined}>
+                      <label className="cache-row-label">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={locked || busy || confirm}
+                          onChange={() => toggleItem(item.path)}
+                          aria-label={`选择 ${item.path}`}
+                        />
+                        <span className="cache-row-main">
+                          <span className="cache-row-top">
+                            <code className="cache-row-path" title={item.path}>{item.path}</code>
+                            <span className={`cache-badge cache-badge--${item.category}`}>
+                              {categoryMeta[item.category].label}
+                            </span>
+                          </span>
+                          <span className="cache-row-meta">
+                            <span>{item.reason}</span>
+                            <span>·</span>
+                            <span>{item.isDirectory ? `${item.fileCount} 个文件` : "单文件"}</span>
+                            <span>·</span>
+                            <span>{new Date(item.modifiedUtc).toLocaleDateString()}</span>
+                          </span>
+                        </span>
+                        <b className="cache-row-size">{size(item.bytes)}</b>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
       </div>
-      <p>只清理本组已释放、无引用的项目临时文件，按文件最后修改时间筛选。保留聊天和历史。</p>
-      {error?<p role="alert">{error}</p>:result?<strong role="status">{result}</strong>:!preview?
-        <p role="status">正在核对缓存…</p>:<>
-        <div className="cache-total" role="status"><strong>{preview.count?"可清理 "+preview.count+" 个文件":"没有可清理的文件"}</strong>
-          <b>{size(preview.bytes)}</b></div>
-        <code>{preview.folder}</code>
-        {!!preview.count && <details><summary>查看文件明细</summary>
-          {preview.files.map(file=><div className="cache-entry" key={file.name}>
-            <code>{file.name}</code><span>{new Date(file.modifiedUtc).toLocaleString()} · {size(file.bytes)}</span>
-          </div>)}
-        </details>}
-        <section><strong>已跳过</strong>
-          {preview.skipped.map(item=><p key={item.reason}>{item.reason} · {item.count} 个</p>)}
-          <p>旧版混用目录和未登记文件无法确认归属或用途，未纳入。其他小组、发布包、验收资料和依赖不清理。</p>
-        </section>
-      </>}
-    </div>
-    <footer className="dialog-footer">
-      {confirm && preview?<div className="cache-confirm">
-        <strong role="alert">永久删除「{preview.group}」{days?days+" 天前的":"全部可清理的"} {preview.count} 个缓存文件（{size(preview.bytes)}）？此操作无法撤销。</strong>
-        <button type="button" className="ui-button ui-button--danger" disabled={busy||!armed} onClick={clean}>{busy?"正在清理…":"确认删除"}</button>
-        <button type="button" className="ui-button" disabled={busy} onClick={()=>setConfirm(false)}>返回</button>
-      </div>:<>
-        <button type="button" className="ui-button" onClick={close}>关闭</button>
-        {error||result?<button type="button" className="ui-button" onClick={()=>reload(days)}>重新预览</button>:
-          <button type="button" className="ui-button ui-button--primary" disabled={!preview?.count} onClick={()=>setConfirm(true)}>清理缓存</button>}
-      </>}
-    </footer>
-  </dialog>;
+
+      <footer className="dialog-footer cache-footer">
+        {confirm && preview ? (
+          <div className="cache-confirm">
+            <strong role="alert">
+              永久删除以下 {selectedItems.length} 项（共 {size(selectedBytes)}）？此操作无法撤销。
+            </strong>
+            <div className="cache-confirm-paths">
+              {selectedItems.map(item => <code key={item.path}>{item.path} ({size(item.bytes)})</code>)}
+            </div>
+            <div className="cache-confirm-actions">
+              <button type="button" className="ui-button" disabled={busy} onClick={() => setConfirm(false)}>返回</button>
+              <button type="button" className="ui-button ui-button--danger" disabled={busy || !armed} onClick={runClean}>
+                {busy ? "正在清理…" : "确认删除"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <span className="cache-selection-stat">
+              {preview && !result && !error ? `已选 ${selectedItems.length} 项 · ${size(selectedBytes)}` : ""}
+            </span>
+            <div className="cache-footer-actions">
+              <button type="button" className="ui-button" onClick={close}>关闭</button>
+              {error || result ? (
+                <button type="button" className="ui-button ui-button--primary" onClick={() => reload(days)}>重新扫描</button>
+              ) : (
+                <button
+                  type="button"
+                  className="ui-button ui-button--danger"
+                  disabled={!preview || !selectedItems.length}
+                  onClick={() => setConfirm(true)}
+                >
+                  删除所选
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </footer>
+    </dialog>
+  );
 }

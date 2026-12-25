@@ -141,7 +141,8 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
   useLayoutEffect(()=>{
     const control = new AbortController();
     let task:Promise<boolean>|undefined, pending=false, scheduled:number|undefined;
-    let lastSuccess=false, failures=0, manualPending=false, waiting=false;
+    let lastSuccess=false, lastSuccessAt=0, failures=0, manualPending=false, waiting=false;
+    let trailing:number|undefined;
     let retry:number|undefined;
     let retryable=false, showFailure=false;
     const scheduleRetry=()=>{
@@ -164,6 +165,8 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
           try {
             await sync(control.signal);
             failures=0;
+            lastSuccessAt=Date.now();
+            window.clearTimeout(trailing);trailing=undefined;
             waiting=retryable=showFailure=false;
             if(!control.signal.aborted)setSyncError("");
             success=true;
@@ -200,8 +203,13 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
       if(task){pending=true;return;}
       if(scheduled==null)scheduled=window.setTimeout(()=>{void read();},160);
     };
-    const onResume=()=>{if(document.visibilityState==="visible") void read(true);};
-    const onOnline=()=>void read(true);
+    const scheduleTrailing=()=>{
+      const elapsed=Date.now()-lastSuccessAt;
+      if(elapsed>=1000){void read(true);return;}
+      if(trailing===undefined)trailing=window.setTimeout(()=>{trailing=undefined;void read(true);},1000-elapsed);
+    };
+    const onResume=()=>{if(document.visibilityState==="visible")scheduleTrailing();};
+    const onOnline=scheduleTrailing;
     const settle=async()=>{
       while(!control.signal.aborted && (task || scheduled!=null)){
         if(!await (task ?? read(true)))return false;
@@ -214,7 +222,7 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
     document.addEventListener("visibilitychange",onResume);
     window.addEventListener("online",onOnline);
     return ()=>{
-      control.abort();window.clearTimeout(scheduled);window.clearTimeout(retry);
+      control.abort();window.clearTimeout(scheduled);window.clearTimeout(retry);window.clearTimeout(trailing);
       if(chatReads.get(topic.id)===reads)chatReads.delete(topic.id);
       window.removeEventListener("ff:state-changed",onStateChanged);
       document.removeEventListener("visibilitychange",onResume);

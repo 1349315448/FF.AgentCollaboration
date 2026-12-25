@@ -356,7 +356,7 @@ test("remote chat and pane attachments use page-read chunks, independent of fetc
       }
     };
   });
-  const window={location:{origin,search:"?tab=bound&upload=1"},parent:{
+  const window={location:{origin,search:"?tab=bound&upload=1"},addEventListener(){},removeEventListener(){},parent:{
     postMessage:(data,target,ports)=>gate.fromChild(data,ports,undefined,target),
   }};
   const upload={};

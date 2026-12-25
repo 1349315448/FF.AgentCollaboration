@@ -19,6 +19,8 @@ let retrySnapshot;
 let stateFailures = 0;
 let retryPortalSync;
 let portalSyncVersion = 0;
+let portalRetryAttempts = 0;
+let portalSyncInFlight = false;
 let workbenchStarted = false;
 window.addEventListener("ff:page-retired", () => {
   portalSyncVersion++;
@@ -90,33 +92,47 @@ function refresh() {
 }
 
 async function syncPortal(reconnect = false) {
+  const hasWarmSnapshot = reconnect && !!snapshot;
+  if (hasWarmSnapshot && portalSyncInFlight) return;
   const version = ++portalSyncVersion;
   const current = () => !pageRetired && version === portalSyncVersion;
   clearTimeout(retrySnapshot);
   clearTimeout(retryPortalSync);
-  document.body.dataset.portalStage = "state";
-  document.body.setAttribute("data-starting", "");
-  if (reconnect) await refreshing;
-  if (!current()) return;
-  let state = await refresh();
-  const topic = selectedTopicId;
-  // The first snapshot can select a topic whose timeline needs a scoped request.
-  if (state && topic && snapshot.timelineTopic !== topic && current()) state = await refresh();
-  if (!current()) return;
-  const reads = topic && chatReads.get(topic);
-  if (state && reads && snapshot.timelineTopic === topic) document.body.dataset.portalStage = "chat";
-  const synced = state && (!topic || (snapshot.timelineTopic === topic &&
-    await (reconnect ? reads?.refresh(true) : reads?.initial)));
-  const pendingState = nextRefresh ?? refreshing;
-  // A state event can schedule a delayed chat read while the snapshot is in flight.
-  const settled = synced && (!pendingState || await pendingState) &&
-    (!topic || (reads === chatReads.get(topic) && await reads.settle()));
-  if (!current()) return;
-  if (selectedTopicId === topic && (settled || (state && reads?.showFailure && reads===chatReads.get(topic)))) {
-    document.body.removeAttribute("data-starting");
-    if (!settled) reads.scheduleRetry();
+  portalSyncInFlight = true;
+  try {
+    // Reconnect with an existing snapshot keeps the UI interactive while ETag/304 revalidates in the background.
+    if (!hasWarmSnapshot) {
+      document.body.dataset.portalStage = "state";
+      document.body.setAttribute("data-starting", "");
+    }
+    if (reconnect) await refreshing;
+    if (!current()) return;
+    let state = await refresh();
+    const topic = selectedTopicId;
+    // The first snapshot can select a topic whose timeline needs a scoped request.
+    if (state && topic && snapshot.timelineTopic !== topic && current()) state = await refresh();
+    if (!current()) return;
+    const reads = topic && chatReads.get(topic);
+    if (!hasWarmSnapshot && state && reads && snapshot.timelineTopic === topic) document.body.dataset.portalStage = "chat";
+    const synced = state && (!topic || (snapshot.timelineTopic === topic &&
+      await (reconnect ? reads?.refresh(!hasWarmSnapshot) : reads?.initial)));
+    const pendingState = nextRefresh ?? refreshing;
+    // A state event can schedule a delayed chat read while the snapshot is in flight.
+    const settled = synced && (!pendingState || await pendingState) &&
+      (!topic || (reads === chatReads.get(topic) && await reads.settle()));
+    if (!current()) return;
+    if (selectedTopicId === topic && (settled || (state && reads?.showFailure && reads===chatReads.get(topic)))) {
+      portalRetryAttempts = 0;
+      document.body.removeAttribute("data-starting");
+      if (!settled) reads.scheduleRetry();
+    }
+    else if (document.body.hasAttribute("data-starting")) {
+      const delay = Math.min(12000, 3000 * 2 ** portalRetryAttempts++);
+      retryPortalSync = setTimeout(() => { void syncPortal(true); }, delay);
+    }
+  } finally {
+    if (version === portalSyncVersion) portalSyncInFlight = false;
   }
-  else if (document.body.hasAttribute("data-starting")) retryPortalSync = setTimeout(() => { void syncPortal(true); }, 3000);
 }
 
 function normalizeActivities(data) {

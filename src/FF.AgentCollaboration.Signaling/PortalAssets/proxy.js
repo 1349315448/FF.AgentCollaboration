@@ -20,18 +20,52 @@ function restoreBoundary(headers, prefix) {
     headers["content-type"]="multipart/form-data; boundary="+boundary;
 }
 
-// Synthetic SW responses bypass the network HTTP cache. Keep only complete hashed
-// static GETs for this gate and tab, bounded across all attached workbenches.
+// Synthetic SW responses bypass the network HTTP cache. Keep hashed immutable /assets/*
+// strictly isolated per gate and tab in memory + optional Cache Storage (serialized cap).
+// Unhashed /vendor/* stays in memory only and refreshes cleanly on reload.
 const assets=new Map();
+const STATIC_CACHE="ff-portal-static-v1";
+const MAX_STATIC_CACHE=160;
 let retained=0;
+let cacheWriteChain=Promise.resolve();
+function staticCacheUrl(key) {
+  return self.location.origin+"/__ff_portal_static/"+encodeURIComponent(key);
+}
+async function readPersistentAsset(key) {
+  if(typeof caches==="undefined")return null;
+  try {
+    const cache=await caches.open(STATIC_CACHE);
+    const hit=await cache.match(staticCacheUrl(key));
+    return hit || null;
+  } catch { return null; }
+}
+function writePersistentAsset(key, blob, headers) {
+  if(typeof caches==="undefined")return;
+  cacheWriteChain=cacheWriteChain.then(async()=>{
+    const cache=await caches.open(STATIC_CACHE);
+    const target=staticCacheUrl(key);
+    await cache.put(target, new Response(blob,{headers}));
+    const keys=await cache.keys();
+    while(keys.length>MAX_STATIC_CACHE){
+      const oldest=keys.shift();
+      if(oldest)await cache.delete(oldest);
+    }
+  }).catch(()=>{ /* Private mode or quota limit; keep memory cache only. */ });
+}
 async function proxy(request, parent, tab, path) {
   const get=request.method==="GET";
-  const hashed=get && /^\/assets\/[\w.-]+-[\w-]{8,}\.(?:js|css|webp|svg)$/.test(path);
+  const hashed=get && /^\/assets\/[\w.-]+-[\w-]{8,}\.(?:js|css|webp|svg|woff2?)$/.test(path);
   const vendor=get && /^\/vendor\/[\w./-]+$/.test(path) && !path.includes("..");
-  const key=hashed && parent.id+":"+tab+":"+path;
-  const cached=key && assets.get(key);
-  if(cached && request.cache!=="reload" && request.cache!=="no-store" && !request.headers.has("range")){
+  const staticOk=hashed || vendor;
+  const key=staticOk && parent.id+":"+tab+":"+path;
+  const allowCache=key && request.cache!=="reload" && request.cache!=="no-store" && !request.headers.has("range");
+  const cached=allowCache && assets.get(key);
+  if(cached){
     return new Response(cached.blob,{headers:cached.headers});
+  }
+  if(allowCache && hashed){
+    const persisted=await readPersistentAsset(key);
+    if(persisted)return persisted;
   }
   let parts,assetHeaders,size=0;
   const canUpload=request.method!=="GET" && request.method!=="HEAD";
@@ -87,6 +121,9 @@ async function proxy(request, parent, tab, path) {
       if(hashed && data.status===200 && !headers.has("Content-Range")){
         headers.set("Cache-Control","private, max-age=31536000, immutable");
         if(request.cache!=="no-store"){parts=[];assetHeaders=headers;}
+      }else if(vendor && data.status===200 && !headers.has("Content-Range") && request.cache!=="no-store"){
+        if(!headers.has("Cache-Control"))headers.set("Cache-Control","private, max-age=604800");
+        if(!/no-store/i.test(headers.get("Cache-Control")||"")){parts=[];assetHeaders=headers;}
       }else if(!vendor || data.status!==200 || !headers.has("Cache-Control")){
         headers.set("Cache-Control","no-store");
       }
@@ -105,14 +142,18 @@ async function proxy(request, parent, tab, path) {
       }
     } else if (data.type === "end" || data.type === "error") {
       if (!responded) respond(new Response(null,{status:502}));
-      if(parts && data.type==="end" && size && !assets.has(key)){
+      if(parts && data.type==="end" && size){
+        const prev=assets.get(key);
+        if(prev){retained-=prev.blob.size;assets.delete(key);}
         while(retained+size>16*1024*1024 || assets.size>=128){
           const first=assets.keys().next().value;
           retained-=assets.get(first).blob.size;
           assets.delete(first);
         }
-        assets.set(key,{blob:new Blob(parts),headers:assetHeaders});
+        const blob=new Blob(parts);
+        assets.set(key,{blob,headers:assetHeaders});
         retained+=size;
+        if(hashed)writePersistentAsset(key,blob,assetHeaders);
       }
       finishBody(data.type === "error" ? new Error("远程连接中断") : undefined);
       stop(false);
