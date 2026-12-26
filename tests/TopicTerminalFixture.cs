@@ -75,7 +75,7 @@ class TopicTerminalFixture
         if (args.Contains("--help") || args.Contains("--stdio")) { WorkbenchEngineFixture.Main(args); return; }
         if (args.Contains("app-server")) { WorkbenchEngineFixture.AppServer(); return; }
         if (args.Contains("--headless")) { WorkbenchEngineFixture.Main(args); return; }
-        if (args.Contains("--acp")) { WorkbenchEngineFixture.Main(args); return; }
+        if (args.Contains("--acp") || args.Contains("hold-lock")) { WorkbenchEngineFixture.Main(args); return; }
         File.WriteAllLines("terminal-launch.txt", args);
         File.AppendAllText("terminal-pids.txt", System.Diagnostics.Process.GetCurrentProcess().Id + Environment.NewLine);
         if (File.Exists("routing-timeout.fixture"))

@@ -110,7 +110,7 @@ class WorkbenchEngineFixture
             Console.WriteLine("MODEL\nauto\nlite");
             return 0;
         }
-        if (args.Length == 1 && args[0] == "--acp")
+        if (args.Length > 0 && args[0] == "--acp" && (args.Length == 1 || (args.Length == 3 && args[1] == "--allowedTools")))
         {
             if (!Console.ReadLine().Contains("initialize")) return 1;
             Console.WriteLine("{\"id\":1,\"result\":{\"protocolVersion\":1}}");

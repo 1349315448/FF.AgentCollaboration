@@ -285,6 +285,8 @@ internal sealed class KnowledgeIndex : IDisposable
 
         string fragment = fts.Length == 0 ? "substr(f.body,1,240)" : "snippet(knowledge_fts,-1,'','',' … ',20)";
         string order = fts.Length == 0 ? "" : "bm25(knowledge_fts),";
+        if (recordsPrefix == null && terms.Length == 0 && (query.Keywords == null || query.Keywords.Length == 0))
+            order += "CASE WHEN d.scope='topic' AND instr(lower(d.path),'/records/')>0 THEN 1 ELSE 0 END,";
         order += recordsPrefix == null ? "d.updated_at DESC," : "d.created_at DESC,d.document_id DESC,";
         using var command = Command($"""
             SELECT d.path,d.scope,d.topic_id,d.agent_id,d.title,d.theme,d.keywords,d.owner,d.status,{fragment},d.updated_at
