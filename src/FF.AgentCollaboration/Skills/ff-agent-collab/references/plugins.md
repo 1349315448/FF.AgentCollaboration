@@ -61,7 +61,9 @@ MCP 用 `collab_call` 执行同名下划线命令。传入 `arguments` 对象。
 只对用户指定的非生产连接使用 ff-database-tools。通过 list_plugin_tools 读取当前工具定义。用 test_connection 核对实际服务器和库，拒绝接收明文连接串。脚本须在项目 .project-knowledge/db-scripts 下。先 preview_script，提示用户用卡片「查看文件」核对文件，再原样传 execution 给 execute_script。确认只对该次请求有效。禁止代批、自动重试或把生产库绑定到插件。
 
 
-工作台发布插件 1.2.0 的 `release_plan` 先预检，再原参数附加 `planId` 提交。仅合并本次未允许的步骤，等待原卡，拒绝或变化即停。打包、两种签名、提交推送、工作台公开与信令公开分别授权，指定服务器更新仍在信令更新插件单独授权。详见发布插件技能。
+工作台发布插件 1.2.0 和 1.3.0 的 `release_plan` 先预检，再原参数附加 `planId` 提交。仅合并本次未允许的步骤，等待原卡，拒绝或变化即停。打包、两种签名、提交推送、工作台公开与信令公开分别授权，指定服务器更新仍在信令更新插件单独授权。详见发布插件技能。
+
+清理 GitHub 历史发布须使用配套宿主和发布插件 1.3.0。通过 `call_plugin_tool` 调 `ff-workbench-release` 的 `workbench-release` 服务、`clean_github_releases` 工具。`workbenchMin`、`signalingMin` 分别指定工作台、信令最低保留版本，至少填一项，含本版，未填的产品全部保留。先预览，再经用户明确要求以原参数附加 `planId` 申请一张汇总卡。逐次确认，不走长期授权。拒绝、变化或失败即停，结果不明先核实，禁止自动重试。只删所列 Release 及附件，不删标签、源码或本地文件。
 
 ### 多步操作接入
 

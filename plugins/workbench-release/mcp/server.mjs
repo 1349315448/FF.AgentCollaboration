@@ -1,6 +1,7 @@
 import { serve, tool, assert } from './stdio.mjs';
 import { prepare, summary, verifyLocal } from './manifest.mjs';
 import { publish, verifyUrls, planDirectory, commitPush } from './github.mjs';
+import { cleanHistory } from './history.mjs';
 import { cleanReleaseCache } from './cache.mjs';
 
 const directory = { type: 'string', description: '固定产物目录，默认当前项目的 output' };
@@ -16,7 +17,10 @@ function planned(product,args) {
   return publish({...args,directory:planDirectory(product,args.version)});
 }
 
-await serve('workbench-release', '1.2.0', {
+await serve('workbench-release', '1.3.0', {
+  clean_github_releases: tool('盘点绑定仓库的历史发布。至少填写一种最低保留版（含），不填的产品不动。提交原参数及 planId 申请一次确认，不删 Git 标签。', {
+    workbenchMin:version, signalingMin:version, planId:text,
+  }, [], cleanHistory),
   release_plan: tool('预检发布计划。steps 按顺序用逗号连接操作原名，提交时原样附加 planId，公开需 commit。', {
     ...plan, steps:text, commit:text, planId:text,
   }, ['version','product','notes','steps'],host),

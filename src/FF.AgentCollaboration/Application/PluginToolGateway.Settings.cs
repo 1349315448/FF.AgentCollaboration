@@ -78,7 +78,7 @@ internal sealed partial class PluginToolGateway
             foreach(var item in result["tools"]!.AsArray())
             {
                 string tool=(string)item!["name"]!;
-                if(PlanPlugin(audience.Plugin) && tool==ReleaseInputs.Tool) continue;
+                if(PlanPlugin(audience.Plugin) && tool is ReleaseInputs.Tool or CleanupTool) continue;
                 if(tool!=audience.Plugin.Manifest.Profiles?.ListTool) {
                     var key=new ToolName(name,tool);
                     if(!string.IsNullOrEmpty(names.GetValueOrDefault(key))) continue;

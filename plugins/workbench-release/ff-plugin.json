@@ -1,8 +1,8 @@
 {
   "id": "ff-workbench-release",
   "name": "工作台版本发布",
-  "version": "1.2.0",
-  "description": "按计划打包、签署、推送及发布工作台与信令。",
+  "version": "1.3.0",
+  "description": "按计划打包、签署、推送及发布工作台与信令，按版本预览并逐次确认清理历史发布。",
   "requiredSecrets": [
     {"name": "GITHUB_TOKEN", "kind": "text", "description": "在 GitHub 官方 https://github.com/settings/personal-access-tokens/new 创建 Fine-grained Token。先选 Only select repositories 并勾选发布仓库，再展开 Repository permissions（或点 Add permissions），将 Contents 设为 Read and write。把令牌填入群聊密钥卡片并保存。"}
   ],

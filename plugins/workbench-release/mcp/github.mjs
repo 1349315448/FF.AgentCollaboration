@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { realpath, lstat, readFile } from 'node:fs/promises';
 import { releaseDirectory, repository } from './manifest.mjs';
-import { assert, versionNumber } from './stdio.mjs';
+import { assert, versionNumber, ToolError } from './stdio.mjs';
 import { manifestLimit, publicUrl, signedName, verifyEnvelope, verifyLocal, summary } from './manifest.mjs';
 
 const api = 'https://api.github.com';
@@ -22,7 +22,7 @@ async function readBounded(response, limit) {
   return Buffer.concat(chunks, count);
 }
 
-function github(repo) {
+export function github(repo) {
   const token = process.env.GITHUB_TOKEN;
   assert(typeof token === 'string' && token.trim() && !/[\s\x00-\x1f]/.test(token), '请通过密钥卡片绑定 GITHUB_TOKEN');
   const headers = {
@@ -30,7 +30,7 @@ function github(repo) {
     'x-github-api-version': '2022-11-28', 'user-agent': 'FF-AgentCollaboration-Release/1.0',
   };
   const path = '/repos/' + repo;
-  async function send(url, options = {}, allowed = [200], timeout = 15000) {
+  async function send(url, options = {}, allowed = [200], timeout = 15000, page = false) {
     const response = await fetch(url, {
       ...options, headers: { ...headers, ...options.headers }, redirect: 'error', signal: AbortSignal.timeout(timeout),
     });
@@ -40,11 +40,17 @@ function github(repo) {
     }
     if (!allowed.includes(response.status)) {
       await response.body?.cancel();
-      assert(false, 'GitHub 请求失败（HTTP ' + response.status + '）');
+      throw Object.assign(new ToolError('GitHub 请求失败（HTTP ' + response.status + '）'), {status:response.status});
     }
-    return JSON.parse((await readBounded(response, 4 * 1024 * 1024)).toString('utf8'));
+    if (response.status === 204) return;
+    const data = JSON.parse((await readBounded(response, 4 * 1024 * 1024)).toString('utf8'));
+    if (page) return { data, more: /rel="next"/i.test(response.headers.get('link') || '') };
+    return data;
   }
   return {
+    // Never follow a server-supplied pagination URL with the bound token.
+    releases: page => send(api + path + '/releases?per_page=100&page=' + page, {}, [200], 15000, true),
+    removeRelease: id => send(api + path + '/releases/' + id, {method:'DELETE'}, [204]),
     optional: route => send(api + path + route, {}, [200,404]),
     get: route => send(api + path + route),
     change: (route, method, body, status) => send(api + path + route, {

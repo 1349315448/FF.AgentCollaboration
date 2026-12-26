@@ -10,7 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGINS = {
-    "workbench-release": ["manifest.mjs", "github.mjs", "cache.mjs"],
+    "workbench-release": ["manifest.mjs", "github.mjs", "cache.mjs", "history.mjs"],
     "signaling-updater": [],
 }
 

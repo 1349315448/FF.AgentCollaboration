@@ -24,7 +24,7 @@ from ops_plugin_fixture import REPO, github, openssl, signaling, wait_for
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE, SIGNAL = "ff-workbench-release", "ff-signaling-updater"
-PLUGIN_VERSION = {SIGNAL:"1.0.1",RELEASE:"1.2.0"}
+PLUGIN_VERSION = {SIGNAL:"1.0.1",RELEASE:"1.3.0"}
 VERSION = "1.0.50"
 PACKAGE_NAMES = ["FF.AgentCollaboration-win-x64.zip", *(
     f"FF.AgentCollaboration-{rid}.tar.gz" for rid in ("linux-x64", "linux-arm64"))]
@@ -98,7 +98,7 @@ def signed_payload(directory, private):
 
 def verify_release(call, tools, project, private, approve, github_state):
     assert tools == {"prepare_release_manifest","verify_signed_manifest","publish_github_release","verify_release_urls",
-                     "clean_release_cache","release_plan","package_local","git_commit_push","sign_offline",
+                     "clean_release_cache","clean_github_releases","release_plan","package_local","git_commit_push","sign_offline",
                      "sign_online","publish_signaling_release"}
     calls, release, assets, faults = github_state
     directory = project / "output"

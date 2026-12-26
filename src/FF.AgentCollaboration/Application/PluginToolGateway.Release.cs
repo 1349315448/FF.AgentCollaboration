@@ -12,13 +12,15 @@ internal sealed partial class PluginToolGateway
     private readonly Dictionary<string,Plan> plans=new();
     private readonly SemaphoreSlim releasing=new(1,1);
     private static bool PlanPlugin(ManagedPlugin p) =>
-        p.Manifest.Id==ReleaseInputs.Plugin && p.Manifest.Version=="1.2.0";
+        p.Manifest.Id==ReleaseInputs.Plugin && p.Manifest.Version is "1.2.0" or "1.3.0";
 
     // Release capabilities are host privileges. An unrelated import with a matching ID must not acquire them.
     private static void VerifyReleaseCode(string root,ManagedPlugin plugin)
     {
         PluginArchive.VerifyInstalled(root,plugin);
         string[] files=["ff-plugin.json","mcp/stdio.mjs","mcp/cache.mjs","mcp/github.mjs","mcp/manifest.mjs","mcp/server.mjs"];
+        bool history=plugin.Manifest.Version=="1.3.0";
+        if(history) files=[..files,"mcp/history.mjs"];
         using var digest=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         foreach(string file in files)
         {
@@ -28,7 +30,8 @@ internal sealed partial class PluginToolGateway
             using var text=new StreamReader(input);
             digest.AppendData(System.Text.Encoding.UTF8.GetBytes(text.ReadToEnd().Replace("\r\n","\n")));
         }
-        if(Convert.ToHexString(digest.GetHashAndReset())!="3D5C73948BEDE19794F60DEF39608703680D90E5ACEFB55A985EA473F6E2CF85")
+        string trusted=history ? "6DD4CC488C94909DA25C56509B92D3830DB1A9DDB06F95EEF69C545C3EB59001" : "3D5C73948BEDE19794F60DEF39608703680D90E5ACEFB55A985EA473F6E2CF85";
+        if(Convert.ToHexString(digest.GetHashAndReset())!=trusted)
             throw new WorkbenchError("发布插件源码未通过核对，请导入配套版本",WorkbenchFailure.Forbidden);
     }
 

@@ -13,7 +13,10 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
     internal const string ConfirmationKind="plugin_call";
     private sealed record Context(AgentWindow Window,string Project,ManagedPlugin Plugin,PluginBinding Binding,IReadOnlyList<SecretMetadata> Secrets);
     private sealed record Call(string Plugin,string Server,string Tool,JsonObject Arguments);
-    private sealed record Pending(string Grant,string Window,string Topic,Call Call,string Revision,string? TargetDigest,DateTimeOffset Expiry,string? GrantId=null);
+    private sealed record Pending(string Grant,string Window,string Topic,Call Call,string Revision,string? TargetDigest,DateTimeOffset Expiry,string? GrantId=null)
+    {
+        internal History? Cleanup {get;init;}
+    }
     private readonly Dictionary<string,Pending> pending=new(StringComparer.Ordinal);
     private readonly Dictionary<string,Pending> executing=new();
     private readonly SemaphoreSlim capacity=new(4,4);
@@ -51,6 +54,8 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
         try { frozen=JsonNode.Parse(encoded,documentOptions:new JsonDocumentOptions{MaxDepth=StdioMcpClient.JsonDepth})!.AsObject(); }
         catch(JsonException) { throw new WorkbenchError("插件参数 JSON 层级超过上限"); }
         var call=new Call(pluginId,(string)input["server"]!,(string)input["tool"]!,frozen);
+        if(pluginId==ReleaseInputs.Plugin && call.Tool==CleanupTool)
+            return await CleanupPlan(grant,call,ct);
         if(pluginId==ReleaseInputs.Plugin && call.Tool==ReleaseInputs.Tool)
             return await ReleasePlan(grant,call,ct);
         string revision;
@@ -131,6 +136,7 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
         {
             if(approval.Call.Plugin==ReleaseInputs.Plugin && approval.Call.Tool==ReleaseInputs.Tool)
                 return await RunFlow(new(card.Id,null,approval),false,CancellationToken.None);
+            if(approval.Cleanup is {} cleanup) return await CleanApproved(approval,cleanup);
             return await CompleteApproved(card,approval,remember);
         }
         finally { lock(vault.LaunchGate) executing.Remove(card.Id); }
@@ -183,7 +189,7 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
                     handshake.CancelAfter(TimeSpan.FromSeconds(5));
                     await rpc.Initialize(handshake.Token);
                 }
-                lifetime.CancelAfter(PluginToolPolicy.Budget(call?.Tool,expected!=null));
+                lifetime.CancelAfter(expected?.Cleanup!=null ? TimeSpan.FromMinutes(10) : PluginToolPolicy.Budget(call?.Tool,expected!=null));
                 if(call==null)
                 {
                     var catalog=await rpc.List(lifetime.Token);
@@ -251,6 +257,8 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
                 expected.Expiry!=default && (expected.Expiry<=DateTimeOffset.UtcNow ||
                     expected.Window!=context.Window.Id || expected.Topic!=context.Window.TopicId)))
                 throw new WorkbenchError("插件、权限、密钥或目标已变更，请重新发起",WorkbenchFailure.Conflict);
+            if(pluginId==ReleaseInputs.Plugin && call?.Tool==CleanupTool)
+                server=CleanupServer(db,context,server,expected);
             var process=launches.OpenPlugin(db,context.Window,grant,context.Project,server);
             var activity=call==null ? null : events.WindowActivity.BeginPlugin(context.Window.Id,WorkbenchStore.Hash(grant));
             return (process,activity,context.Plugin.Manifest.Profiles?.ListTool);
