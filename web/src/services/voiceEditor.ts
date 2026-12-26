@@ -54,7 +54,7 @@ function active(){
   return current;
 }
 export function replyPost(){return active()?.reply;}
-export function startDictation(){
+export function startDictation(mobile=false){
   const editor=active();
   if(!editor)throw Error("请先打开可编辑的群聊");
   const {field,draft}=editor;
@@ -62,7 +62,13 @@ export function startDictation(){
   if(draft.mentions.some(m=>start<m.start+mentionText(m).length&&end>m.start))
     throw Error("请将光标移到成员标记之外");
   const focused=document.activeElement===field;
-  const valid=()=>active()?.field===field && (!focused||document.activeElement===field) &&
+  // The phone keyboard or microphone prompt may dismiss just the textarea.
+  // Only the original selection in this same foreground editor remains writable.
+  const focusValid=()=>mobile
+    ? document.activeElement===field || document.activeElement===document.body ||
+      document.activeElement===field.form?.querySelector(".voice-toggle[data-mode=mic]")
+    : !focused || document.activeElement===field;
+  const valid=()=>active()?.field===field && focusValid() &&
     current && sameDraft(current.draft,draft) && field.value===draft.text &&
     current.reply===editor.reply && field.selectionStart===start && field.selectionEnd===end;
   return {
@@ -70,7 +76,7 @@ export function startDictation(){
     preview(text:string){if(valid())editor.preview(text);},
     clear(){editor.preview("");},
     insert(text:string){
-      if(!valid())return "草稿或光标已变更，未插入";
+      if(!valid() || (mobile&&!document.hasFocus()))return "草稿或光标已变更，未插入";
       const next=replaceText(draft,start,end,text);
       if(next.text.length>field.maxLength)return "听写超过消息上限";
       editor.write(next,start+text.length);
@@ -100,7 +106,7 @@ export function address(draft:ChatDraft,target:ChatTarget,to:Recipient,body:stri
 
 // GroupChat may allocate a fresh empty placeholder on each render before the first write.
 function sameDraft(a?:ChatDraft,b?:ChatDraft){
-  const blank=(d?:ChatDraft)=>!!d&&!d.text&&!d.files.length&&!d.mentions.length&&!d.reuseFrom&&
+  const blank=(d?:ChatDraft)=>!!d&&!d.projectPaths?.length&&!d.text&&!d.files.length&&!d.mentions.length&&!d.reuseFrom&&
     !d.reusedAttachments?.length&&!d.requestId&&!d.delivery&&!d.voiceTarget;
   return a===b || blank(a)&&blank(b);
 }
@@ -155,7 +161,7 @@ export function composeSteps(edit:Composition,previous?:ChatDraft,edits?:VoiceEd
     const target=editor.targets.find(t=>t.key===to.id&&t.kind==="agent"&&!t.referenceOnly);
     if(!target || (editor.constrained && (cross || !draft.mentions.some(m=>m.marker==="@"&&m.target.key===to.id))))
       throw Error("收件人或引用冲突，请检查草稿");
-    if(cross&&(draft.text||draft.files.length||draft.reusedAttachments?.length||draft.mentions.length||draft.reuseFrom||draft.requestId))
+    if(cross&&(draft.projectPaths?.length||draft.text||draft.files.length||draft.reusedAttachments?.length||draft.mentions.length||draft.reuseFrom||draft.requestId))
       throw Error("目标组已有草稿，未覆盖");
     if((cross||!before)&&!await validate(signal))throw Error("收件人已变化");
     if(signal.aborted||active()?.field!==field||current?.draft.text!==draft.text||current.constrained!==editor.constrained||

@@ -42,11 +42,12 @@ export function TopicCacheDialog({
   const [error, setError] = useState("");
   const [result, setResult] = useState<OutputCleanupResult>();
   const [confirm, setConfirm] = useState(false);
+  const [acceptLoss,accept]=useState(false);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!confirm) { setArmed(false); return; }
+    if (!confirm) { accept(false); setArmed(false); return; }
     const timer = setTimeout(() => setArmed(true), 400);
     return () => clearTimeout(timer);
   }, [confirm]);
@@ -63,7 +64,6 @@ export function TopicCacheDialog({
     previewOutputCleanup(project, days, signal).then(data => {
       if (signal.aborted) return;
       setPreview(data);
-      setSelected(new Set(data.items.filter(item => item.defaultSelected && item.category !== "keep").map(item => item.path)));
     }).catch(e => {
       if (!signal.aborted) setError(e instanceof Error ? e.message : "扫描 output 目录失败");
     });
@@ -88,6 +88,15 @@ export function TopicCacheDialog({
     return preview.items.filter(item => selected.has(item.path) && item.category !== "keep");
   }, [preview, selected]);
 
+  const groups=useMemo(()=>{
+    const entries=new Map<string, typeof visibleItems>();
+    for(const item of visibleItems) {
+      if(!entries.has(item.group)) entries.set(item.group,[]);
+      entries.get(item.group)!.push(item);
+    }
+    return [...entries];
+  },[visibleItems]);
+  const impacts=selectedItems.filter(x=>x.attachmentCount>0);
   const selectedBytes = useMemo(
     () => selectedItems.reduce((sum, item) => sum + item.bytes, 0),
     [selectedItems]
@@ -102,9 +111,10 @@ export function TopicCacheDialog({
     });
   }
 
-  function selectRecommended() {
-    if (!preview) return;
-    setSelected(new Set(preview.items.filter(item => item.category === "clean").map(item => item.path)));
+  const recommended=visibleItems.filter(item=>item.category==="clean");
+  const packages=recommended.filter(item=>item.historicalPackage);
+  function choose(items:typeof recommended) {
+    setSelected(new Set(items.slice(0,500).map(item=>item.path)));
   }
 
   function clearSelection() {
@@ -112,14 +122,14 @@ export function TopicCacheDialog({
   }
 
   async function runClean() {
-    if (!preview || !selectedItems.length || busy || !confirm || !armed) return;
+    if (!preview || (impacts.length && !acceptLoss) || !selectedItems.length || busy || !confirm || !armed) return;
     setBusy(true);
     try {
       const done = await cleanOutputCleanup(
         project,
         days,
         preview.token,
-        selectedItems.map(item => item.path)
+        selectedItems.map(item => item.path),acceptLoss
       );
       setResult(done);
     } catch (e) {
@@ -145,13 +155,14 @@ export function TopicCacheDialog({
       <header className="dialog-header">
         <div>
           <h2 id="cache-title">项目输出空间清理（output）</h2>
+          <strong className="cache-project">{project.split(/[\\/]/).filter(Boolean).at(-1)}</strong>
           <small className="cache-folder" title={folderLabel}>{folderLabel}</small>
         </div>
         <button type="button" className="icon-button" aria-label="关闭" disabled={busy} onClick={close}>×</button>
       </header>
       <div className="dialog-body">
         <div className="cache-scope">
-          <p className="cache-intro">按项目全量扫描 <code>output/</code>：动态版本包与临时构建可清，固定命名发布包及引用项自动保护。</p>
+          <p className="cache-intro">按产品和平台保留最近两版。时间只筛选文件，单次最多选择 500 项。</p>
           <select aria-label="最后修改时间筛选" value={days} disabled={busy || confirm} onChange={e => reload(Number(e.target.value))}>
             <option value={0}>全部时间</option>
             <option value={7}>7 天前</option>
@@ -193,7 +204,7 @@ export function TopicCacheDialog({
                     className={`cache-tab cache-tab--${key}`}
                     aria-selected={filter === key}
                     disabled={confirm}
-                    onClick={() => setFilter(key)}
+                    onClick={() => {setFilter(key);clearSelection();}}
                   >
                     <span>{label}</span>
                     <small>{count} · {size(bytes)}</small>
@@ -201,9 +212,11 @@ export function TopicCacheDialog({
                 ))}
               </div>
               <div className="cache-quick">
-                <button type="button" className="text-button" disabled={busy || confirm || !preview.cleanCount} onClick={selectRecommended}>
-                  全选建议清理
+                <button type="button" className="text-button" disabled={busy || confirm || !recommended.length} onClick={()=>choose(recommended)}>
+                  {recommended.length>500?"选择前 500 项建议":"全选建议清理"}
                 </button>
+                {packages.length>0 && <button type="button" className="text-button" disabled={busy||confirm}
+                  onClick={()=>choose(packages)}>只选历史包（{Math.min(500,packages.length)}）</button>}
                 <button type="button" className="text-button" disabled={busy || confirm || !selectedItems.length} onClick={clearSelection}>
                   取消全选
                 </button>
@@ -218,7 +231,11 @@ export function TopicCacheDialog({
               <div className="cache-empty">当前筛选下没有项目输出条目。</div>
             ) : (
               <ul className="cache-list" aria-label="项目输出条目">
-                {visibleItems.map(item => {
+                {groups.map(([group,items])=><li key={group}>
+                <div className="cache-group"><strong>{group}</strong>
+                  <span>可释放 {size(items.reduce((n,i)=>n+(i.category==="keep"?0:i.bytes),0))}</span></div>
+                <ul aria-label={group}>
+                {items.map(item => {
                   const locked = item.category === "keep";
                   const checked = !locked && selected.has(item.path);
                   return (
@@ -227,7 +244,7 @@ export function TopicCacheDialog({
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={locked || busy || confirm}
+                          disabled={locked || busy || confirm || (!checked && selected.size>=500)}
                           onChange={() => toggleItem(item.path)}
                           aria-label={`选择 ${item.path}`}
                         />
@@ -240,9 +257,7 @@ export function TopicCacheDialog({
                           </span>
                           <span className="cache-row-meta">
                             <span>{item.reason}</span>
-                            <span>·</span>
                             <span>{item.isDirectory ? `${item.fileCount} 个文件` : "单文件"}</span>
-                            <span>·</span>
                             <span>{new Date(item.modifiedUtc).toLocaleDateString()}</span>
                           </span>
                         </span>
@@ -250,7 +265,7 @@ export function TopicCacheDialog({
                       </label>
                     </li>
                   );
-                })}
+                })}</ul></li>)}
               </ul>
             )}
           </>
@@ -264,11 +279,15 @@ export function TopicCacheDialog({
               永久删除以下 {selectedItems.length} 项（共 {size(selectedBytes)}）？此操作无法撤销。
             </strong>
             <div className="cache-confirm-paths">
-              {selectedItems.map(item => <code key={item.path}>{item.path} ({size(item.bytes)})</code>)}
+              {selectedItems.map(item => <code key={item.path}>{item.path} ({size(item.bytes)}){item.attachmentCount>0?" · 历史附件":""}</code>)}
             </div>
+            {impacts.length>0 && <label className="cache-impact">
+              <input type="checkbox" disabled={busy} checked={acceptLoss} onChange={e=>accept(e.target.checked)}/>
+              我确认删除 {impacts.length} 个历史附件原件，保留消息，附件将无法再打开
+            </label>}
             <div className="cache-confirm-actions">
               <button type="button" className="ui-button" disabled={busy} onClick={() => setConfirm(false)}>返回</button>
-              <button type="button" className="ui-button ui-button--danger" disabled={busy || !armed} onClick={runClean}>
+              <button type="button" className="ui-button ui-button--danger" disabled={busy || !armed || (impacts.length>0 && !acceptLoss)} onClick={runClean}>
                 {busy ? "正在清理…" : "确认删除"}
               </button>
             </div>

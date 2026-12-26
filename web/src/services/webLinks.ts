@@ -11,7 +11,7 @@ interface WebLink {start:number; text:string; href:string; label?:string}
 // Keep original source spans for mention offsets and report blocks, even with a shorter link label.
 export function findWebLinks(text:string):WebLink[] {
   const links:WebLink[]=[];
-  const start=/\[([^\[\]\r\n]+)\]\((?=https?:\/\/)|https?:\/\//gi;
+  const start=/\[([^\[\]\r\n]+)\]\((?=https?:\/\/|\/api\/)|https?:\/\/|(?<![\w/])\/api\/(?=workspace\/file\?|topics\/[\w-]+\/chat\/[\w-]+\/attachments\/)/gi;
   for(let match; (match=start.exec(text));) {
     const label=match[1];
     const from=label ? start.lastIndex : match.index;
@@ -27,7 +27,8 @@ export function findWebLinks(text:string):WebLink[] {
     if (label && text[end]!==")") continue;
     const raw=text.slice(from,end);
     const value=label ? raw : raw.replace(/[.,!;:]+$/,"");
-    const href=webHref(value);
+    const href=/^\/api\/(?:workspace\/file\?|topics\/[\w-]+\/chat\/[\w-]+\/attachments\/)/.test(value)
+      ?value:webHref(value);
     start.lastIndex=end+(label?1:0);
     if (href) links.push({start:match.index,text:label?text.slice(match.index,end+1):value,href,label});
   }

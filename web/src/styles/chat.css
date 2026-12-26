@@ -293,6 +293,8 @@
 .chat-chips {display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px}
 .chat-chip {display:inline-flex;align-items:center;gap:4px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   border:1px solid var(--line);background:var(--raised);border-radius:5px;padding:3px 6px;color:var(--text);font-size:var(--font-caption)}
+#group-chat .chat-chip-text {min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#group-chat .chat-chip :is(svg,small,[aria-hidden=true]) {flex:none}
 .chat-chip[data-expired="true"] {border-color:color-mix(in srgb, var(--danger) 55%, var(--line));background:color-mix(in srgb, var(--danger) 10%, var(--raised));color:var(--danger)}
 .chat-chip[data-expired="true"] small {color:var(--danger);font-weight:600}
 .chat-popover {position:absolute;z-index:4;left:10px;right:10px;bottom:calc(100% + 4px);max-height:240px;overflow:auto;
@@ -589,7 +591,13 @@
 .confirmation-error,.confirmation-row > [role=alert],.chat-confirmation:has(> .chat-confirmation-heading [data-status=failed]) .chat-confirmation-result {color:var(--danger)}
 .confirmation-batch footer .chat-confirmation-hint {margin:0 0 8px}
 .confirmation-batch .ui-button {white-space:normal;max-width:100%;height:auto}
-#inspector-shell:has(> .confirmation-review) > :is(#inspector-toolbar-host,#inspector-content) {display:none}
+#inspector-toolbar-host .return-review {order:-1;flex:none;color:var(--text);min-height:32px}
+#inspector-shell:has(.return-review) .preview-back.ui-button {display:none}
+@container (width < 540px) {
+  #inspector-toolbar-host:has(.return-review) button span {display:none}
+}
+#inspector-shell > .confirmation-review[hidden] {display:none}
+#inspector-shell:has(> .confirmation-review:not([hidden])) > :is(#inspector-toolbar-host,#inspector-content) {display:none}
 #inspector-shell > .confirmation-review {
   margin:0;flex:1;min-height:0;border:0;border-radius:0;grid-template-rows:auto minmax(0,1fr) auto;
   background:var(--surface);font-size:var(--font-body);overflow:auto

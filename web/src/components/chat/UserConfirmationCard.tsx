@@ -1,3 +1,4 @@
+import { PreviewLink } from "../inspector/PreviewLink";
 import { ActionProgress } from "./ActionProgress";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
@@ -17,7 +18,7 @@ function LinkText({text}:{text:string}) {
     const before=text.slice(end,link.start);
     end=link.start+link.text.length;
     return <Fragment key={link.start}>{before}{link.label && link.label+" "}
-      <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}</a></Fragment>;
+      <PreviewLink href={link.href}>{link.href}</PreviewLink></Fragment>;
   });
   return <>{parts}{text.slice(end)}</>;
 }

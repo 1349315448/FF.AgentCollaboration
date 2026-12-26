@@ -4,7 +4,7 @@ import type { ChatTarget } from "./chatModel";
 export type Marker = "@"|"#";
 interface Mention { start:number; target:ChatTarget; marker:Marker }
 export interface ReusedAttachment { key:string; name:string; expired?:boolean }
-export interface ChatDraft { voiceTarget?:Recipient; text:string; mentions:Mention[]; files:File[]; reuseFrom?:string; reusedAttachments?:ReusedAttachment[]; requestId?:string; delivery?:{id?:string;receivedAt?:number} }
+export interface ChatDraft { projectPaths?:string[]; voiceTarget?:Recipient; text:string; mentions:Mention[]; files:File[]; reuseFrom?:string; reusedAttachments?:ReusedAttachment[]; requestId?:string; delivery?:{id?:string;receivedAt?:number} }
 export interface BeforeEdit { text:string; start:number }
 
 export const mentionText=(mention:Mention)=>mention.marker+mention.target.name.slice(1);

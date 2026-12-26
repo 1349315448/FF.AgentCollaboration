@@ -44,7 +44,7 @@ function setup(){
     await new Promise(resolve=>setImmediate(resolve));
     return {result};
   }
-  return {original,values,plan,start,control,bind,deny(){allowed=false;},quote(){constrained=true;bind("A");}};
+  return {original,values,plan,start,control,bind,lib,document,fields,deny(){allowed=false;},quote(){constrained=true;bind("A");}};
 }
 
 test("cross replacement rejects mixed, prior-call, attachment and quoted drafts before navigation",()=>{
@@ -131,4 +131,40 @@ test("Five exact revisions per microphone. Local edits protect mention and undo 
   }
   assert.throws(()=>apply("undo"));
   assert.throws(()=>apply("remove_last"));
+});
+
+test("mobile dictation retains the exact selection and project references after keyboard dismissal",()=>{
+  const {lib,values,original,fields,document,bind}=setup();
+  const draft={...original,projectPaths:["说明.md"],files:[{}]};
+  values.set("A",draft);bind("A");
+  document.body={};document.hasFocus=()=>true;
+  const field=fields.A;
+  field.selectionStart=4;field.selectionEnd=6;
+  const desktop=lib.startDictation(),phone=lib.startDictation(true);
+  document.activeElement=document.body;
+  assert(!desktop.valid());
+  assert.equal(phone.insert("请查"),"已插入");
+  const next=values.get("A");
+  assert.equal(next.text,draft.text.slice(0,4)+"请查"+draft.text.slice(6));
+  assert.equal(next.projectPaths,draft.projectPaths);
+  assert.equal(next.files,draft.files);
+  assert.equal(next.mentions[0].target,draft.mentions[0].target);
+});
+
+test("late phone transcript cannot follow a moved caret, new field, group, hidden page or edited draft",()=>{
+  for(const change of ["caret","focus","group","hidden","window","edited"]){
+    const {lib,values,original,fields,document,bind}=setup();
+    document.body={};document.hasFocus=()=>change!=="window";
+    const field=fields.A;
+    field.selectionStart=field.selectionEnd=field.value.length;
+    const phone=lib.startDictation(true);
+    if(change==="caret")field.selectionStart--;
+    if(change==="focus")document.activeElement={};
+    if(change==="group")bind("B");
+    if(change==="hidden")document.hidden=true;
+    if(change==="edited"){values.set("A",{...original,text:"手改"});bind("A");}
+    assert.match(phone.insert("迟到"),/未插入/,change);
+    assert.equal(values.get("A").text,change==="edited"?"手改":original.text);
+    assert(!values.has("B"));
+  }
 });

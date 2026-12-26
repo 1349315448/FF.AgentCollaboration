@@ -1,415 +1,151 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using FF.AgentCollaboration.Domain;
 
 namespace FF.AgentCollaboration.Infrastructure.Files;
 
-// Safely scans and selectively removes project output/ artifacts.
-// Never crosses symlinks/reparse points, never touches fixed release bundles or referenced entries.
 internal static class OutputDirectoryScanner
 {
-    private const int MaxVisitedFiles = 60_000;
-    private const int MaxListedItems = 500;
-
-    private static readonly HashSet<string> FixedReleaseDirs = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "win-x64", "linux-x64", "linux-arm64", ".release-work"
-    };
-
-    private static readonly HashSet<string> FixedReleaseFiles = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "FF.AgentCollaboration-win-x64.zip",
-        "FF.AgentCollaboration-linux-x64.tar.gz",
-        "FF.AgentCollaboration-linux-arm64.tar.gz",
-        "ff-acp-update.json"
-    };
-
-    private static readonly Regex CleanDirPattern = new(
-        @"^(?:build\d*|tmp(?:[-_.].*)?|temp(?:[-_.].*)?|replay[-_.].*|previous[-_.].*|obj|bin|\.dotnet|candidate)$",
+    private static readonly Regex Temporary = new(
+        @"^(?:build\d*|tmp(?:[-_.].*)?|temp(?:[-_.].*)?|replay[-_.].*|obj|bin|candidate)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static readonly Regex PackageExtPattern = new(
-        @"\.(?:zip|tar\.gz|tgz|nupkg|msi|exe|dmg)$",
+    private static readonly Regex Protected = new(
+        @"^(?:\.release-work.*|\.git|\.ff-updates|node_modules|rollback.*|previous.*|backup.*|回滚.*|备份.*|win-x64|linux-x64|linux-arm64|ff-acp-update\.json|FF\.AgentCollaboration(?:\.Signaling)?-(?:win-x64|linux-x64|linux-arm64)\.(?:zip|tar\.gz))$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Archive = new(@"\.(?:zip|tar|gz|tgz|7z|rar|msi|nupkg|dmg)$",RegexOptions.IgnoreCase);
+    internal static string OutputFolder(string project) => Path.Combine(ProjectFolders.Resolve(project),"output");
 
-    private static readonly Regex DynamicVersionPattern = new(
-        @"(?:^|[-_.])(?:v?\d+\.\d+(?:\.\d+)?|\d{4}-\d{2}-\d{2}|build\d*|tmp|temp|test|debug|backup|old|beta|alpha|rc\d*)(?:$|[-_.])",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static readonly Regex TaskDirPattern = new(
-        @"^\d{4}-\d{2}-\d{2}[-_]",
-        RegexOptions.CultureInvariant);
-
-    internal static string OutputFolder(string project) =>
-        Path.Combine(ProjectFolders.Resolve(project), "output");
-
-    internal static (OutputCleanupEntry[] Items, bool Truncated) Scan(
-        string project,
-        int days,
-        IReadOnlySet<string> referencedPaths,
-        IReadOnlySet<string> referencedScratchIds,
-        IReadOnlyDictionary<string, TopicCacheEntry> scratchById)
+    internal static (OutputCleanupEntry[] Items,bool Truncated) Scan(
+        string project,int days,OutputUsage usage,HashSet<string>? git,
+        Dictionary<string,TopicCacheEntry> scratch)
     {
-        string outputRoot = OutputFolder(project);
-        if (!Directory.Exists(outputRoot)) return ([], false);
-
-        using var guard = WorkspaceDirectoryGuard.Open(outputRoot);
-        var cutoff = days > 0 ? DateTime.UtcNow.AddDays(-days) : DateTime.MaxValue;
-        var results = new List<OutputCleanupEntry>();
-        int visited = 0;
-        bool truncated = false;
-
-        IEnumerable<FileSystemInfo> topEntries;
-        try
+        var folder=OutputFolder(project);
+        if (!Directory.Exists(folder)) return ([],false);
+        var active=usage.Active.Select(s=>s.Replace('\\','/')).Where(s=>s.Contains("output/",StringComparison.OrdinalIgnoreCase)).ToArray();
+        var visited=new List<(FileSystemInfo File,string Path,string? Lock)>();
+        bool truncated=false;
+        var incomplete=new HashSet<string>();
+        int remaining=0;
+        void Walk(DirectoryInfo parent,int depth,string branch)
         {
-            topEntries = new DirectoryInfo(outputRoot).EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new WorkbenchError("无法读取项目 output 目录，请检查访问权限", WorkbenchFailure.Forbidden);
-        }
-
-        foreach (var info in topEntries)
-        {
-            if (results.Count >= MaxListedItems || visited >= MaxVisitedFiles)
+            using var guard=WorkspaceDirectoryGuard.Open(parent.FullName);
+            // 发布根各有独立额度，先枚举版本；单个杂目录超限不能影响相邻版本的保留判断。
+            var entries=parent.EnumerateFileSystemInfos();
+            if(depth==0) entries=entries.OrderByDescending(x=>x.Name is "workbench-release" or "signal-release");
+            foreach(var file in entries)
             {
-                truncated = true;
-                break;
-            }
-            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                results.Add(new(info.Name, info.Name, info is DirectoryInfo, 0, 0,
-                    info.LastWriteTimeUtc, "keep", "符号链接或重解析点（已跳过保护）", false));
-                continue;
-            }
-
-            string name = info.Name;
-            if (info is DirectoryInfo dir && name.Equals(".ff-cache", StringComparison.OrdinalIgnoreCase))
-            {
-                ScanFfCache(dir, referencedScratchIds, scratchById, cutoff, days, results, ref visited, ref truncated);
-                continue;
-            }
-
-            bool isRef = IsReferenced(name, referencedPaths);
-            if (info is FileInfo file)
-            {
-                var (cat, reason, defSel) = ClassifyTopFile(name, isRef);
-                if (cat != "keep" && days > 0 && file.LastWriteTimeUtc >= cutoff) continue;
-                results.Add(new(name, name, false, SafeLength(file), 1, file.LastWriteTimeUtc, cat, reason, defSel));
-                visited++;
-                continue;
-            }
-
-            if (info is DirectoryInfo subDir)
-            {
-                if (FixedReleaseDirs.Contains(name))
+                if (depth==0)
                 {
-                    var stats = Measure(subDir, ref visited, ref truncated);
-                    string reason = name.Equals(".release-work", StringComparison.OrdinalIgnoreCase)
-                        ? "隔离发布工作区（固定保留）"
-                        : "固定命名发布目录（保留）";
-                    results.Add(new(name, name, true, stats.Bytes, stats.Files, stats.ModifiedUtc, "keep", reason, false));
-                    continue;
+                    branch=file.Name;
+                    remaining=branch is "workbench-release" or "signal-release"?10000:500;
                 }
-                if (isRef)
+                if(--remaining<0 || depth>24 || visited.Count>=30000 && branch is not ("workbench-release" or "signal-release"))
                 {
-                    var stats = Measure(subDir, ref visited, ref truncated);
-                    results.Add(new(name, name, true, stats.Bytes, stats.Files, stats.ModifiedUtc, "keep", "当前群聊或任务仍在引用", false));
-                    continue;
+                    truncated=true;
+                    incomplete.Add(branch);
+                    if (depth==0) continue;
+                    visited.Add((parent,Path.GetRelativePath(folder,parent.FullName).Replace(Path.DirectorySeparatorChar,'/'),"超过本目录扫描上限，未列出部分保留"));
+                    return;
                 }
-                if (CleanDirPattern.IsMatch(name))
+                var path=Path.GetRelativePath(folder,file.FullName).Replace(Path.DirectorySeparatorChar,'/');
+                string? reason = (file.Attributes & FileAttributes.ReparsePoint)!=0 || file.Name.Contains('\\') ? "链接或路径不明确"
+                    : file is DirectoryInfo && (Protected.IsMatch(file.Name) || Path.Exists(Path.Combine(file.FullName,".git"))) ? "固定发布、回滚、仓库或依赖目录"
+                    : null;
+                if (file is DirectoryInfo dir && reason==null)
                 {
-                    var stats = Measure(subDir, ref visited, ref truncated);
-                    if (days > 0 && stats.ModifiedUtc >= cutoff) continue;
-                    results.Add(new(name, name, true, stats.Bytes, stats.Files, stats.ModifiedUtc,
-                        "clean", "构建或临时目录", true));
-                    continue;
-                }
-
-                // Task or custom directory: separate cleanable build subdirs so users can clear temp files without losing docs/reports.
-                ScanMixedDirectory(subDir, days, cutoff, referencedPaths, results, ref visited, ref truncated);
-            }
-        }
-
-        var ordered = results
-            .OrderByDescending(x => x.Bytes)
-            .ThenBy(x => x.Category == "clean" ? 0 : x.Category == "confirm" ? 1 : 2)
-            .ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        return (ordered, truncated);
-    }
-
-    private static (string Category, string Reason, bool DefaultSelected) ClassifyTopFile(string name, bool isRef)
-    {
-        if (isRef) return ("keep", "当前群聊或任务仍在引用", false);
-        if (FixedReleaseFiles.Contains(name)) return ("keep", "固定命名发布包（保留）", false);
-        if (PackageExtPattern.IsMatch(name) && DynamicVersionPattern.IsMatch(name))
-            return ("clean", "动态版本包 / 历史构建包", true);
-        if (PackageExtPattern.IsMatch(name))
-            return ("confirm", "压缩包或安装包（未匹配固定保留名）", false);
-        if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
-            return ("clean", "临时文件或日志", true);
-        return ("confirm", "未分类文件，请核对后再删", false);
-    }
-
-    private static void ScanFfCache(
-        DirectoryInfo cacheRoot,
-        IReadOnlySet<string> referencedScratchIds,
-        IReadOnlyDictionary<string, TopicCacheEntry> scratchById,
-        DateTime cutoff,
-        int days,
-        List<OutputCleanupEntry> results,
-        ref int visited,
-        ref bool truncated)
-    {
-        IEnumerable<DirectoryInfo> topicDirs;
-        try { topicDirs = cacheRoot.EnumerateDirectories("*", SearchOption.TopDirectoryOnly); }
-        catch { return; }
-
-        foreach (var topicDir in topicDirs)
-        {
-            if (results.Count >= MaxListedItems || visited >= MaxVisitedFiles) { truncated = true; return; }
-            if ((topicDir.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-            IEnumerable<FileInfo> files;
-            try { files = topicDir.EnumerateFiles("*.tmp", SearchOption.TopDirectoryOnly); }
-            catch { continue; }
-            foreach (var file in files)
-            {
-                if (results.Count >= MaxListedItems || visited >= MaxVisitedFiles) { truncated = true; return; }
-                visited++;
-                if ((file.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                string rel = $".ff-cache/{topicDir.Name}/{file.Name}";
-                string id = Path.GetFileNameWithoutExtension(file.Name);
-                bool known = scratchById.TryGetValue(id, out var entry);
-                bool released = known && entry!.Seal != null;
-                bool referenced = referencedScratchIds.Contains(id);
-                string cat, reason;
-                bool defSel = false;
-                if (referenced)
-                {
-                    cat = "keep"; reason = "仍有消息、任务或附件引用";
-                }
-                else if (known && !released)
-                {
-                    cat = "keep"; reason = "Agent 登记缓存（尚未释放）";
-                }
-                else if (released)
-                {
-                    if (days > 0 && file.LastWriteTimeUtc >= cutoff) continue;
-                    cat = "clean"; reason = "已释放的平台临时缓存"; defSel = true;
+                    try { Walk(dir,depth+1,branch); }
+                    catch(Exception e) when (Unavailable(e)) { incomplete.Add(branch); visited.Add((file,path,"目录无法安全读取")); }
+                    if(depth>0 && remaining<0) return;
                 }
                 else
                 {
-                    if (days > 0 && file.LastWriteTimeUtc >= cutoff) continue;
-                    cat = "confirm"; reason = "未登记的 .ff-cache 临时文件";
-                }
-                results.Add(new(rel, file.Name, false, SafeLength(file), 1, file.LastWriteTimeUtc, cat, reason, defSel));
-            }
-        }
-    }
-
-    private static void ScanMixedDirectory(
-        DirectoryInfo dir,
-        int days,
-        DateTime cutoff,
-        IReadOnlySet<string> referencedPaths,
-        List<OutputCleanupEntry> results,
-        ref int visited,
-        ref bool truncated)
-    {
-        IEnumerable<FileSystemInfo> children;
-        try { children = dir.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly); }
-        catch
-        {
-            results.Add(new(dir.Name, dir.Name, true, 0, 0, dir.LastWriteTimeUtc, "keep", "无法读取目录", false));
-            return;
-        }
-
-        long cleanChildBytes = 0;
-        long remainBytes = 0;
-        int remainFiles = 0;
-        DateTime remainLatest = dir.LastWriteTimeUtc;
-        bool hasCleanChildren = false;
-
-        foreach (var child in children)
-        {
-            if (results.Count >= MaxListedItems || visited >= MaxVisitedFiles) { truncated = true; break; }
-            string rel = $"{dir.Name}/{child.Name}";
-            bool isReparse = (child.Attributes & FileAttributes.ReparsePoint) != 0;
-            if (isReparse)
-            {
-                results.Add(new(rel, rel, child is DirectoryInfo, 0, 0, child.LastWriteTimeUtc, "keep", "符号链接或重解析点（已跳过保护）", false));
-                continue;
-            }
-            if (child is DirectoryInfo sub && CleanDirPattern.IsMatch(child.Name) && !IsReferenced(rel, referencedPaths))
-            {
-                var stats = Measure(sub, ref visited, ref truncated);
-                cleanChildBytes += stats.Bytes;
-                hasCleanChildren = true;
-                if (days == 0 || stats.ModifiedUtc < cutoff)
-                {
-                    results.Add(new(rel, rel, true, stats.Bytes, stats.Files, stats.ModifiedUtc,
-                        "clean", "任务临时构建子项（不影响验收文档）", true));
+                    if (reason!=null && (file is DirectoryInfo || file.Attributes.HasFlag(FileAttributes.ReparsePoint))) incomplete.Add(branch);
+                    visited.Add((file,path,reason));
                 }
             }
-            else if (child is FileInfo f)
+        }
+        Walk(new DirectoryInfo(folder),0,"");
+        var releases=new OutputReleases(usage.Releases,visited.Select(x=>OutputReleases.Parse(x.Path)).OfType<OutputReleases.Package>());
+        var cutoff=days==0?DateTime.MaxValue:DateTime.UtcNow.AddDays(-days);
+        var results=new List<OutputCleanupEntry>();
+        foreach(var (file,path,locked) in visited)
+        {
+            var info=file as FileInfo;
+            if (file.LastWriteTimeUtc>cutoff) continue;
+            var package=OutputReleases.Parse(path);
+            var parts=path.Split('/');
+            var group=package?.Group ?? (parts.Length==1?"output":path[..path.LastIndexOf('/')]);
+            string category="keep",reason=locked??"无法确认用途";
+            long bytes=0;
+            CacheStamp? stamp=null;
+            usage.Attachments.TryGetValue(path,out var ids);
+            try
             {
-                visited++;
-                if (PackageExtPattern.IsMatch(f.Name) && DynamicVersionPattern.IsMatch(f.Name) && !IsReferenced(rel, referencedPaths))
+                if (info!=null && locked==null)
                 {
-                    cleanChildBytes += SafeLength(f);
-                    hasCleanChildren = true;
-                    if (days == 0 || f.LastWriteTimeUtc < cutoff)
+                    bytes=info.Length;
+                    if (git==null || git.Contains(path)) reason="版本控制文件、未提交或 Git 状态未知";
+                    else if (active.Any(s=>References(s,path))) reason="未投递或在用引用";
+                    else if (AppContext.BaseDirectory.StartsWith(folder+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)
+                        && file.FullName.StartsWith(AppContext.BaseDirectory,StringComparison.OrdinalIgnoreCase)) reason="正在使用的工作台";
+                    else if (package==null && (Protected.IsMatch(file.Name) || parts[0] is "signal-release" or "workbench-release"))
+                        reason="固定发布或未核实的版本资料";
+                    else
                     {
-                        results.Add(new(rel, rel, false, SafeLength(f), 1, f.LastWriteTimeUtc,
-                            "clean", "任务目录内的动态版本包", true));
+                        if (package!=null)
+                            (category,reason)=incomplete.Contains(parts[0])?("keep","版本扫描不完整"):releases.Check(package,file.FullName);
+                        else if (parts[0]==".ff-cache")
+                        {
+                            stamp=TopicCacheFile.InspectOutput(info.DirectoryName!,file.Name);
+                            if (parts.Length==3 && file.Extension==".tmp" && scratch.TryGetValue(Path.GetFileNameWithoutExtension(path),out var entry)
+                                && entry.Seal==stamp.Seal && ids==null) (category,reason)=("clean","已释放的平台缓存");
+                            else reason="未释放、变更或仍被引用的缓存";
+                        }
+                        else if (ids!=null) category="confirm";
+                        else if (Archive.IsMatch(file.Name)) reason="未核实发布副本或用途的归档";
+                        else if (IsTemporary(parts,file.Extension))
+                            (category,reason)=("clean","临时构建或日志");
+                        if (category!="keep")
+                            stamp ??= TopicCacheFile.InspectOutput(info.DirectoryName!,file.Name);
+                        if (category!="keep" && ids!=null)
+                            (category,reason)=("confirm",$"影响 {ids.Count} 条历史附件，删除后消息保留、附件不可用");
                     }
                 }
-                else
-                {
-                    remainBytes += SafeLength(f);
-                    remainFiles++;
-                    if (f.LastWriteTimeUtc > remainLatest) remainLatest = f.LastWriteTimeUtc;
-                }
             }
-            else if (child is DirectoryInfo otherDir)
-            {
-                var stats = Measure(otherDir, ref visited, ref truncated);
-                remainBytes += stats.Bytes;
-                remainFiles += stats.Files;
-                if (stats.ModifiedUtc > remainLatest) remainLatest = stats.ModifiedUtc;
-            }
+            catch(Exception e) when (Unavailable(e)) { (category,reason)=("keep","文件占用、链接或校验失败"); }
+            results.Add(new(path,file.Name,info==null,bytes,info==null?0:1,file.LastWriteTimeUtc,category,reason,
+                Group:group,AttachmentCount:ids?.Count??0)
+                {HistoricalPackage=package!=null, Seal=stamp?.Seal, References=ids==null?null:string.Join(",",ids.Order())});
         }
+        return (results.OrderByDescending(x=>OutputReleases.Parse(x.Path)!=null).ThenBy(x=>x.Group).ThenBy(x=>x.Path).ToArray(),truncated);
+    }
 
-        if (remainFiles > 0 || !hasCleanChildren)
+    private static bool IsTemporary(string[] parts,string extension)
+    {
+        if(parts.Length==1) return extension.ToLowerInvariant() is ".tmp" or ".log";
+        if(Temporary.IsMatch(parts[0])) return true;
+        return parts.Length>2 && parts[0].Length>10 && parts[0][10] is '-' or '_' &&
+            DateOnly.TryParseExact(parts[0][..10],"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out _) &&
+            Temporary.IsMatch(parts[1]);
+    }
+
+    private static bool Unavailable(Exception e) => e is IOException or UnauthorizedAccessException or WorkbenchError;
+
+    internal static bool Changed(OutputUsage usage,OutputCleanupEntry entry)
+    {
+        usage.Attachments.TryGetValue(entry.Path,out var ids);
+        return entry.References!=(ids==null?null:string.Join(",",ids.Order())) ||
+            usage.Active.Any(s=>References(s.Replace('\\','/'),entry.Path));
+    }
+
+    private static bool References(string text,string path)
+    {
+        for (var rel="output/"+path;rel.Length>6;rel=rel[..rel.LastIndexOf('/')])
         {
-            bool remainReferenced = IsReferenced(dir.Name, referencedPaths);
-            if (remainReferenced || days == 0 || remainLatest < cutoff)
-            {
-                string cat = remainReferenced ? "keep" : "confirm";
-                string reason = remainReferenced
-                    ? "目录内有内容被当前群聊或任务引用"
-                    : hasCleanChildren
-                        ? "任务目录其余内容（含文档/截图/补丁，确认后整目录移除）"
-                        : TaskDirPattern.IsMatch(dir.Name)
-                            ? "任务目录（可能含验收记录/截图/补丁，默认不勾选）"
-                            : "未分类目录，请核对后再删";
-                results.Add(new(dir.Name, dir.Name, true, remainBytes, remainFiles, remainLatest, cat, reason, false));
-            }
-        }
-        _ = cleanChildBytes;
-    }
-
-    internal static (long Bytes, int Files, DateTime ModifiedUtc) Measure(DirectoryInfo root, ref int visited, ref bool truncated)
-    {
-        long bytes = 0;
-        int files = 0;
-        DateTime latest = root.LastWriteTimeUtc;
-        var stack = new Stack<DirectoryInfo>();
-        stack.Push(root);
-        while (stack.Count > 0)
-        {
-            if (visited >= MaxVisitedFiles) { truncated = true; break; }
-            var current = stack.Pop();
-            IEnumerable<FileSystemInfo> items;
-            try { items = current.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly); }
-            catch { continue; }
-            foreach (var item in items)
-            {
-                if (visited >= MaxVisitedFiles) { truncated = true; break; }
-                if ((item.Attributes & FileAttributes.ReparsePoint) != 0) continue;
-                if (item.LastWriteTimeUtc > latest) latest = item.LastWriteTimeUtc;
-                if (item is FileInfo f)
-                {
-                    visited++;
-                    files++;
-                    bytes += SafeLength(f);
-                }
-                else if (item is DirectoryInfo d)
-                {
-                    stack.Push(d);
-                }
-            }
-        }
-        return (bytes, files, latest);
-    }
-
-    internal static bool IsSafeRelativePath(string relative)
-    {
-        if (string.IsNullOrWhiteSpace(relative) || relative.Length > 320 || relative.Contains('\\') ||
-            relative.StartsWith('/') || relative.Contains(':'))
-            return false;
-        var parts = relative.Split('/');
-        if (parts.Any(p => p.Length == 0 || p is "." or "..")) return false;
-        if (parts.Length == 1 && (FixedReleaseDirs.Contains(parts[0]) || FixedReleaseFiles.Contains(parts[0]) ||
-            parts[0].Equals(".ff-cache", StringComparison.OrdinalIgnoreCase)))
-            return false;
-        return true;
-    }
-
-    internal static void DeleteEntry(string project, string relative)
-    {
-        if (!IsSafeRelativePath(relative))
-            throw new WorkbenchError("不允许删除受保护或无效路径", WorkbenchFailure.Forbidden);
-        string outputRoot = OutputFolder(project);
-        using var guard = WorkspaceDirectoryGuard.Open(outputRoot);
-        string full = Path.GetFullPath(Path.Combine(outputRoot, relative.Replace('/', Path.DirectorySeparatorChar)));
-        string prefix = outputRoot.EndsWith(Path.DirectorySeparatorChar) ? outputRoot : outputRoot + Path.DirectorySeparatorChar;
-        if (!full.StartsWith(prefix, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            throw new WorkbenchError("路径超出项目 output 目录", WorkbenchFailure.Forbidden);
-        if (!File.Exists(full) && !Directory.Exists(full)) return;
-        var attrs = File.GetAttributes(full);
-        if ((attrs & FileAttributes.ReparsePoint) != 0)
-            throw new WorkbenchError("拒绝删除符号链接或重解析点", WorkbenchFailure.Forbidden);
-
-        if ((attrs & FileAttributes.Directory) == 0)
-        {
-            ClearReadOnly(full);
-            File.Delete(full);
-            return;
-        }
-        DeleteDirectorySafely(new DirectoryInfo(full));
-    }
-
-    private static void DeleteDirectorySafely(DirectoryInfo root)
-    {
-        foreach (var child in root.EnumerateFileSystemInfos("*", SearchOption.TopDirectoryOnly))
-        {
-            if ((child.Attributes & FileAttributes.ReparsePoint) != 0)
-                throw new WorkbenchError("目录内含链接或重解析点，已跳过删除", WorkbenchFailure.Forbidden);
-            if (child is DirectoryInfo sub)
-            {
-                DeleteDirectorySafely(sub);
-            }
-            else if (child is FileInfo f)
-            {
-                ClearReadOnly(f.FullName);
-                f.Delete();
-            }
-        }
-        if ((root.Attributes & FileAttributes.ReadOnly) != 0)
-            root.Attributes &= ~FileAttributes.ReadOnly;
-        root.Delete(recursive: false);
-    }
-
-    private static void ClearReadOnly(string path)
-    {
-        var attrs = File.GetAttributes(path);
-        if ((attrs & FileAttributes.ReadOnly) != 0)
-            File.SetAttributes(path, attrs & ~FileAttributes.ReadOnly);
-    }
-
-    private static long SafeLength(FileInfo file)
-    {
-        try { return file.Length; }
-        catch { return 0; }
-    }
-
-    private static bool IsReferenced(string relative, IReadOnlySet<string> referencedPaths)
-    {
-        string lower = relative.Replace('\\', '/').ToLowerInvariant();
-        foreach (var r in referencedPaths)
-        {
-            if (r == lower || r.StartsWith(lower + "/", StringComparison.Ordinal)) return true;
+            var pos=text.IndexOf(rel,StringComparison.OrdinalIgnoreCase);
+            if(pos<0) continue;
+            var end=pos+rel.Length;
+            if(end==text.Length || text[end]!='/' || rel.Length==path.Length+7) return true;
         }
         return false;
     }

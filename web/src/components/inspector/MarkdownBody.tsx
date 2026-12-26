@@ -1,3 +1,4 @@
+import { PreviewLink } from "../inspector/PreviewLink";
 import Markdown, {defaultUrlTransform} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { isValidElement, memo, useMemo, useRef, useState, type ReactNode } from "react";
@@ -55,9 +56,9 @@ export const MarkdownBody=memo(function MarkdownBody({content,onTaskRecords,proj
       a:({href,children})=>{
         if (href==="records/" && onTaskRecords)
           return <a href="#topic-task-records" onClick={event=>{event.preventDefault();onTaskRecords();}}>{children}</a>;
-        const external=href && webHref(href);
+        const external=href && (href.startsWith("/api/")?href:webHref(href));
         if (external)
-          return <a href={external} target="_blank" rel="noopener noreferrer" title={external}>{children}</a>;
+          return <PreviewLink href={external}>{children}</PreviewLink>;
         const file=href && project ? projectMarkdownLink(href,project) : undefined;
         return file ? <button className="platform-file-link" type="button" title={file.path}
           onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",{detail:{project,path:file.path,line:file.line}}))}>

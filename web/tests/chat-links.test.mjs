@@ -11,6 +11,13 @@ test("chat and confirmation links preserve their destination and the text that f
     const {findChatTextMarks,ChatMarkedText}=await server.ssrLoadModule("/src/components/chat/ChatMarkedText.tsx");
     const marks=text=>findChatTextMarks(text,["@甲"],["#乙"]);
     const render=text=>renderToStaticMarkup(createElement(ChatMarkedText,{text,marks:marks(text)}));
+    const internal="/api/workspace/file?project=one&path=doc.md";
+    assert.equal(marks("[预览]("+internal+")")[0].href,internal);
+    assert.equal(marks("/api/topics/group/chat/post/attachments/0")[0].href,"/api/topics/group/chat/post/attachments/0");
+    assert.ok(!marks("/api/settings").some(m=>m.href));
+    const {relativeFile}=await server.ssrLoadModule("/src/services/projectReference.ts");
+    for(const path of ["../key","C:\\private","//host/share","/etc","a/../../f","foo\nbar"])assert.equal(relativeFile(path),undefined);
+    assert.equal(relativeFile("文 档\\清单.txt"),"文 档/清单.txt");
     const url="https://developer-cn.picoxr.com/document/unreal-openxr/seethrough/";
     const source="[PICO 官方]("+url+")标明 Neo 3";
     assert.deepEqual(marks(source).map(m=>m.href),[url]);

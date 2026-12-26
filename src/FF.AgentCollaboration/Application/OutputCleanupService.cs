@@ -19,14 +19,9 @@ internal sealed class OutputCleanupService
     {
         if (days is not (0 or 7 or 15 or 30))
             throw new WorkbenchError("请选择全部时间或 7 / 15 / 30 天前");
-        string resolved = ProjectFolders.Resolve(project);
+        string resolved = db.RegisteredProject(project);
         string folder = OutputDirectoryScanner.OutputFolder(resolved);
-        var refs = db.OutputReferences();
-        var scratchRefs = db.ScratchReferences();
-        var scratchById = db.ProjectScratchEntries(resolved)
-            .ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
-
-        var (items, truncated) = OutputDirectoryScanner.Scan(resolved, days, refs, scratchRefs, scratchById);
+        var (items, truncated) = Scan(db,resolved,days);
         string token = Guid.NewGuid().ToString("N");
         lock (plans)
         {
@@ -34,7 +29,7 @@ internal sealed class OutputCleanupService
                 plans.Remove(key);
             if (plans.Count >= 32) plans.Remove(plans.MinBy(p => p.Value.Expires).Key);
             plans[token] = new(page, resolved, days, DateTime.UtcNow.AddMinutes(10),
-                items.ToDictionary(x => x.Path, StringComparer.OrdinalIgnoreCase));
+                items.ToDictionary(x => x.Path, ProjectFolders.Comparer));
         }
 
         var clean = items.Where(x => x.Category == "clean").ToArray();
@@ -56,11 +51,11 @@ internal sealed class OutputCleanupService
         int days,
         string token,
         string[] paths,
-        Func<bool> active)
+        bool confirmAttachments, Func<bool> active)
     {
         if (paths.Length == 0 || paths.Length > 500)
             throw new WorkbenchError("请选择要清理的项目");
-        string resolved = ProjectFolders.Resolve(project);
+        string resolved = db.RegisteredProject(project);
         Plan plan;
         lock (plans)
         {
@@ -72,46 +67,59 @@ internal sealed class OutputCleanupService
             plans.Remove(token);
         }
 
-        var requested = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var requested = paths.Distinct(ProjectFolders.Comparer).ToArray();
         foreach (var path in requested)
         {
-            if (!plan.ByPath.TryGetValue(path, out var entry) || entry.Category == "keep")
+            if (string.IsNullOrEmpty(path) || !plan.ByPath.TryGetValue(path, out var entry) || entry.Category == "keep" ||
+                entry.Category=="confirm" && !confirmAttachments)
                 throw new WorkbenchError("包含受保护或不在本次预览中的路径", WorkbenchFailure.Forbidden);
         }
-
-        // Delete deeper paths before parent directories so child stats match cleanly.
-        var ordered = requested
-            .OrderByDescending(p => p.Count(c => c == '/'))
-            .ToArray();
 
         int deleted = 0, failed = 0;
         long freed = 0;
         var errors = new List<string>();
-        var scratchById = db.ProjectScratchEntries(resolved)
-            .ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var rel in ordered)
+        var (latest,_) = Scan(db,resolved,days);
+        var current=latest.ToDictionary(x=>x.Path,ProjectFolders.Comparer);
+        string folder=OutputDirectoryScanner.OutputFolder(resolved);
+        db.WithScratchLock(() =>
         {
-            if (!active()) throw new WorkbenchError("页面已离线，已停止后续清理", WorkbenchFailure.Forbidden);
-            var entry = plan.ByPath[rel];
-            try
+            var usage=db.OutputReferences(resolved);
+            var scratch=db.ProjectScratchEntries(resolved).ToDictionary(e=>e.Id);
+            foreach (var rel in requested)
             {
-                OutputDirectoryScanner.DeleteEntry(resolved, rel);
-                if (rel.StartsWith(".ff-cache/", StringComparison.OrdinalIgnoreCase) && rel.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                if (!active()) throw new WorkbenchError("页面已离线，已停止后续清理", WorkbenchFailure.Forbidden);
+                var entry=plan.ByPath[rel];
+                try
                 {
-                    string id = Path.GetFileNameWithoutExtension(rel);
-                    if (scratchById.TryGetValue(id, out var scratch))
-                        db.ForgetProjectScratch(resolved, scratch);
+                    if (entry.Seal==null || !current.TryGetValue(rel,out var now) || now!=entry ||
+                        OutputDirectoryScanner.Changed(usage,entry))
+                        throw new IOException("文件或引用已变化，请重新扫描");
+                    var path=Path.Combine(folder,entry.Path.Replace('/',Path.DirectorySeparatorChar));
+                    TopicCacheFile.InspectOutput(Path.GetDirectoryName(path)!,entry.Name,entry.Seal);
+                    if(entry.Path.StartsWith(".ff-cache/") && scratch.TryGetValue(Path.GetFileNameWithoutExtension(path),out var cache))
+                        db.ForgetProjectScratch(resolved,cache);
+                    deleted++;
+                    freed+=entry.Bytes;
                 }
-                deleted++;
-                freed += entry.Bytes;
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or WorkbenchError)
+                {
+                    failed++;
+                    if (errors.Count<8) errors.Add($"{rel}：{e.Message}");
+                }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or WorkbenchError)
-            {
-                failed++;
-                if (errors.Count < 8) errors.Add($"{rel}：{e.Message}");
-            }
-        }
+        });
         return new(deleted, freed, failed, errors.ToArray());
+    }
+
+    private static (OutputCleanupEntry[],bool) Scan(WorkbenchStore db,string project,int days)
+    {
+        HashSet<string>? git;
+        try { git=new GitWorkspaceService(project).OutputProtection().GetAwaiter().GetResult(); }
+        catch (Exception e) when(e is WorkbenchError or IOException or OperationCanceledException or UnauthorizedAccessException)
+        {
+            git=null; // 状态不可核实时整批保护
+        }
+        return OutputDirectoryScanner.Scan(project,days,db.OutputReferences(project),git,
+            db.ProjectScratchEntries(project).ToDictionary(e=>e.Id));
     }
 }

@@ -29,10 +29,15 @@ internal static class TopicCacheFile
     }
 
     // 清理时重取同一对象的变更戳，Windows 直接对已核验的独占句柄做删除标记。
-    internal static CacheStamp Inspect(string folder,string id,string? deleteIfSealed=null)
+    internal static CacheStamp Inspect(string folder,string id,string? deleteIfSealed=null) =>
+        InspectOutput(folder,Name(id),deleteIfSealed);
+
+    internal static CacheStamp InspectOutput(string folder,string name,string? deleteIfSealed=null)
     {
+        if (name is "" or "." or ".." || name != Path.GetFileName(name))
+            throw new IOException("无效文件名");
         using var directory=WorkspaceDirectoryGuard.Open(folder);
-        string path=Path.Combine(folder,Name(id));
+        string path=Path.Combine(folder,name);
         using var stream=OperatingSystem.IsWindows() ? null : directory.Read(path);
         using var windows=OperatingSystem.IsWindows() ? CreateFileW(path,
             deleteIfSealed==null ? 0x80000000u : 0x80010000u,0,0,3,0x00200000,0) : null;

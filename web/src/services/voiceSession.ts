@@ -41,9 +41,9 @@ function pcm(data:Float32Array,ratio:number){
   return btoa(result);
 }
 
-export function callVoice(mode:Mode,events:CallEvents){
+export function callVoice(mode:Mode,events:CallEvents,mobile=false){
   const continuous=mode==="continuous";
-  const dictation=continuous?null:startDictation();
+  const dictation=continuous?null:startDictation(mobile);
   const queue=new VoiceQueue(events.steps,finish);
   let destination=selectedTopicId;
   let previous:ChatDraft|undefined;
@@ -149,6 +149,7 @@ export function callVoice(mode:Mode,events:CallEvents){
     window.removeEventListener("ff:voice-layout",layout);
     if(dictation&&listenersBound){
       window.removeEventListener("blur",onDictationBlur);
+      if(mobile)document.removeEventListener("focusin",checkSelection);
       dictation.field.removeEventListener("blur",checkSelection);
       dictation.field.removeEventListener("select",checkSelection);
       document.removeEventListener("selectionchange",checkSelection);
@@ -171,7 +172,7 @@ export function callVoice(mode:Mode,events:CallEvents){
       {seq,revision:++revision,filled:previous?!!previous.text.slice(mentionText(previous.mentions[0]).length).trim():undefined}:{};
     socket.send(JSON.stringify({type,data,ticket,...meta}));
   }
-  function checkSelection(){if(dictation && !dictation.valid())cancel();}
+  function checkSelection(){if(dictation && !dictation.valid())finish("草稿或光标已变更，未插入");}
   function layout(){
     if(!navigating && selectedTopicId!==destination)cancel();
   }
@@ -203,7 +204,7 @@ export function callVoice(mode:Mode,events:CallEvents){
   }
   function cancel(){
     if(!ended)send("cancel");
-    finish();
+    finish(dictation?"已取消听写":"");
   }
   function commit(){
     if(options){showChoices();update({preview:undefined});}
@@ -347,10 +348,13 @@ export function callVoice(mode:Mode,events:CallEvents){
             return;
           }
         }
-        events.status(mic?(continuous?"聆听中":"听写中"):"请允许麦克风");
+        events.status(node?(continuous?"聆听中":"听写中"):"请允许麦克风");
       }else if(dictation && msg.type==="partial"){
         dictation.preview(msg.text);
-      }else if(dictation && msg.type==="transcript" && released){
+      }else if(dictation && msg.type==="transcript"){
+        if(!released||!processing||typeof msg.text!=="string"||!msg.text.trim()){
+          finish("未收到完整听写，请重试");return;
+        }
         finish(dictation.insert(msg.text));
       }else if(continuous && msg.type==="forgotten"){
         detach();update({target:undefined,expired:!!recall.preview});
@@ -436,6 +440,7 @@ export function callVoice(mode:Mode,events:CallEvents){
       else if(msg.type==="silence")events.silence(msg.seconds);
       else if(msg.type==="card")finish("请更新工作台后使用语音拟稿");
       else if(msg.type==="end"){
+        if(dictation&&msg.outcome==="executed"){finish("未收到完整听写，请重试");return;}
         const failed=msg.outcome!=="executed"&&msg.outcome!=="cancelled";
         finish(msg.outcome==="quota_exhausted"?"额度已尽":msg.outcome==="cancelled"&&continuous?"已结束":msg.message);
         if(failed)voiceFeedback();
@@ -451,6 +456,7 @@ export function callVoice(mode:Mode,events:CallEvents){
     listenersBound=true;
     window.addEventListener("blur",onDictationBlur);
     expiry=window.setTimeout(release,55000);
+    if(mobile)document.addEventListener("focusin",checkSelection);
     dictation.field.addEventListener("blur",checkSelection);
     dictation.field.addEventListener("select",checkSelection);
     document.addEventListener("selectionchange",checkSelection);

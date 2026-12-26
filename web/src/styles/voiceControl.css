@@ -162,7 +162,7 @@ aside.voice-island:has(.voice-pending) {
   }
   #group-chat .chat-composer-body:focus-within {border-color:var(--line-accent)}
   #group-chat .chat-composer-body > .chat-chips {padding:4px 4px 0;margin:0;gap:5px}
-  #group-chat .chat-composer-body > .chat-chip {border-radius:10px}
+  #group-chat .chat-composer-body > .chat-chips > .chat-chip {border-radius:10px}
   #group-chat .chat-composer-body > .chat-followup-bar {
     margin:2px 2px 0;padding:5px 8px;border-radius:12px;border:0;
     background:color-mix(in srgb,var(--wash) 80%,transparent)

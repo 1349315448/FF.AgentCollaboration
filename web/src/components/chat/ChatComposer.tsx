@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import {bindReference} from "../../services/projectReference";
 import {bindEditor} from "../../services/voiceEditor";
 import { request } from "../../services/api";
 import { confirmAction,toast } from "../../services/feedback";
@@ -156,6 +157,13 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     const timer=setTimeout(()=>markVoice(""),850);
     return ()=>clearTimeout(timer);
   },[voiceAddition]);
+  const paths=draft.projectPaths??[];
+  useLayoutEffect(()=>bindReference({topic:topic.id,project:topic.project,insert(path){
+    if(!canSendChat(topic.id)||busy||disabled||submitting.current||pendingDispatch||pendingForward||composing)return false;
+    stopVoice();
+    write({...draft,requestId:undefined,projectPaths:[...new Set([...paths,path])]},input.current?.selectionStart??draft.text.length);
+    return true;
+  }}));
   function stopVoice(){window.dispatchEvent(new Event("ff:voice-stop"));}
   useLayoutEffect(()=>{
     const field=input.current;
@@ -168,7 +176,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
         update(emptyDraft());
         return true;
       },
-      constrained:!!replyTarget||!!followup,ready:!busy&&!disabled&&!pendingForward&&!pendingDispatch&&!composing,
+      constrained:!!paths.length||!!replyTarget||!!followup,ready:!busy&&!disabled&&!pendingForward&&!pendingDispatch&&!composing,
       write:(next,pos)=>{
         remember({before:draft,after:next,pos:field.selectionStart});
         setNeedRecipient(false);write(next,pos);
@@ -377,7 +385,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   }
   async function applyReedit() {
     if (!reedit || busy) return;
-    const hasUnsent=Boolean(draft.text.trim() || draft.files.length || (draft.reusedAttachments?.length ?? 0)>0);
+    const hasUnsent=Boolean(paths.length || draft.text.trim() || draft.files.length || (draft.reusedAttachments?.length ?? 0)>0);
     if (hasUnsent && !await confirmAction("当前输入框已有未发送的草稿，重新编辑将覆盖当前草稿。继续？",{confirmLabel:"覆盖并编辑"})) return;
     let next:ChatDraft={...emptyDraft(), reuseFrom:reedit.attachments.length ? reedit.postId : undefined, reusedAttachments:reedit.attachments.length ? [...reedit.attachments] : undefined};
     const validTargets=targets.filter(t=>reedit.recipientKeys.includes(t.key) && !t.referenceOnly);
@@ -464,7 +472,8 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
       return;
     }
     const reused=draft.reusedAttachments??[];
-    if (!draft.text.trim() && !draft.files.length && !reused.length) return;
+    if(spoken && paths.length)return;
+    if (!paths.length && !draft.text.trim() && !draft.files.length && !reused.length) return;
     if(draft.voiceTarget){
       const to=draft.voiceTarget;
       if(recipients.length!==1 || recipients[0].key!==to.id || topic.id!==to.topicId){
@@ -500,7 +509,8 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     if (human && (draft.files.length || reused.length)) {setError("跨端用户聊天支持文本。项目附件可在本群发送。");return;}
     const temporary=draft.files.reduce((size,file)=>size+file.size,0)>limitBytes;
     const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
-    const text=followup ? `【追加补充（原消息 ${followup.id.slice(0,8)}）：${followup.summary}】\n${draft.text}` : draft.text;
+    const bodyText=[draft.text,...paths.map(path=>"项目文件："+path)].filter(Boolean).join("\n");
+    const text=followup ? `【追加补充（原消息 ${followup.id.slice(0,8)}）：${followup.summary}】\n${bodyText}` : bodyText;
     const payload = {
       requestId,temporary,text,voiceTarget:draft.voiceTarget,
       targets:recipients.filter(t=>t.kind!=="human").map(t=>t.key),
@@ -581,17 +591,21 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     <div className="chat-composer-body">
     {undoable&&<div className="chat-followup-bar"><span className={voiceAddition?"voice-added":undefined}>{voiceAddition||(draft.voiceTarget?"已填入草稿，检查后发送":"听写已插入")}</span>
       <button type="button" className="text-button" onClick={undoVoice}>撤销</button></div>}
-    {(draft.files.length>0 || (draft.reusedAttachments?.length ?? 0)>0) && <div className="chat-chips" aria-label="待发送的附件">
+    {(paths.length>0 || draft.files.length>0 || (draft.reusedAttachments?.length??0)>0) &&
+    <div className="chat-chips" aria-label="待发送的引用与附件">
+      {paths.map(path=><button key={path} className="chat-chip" type="button" disabled={busy} title={path} aria-label={"移除引用 "+path}
+        onClick={()=>{stopVoice();update({...draft,requestId:undefined,projectPaths:paths.filter(p=>p!==path)});}}>
+        <WorkspaceIcon name="docs"/>引用 · <span className="chat-chip-text">{path}</span> <span aria-hidden="true">×</span></button>)}
       {(draft.reusedAttachments??[]).map(item=>
         <button type="button" key={"reuse:"+item.key} className="chat-chip" data-expired={item.expired||undefined} disabled={busy}
           title={item.expired ? `移除已过期附件 ${item.name}` : `移除复用附件 ${item.name}`} onClick={()=>{
           const nextReused=(draft.reusedAttachments??[]).filter(a=>a.key!==item.key);
           update({...draft,reusedAttachments:nextReused.length?nextReused:undefined,reuseFrom:nextReused.length?draft.reuseFrom:undefined,requestId:undefined});
           if (!nextReused.some(a=>a.expired)) setError("");
-        }}><WorkspaceIcon name="docs"/>{item.name} <small>{item.expired?"已过期，请移除":"复用"}</small> <span aria-hidden="true">×</span></button>)}
+        }}><WorkspaceIcon name="attachment"/><span className="chat-chip-text">{item.name}</span> <small>{item.expired?"已过期，请移除":"复用"}</small> <span aria-hidden="true">×</span></button>)}
       {draft.files.map((file,index)=>
         <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
-          update({...draft,files:draft.files.filter((_,i)=>i!==index),requestId:undefined})}><WorkspaceIcon name="docs"/>{file.name} <span aria-hidden="true">×</span></button>)}
+          update({...draft,files:draft.files.filter((_,i)=>i!==index),requestId:undefined})}><WorkspaceIcon name="attachment"/><span className="chat-chip-text">{file.name}</span> <span aria-hidden="true">×</span></button>)}
     </div>}
     {reedit && <div className="chat-followup-bar chat-reedit-bar" role="status">
       <span>已撤回消息{(()=>{
@@ -680,7 +694,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
           <div id="assistant-slot"/>
         </div>
         {delayed&&receipt?<button type="button" className="button compact chat-send" disabled={disabled}
-          onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>:<button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
+          onClick={()=>void chatReads.get(topic.id)?.refresh(true,true)}>重新同步</button>:<button type="submit" className="button compact chat-send" disabled={disabled || busy || (pendingForward||pendingDispatch ? !recipients.length : (!paths.length && !draft.text.trim() && !draft.files.length && !(draft.reusedAttachments?.length)))}
           aria-label={label} aria-busy={busy} title="回车发送 · Shift+回车换行">{mobile?(busy?<span className="chat-send-spinner" aria-hidden="true"/>:label==="发送"?<WorkspaceIcon name="sendUp"/>:label):label}</button>}
       </div>
     </div>

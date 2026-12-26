@@ -9,7 +9,7 @@ namespace FF.AgentCollaboration.Presentation.Http;
 internal static class OutputCleanupEndpoints
 {
     private sealed record PreviewRequest(string? Project, int Days);
-    private sealed record CleanRequest(string? Project, int Days, string? Token, string[]? Paths);
+    private sealed record CleanRequest(string? Project, int Days, string? Token, string[]? Paths, bool ConfirmAttachments = false);
 
     internal static void Map(WebApplication app, WorkbenchStartup startup)
     {
@@ -36,7 +36,7 @@ internal static class OutputCleanupEndpoints
             using var db = new WorkbenchStore(startup.Root);
             return service.Clean(
                 db, page, body.Project, body.Days,
-                WorkbenchInput.Id(body.Token), body.Paths,
+                WorkbenchInput.Id(body.Token), body.Paths, body.ConfirmAttachments,
                 () => !http.RequestAborted.IsCancellationRequested && events.ActivePage(page.Id, page.Device));
         });
     }

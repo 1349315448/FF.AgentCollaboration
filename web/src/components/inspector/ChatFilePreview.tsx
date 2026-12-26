@@ -34,8 +34,7 @@ export default function ChatFilePreview({selection}:{selection:ChatFileSelection
     <nav aria-label="本条消息的附件">{selection.files.map(f=><button key={f.key} type="button" title={f.path||f.name}
       aria-current={f.key===entry.key?"page":undefined} onClick={()=>{select(f.key);setPreview(true);}}><span>{f.name}</span></button>)}</nav>
     <div className="code-workspace">
-      <button type="button" className="preview-back ui-button ui-button--ghost" onClick={()=>setPreview(false)}>← 返回列表</button>
-      <PreviewTitleBar path={displayPath} openFolderRoute={entry.route+"/open-folder"}>
+      <PreviewTitleBar back={()=>setPreview(false)} path={displayPath} openFolderRoute={entry.route+"/open-folder"}>
         {entry.project&&entry.path&&<button type="button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",
           {detail:{project:entry.project,path:entry.path}}))}>在文件中定位</button>}
         <ApiDownload className="attachment-link" href={"/api"+entry.route} download={entry.name}>下载附件</ApiDownload>

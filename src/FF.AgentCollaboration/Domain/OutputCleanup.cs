@@ -9,7 +9,19 @@ internal sealed record OutputCleanupEntry(
     DateTime ModifiedUtc,
     string Category,
     string Reason,
-    bool DefaultSelected);
+    bool DefaultSelected = false,
+    string? Group = null,
+    int AttachmentCount = 0)
+{
+    public bool HistoricalPackage { get; init; }
+    internal string? Seal { get; init; }
+    internal string? References { get; init; }
+}
+
+internal sealed record OutputUsage(
+    Dictionary<string, HashSet<string>> Attachments,
+    List<string> Active,
+    List<(string Tool,string Output)> Releases);
 
 internal sealed record OutputCleanupPreview(
     string Token,

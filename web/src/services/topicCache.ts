@@ -23,6 +23,9 @@ export interface OutputCleanupEntry {
   category:OutputCleanupCategory;
   reason:string;
   defaultSelected:boolean;
+  group:string;
+  historicalPackage:boolean;
+  attachmentCount:number;
 }
 
 export interface OutputCleanupPreview {
@@ -60,6 +63,6 @@ export function previewOutputCleanup(project:string,days:number,signal:AbortSign
   return request<OutputCleanupPreview>("/projects/output-cleanup/preview",{method:"POST",body:{project,days},signal});
 }
 
-export function cleanOutputCleanup(project:string,days:number,token:string,paths:string[]) {
-  return request<OutputCleanupResult>("/projects/output-cleanup/clean",{method:"POST",body:{project,days,token,paths}});
+export function cleanOutputCleanup(project:string,days:number,token:string,paths:string[],confirmAttachments:boolean) {
+  return request<OutputCleanupResult>("/projects/output-cleanup/clean",{method:"POST",body:{project,days,token,paths,confirmAttachments}});
 }

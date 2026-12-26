@@ -1,3 +1,4 @@
+import { PreviewLink } from "../inspector/PreviewLink";
 import { Fragment, type ReactNode } from "react";
 import { findWebLinks } from "../../services/webLinks";
 import { skillMarks } from "./projectSkillQuery";
@@ -42,7 +43,7 @@ export function ChatMarkedText({text,marks}:{text:string; marks:TextMark[]}) {
     const before=text.slice(end,mark.start);
     end=mark.start+mark.text.length;
     return <Fragment key={mark.start}>{renderInlineFormatting(before, `b-${mark.start}`)}{mark.href
-      ?<a href={mark.href} target="_blank" rel="noopener noreferrer" title={mark.href}>{mark.label??mark.text}</a>
+      ?<PreviewLink href={mark.href}>{mark.label??mark.text}</PreviewLink>
       :<span className={mark.text.startsWith("@")?"chat-address":"chat-reference"}>{mark.text}</span>}</Fragment>;
   });
   return <>{parts}{renderInlineFormatting(text.slice(end), `tail-${end}`)}</>;

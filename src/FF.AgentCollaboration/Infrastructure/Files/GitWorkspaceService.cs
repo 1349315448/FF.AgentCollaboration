@@ -163,6 +163,24 @@ internal sealed class GitWorkspaceService(string project)
         return result;
     }
 
+    // 只允许清理被 Git 忽略的输出。索引中的文件（含已暂存）也保护。
+    internal async Task<HashSet<string>> OutputProtection()
+    {
+        var paths = new HashSet<string>(ProjectFolders.Comparer);
+        var root = new DirectoryInfo(project);
+        while (root != null && !Path.Exists(Path.Combine(root.FullName, ".git"))) root = root.Parent;
+        if (root == null) return paths;
+        var repo = new GitWorkspaceService(root.FullName);
+        using var deadline = Deadline(CancellationToken.None);
+        await repo.Prepare(deadline.Token);
+        var folder = Path.Combine(project, "output");
+        var relative = Path.GetRelativePath(root.FullName, folder).Replace('\\','/');
+        var files = await repo.Read(["ls-files","-z","--cached","--others","--exclude-standard","--",relative+"/"], deadline.Token);
+        foreach (var name in files.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+            paths.Add(Path.GetRelativePath(folder,Path.Combine(root.FullName,name)).Replace('\\','/').TrimEnd('/'));
+        return paths;
+    }
+
     internal async Task<string[]?> DirtyEntries(CancellationToken ct)
     {
         if (!IsRoot)

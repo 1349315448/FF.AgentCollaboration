@@ -96,7 +96,7 @@ export function VoiceControl({settings}:{settings:boolean}){
   function begin(dictate=false){
     if(call.current||!(dictate?input:enabled)||document.hidden||settings)return;
     count(-1);mute(false);note("");offer("");label("连接中");
-    try{call.current=callVoice(dictate?"dictation":"continuous",{end:done,partial:subtitle,memory:remember,status:label,level,silence:count,link:offer,choose,steps:labels=>{setSteps(labels);if(!labels.length)expand(false);}});
+    try{call.current=callVoice(dictate?"dictation":"continuous",{end:done,partial:subtitle,memory:remember,status:label,level,silence:count,link:offer,choose,steps:labels=>{setSteps(labels);if(!labels.length)expand(false);}},mobile);
       return call.current;
     }
     catch(e){done((e as Error).message||"此浏览器不支持语音通话");}
@@ -197,9 +197,9 @@ export function VoiceControl({settings}:{settings:boolean}){
       onMouseDown={e=>e.preventDefault()} onClick={()=>call.current?stop():begin()}><Wave/>助手</button></>,assistant)}
     {mobile&&input&&assistant&&createPortal(<>
       {dictating&&<span className="voice-inline-status" role="status">{status}</span>}
-      <VoiceHold mode="mic" begin={()=>begin(true)} disabled={!!status&&!dictating}/>
+      <VoiceHold active={!!dictating} mode="mic" begin={()=>begin(true)} disabled={!!status&&!dictating}/>
     </>,assistant)}
-    {!mobile&&input&&slot&&createPortal(<VoiceHold mode="desktop" begin={()=>begin(true)}
+    {!mobile&&input&&slot&&createPortal(<VoiceHold active={!!dictating} mode="desktop" begin={()=>begin(true)}
       disabled={!!status&&!dictating}/>,slot)}
     {!(mobile&&dictating)&&(notice||status||manual)&&<VoiceIsland kind={state}>
       {!mobile&&partial&&<span className="voice-caption">{partial}</span>}

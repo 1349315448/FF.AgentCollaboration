@@ -1,14 +1,21 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useRef,useState} from "react";
 
 type Capture={cancel:()=>void;release:()=>void;authorizing?:()=>boolean};
-type Hold={id:number|string;x:number;y:number;timer?:number;call?:Capture;discard?:boolean};
+type Hold={id:number|string;x:number;y:number;timer?:number;starting?:boolean;call?:Capture;discard?:boolean};
 
-export function VoiceHold({mode,disabled,begin}:{
-  mode:"surface"|"desktop"|"append"|"mic";disabled:boolean;begin:()=>Capture|undefined;
+export function VoiceHold({mode,disabled,active,begin}:{
+  mode:"surface"|"desktop"|"append"|"mic";disabled:boolean;active:boolean;begin:()=>Capture|undefined;
 }){
   const hold=useRef<Hold|null>(null);
   const [hint,setHint]=useState("");
   const surface=mode==="surface";
+  // The session can finish before pointerup. Retire only its gesture, never release it twice.
+  useLayoutEffect(()=>{
+    if(!active && hold.current?.call){
+      hold.current=null;
+      setHint("");
+    }
+  },[active]);
   function end(cancel:boolean){
     const h=hold.current;
     if(!h)return;
@@ -21,7 +28,10 @@ export function VoiceHold({mode,disabled,begin}:{
   }
   useEffect(()=>{
     const abort=()=>end(true);
-    const onBlur=()=>{if(!hold.current?.call?.authorizing?.())end(true);};
+    const onBlur=()=>{
+      const h=hold.current;
+      if(h&&!h.starting&&!h.call?.authorizing?.())end(true);
+    };
     function key(e:KeyboardEvent){if(e.key==="Escape")abort();}
     window.addEventListener("blur",onBlur);
     window.addEventListener("keydown",key,true);
@@ -37,7 +47,13 @@ export function VoiceHold({mode,disabled,begin}:{
     hold.current=h;
     function capture(){
       if(button.disabled||!button.getClientRects().length||document.hidden){end(true);return;}
-      h.call=begin();
+      // getUserMedia can synchronously blur the window before begin returns.
+      // Keep the gesture until pointerup, but honour a real cancel even during startup.
+      h.starting=true;
+      const session=begin();
+      h.starting=false;
+      if(hold.current!==h){session?.cancel();return;}
+      h.call=session;
       if(!h.call){end(true);return;}
       setHint(mode==="desktop"?"松开转写":"上滑取消");
     }

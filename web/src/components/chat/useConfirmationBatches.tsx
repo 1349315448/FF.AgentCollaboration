@@ -8,6 +8,7 @@ import type { ChatPost, UserConfirmation } from "./chatModel";
 
 export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boolean,notice:(message:string)=>void) {
   const {inspectorOpen}=useWorkbench();
+  const [previewing,preview]=useState(false);
   const [reviewIds,setReviewIds]=useState<string[]>();
   const [issue,setIssue]=useState<{id:string;message:string;remaining:string[]}>();
   const [busy,setBusy]=useState(false);
@@ -65,6 +66,7 @@ export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boo
   }
 
   function review(cards:UserConfirmation[]) {
+    preview(false);
     setReviewIds(cards.map(c=>c.id));
     navigation.openInspector();
   }
@@ -75,9 +77,18 @@ export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boo
   useLayoutEffect(()=>{
     if(!reviewIds) return;
     if(!inspectorOpen || !visible || !reviewing) {close();return;}
-    const leave=()=>setReviewIds(undefined);
+    const leave=(e:Event)=>{
+      if(e.type==="ff:locate-file"||e.type==="ff:open-chat-files")preview(true);
+      else setReviewIds(undefined);
+    };
     const esc=(event:KeyboardEvent)=>{
-      if(event.key==="Escape") {event.stopPropagation();close();}
+      if(event.key!=="Escape" || event.defaultPrevented || event.isComposing)return;
+      if(previewing && event.target instanceof Element &&
+         event.target.closest(".preview-titlebar:has(.preview-more[aria-expanded=true])"))return;
+      event.preventDefault();
+      event.stopPropagation();
+      if(previewing)preview(false);
+      else close();
     };
     const events=["ff:open-chat-files","ff:locate-file","ff:open-document","ff:inspector-section"];
     events.forEach(name=>window.addEventListener(name,leave));
@@ -86,9 +97,14 @@ export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boo
       events.forEach(name=>window.removeEventListener(name,leave));
       window.removeEventListener("keydown",esc,true);
     };
-  },[inspectorOpen,visible,reviewIds,reviewing]);
+  },[inspectorOpen,visible,reviewIds,reviewing,previewing]);
   const props={...selection,anchors,topic,notice,busy,decide,issue,review};
   const host=reviewing && visible && inspectorOpen && document.getElementById("inspector-shell");
-  const drawer=host && reviewing && createPortal(<ConfirmationBatch {...props} cards={reviewing} close={close}/>,host);
+  const toolbar=previewing&&host&&host.querySelector("#inspector-toolbar-host");
+  const drawer=host && reviewing && createPortal(<>
+    <ConfirmationBatch {...props} cards={reviewing} close={close} previewing={previewing}/>
+    {toolbar&&createPortal(<button type="button" className="ui-button ui-button--ghost ui-button--compact return-review"
+      onClick={()=>preview(false)}>← 返回复核</button>,toolbar)}
+  </>,host);
   return {props,groups,drawer,current};
 }

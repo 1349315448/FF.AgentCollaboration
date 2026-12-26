@@ -78,12 +78,13 @@ function summary(c:UserConfirmation) {
     :[a.title,a.command||a.summary].join(" · ");
 }
 
-export function ConfirmationBatch({topic,cards,anchors,notice,busy,decide,selection,select,issue,review,close}:{
+export function ConfirmationBatch({topic,cards,anchors,notice,busy,decide,selection,select,issue,review,close,previewing}:{
   selection:Selection;select:(cards:UserConfirmation[],checked:boolean)=>void;
   anchors:Map<string,string>;
   topic:string;cards:UserConfirmation[];notice:(message:string)=>void;busy:boolean;
   decide:(items:UserConfirmation[],decision:"confirm"|"reject",remember?:boolean)=>void;
   issue?:{id:string;message:string;remaining:string[]};
+  previewing?:boolean;
   review?:(cards:UserConfirmation[])=>void;close?:()=>void;
 }) {
   const [expanded,expand]=useState<string>();
@@ -92,7 +93,7 @@ export function ConfirmationBatch({topic,cards,anchors,notice,busy,decide,select
   const remember=cards.every(c=>c.request.kind==="plugin_call" && c.request.canRemember===true);
   const first=cards[0];
   const disabled=busy||!items.length;
-  return <section className={"chat-confirmation confirmation-batch"+(close?" confirmation-review":"")}
+  return <section hidden={previewing} className={"chat-confirmation confirmation-batch"+(close?" confirmation-review":"")}
     aria-label={close?"抽屉复核":"批量确认"} aria-busy={busy}>
     <header>
       <div className="chat-confirmation-heading">

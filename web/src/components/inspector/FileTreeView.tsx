@@ -23,11 +23,6 @@ function Directory({project,path,ignored,open,onSelectDirectory,active,selectedD
     else if(entries.some(e=>e.path===reveal.path))
       document.querySelector('.file-tree button[title="'+CSS.escape(reveal.path)+'"]')?.scrollIntoView({block:"nearest"});
   },[entries,reveal]);
-  async function openFolder(folder:string) {
-    setError("");
-    try { await request(workspaceUrl("open-folder",{project,path:folder}),{method:"POST"}); }
-    catch (reason) { setError((reason as Error).message); }
-  }
   return <ul>{error && <li role="status">{error}</li>}{entries.map(e=><li key={e.path}>
     <div className="file-tree-row">
       <button type="button" title={e.path} aria-expanded={e.directory?expanded.includes(e.path):undefined}
@@ -40,10 +35,6 @@ function Directory({project,path,ignored,open,onSelectDirectory,active,selectedD
         }}>
         <WorkspaceIcon name={e.directory?(expanded.includes(e.path)?"down":"right"):"docs"}/><span>{e.name}</span>
       </button>
-      {e.directory&&location.hostname==="127.0.0.1"&&<button type="button" className="file-folder-open"
-        title="在本机打开文件夹" aria-label={"在本机打开文件夹 "+e.name} onClick={()=>void openFolder(e.path)}>
-        <WorkspaceIcon name="files"/>
-      </button>}
     </div>
     {e.directory && expanded.includes(e.path) && <Directory {...{project,open,onSelectDirectory,active,selectedDir,ignored,version,reveal}} path={e.path}/>}
   </li>)}</ul>;
@@ -71,9 +62,9 @@ export const FileTreeView=memo(function FileTreeView(props:Props) {
     return ()=>{clearTimeout(timer);controller.abort();};
   },[query,props.project,ignored,refresh,props.version]);
   return <nav className="file-tree" aria-label="项目文件">
-    <div className="tree-search"><WorkspaceIcon name="search"/><input type="search" placeholder="搜索文件名" aria-label="搜索文件名" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+    <div className="tree-search"><WorkspaceIcon name="search"/><input type="search" placeholder="搜索文件名" aria-label="搜索文件名" value={query} onChange={e=>setQuery(e.target.value)}/><button className="inspector-icon" aria-label="刷新文件树" title="刷新文件树" onClick={()=>setRefresh(n=>n+1)}><WorkspaceIcon name="refresh"/></button></div>
     <div className="tree-options"><label><input type="checkbox" checked={ignored} onChange={e=>setIgnored(e.target.checked)}/>显示忽略目录</label>
-      <button aria-label="刷新文件树" title="刷新文件树" onClick={()=>setRefresh(n=>n+1)}><WorkspaceIcon name="refresh"/></button></div>
+</div>
     <div className="tree-list"><div hidden={!!query.trim()}><Directory key={refresh} {...props} path="" ignored={ignored}/></div>
     {query.trim()&&<><ul>{files.map(path=><li key={path}>
       <button title={path} onClick={()=>props.open(path)}><WorkspaceIcon name="docs"/><span>{path}</span></button>
