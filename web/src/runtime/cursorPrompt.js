@@ -1,3 +1,4 @@
+// @ts-check
 const promptPrefix = /^ {0,4}→(?: |$)/;
 const projectFooter = /^ {0,4}(?:~\/|\/(?:[^/\s]+\/)*|[a-z]:[\\/])\S.*$/i;
 const modelFooter = /(?:\s·\s*\d+(?:\.\d+)?%(?:\s|$)|\bRun Everything\s*$|\bAsk Every Time\s*$|\bReview Edits\s*$)/i;
@@ -10,13 +11,14 @@ const approvalHeading = /^(?:allow this (?:command|tool)|run this command|approv
 const approvalKeys = /^(?:(?:enter|return) (?:to )?(?:approve|confirm|select)(?:\s*[·•|,]\s*esc(?:ape)? (?:to )?(?:cancel|reject|go back))?|\(?y\)? (?:to )?approve\s*[·•|,/]\s*\(?n\)? (?:to )?reject|\[y\/n\])$/i;
 const hint = /^(?:Add a follow[-‑–]up|Plan, search, build anything)$/i;
 
+/** @param {string[]} lines @param {import("../services/promptScreen").ScreenBuffer} buffer @param {number} row */
 function approvalBeforeEditor(lines, buffer, row) {
   // Only the control block touching the editor can suspend it. Draft continuations
   // are below the arrow, and a soft-wrapped history line is not a control heading.
   let end = row - 1;
   if (end >= 0 && !lines[end].trim()) end--;
   if (end < 0) return false;
-  const wrapped = i => buffer.getLine(buffer.baseY + i)?.isWrapped;
+  const wrapped = (/** @type {number} */ i) => buffer.getLine(buffer.baseY + i)?.isWrapped;
   const last = lines[end].trim();
   const inline = last.match(/^(.+?[?:])\s+(.+)$/);
   if (!wrapped(end) && (approvalHeading.test(last) ||
@@ -28,13 +30,14 @@ function approvalBeforeEditor(lines, buffer, row) {
   return false;
 }
 
+/** @param {import("../services/promptScreen").PromptScreen} term @param {string[]} lines */
 export function readCursorPrompt(term, lines) {
   const result = { empty:false, clear:false, draft:false, screen:"unknown" };
   const last = lines.findLastIndex(line => line.trim());
   if (last < 2 || !projectFooter.test(lines[last])) return result;
   const footer = last - 1;
   const buffer = term.buffer.active;
-  const wrapped = i => buffer.getLine(buffer.baseY + i)?.isWrapped;
+  const wrapped = (/** @type {number} */ i) => buffer.getLine(buffer.baseY + i)?.isWrapped;
   const label = lines[footer].trimEnd().replace(/^ {0,4}/,"").replace(modelModifiers,"");
   const compact = !wrapped(footer) && !wrapped(last) && (contextModelLabel.test(label) || compactModelLabel.test(label));
   if (!modelFooter.test(lines[footer]) && !compact) return result;
@@ -44,7 +47,8 @@ export function readCursorPrompt(term, lines) {
   const controls = lines.slice(Math.max(0, row - 7), footer).join("\n");
   if (working.test(controls)) return {...result, screen:"running"};
 
-  const prefix = promptPrefix.exec(lines[row])[0];
+  const prefix = promptPrefix.exec(lines[row])?.[0];
+  if (!prefix) return result;
   const start = prefix.endsWith(" ") ? prefix.length : prefix.length + 1;
   const text = [lines[row].slice(start), ...lines.slice(row + 1, footer)].join("\n").trim();
   const lastEditorLine = row + lines.slice(row, footer).findLastIndex(line => line.trim());

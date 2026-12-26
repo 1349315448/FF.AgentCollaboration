@@ -1,9 +1,11 @@
+import { openInspectorView } from "../../store/layoutActivity";
+import { composeChat } from "../../services/chatCommands";
 import {attachmentRoute} from "../../services/chatAttachment";
 import {toast} from "../../services/feedback";
 import {ApiImage, ApiDownload} from "../PortalMedia";
 import { useState } from "react";
 import { isOpenQuestion } from "./chatModel";
-import { activityLabels, chatReads, navigation, openChatRecipient } from "../../services/navigation";
+import { activityLabels, chatReads, navigation } from "../../services/navigation";
 import { copyText } from "../../services/clipboard";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { openRemoteDetails,viewApplication } from "../federation/Federation";
@@ -180,9 +182,9 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
   const references=targets.map(target=>"#"+target.name.slice(1));
   for(const post of posts) for(const receipt of post.receipts) quoted.set(receipt.id,post);
   function locate(post:ChatPost,file:Attachment) {
-    window.dispatchEvent(new CustomEvent("ff:open-chat-files",{detail:{
+    openInspectorView({kind:"attachments",selection:{
       selected:file.key,files:post.attachments.map(f=>({name:f.name,key:f.key,route:attachmentRoute(topic,post.id,f.key),project:f.project,path:f.path}))
-    }}));
+    }});
   }
   async function withdrawPost(post:ChatPost) {
     if (cancellingIds.has(post.id)) return;
@@ -204,13 +206,10 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
           name:f.name,
           expired:f.expiresAt!=null && f.expiresAt*1000<=now
         }));
-        window.dispatchEvent(new CustomEvent("ff:chat-reedit-ready",{detail:{
-          topic,
-          postId:post.id,
+        composeChat(topic,{kind:"reedit",postId:post.id,
           text:splitFollowupPrefix(post.text).body,
           recipientKeys:post.receipts.map(r=>r.target),
-          attachments
-        }}));
+          attachments});
       }
       void chatReads.get(topic)?.refresh(true);
     } catch (error) {
@@ -275,11 +274,9 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       function beginReply(answerChoice=false) {
         const raw=displayText.replace(/\s+/g," ").trim();
         const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
-        const handled=!window.dispatchEvent(new CustomEvent("ff:chat-reply",{cancelable:true,detail:{
-          topic,keys:[post.source],postId:post.id,sender:senderName,summary,answerChoice
-        }}));
+        const handled=composeChat(topic,{kind:"reply",keys:[post.source],postId:post.id,sender:senderName,summary,answerChoice});
         if (!handled && answerChoice) notice("提问人当前不可联系，问题仍待确认。");
-        else if (!handled) void openChatRecipient(topic,[post.source],()=>notice("该 Agent 当前不可联系"));
+        else if (!handled) notice("暂时无法回复，请检查收件人和当前草稿。");
       }
       return <article className="chat-message" key={post.id} data-message={post.id} data-cards={groupCards?.map(c=>c.id).join(" ")} data-mine={mine} data-to-me={toMe} data-system={system} data-withdrawn={withdrawn||undefined}>
         <div className="chat-message-body">
@@ -349,19 +346,15 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
               {dispatchable&&<button type="button" className="text-button chat-quick-reply" onClick={()=>{
                 const raw=displayText.replace(/\s+/g," ").trim();
                 const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
-                window.dispatchEvent(new CustomEvent("ff:chat-dispatch-compose",{cancelable:true,detail:{
-                  topic,postId:post.id,summary,textOnly:post.attachments.length===0&&post.text.length<=8000
-                }}));
+                composeChat(topic,{kind:"dispatch",postId:post.id,summary,textOnly:post.attachments.length===0&&post.text.length<=8000});
               }}>补选收件人</button>}
               {followupKeys.length>0&&<button type="button" className="text-button chat-quick-reply" aria-label="追加补充到原收件人"
-                onClick={()=>window.dispatchEvent(new CustomEvent("ff:chat-followup",{cancelable:true,detail:{topic,keys:followupKeys,postId:post.id,summary:followupSummary||"原消息"}}))}>追加</button>}
+                onClick={()=>composeChat(topic,{kind:"followup",keys:followupKeys,postId:post.id,summary:followupSummary||"原消息"})}>追加</button>}
               {canReply&&post.canForward&&<button type="button" className="text-button chat-quick-reply" onClick={()=>{
                 const raw=post.text.replace(/\s+/g," ").trim();
                 const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
-                window.dispatchEvent(new CustomEvent("ff:chat-forward-compose",{cancelable:true,detail:{
-                  topic,postId:post.id,summary,attachmentCount:post.attachments.length,
-                  textOnly:post.attachments.length===0&&post.text.length<=8000
-                }}));
+                composeChat(topic,{kind:"forward",postId:post.id,summary,attachmentCount:post.attachments.length,
+                  textOnly:post.attachments.length===0&&post.text.length<=8000});
               }}>转发</button>}
             </div>}
           </div>}

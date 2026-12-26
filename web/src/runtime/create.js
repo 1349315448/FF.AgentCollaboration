@@ -1,3 +1,5 @@
+import { resetNewAgent } from "../store/agentActivity";
+import { taskWorkspacesChanged } from "../store/layoutActivity";
 import { request } from "../services/api";
 import { byId, feedback, folderName, setBusy } from "./dom.js";
 import { openProjectFolders } from "./folders.js";
@@ -37,7 +39,7 @@ function openCreate(topicId = selectedTopicId) {
   const topic = snapshot.topics.find(item=>item.id===topicId);
   if (!topic) { openTopicDialog(); return; }
   byId("new-dialog").dataset.topic = topic.id;
-  byId("new-dialog").dispatchEvent(new Event("ff:new-agent"));
+  if(!resetNewAgent.request(byId("new-dialog")))return;
   byId("new-form").reset();
   setSessionSource();
   setSelectedProject(topic.project);
@@ -98,7 +100,7 @@ byId("new-workspace").onclick=async ()=>{
     if (!byId("new-dialog").open || byId("new-dialog").dataset.topic!==topic) return;
     const picker=byId("agent-workspace");
     if (![...picker.options].some(option=>option.value===item.path)) picker.add(new Option(item.name,item.path));
-    window.dispatchEvent(new Event("ff:task-workspaces-changed"));
+    taskWorkspacesChanged.publish();
     picker.value=item.path;
     input.value="";
     picker.dispatchEvent(new Event("change"));

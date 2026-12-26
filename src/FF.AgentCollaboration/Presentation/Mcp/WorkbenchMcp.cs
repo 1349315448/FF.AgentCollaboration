@@ -12,14 +12,14 @@ internal static class WorkbenchMcp
     private static readonly HttpClient Host = new(new SocketsHttpHandler { UseProxy=false, AllowAutoRedirect=false });
     private static readonly object[] Tools =
     [
-        AgentOperations.Commands[CollaborationTools.Send],
-        AgentOperations.Commands[CollaborationTools.RequestUserConfirmation],
-        AgentOperations.Commands[CollaborationTools.NotifyUserEmail],
-        AgentOperations.Commands[CollaborationTools.ReportTask],
-        AgentOperations.Commands[CollaborationTools.Receive],
-        AgentOperations.Commands[CollaborationTools.ListSecrets],
-        AgentOperations.Commands[CollaborationTools.ListSchedules],
-        AgentOperations.Commands[CollaborationTools.ListPlugins],
+        AgentCommands.All[CollaborationTools.Send],
+        AgentCommands.All[CollaborationTools.RequestUserConfirmation],
+        AgentCommands.All[CollaborationTools.NotifyUserEmail],
+        AgentCommands.All[CollaborationTools.ReportTask],
+        AgentCommands.All[CollaborationTools.Receive],
+        AgentCommands.All[CollaborationTools.ListSecrets],
+        AgentCommands.All[CollaborationTools.ListSchedules],
+        AgentCommands.All[CollaborationTools.ListPlugins],
         new { name="collab_call", description="Run a workbench command as this window. Use collab_help for its arguments.",
             inputSchema=new { type="object", properties=new { command=new {type="string"}, args=new {type="object"} },
                 required=new[] {"command"}, additionalProperties=false } },
@@ -38,7 +38,7 @@ internal static class WorkbenchMcp
             if (name == "collab_help")
             {
                 var command = (string?)input["command"];
-                return command == null ? JsonSerializer.Serialize(AgentOperations.Commands.Keys)
+                return command == null ? JsonSerializer.Serialize(AgentCommands.All.Keys)
                     : Definition(command.Replace('-', '_')).ToJsonString();
             }
             if (name == "collab_call")
@@ -48,7 +48,7 @@ internal static class WorkbenchMcp
             }
             else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets or CollaborationTools.ListSchedules or CollaborationTools.ListPlugins))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
-            AgentOperations.Validate(Definition(name)["inputSchema"]!,input);
+            AgentCommandInput.Validate(Definition(name)["inputSchema"]!,input);
             AgentReply reply;
             if (name == CollaborationTools.Receive)
             {
@@ -86,7 +86,7 @@ internal static class WorkbenchMcp
     }
 
     private static JsonObject Definition(string name) =>
-        AgentOperations.Commands.TryGetValue(name,out var definition) ? definition : throw new WorkbenchError("未知协作命令");
+        AgentCommands.All.TryGetValue(name,out var definition) ? definition : throw new WorkbenchError("未知协作命令");
 
     private static AgentReply CallHost(int? port,string grant,string command,JsonNode input)
     {

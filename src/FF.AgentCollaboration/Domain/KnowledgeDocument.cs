@@ -2,10 +2,11 @@ namespace FF.AgentCollaboration.Domain;
 
 internal sealed record KnowledgeQuery(string? Query = null, string? Scope = null, string? Theme = null,
     string[]? Keywords = null, string? TopicId = null, int? Limit = null, string? AgentId = null,
-    bool RecordsOnly = false, int Offset = 0);
+    bool RecordsOnly = false, int Offset = 0, bool IncludeArchived = false);
 
 internal sealed record KnowledgeWrite(string? Scope, string? Path, string? Content, string? Title = null, string? Theme = null,
-    string[]? Keywords = null, string? Status = null, string? ExpectedVersion = null, string? TaskId = null, string? ReplyTo = null);
+    string[]? Keywords = null, string? Status = null, string? ExpectedVersion = null, string? TaskId = null, string? ReplyTo = null,
+    string? Kind = null, string? Domain = null);
 
 internal sealed record KnowledgeMetadata(string Id, string Scope, string? TopicId, string? AgentId, string Title,
     string? Theme, string[] Keywords, string? Owner, string? Status, string Updated,

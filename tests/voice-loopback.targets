@@ -1,9 +1,9 @@
 <Project>
   <!-- Test build only. Trust only this run's ephemeral mock certificate on loopback. -->
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'FF.AgentCollaboration'">
-    <Compile Remove="Application/VoiceProvider.cs" />
+    <Compile Remove="Application/Voice/VoiceProvider.cs" />
     <Compile Include="$(VoiceTestSource)" />
-    <Compile Remove="Application/VoiceTranscriber.cs" />
+    <Compile Remove="Application/Voice/VoiceTranscriber.cs" />
     <Compile Include="$(AsrTestSource)" />
   </ItemGroup>
 </Project>

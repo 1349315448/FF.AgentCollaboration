@@ -1,5 +1,7 @@
+// @ts-check
 // A live editor follows the cursor. During approval or execution the cursor
 // can move to a menu or the status line, so check nearby controls first.
+/** @param {string} engine @param {import("../services/promptScreen").PromptScreen} term @param {string[]} lines */
 export function readProviderPrompt(engine, term, lines) {
   if (engine !== "antigravity" && engine !== "opencode") return null;
   const buffer = term.buffer.active;

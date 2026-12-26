@@ -116,7 +116,7 @@ internal static class WorkbenchEndpoints
         {
             var selected = ProjectFolders.Resolve(request.Path);
             using var state = new WorkbenchStore(startup.Root);
-            string mode = WorkbenchKnowledge.Configure(state, selected, request.KnowledgeMode, register: true);
+            string mode = WorkbenchKnowledgeService.Configure(state, selected, request.KnowledgeMode, register: true);
             plugins.ReconcileProjects();
             return new { project = selected, knowledgeMode = mode };
         }).RequireLoopbackFor<SelectProject>(request=>request.KnowledgeMode != null,"请在本机设置项目知识库");

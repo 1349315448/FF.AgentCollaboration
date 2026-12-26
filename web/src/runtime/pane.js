@@ -1,3 +1,4 @@
+import { pickPaneFiles, showPaneTerminal } from "../services/paneCommands";
 import { request } from "../services/api";
 import { chooseApproval, labelApproval } from "./approval.js";
 import { framedInputBounds } from "./framedPrompt.js";
@@ -55,7 +56,12 @@ function makePane(agent) {
   const toolbarItems = Array.from(actions.children).filter(item => item !== more && item.matches("button, .pane-preferences"));
   const pane = { root, slot, agent, element, term, fit, surface, actions, more, moreMenu, toolbarItems, preferences,
     generation:undefined, revision:0 };
-  element.addEventListener("ff:terminal-view",()=>{ fitPane(pane); if (pane.view?.effectiveTerminalMode === "platform") term.scrollToBottom(); term.focus(); });
+  showPaneTerminal.bind(element,()=>{
+    fitPane(pane);
+    if(pane.view?.effectiveTerminalMode==="platform")term.scrollToBottom();
+    term.focus();
+    return true;
+  });
   const reading = surface.querySelector(".reading-toggle");
   const scrollableEngine = ["qwen","codebuddy","qoder"].includes(agent.engine);
   function setReading(active) {
@@ -161,7 +167,7 @@ function makePane(agent) {
   const mentionButton = element.querySelector(".insert-agent");
   mentionButton?.addEventListener("mousedown", event => event.preventDefault());
   mentionButton?.addEventListener("click", () => openPeers(pane));
-  element.addEventListener("ff:pane-open-files", () => openFiles(pane));
+  pickPaneFiles.bind(element,()=>{openFiles(pane);return true;});
   const fileButton = element.querySelector(".insert-file");
   fileButton.addEventListener("mousedown", event => event.preventDefault());
   fileButton.addEventListener("click", () => openFiles(pane));

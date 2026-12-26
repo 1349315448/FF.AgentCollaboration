@@ -11,6 +11,7 @@ require('fs').mkdirSync(out,{recursive:true});
    const errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    let alert;
+   await page.addInitScript(require("./workbench_events.cjs"));
    await page.addInitScript(()=>{
     const original=AudioContext.prototype.createOscillator;
     window.toneCount=0;
@@ -143,7 +144,7 @@ require('fs').mkdirSync(out,{recursive:true});
    const t=state.topics.find(x=>topic.endsWith(' / '+x.name));
    alert={id:'fixture',kind:'approval',title:'待审批',messageId:'fixture',sender:'测试',
      topicId:t.id,topicName:t.name,project:t.project,createdAt:new Date().toISOString()};
-   await page.evaluate(()=>window.dispatchEvent(new Event('ff:state-changed')));
+   await page.evaluate(()=>window.fixtureRefresh());
    await check(()=>window.toneCount===4);
    await page.locator('.global-island').waitFor();
    assert.deepEqual(errors,[]);

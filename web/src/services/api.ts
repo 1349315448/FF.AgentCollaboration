@@ -1,4 +1,4 @@
-import {pageId, remoteWorkbench} from "./workbenchPage";
+import {pageId, remoteWorkbench, beforePrivacyLock, onPageRetired} from "./workbenchPage";
 import {portalAttachmentRoute,uploadPortalForm} from "./portalUpload";
 
 const bufferedFormLimit = 50 * 1024 * 1024;
@@ -18,8 +18,8 @@ export function clearRemoteReadCache() {
 }
 
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
-  window.addEventListener("ff:privacy-locked", clearRemoteReadCache);
-  window.addEventListener("ff:page-retired", clearRemoteReadCache);
+  beforePrivacyLock(clearRemoteReadCache);
+  onPageRetired(clearRemoteReadCache);
 }
 
 function storeCachedRead(path: string, etag: string, data: unknown) {

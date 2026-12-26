@@ -20,8 +20,8 @@ internal static class AgentCommandEndpoints
             string grant=context.Request.Headers["X-FF-Window-Grant"].ToString();
             using var state=new WorkbenchStore(startup.Root);
             var caller=AgentOperations.Caller(state,grant);
-            if (!AgentOperations.Commands.TryGetValue(name,out var definition)) throw new WorkbenchError("未知命令", WorkbenchFailure.NotFound);
-            AgentOperations.Validate(definition["inputSchema"]!,input);
+            if (!AgentCommands.All.TryGetValue(name,out var definition)) throw new WorkbenchError("未知命令", WorkbenchFailure.NotFound);
+            AgentCommandInput.Validate(definition["inputSchema"]!,input);
             IResult Respond(AgentReply reply,bool text=false)
             {
                 if (reply.Hint is { } hint) context.Response.Headers[DeliveryInbox.HintHeader]=DeliveryInbox.EncodeHint(hint);

@@ -1,3 +1,4 @@
+import { insertInPane } from "../services/paneCommands";
 import { request } from "../services/api";
 import { byId, feedback, node } from "./dom.js";
 import { fitPaneToolbar } from "./layout.js";
@@ -273,10 +274,7 @@ async function confirmPeer(button) {
     state.handledFocus = true;
     closePeerPicker();
     finishPicker();
-    pane.element.dispatchEvent(new CustomEvent("ff:pane-insert", {
-      detail: { text: address, kind: "mention" }
-    }));
-    return;
+    return insertInPane.request(pane.element,{ text: address, kind: "mention" });
   }
   state.sending = true;
   try {

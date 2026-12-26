@@ -474,9 +474,9 @@ async function run() {
         await page.getByRole("button",{name:"多窗口",exact:true}).click();
         await watchFlight(page);
         const endpoint=await badge.boundingBox();
-        await page.evaluate(({topic,target,source})=>window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:{
+        await page.evaluate(({topic,target,source})=>window.flyMessage({
           topic,source,receipts:[{target}]
-        }})),{topic:group,source:member,target:linked});
+        }),{topic:group,source:member,target:linked});
         await page.waitForFunction(()=>window.chatFlightFrames.length>0);
         const [frame]=await page.evaluate(()=>window.chatFlightFrames);
         assert(frameAt(frame[1],endpoint),"folded loan receives its envelope on the owner's badge");
@@ -656,9 +656,9 @@ async function run() {
       Number(end[2])+6>=edge.y&&Number(end[2])+6<=edge.y+edge.height,"reply lands on the near border of the chat");
     await page.waitForFunction(()=>!document.querySelector(".chat-flight-trail,.chat-envelope-flight,.chat-flick-hand"));
     await watchFlight(page,"reduce");
-    await page.evaluate(id=>window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:{
+    await page.evaluate(id=>window.flyMessage({
       topic:selectedTopicId,source:"workbench-user",receipts:[{target:id}]
-    }})),member);
+    }),member);
     await memberRowInGroup.evaluate(row=>Promise.all(row.getAnimations().map(motion=>motion.finished)));
     assert.equal(await page.evaluate(()=>window.chatFlightFrames.length),0,"reduce motion only flashes the recipient");
     await watchFlight(page);

@@ -1,3 +1,4 @@
+import { command } from "../../store/channel";
 import { useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useWorkbench } from "../../store/workbenchStore";
@@ -12,7 +13,7 @@ interface LeaderChange {
   name: string;
   previousName?: string;
 }
-const changeEvent = "ff:confirm-topic-leader";
+const confirmLeader=command<LeaderChange>();
 
 export function TopicLeaderButton({ agentId, inSettings = false }: { agentId: string; inSettings?: boolean }) {
   const { snapshot } = useWorkbench();
@@ -29,7 +30,7 @@ export function TopicLeaderButton({ agentId, inSettings = false }: { agentId: st
       topicId: topic.id, windowId: current ? null : agent.id, name: agent.name,
       expectedLeaderWindowId: previousId, previousName: previous?.name
     };
-    window.dispatchEvent(new CustomEvent(changeEvent, { detail }));
+    return confirmLeader.request(detail);
   }
 
   const label = current ? "取消组长" : "设为组长";
@@ -47,13 +48,12 @@ export function TopicLeaderDialog() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const open = (event: Event) => {
-      if (dialog.current?.open) return;
-      setChange((event as CustomEvent<LeaderChange>).detail);
+    return confirmLeader.bind(detail=>{
+      if(!fullControlWorkbench || !dialog.current || dialog.current.open)return false;
+      setChange(detail);
       setError("");
-    };
-    window.addEventListener(changeEvent, open);
-    return () => window.removeEventListener(changeEvent, open);
+      return true;
+    });
   }, []);
   useEffect(() => {
     if (change && !dialog.current?.open) dialog.current?.showModal();

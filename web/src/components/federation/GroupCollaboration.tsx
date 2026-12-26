@@ -6,7 +6,7 @@ import {pageId,pageRetired} from "../../services/workbenchPage";
 import {toast} from "../../services/feedback";
 import {collaborationDecisionLabel,canWithdrawGroupApplication,endGroupCollaboration,groupConnectionLabel,groupDirectionLabel,
   isOneWayClient,isOneWayProvider,parseGroupShare,
-  type GroupCollaborationEntry,type GroupCollaborationView,type GroupPolicy,type ShareTemplate} from "../../services/permanentGroups";
+  bindCollaboration,type CollaborationRequest as Entry,type GroupCollaborationView,type GroupPolicy,type ShareTemplate} from "../../services/permanentGroups";
 import {copyText} from "../../services/clipboard";
 import {LocalGroupLinks,GroupMembers} from "./LocalGroupLinks";
 import {CommandAuthorizationBadge,CommandAuthorizationChoice} from "./CommandAuthorization";
@@ -29,7 +29,6 @@ function buildShareHref(rawLink:string, topicName:string, purpose:string, member
   return invite.href;
 }
 
-type Entry={id?:string;tab:"local"|"external"|"people";member?:string;entry?:GroupCollaborationEntry};
 const tabs=["协作总览","发起协作","本机小组"] as const;
 type Props={applicationSent:(topic:string,id:string)=>void};
 
@@ -43,16 +42,15 @@ export function GroupCollaborationDialog(props:Props) {
   const topics=snapshot?.topics.filter(t=>t.status==="active")??[];
   const current=topics.find(t=>t.id===own);
   useEffect(()=>{
-    const open=(event:Event)=>{
-      const detail=(event as CustomEvent<Entry>).detail;
+    return bindCollaboration(detail=>{
+      if(!dialog.current)return false;
       const target=groups.find(g=>g.id===detail.id);
       setOwn(target?.topic??detail.entry?.topicId??topic?.id??topics[0]?.id??"");
       start(detail);
       bump(n=>n+1);
       if (!dialog.current?.open) dialog.current?.showModal();
-    };
-    window.addEventListener("ff:group-collaboration",open);
-    return ()=>window.removeEventListener("ff:group-collaboration",open);
+      return true;
+    });
   },[topic?.id,snapshot]);
   const close=()=>dialog.current?.close();
   return <dialog ref={dialog} id="group-collaboration-dialog" className="ui-dialog" aria-labelledby="group-collaboration-title"

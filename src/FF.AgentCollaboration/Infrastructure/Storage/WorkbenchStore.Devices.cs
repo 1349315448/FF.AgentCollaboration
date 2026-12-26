@@ -7,12 +7,14 @@ internal sealed partial class WorkbenchStore
         """);
 
     internal List<(string Room,string Value)> RemoteDevices() =>
-        Read("SELECT room,value FROM remote_devices",row=>(row.GetString(0),row.GetString(1)));
+        ReadSnapshot(() => new DeviceRepository(Db).RemoteDevices());
 
-    internal void CreateRemoteDevice(string room,string value) => Exec("INSERT INTO remote_devices VALUES($p0,$p1)",room,value);
+    internal void CreateRemoteDevice(string room,string value) =>
+        Atomic(() => new DeviceRepository(Db).CreateRemoteDevice(room, value));
 
     internal bool UpdateRemoteDevice(string room,string before,string after) =>
-        Exec("UPDATE remote_devices SET value=$p2 WHERE room=$p0 AND value=$p1",room,before,after) == 1;
+        Atomic(() => new DeviceRepository(Db).UpdateRemoteDevice(room, before, after));
 
-    internal void DeleteRemoteDevice(string room) => Exec("DELETE FROM remote_devices WHERE room=$p0",room);
+    internal void DeleteRemoteDevice(string room) =>
+        Atomic(() => new DeviceRepository(Db).DeleteRemoteDevice(room));
 }

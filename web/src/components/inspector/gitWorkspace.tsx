@@ -1,3 +1,5 @@
+import { agentFocused } from "../../store/agentActivity";
+import { taskWorkspacesChanged } from "../../store/layoutActivity";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { request } from "../../services/api";
 import { selectedProject, useWorkbench } from "../../store/workbenchStore";
@@ -25,17 +27,14 @@ export function GitWorkspace({children}:{children:ReactNode}) {
     const load=()=>void request<NonNullable<State["taskWorkspaces"]>>("/workspace/tasks?"+new URLSearchParams({topic:topic.id}),{signal:controller.signal})
       .then(items=>{if (!controller.signal.aborted) setTasks({topic:topic.id,items});}).catch(()=>{});
     load();
-    window.addEventListener("ff:task-workspaces-changed",load);
-    return ()=>{controller.abort();window.removeEventListener("ff:task-workspaces-changed",load);};
+    taskWorkspacesChanged.subscribe(load,controller.signal);
+    return ()=>controller.abort();
   },[topic?.id]);
   useEffect(()=>{
     if (!topic) return;
-    const follow=(event:Event)=>{
-      const selection=(event as CustomEvent<{topic:string;path:string}>).detail;
-      if (selection.topic===topic.id) setSelection(selection);
-    };
-    window.addEventListener("ff:agent-focused",follow);
-    return ()=>window.removeEventListener("ff:agent-focused",follow);
+    return agentFocused.subscribe(selection=>{
+      if(selection.topic===topic.id)setSelection(selection);
+    });
   },[topic?.id]);
   const [result,setResult]=useState<Omit<State,"refresh">>({version:0});
   const controller=useRef<AbortController>(undefined);

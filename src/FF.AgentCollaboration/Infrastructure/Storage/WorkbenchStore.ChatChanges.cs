@@ -36,7 +36,6 @@ internal sealed partial class WorkbenchStore
         }
     }
 
-    internal List<(string Topic,long Revision)> ChatChanges(long since) => Read(
-        "SELECT topic,revision FROM chat_revision WHERE revision>$p0 ORDER BY revision",
-        row=>(row.GetString(0),row.GetInt64(1)),since);
+    internal List<(string Topic,long Revision)> ChatChanges(long since) =>
+        ReadSnapshot(() => new ChatPostRepository(Db).ChatChanges(since));
 }

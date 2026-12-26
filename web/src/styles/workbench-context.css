@@ -1,0 +1,100 @@
+.workspace-context {
+  display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,.45fr);align-items:center;gap:var(--space-2);
+  flex:1;min-width:0;
+}
+.workspace-context-name,.workspace-switches,.workspace-mode-switch,.workspace-surface-switch {
+  display:flex;align-items:center;gap:var(--space-1);min-width:0;
+}
+.workspace-context-name {gap:var(--space-2)}
+.workspace-switches {justify-self:center}
+.workspace-context-name :is(.context-project,.current-topic-title) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.context-project,.workspace-context-name small {font-size:var(--font-caption);color:var(--muted)}
+.context-project {max-width:24ch}
+.workspace-context-name small {flex:none;white-space:nowrap}
+.workspace-context-name .current-topic-title {font-size:var(--font-body);color:var(--text);white-space:nowrap}
+.workspace-switches {flex:none}
+.workspace-mode-switch,.workspace-surface-switch {gap:2px;padding:2px;border-radius:var(--radius-medium);background:var(--stage)}
+.workspace-mode-switch svg {display:none}
+.topbar button[aria-pressed=true] {
+  --button-fg:var(--text);--button-bg:var(--selected);font-weight:600;
+}
+.topbar button[aria-pressed=true]:hover:enabled {background:var(--selected)}
+.workspace-context-name .row-actions-trigger {opacity:1;pointer-events:auto}
+.workspace-switches .workspace-surface-switch {display:none}
+@media (width < 900px) {
+  .workspace-context {display:flex;justify-content:space-between}
+  .workspace-context-name {flex:1}
+  .workspace-switches .workspace-surface-switch {display:flex}
+  .workspace-switches .tiles-chat-toggle {display:none}
+  .workspace-context-name .context-project {max-width:15ch}
+}
+@media (width < 720px) {
+  .agent-status-summary,.context-project,#open-settings > span {display:none}
+  .topbar-actions {gap:2px}
+}
+@media (width < 520px) {
+  .topbar,.workspace-context,.workspace-context-name {gap:3px}
+  .topbar {padding-inline:4px}
+  .workspace-context-name small {display:none}
+  .workspace-switches .ui-button,.topbar-actions .ui-button {padding-inline:4px}
+}
+@media (width < 420px) {
+  .workspace-mode-switch svg {display:block;width:15px;height:15px}
+  .workspace-mode-switch button span {display:none}
+}
+.pane-settings svg {width:14px;height:14px}
+.pane-settings {flex:none}
+
+.row-actions-trigger {flex:none;opacity:0;pointer-events:none;padding-inline:var(--space-1)}
+:is(.tree-row,.tree-agent,.topic-agent-tag,.tree-relation-row):is(:hover,:focus-within) > .row-actions-trigger,
+.row-actions-trigger:focus-visible {opacity:1;pointer-events:auto}
+.row-actions {
+  position:fixed;inset:auto;margin:0;min-width:132px;max-width:calc(100vw - var(--space-2));
+  padding:var(--space-1);border:1px solid var(--line-hover);border-radius:var(--radius-medium);
+  background:var(--elevated);color:var(--text);box-shadow:var(--shadow-floating);
+}
+.row-actions:popover-open {display:grid;gap:var(--space-1)}
+.row-actions button {
+  min-height:var(--control-height);padding:0 var(--space-2);border:0;border-radius:var(--radius-small);
+  background:transparent;color:var(--text);text-align:left;font-size:var(--font-control);
+}
+.row-actions button:is(:hover,:focus-visible) {background:var(--raised)}
+.row-actions .danger {color:var(--danger)}
+#project-tabs .topic-label,#project-tabs .member-name {
+  display:flex;align-items:center;gap:var(--space-1);min-width:0;overflow:hidden;text-overflow:ellipsis;
+  background:transparent;border:0;text-align:left;white-space:nowrap;
+}
+.tree-members .tree-agent {padding-inline:var(--space-3) 0;min-height:var(--control-height)}
+.tree-members .member-name {flex:1}
+.tree-cooperation-section {padding-inline:var(--space-2) 0}
+.tree-cooperation-title {display:flex;align-items:center;gap:var(--space-1);color:var(--muted);font-size:var(--font-caption)}
+.tree-cooperation-title::before,.tree-cooperation-title::after {content:"";flex:1;border-top:1px solid var(--line)}
+.tree-cooperation-title span {white-space:nowrap}
+.tree-relation-row {display:flex;align-items:center;min-width:0;padding-inline:var(--space-2) 0}
+.tree-relation-row :is(.tree-relation-name,.tree-group-person) {flex:1}
+#project-tabs .tree-relation-members {padding-inline-start:var(--space-3)}
+.tree-relation-name {
+  display:flex;align-items:center;gap:var(--space-1);min-width:0;min-height:var(--control-height);
+  border:0;background:transparent;color:var(--text);text-align:left;
+}
+.tree-relation-name svg {width:12px;flex:none;color:var(--muted)}
+.tree-relation-name :is(span,small),.tree-group-person :is(strong,small) {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree-relation-name small,.tree-group-person small {color:var(--muted)}
+.tree-relation-row .tree-revoke {flex:none;opacity:0;pointer-events:none}
+.tree-relation-row:is(:hover,:focus-within) .tree-revoke,.tree-relation-row .tree-revoke:focus-visible {opacity:1;pointer-events:auto}
+.tree-add-member {margin-inline-start:var(--space-2)}
+@media (hover:none) {
+  .row-actions-trigger,.tree-relation-row .tree-revoke {opacity:1;pointer-events:auto}
+}
+.settings-layout .settings-scroll[data-resource=true] {padding:0;overflow:hidden}
+.settings-resource {display:flex;height:100%;min-height:0}
+.settings-resource > .mcp-manager {width:100%}
+.inspector-header {flex-wrap:wrap}
+.inspector-header [role=tablist] {flex:1}
+.inspector-preview-heading {display:flex;align-items:center;gap:var(--space-2);flex:1}
+.settings-email {display:grid;gap:var(--space-2);max-width:420px}
+.topic-shell {grid-template-rows:var(--topbar-size) minmax(0,1fr) auto}
+@media(width < 768px){
+  #topic-shell {grid-template-rows:auto minmax(0,1fr) auto}
+  #topic-shell .mobile-navigation {padding-bottom:max(2px,env(safe-area-inset-bottom))}
+}

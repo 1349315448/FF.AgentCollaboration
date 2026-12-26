@@ -11,7 +11,7 @@ function session() {
   const mocks={
     react:{useSyncExternalStore:(_,read)=>read()},
     "../../services/api":{request:()=>new Promise(resolve=>requests.push(resolve))},
-    "../../services/workbenchPage":{},
+    "../../services/workbenchPage":{onRecoverDrafts(){}},
     "../../services/feedback":{confirmAction:()=>Promise.resolve(mocks.allow)}
   };
   runInNewContext(outputText,{exports,require:name=>mocks[name],URLSearchParams,window:{addEventListener(){}}});

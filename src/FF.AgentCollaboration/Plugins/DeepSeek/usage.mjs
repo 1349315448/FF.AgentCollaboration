@@ -1,4 +1,5 @@
 import {installEconomy} from "./economy.mjs";
+import {existsSync} from "node:fs";
 import {join} from "node:path";
 
 // Only committed numeric usage reaches the ledger. Seed events are not live calls.
@@ -7,18 +8,39 @@ export const inject=["sessionProjections","systemPrompt"];
 const count=n=>Number.isSafeInteger(n)&&n>=0;
 const buckets=v=>[v.uncachedInputTokens,v.cacheReadTokens,v.cacheWriteTokens,v.outputTokens];
 
-export async function apply(ctx,{root,session,windowId}) {
-  try { installEconomy(ctx,root,windowId); }
-  catch { ctx.logger.warn("FF DSH controls unavailable"); }
-  let db;
-  const unavailable=()=>ctx.logger.warn("FF DSH usage unavailable");
+const ledgerVersion=1;
+function checkLedger(db) {
+  const {user_version:version}=db.prepare("PRAGMA user_version").get();
+  if(version<0 || version>ledgerVersion) throw new Error("Unsupported DSH ledger version");
+  const tables=new Set(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'").all().map(r=>r.name));
+  if(tables.size && !tables.has("totals") && !tables.has("samples")) throw new Error("Unknown DSH ledger");
+  // 旧版可能没有上下文或工具表。按位置写入的现存表必须保持原列顺序。
+  const columns=db.prepare("SELECT name FROM pragma_table_info(?) ORDER BY cid");
+  for(const [table,expected] of Object.entries({
+    totals:"session,seq,turn,uncached,hits,writes,output",
+    samples:"session,seq,turn,step,attempt,at,model,uncached,hits,writes,output,known",
+    breakdown:"session,seq,system,tools,messages",
+    tool_events:"session,seq,turn,at,bytes"
+  })) {
+    if(tables.has(table) && columns.all(table).map(r=>r.name).join(",")!==expected) throw new Error("Unknown DSH table");
+  }
+  return version;
+}
+
+function openLedger(DatabaseSync,path) {
+  // 可写连接关闭前可能自动合并 WAL，先只读判版。
+  if(existsSync(path+"-wal")) {
+    const reader=new DatabaseSync(path,{readOnly:true});
+    try { reader.exec("PRAGMA busy_timeout=150"); checkLedger(reader); }
+    finally { reader.close(); }
+  }
+  const db=new DatabaseSync(path);
   try {
-    const {DatabaseSync}=await import("node:sqlite");
-    db=new DatabaseSync(join(root,"dsh-usage.sqlite"));
-    ctx.on("dispose",()=>db.close());
+    db.exec("PRAGMA busy_timeout=150");
+    checkLedger(db);
+    db.exec("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE");
+    const version=checkLedger(db);
     db.exec(`
-      PRAGMA busy_timeout=150;
-      PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS totals(session TEXT PRIMARY KEY,seq INTEGER,turn INTEGER,
         uncached INTEGER,hits INTEGER,writes INTEGER,output INTEGER);
       CREATE TABLE IF NOT EXISTS samples(session TEXT,seq INTEGER,turn INTEGER,step INTEGER,attempt INTEGER,
@@ -41,6 +63,24 @@ export async function apply(ctx,{root,session,windowId}) {
       ON CONFLICT(session) DO UPDATE SET seq=excluded.seq,system=excluded.system,tools=excluded.tools,
       messages=excluded.messages WHERE excluded.seq>=breakdown.seq`);
     const tool=db.prepare("INSERT OR IGNORE INTO tool_events VALUES(?,?,?,?,?)");
+    if(version<ledgerVersion) db.exec(`PRAGMA user_version=${ledgerVersion}`);
+    db.exec("COMMIT");
+    return {db,total,sample,breakdown,tool};
+  } catch(error) {
+    try { if(db.isTransaction) db.exec("ROLLBACK"); }
+    finally { db.close(); }
+    throw error;
+  }
+}
+
+export async function apply(ctx,{root,session,windowId}) {
+  try { installEconomy(ctx,root,windowId); }
+  catch { ctx.logger.warn("FF DSH controls unavailable"); }
+  const unavailable=()=>ctx.logger.warn("FF DSH usage unavailable");
+  try {
+    const {DatabaseSync}=await import("node:sqlite");
+    const {db,total,sample,breakdown,tool}=openLedger(DatabaseSync,join(root,"dsh-usage.sqlite"));
+    ctx.on("dispose",()=>db.close());
     let attempt=0,projection;
     ctx.sessionProjections.onChanged((s,key,value,seq)=>{
       if(s.id!==session) return;

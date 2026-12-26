@@ -3,7 +3,7 @@ import { byId, feedback, folderName } from "./dom.js";
 import { folderListing } from "./folders.js";
 import { layoutKey, renderLayout, setLayoutProbe } from "./layout.js";
 import { openPeers } from "./mentions.js";
-import { projectKey } from "../services/navigation";
+import { navigation, projectKey } from "../services/navigation";
 import { bytes, canIgnore, updatePane } from "./pane.js";
 import { fitProjectPath } from "../services/projectPath";
 import { panes } from "../services/terminalRegistry";
@@ -13,6 +13,8 @@ import { fitPane, observePrompt, readNativePrompt, replayReports, reportPrompt }
 import { projectTab, renderTopics, selectedTopic } from "./topics.js";
 import { refresh } from "./workbench.js";
 import "./settings.js";
+
+navigation.playChatFlight=flyMessage;
 
 const probes = {
   get bytes() { return bytes; },

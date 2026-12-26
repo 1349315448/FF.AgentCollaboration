@@ -9,21 +9,9 @@ internal sealed partial class WorkbenchStore
         );
         """);
 
-    internal bool ClaimEmailWindow(string topic, string kind, string? dedupe)
-    {
-        bool allowed = false;
-        Atomic(() =>
-        {
-            Exec("DELETE FROM email_windows WHERE sent_at<=unixepoch()-60");
-            allowed = Exec("""
-                INSERT OR IGNORE INTO email_windows(topic,kind,dedupe,sent_at)
-                SELECT $p0,$p1,$p2,unixepoch()
-                WHERE $p2 IS NULL OR NOT EXISTS(SELECT 1 FROM email_windows WHERE topic=$p0 AND dedupe=$p2)
-                """,topic,kind,dedupe) != 0;
-        });
-        return allowed;
-    }
+    internal bool ClaimEmailWindow(string topic, string kind, string? dedupe) =>
+        Atomic(() => new NotificationRepository(Db).ClaimEmailWindow(topic, kind, dedupe));
 
     internal void ReleaseEmailWindow(string topic, string kind) =>
-        Exec("DELETE FROM email_windows WHERE topic=$p0 AND kind=$p1",topic,kind);
+        Atomic(() => new NotificationRepository(Db).ReleaseEmailWindow(topic, kind));
 }

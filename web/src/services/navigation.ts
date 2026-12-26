@@ -1,3 +1,5 @@
+import {composeChat} from "./chatCommands";
+import type {ChatFlight} from "../components/chat/chatModel";
 import type { Activity } from "../store/workbenchStore";
 
 export const activityLabels: Record<Activity,string> = { offline:"离线", idle:"待命", starting:"开机中", waking:"正在唤醒", reading:"正在查看信息", working:"进行中", waiting:"需要处理", finished:"已结束" };
@@ -20,6 +22,7 @@ export function peerAgentPresence(online:boolean, connected?:boolean, activity?:
 }
 
 export interface NavigationActions {
+  playChatFlight(post:ChatFlight):void;
   selectProject(path:string):Promise<void>;
   addProject():void;
   removeProject(path:string):void;
@@ -51,7 +54,9 @@ export const navigation = {} as NavigationActions;
 
 export async function openChatRecipient(topic:string,keys:string[],unavailable:()=>void) {
   await navigation.switchTopic(topic);
-  if (window.dispatchEvent(new CustomEvent("ff:chat-recipient",{cancelable:true,detail:{topic,keys}}))) unavailable();
+  const accepted=composeChat(topic,{kind:"recipient",keys});
+  if (!accepted) unavailable();
+  return accepted;
 }
 
 // A topic switch waits for the first chat read, independently of background refreshes.

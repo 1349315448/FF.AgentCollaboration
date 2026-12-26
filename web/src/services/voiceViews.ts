@@ -1,3 +1,5 @@
+import { openInspectorView, mobileSurfaceCommand } from "../store/layoutActivity";
+import { openSettings } from "../store/settingsActivity";
 import {attachmentRoute} from "./chatAttachment";
 import {navigation} from "./navigation";
 import {selectedTopicId} from "../store/workbenchStore";
@@ -45,21 +47,21 @@ export async function openVoiceView({topicId,view,item}:Command,signal:AbortSign
   if(!view)return true;
   switch(view){
     case "settings":
-      window.dispatchEvent(new Event("ff:open-settings"));
+      if (!openSettings()) return false;
       return shown("#settings-dialog[open],.mobile-settings:not([hidden])");
     case "chat":case "workstation":case "tiles":{
       const chat=view==="chat";
       navigation.setWorkspaceMode(view);
       if(!chat)navigation.returnToWorkstations();
       navigation.showWorkspaceSurface(chat?"chat":"terminal");
-      window.dispatchEvent(new CustomEvent("ff:mobile-surface",{detail:chat?"chat":"terminal"}));
+      if(!mobileSurfaceCommand.request(chat?"chat":"terminal"))return false;
       return shown('#workspace-stage[data-mode="'+view+'"] '+(chat?"#group-chat-input":view==="tiles"?":is(#collaboration,#tiles-empty)":"#workstation-overview"));
     }
     case "inspector":navigation.openInspector();return shown("#inspector-shell");
     case "files":case "kb":{
       const section=view==="kb"?"knowledge":"files";
       if(!document.querySelector("#inspector-tab-"+section+":not([disabled]):not([hidden])"))return false;
-      window.dispatchEvent(new CustomEvent("ff:inspector-section",{detail:section}));
+      if(!openInspectorView({kind:"section",section}))return false;
       return shown('#inspector-tab-'+section+'[aria-selected=true]');
     }
     case "collab":case "schedules":{
@@ -77,7 +79,7 @@ export async function openVoiceView({topicId,view,item}:Command,signal:AbortSign
         await request(route+"/open-folder",{method:"POST",signal});
         return active();
       }
-      window.dispatchEvent(new CustomEvent("ff:open-chat-files",{detail:{selected:item.key,files:[{name:item.name,key:item.key,route}]}}));
+      if(!openInspectorView({kind:"attachments",selection:{selected:item.key,files:[{name:item.name,key:item.key,route}]}}))return false;
       return shown('#inspector-shell [data-voice-preview="'+CSS.escape(route)+'"]');
     }
     default:return false;

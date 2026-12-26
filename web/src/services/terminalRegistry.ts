@@ -1,3 +1,4 @@
+import { pickPaneFiles, showPaneTerminal } from "./paneCommands";
 import { createRoot, type Root } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { createElement } from "react";
@@ -77,6 +78,8 @@ export function removeMissingWindows(ids: Set<string>) {
     const socket = pane.socket;
     pane.socket = undefined;
     socket?.close();
+    pickPaneFiles.release(pane.element);
+    showPaneTerminal.release(pane.element);
     pane.term.dispose();
     pane.root.unmount();
     pane.element.remove();

@@ -1,9 +1,10 @@
+import { onRecoverDrafts } from "../services/workbenchPage";
 import { request } from "../services/api";
 import { readNativePrompt, sendControl } from "./terminal.js";
 import { panes } from "../services/terminalRegistry";
 
 const keyPrefix = "ff.manual-draft.";
-window.addEventListener("ff:recover-drafts", ({detail:doc}) => {
+onRecoverDrafts(doc => {
   try {
     for (const key of Object.keys(sessionStorage).filter(key => key.startsWith(keyPrefix))) {
       const text = sessionStorage.getItem(key);

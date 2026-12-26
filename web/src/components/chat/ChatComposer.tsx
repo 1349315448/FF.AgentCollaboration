@@ -1,31 +1,31 @@
+import { stopCurrentVoice, voiceLayoutChanged } from "../../store/voiceActivity";
+import {DraftAttachments} from "./DraftAttachments";
+import {useChatDelivery} from "./useChatDelivery";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {bindReference} from "../../services/projectReference";
 import {bindEditor} from "../../services/voiceEditor";
 import { request } from "../../services/api";
 import { confirmAction,toast } from "../../services/feedback";
 import { canSendChat, type Topic } from "../../store/workbenchStore";
-import { chatReads, navigation } from "../../services/navigation";
+import { chatReads } from "../../services/navigation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import { type ChatTarget } from "./chatModel";
 import { ChatMarkedText } from "./ChatMarkedText";
 import { EmojiPicker, MemberPicker } from "./ComposerPicker";
-import { applyInput, emptyDraft, mentionText, replaceText, type BeforeEdit, type ChatDraft, type Marker, type ReusedAttachment } from "./chatDraft";
+import { applyInput, emptyDraft, mentionText, replaceText, type BeforeEdit, type ChatDraft, type Marker } from "./chatDraft";
 import { skillMarks } from "./projectSkillQuery";
 import { useProjectSkills } from "./ProjectSkillPicker";
 import { useMobileViewport } from "../../services/mobileViewport";
 
+import {useComposerCommands,type FollowupContext,type ReplyContext} from "./useComposerCommands";
+import {composerTargets,mentionQuery} from "./composerTargets";
+import {useComposerInput} from "./useComposerInput";
+import type {Dispatch,Forward,Reedit} from "../../services/chatCommands";
 export { emptyDraft, type ChatDraft } from "./chatDraft";
-interface ReplyContext {id:string;sender:string;summary:string;questionTarget?:string}
-interface FollowupContext {id:string;summary:string}
 // A switch may unmount this composer. Keep references only as long as its exact draft lives.
 const references=new WeakMap<ChatDraft,{reply:ReplyContext|null;followup:FollowupContext|null}>();
 const limitBytes = 200 * 1024 * 1024;
 const temporaryLimit = 1024 * 1024 * 1024;
-
-function mentionQuery(text:string,cursor:number) {
-  const match=text.slice(0,cursor).match(/(?:^|[^A-Za-z0-9._+@#-])([@#])([^\s@#，。！？、；：]*)$/);
-  return match&&{marker:match[1] as Marker,term:match[2],start:cursor-match[2].length-1};
-}
 
 export function ChatComposer({topic, targets, recentKeys=[], draft, update, storedDraft, sent, rendered, thread, archived, switching}:{
   topic:Topic; targets:ChatTarget[]; recentKeys?:string[]; draft:ChatDraft;
@@ -35,65 +35,30 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
 }) {
   const input = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null);
   const highlight = useRef<HTMLDivElement>(null);
-  const edit = useRef<BeforeEdit|null>(null);
-  const compositionStart = useRef<number|null>(null);
   const caret = useRef<number|null>(null);
   const [mode,setMode] = useState<Marker|"emoji"|null>(null);
   const [more,setMore]=useState(false);
   const [sheet,setSheet] = useState(false);
   const mobile=useMobileViewport();
-  const [composing,setComposing]=useState(false);
   const [cursor,setCursor] = useState(0), [active,setActive] = useState(0);
   const [working,setBusy] = useState(false), [error,setError] = useState("");
   const [followup,setFollowup] = useState<FollowupContext|null>(()=>references.get(draft)?.followup??null);
-  const [pendingForward,setPendingForward] = useState<{
-    postId:string;summary:string;attachmentCount:number;textOnly:boolean;
-  }|null>(null);
-  const [pendingDispatch,setPendingDispatch] = useState<{
-    postId:string;summary:string;textOnly:boolean;
-  }|null>(null);
+  const [pendingForward,setPendingForward] = useState<Forward|null>(null);
+  const [pendingDispatch,setPendingDispatch] = useState<Dispatch|null>(null);
   const [replyTarget,setReplyTarget]=useState<ReplyContext|null>(()=>references.get(draft)?.reply??null);
   useLayoutEffect(()=>{
     if(replyTarget||followup)references.set(draft,{reply:replyTarget,followup});
     else references.delete(draft);
   },[draft,replyTarget,followup]);
   const [needRecipient,setNeedRecipient] = useState(false);
-  const [reedit,setReedit] = useState<{
-    postId:string;text:string;recipientKeys:string[];attachments:ReusedAttachment[];
-  }|null>(null);
+  const [reedit,setReedit] = useState<Reedit|null>(null);
   const submitting = useRef(false);
   const busy=working||!!draft.delivery;
   const disabled = archived || switching;
-  const [delayed,delay]=useState(false);
-  const receipt=draft.delivery?.id;
-  useEffect(()=>{
-    delay(false);
-    if(!receipt)return;
-    const timer=setTimeout(()=>delay(true),Math.max(0,5000-(Date.now()-(draft.delivery?.receivedAt??Date.now()))));
-    return ()=>clearTimeout(timer);
-  },[receipt,draft.delivery?.receivedAt]);
-  useLayoutEffect(()=>{
-    if(!receipt || !rendered || switching ||
-      !thread.current?.querySelector('[data-message="'+CSS.escape(receipt)+'"]'))return;
-    update({...emptyDraft(),requestId:draft.requestId},true);
+  const {post,delayed,receipt}=useChatDelivery({topic:topic.id,draft,rendered,switching,thread,input,update,sent,onRendered(){
     setFollowup(null);setReplyTarget(null);setNeedRecipient(false);setReedit(null);setPendingForward(null);
     setMode(null);setSheet(false);setError("");input.current?.focus();
-  });
-  async function post(path:string,body:object,requestId:string){
-    update({...draft,requestId,delivery:{}});
-    let id:string;
-    try{
-      const response=await request<{id:string}>(path,{method:"POST",body});
-      if(!response?.id)throw Error("未收到消息回执，重试会沿用原请求号");
-      id=response.id;
-    }catch(e){
-      update({...draft,requestId});
-      throw e;
-    }
-    update({...draft,requestId,delivery:{id,receivedAt:Date.now()}});
-    if(input.current?.isConnected)sent();
-    else void chatReads.get(topic.id)?.refresh();
-  }
+  }});
   const pickerMarker=mode==="@"||mode==="#"?mode:null;
   const match = mentionQuery(draft.text,cursor);
   const recipients = [...new Map(draft.mentions.filter(mention=>mention.marker==="@").map(({target})=>[target.key,target])).values()];
@@ -102,33 +67,18 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     insert:(value,start,end)=>write(replaceText(draft,start,end,value),start+value.length),
     closeOthers:()=>{setMode(null);setSheet(false);},error:setError});
   const projectMarks=skillMarks(draft.text);
-  const human = recipients.find(choice=>choice.kind==="human");
-  const search=match?.marker===pickerMarker?match.term.toLocaleLowerCase():"";
-  const listed=new Set<string>();
-  const matches = targets.filter(choice=>{
-    if (pickerMarker!=="#" && (choice.referenceOnly || human || recipients.length&&choice.kind==="human" || (pendingForward&&!pendingForward.textOnly||pendingDispatch&&!pendingDispatch.textOnly)&&choice.kind==="human" || listed.has(choice.key))) return false;
-    if (![choice.name,choice.engine,choice.detail,choice.project,choice.groupName].join(" ").toLocaleLowerCase().includes(search)) return false;
-    listed.add(choice.key);
-    return true;
-  });
-  const recentTargets = recentKeys
-    .map(key=>targets.find(t=>t.key===key && !t.referenceOnly && (!human && !(recipients.length && t.kind==="human"))))
-    .filter((t):t is ChatTarget=>!!t && !recipients.some(r=>r.key===t.key))
-    .slice(0,3);
+  const {human,search,matches,recentTargets}=composerTargets(targets,recipients,needRecipient?recentKeys:[],
+    pickerMarker,match,pendingForward?.textOnly===false || pendingDispatch?.textOnly===false);
 
-  useEffect(()=>{
-    const field=input.current!;
-    // 保留输入发生前的光标位置，避免重复的 @ 名称在删除或粘贴时绑定到另一段文字。
-    const remember=(event:Event)=>{
-      const inputEvent=event as InputEvent;
-      const composing=inputEvent.isComposing ||
-        inputEvent.inputType==="insertCompositionText" || inputEvent.inputType==="insertFromComposition";
-      edit.current={text:field.value,start:composing?compositionStart.current??field.selectionStart:field.selectionStart};
-      if (!composing) compositionStart.current=null;
-    };
-    field.addEventListener("beforeinput",remember);
-    return ()=>field.removeEventListener("beforeinput",remember);
-  },[]);
+  const editor=useComposerInput({input,draft,mobile,storedDraft,change:changeText,
+    begin(){stopVoice();skills.close();setMode(null);setSheet(false);},
+    select(field){skills.selectionChanged(field);setCursor(field.selectionStart);},
+    preserve(next){
+      if(replyTarget||followup)references.set(next,{reply:replyTarget,followup});
+      update(next);
+    }
+  });
+  const {composing}=editor;
   useLayoutEffect(()=>{
     if (caret.current==null || !input.current) return;
     input.current.focus();
@@ -139,7 +89,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   function write(value:ChatDraft,position:number) {
     skills.close();
     caret.current=position;
-    edit.current=null;
+    editor.reset();
     setCursor(position);setMode(null);setSheet(false);setError("");
     update(value);
   }
@@ -164,7 +114,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     write({...draft,requestId:undefined,projectPaths:[...new Set([...paths,path])]},input.current?.selectionStart??draft.text.length);
     return true;
   }}));
-  function stopVoice(){window.dispatchEvent(new Event("ff:voice-stop"));}
+  function stopVoice(){stopCurrentVoice.request();}
   useLayoutEffect(()=>{
     const field=input.current;
     if(!field)return;
@@ -190,12 +140,9 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     };
     const onChange=(event:Event)=>{if(event.target!==field)stopVoice();};
     const form=field.form!;
-    const routes=["ff:chat-recipient","ff:chat-followup","ff:chat-reply","ff:chat-forward-compose","ff:chat-dispatch-compose","ff:chat-reedit-ready"];
-    routes.forEach(name=>window.addEventListener(name,stopVoice,true));
     form.addEventListener("click",stopOnChange,true);
     form.addEventListener("change",onChange,true);
     return ()=>{
-      routes.forEach(name=>window.removeEventListener(name,stopVoice,true));
       form.removeEventListener("click",stopOnChange,true);
       form.removeEventListener("change",onChange,true);
     };
@@ -220,140 +167,18 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     write(next,start+value.length);
   }
 
-  useLayoutEffect(()=>{
-    function address(event:Event) {
-      const {topic:owner,keys}=(event as CustomEvent<{topic:string;keys:string[]}>).detail;
-      if (owner!==topic.id || !canSendChat(owner)) return;
-      const target=targets.find(item=>keys.includes(item.key)&&!item.referenceOnly);
-      if (!target) return;
-      event.preventDefault();
-      navigation.showWorkspaceSurface("chat");
-      if (busy) return;
-      if (recipients.some(item=>item.key===target.key)) {input.current?.focus();return;}
-      if (human || target.kind==="human"&&recipients.length) {setError("请先清除草稿中已选的收件人。");return;}
-      choose(target,"@",false);
-    }
-    window.addEventListener("ff:chat-recipient",address);
-    function onFollowup(event:Event) {
-      const {topic:owner,keys,postId,summary}=(event as CustomEvent<{topic:string;keys:string[];postId:string;summary:string}>).detail;
-      if (owner!==topic.id || !canSendChat(owner)) return;
-      const valid=targets.filter(item=>keys.includes(item.key)&&!item.referenceOnly&&item.kind!=="human");
-      if (!valid.length) return;
-      event.preventDefault();
-      navigation.showWorkspaceSurface("chat");
-      if (busy) return;
-      if (human) {setError("请先清除草稿中已选的收件人。");return;}
-      let next=draft;
-      let pos=next.text.length;
-      for (const target of valid) {
-        if (next.mentions.some(m=>m.marker==="@" && m.target.key===target.key)) continue;
-        const prefix=pos>0 && !/\s/.test(next.text[pos-1]) ? " " : "";
-        const token="@"+target.name.slice(1)+" ";
-        const value=prefix+token;
-        next=replaceText(next,pos,pos,value);
-        next.mentions.push({marker:"@",target,start:pos+prefix.length});
-        pos+=value.length;
-      }
-      setPendingForward(null);
-      setPendingDispatch(null);
-      setReplyTarget(null);
-      setNeedRecipient(false);
-      setFollowup({id:postId,summary});
-      if (next!==draft) write(next,pos);
+  useComposerCommands({topic:topic.id,input,targets,recipients,draft,write,stopVoice,
+    blocked:()=>busy||disabled||submitting.current||editor.editing(),
+    openPicker(){
+      setActive(0);setMode("@");setSheet(mobile);
+      if(mobile)input.current?.blur();
       else input.current?.focus();
-    }
-    function onReply(event:Event) {
-      const {topic:owner,keys,postId,sender,summary,answerChoice}=(event as CustomEvent<{
-        topic:string;keys:string[];postId:string;sender:string;summary:string;answerChoice?:boolean;
-      }>).detail;
-      if (owner!==topic.id || !canSendChat(owner)) return;
-      const target=targets.find(item=>keys.includes(item.key)&&!item.referenceOnly);
-      if (!target) return;
-      event.preventDefault();
-      navigation.showWorkspaceSurface("chat");
-      if (busy) return;
-      if (human && target.key!==human.key || target.kind==="human" && recipients.length && !recipients.some(item=>item.key===target.key)) {
-        setError("请先清除草稿中已选的收件人。");return;
-      }
-      setFollowup(null);
-      setPendingForward(null);
-      setPendingDispatch(null);
-      setNeedRecipient(false);
-      setReplyTarget({id:postId,sender,summary,questionTarget:answerChoice?target.key:undefined});
-      setError("");
-      if (draft.requestId) update({...draft,requestId:undefined});
-      if (recipients.some(item=>item.key===target.key)) {input.current?.focus();return;}
-      choose(target,"@",false);
-    }
-    function onForwardCompose(event:Event) {
-      const detail=(event as CustomEvent<{
-        topic:string;postId:string;summary:string;attachmentCount:number;textOnly:boolean;
-      }>).detail;
-      if (detail.topic!==topic.id || !canSendChat(detail.topic)) return;
-      event.preventDefault();
-      navigation.showWorkspaceSurface("chat");
-      if (busy) return;
-      setFollowup(null);
-      setReplyTarget(null);
-      setPendingDispatch(null);
-      setNeedRecipient(false);
-      setPendingForward({
-        postId:detail.postId,summary:detail.summary,attachmentCount:detail.attachmentCount,textOnly:detail.textOnly
-      });
-      setError("");
-      setActive(0);
-      setMode("@");
-      setSheet(mobile);
-      if (mobile) input.current?.blur();
-      else input.current?.focus();
-    }
-    function onDispatchCompose(event:Event) {
-      const detail=(event as CustomEvent<{
-        topic:string;postId:string;summary:string;textOnly:boolean;
-      }>).detail;
-      if (detail.topic!==topic.id || !canSendChat(detail.topic)) return;
-      event.preventDefault();
-      navigation.showWorkspaceSurface("chat");
-      if (busy) return;
-      setFollowup(null);
-      setReplyTarget(null);
-      setPendingForward(null);
-      setNeedRecipient(false);
-      setPendingDispatch({postId:detail.postId,summary:detail.summary,textOnly:detail.textOnly});
-      setError("");
-      setActive(0);
-      setMode("@");
-      setSheet(mobile);
-      if (mobile) input.current?.blur();
-      else input.current?.focus();
-    }
-    function onReeditReady(event:Event) {
-      const detail=(event as CustomEvent<{
-        topic:string;postId:string;text:string;recipientKeys:string[];attachments:ReusedAttachment[];
-      }>).detail;
-      if (detail.topic!==topic.id) return;
-      setReedit({postId:detail.postId,text:detail.text,recipientKeys:detail.recipientKeys,attachments:detail.attachments});
-    }
-    window.addEventListener("ff:chat-followup",onFollowup);
-    window.addEventListener("ff:chat-reply",onReply);
-    window.addEventListener("ff:chat-forward-compose",onForwardCompose);
-    window.addEventListener("ff:chat-dispatch-compose",onDispatchCompose);
-    window.addEventListener("ff:chat-reedit-ready",onReeditReady);
-    return ()=>{
-      window.removeEventListener("ff:chat-recipient",address);
-      window.removeEventListener("ff:chat-followup",onFollowup);
-      window.removeEventListener("ff:chat-reply",onReply);
-      window.removeEventListener("ff:chat-forward-compose",onForwardCompose);
-      window.removeEventListener("ff:chat-dispatch-compose",onDispatchCompose);
-      window.removeEventListener("ff:chat-reedit-ready",onReeditReady);
-    };
-  });
+    },
+    setError,setPendingDispatch,setPendingForward,setReplyTarget,setFollowup,setNeedRecipient,setReedit});
   useEffect(()=>{setPendingForward(null);setPendingDispatch(null);setNeedRecipient(false);setReedit(null);},[topic.id]);
 
-  function changeText(field:HTMLTextAreaElement) {
-    stopVoice();
-    const previous=edit.current;
-    edit.current=null;
+  function changeText(field:HTMLTextAreaElement,previous:BeforeEdit|null) {
+    if(!composing)stopVoice();
     const text=field.value, position=field.selectionStart;
     const next=applyInput(draft,text,position,previous);
     skills.change(field);
@@ -416,7 +241,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   }
   async function send(event?:FormEvent, allowGroupOnly=false, spoken=false) {
     event?.preventDefault();
-    if (busy || disabled || submitting.current || !canSendChat(topic.id)) return;
+    if (editor.editing() || busy || disabled || submitting.current || !canSendChat(topic.id)) return;
     skills.close();
     if (pendingDispatch) {
       stopVoice();
@@ -539,7 +364,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
   }
   function onKey(event:KeyboardEvent<HTMLTextAreaElement>) {
     if(busy)return;
-    if (event.nativeEvent.isComposing || event.keyCode===229) return;
+    if (editor.editing() || event.nativeEvent.isComposing || event.keyCode===229) return;
     if(undoable && (event.ctrlKey||event.metaKey) && !event.shiftKey && event.key.toLowerCase()==="z"){
       event.preventDefault();undoVoice();return;
     }
@@ -560,26 +385,10 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     }
   }
   useEffect(()=>{
-    const layout=()=>{window.dispatchEvent(new Event("ff:voice-layout"));};
-    layout();
-    return layout;
+    voiceLayoutChanged.publish();
+    return voiceLayoutChanged.publish;
   },[topic.id]);
 
-  // Smoothly auto-size the mobile input without switching between two jumping layouts.
-  function fitMobileDraft(){
-    const field=input.current;
-    if(!field)return;
-    field.style.height="auto";
-    if(field.value)field.style.height=field.scrollHeight+"px";
-  }
-  useLayoutEffect(fitMobileDraft,[mobile,draft.text]);
-  useLayoutEffect(()=>{
-    const field=input.current;
-    if(!field)return;
-    const observer=new ResizeObserver(fitMobileDraft);
-    observer.observe(field);
-    return ()=>{observer.disconnect();field.style.removeProperty("height");};
-  },[mobile]);
   const recipientButton=<button type="button" className="text-button chat-at" title="选择收件人" aria-label="选择收件人" disabled={disabled || busy}
           aria-expanded={pickerMarker==="@"}
           onClick={()=>openMembers("@")}>@</button>;
@@ -591,22 +400,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     <div className="chat-composer-body">
     {undoable&&<div className="chat-followup-bar"><span className={voiceAddition?"voice-added":undefined}>{voiceAddition||(draft.voiceTarget?"已填入草稿，检查后发送":"听写已插入")}</span>
       <button type="button" className="text-button" onClick={undoVoice}>撤销</button></div>}
-    {(paths.length>0 || draft.files.length>0 || (draft.reusedAttachments?.length??0)>0) &&
-    <div className="chat-chips" aria-label="待发送的引用与附件">
-      {paths.map(path=><button key={path} className="chat-chip" type="button" disabled={busy} title={path} aria-label={"移除引用 "+path}
-        onClick={()=>{stopVoice();update({...draft,requestId:undefined,projectPaths:paths.filter(p=>p!==path)});}}>
-        <WorkspaceIcon name="docs"/>引用 · <span className="chat-chip-text">{path}</span> <span aria-hidden="true">×</span></button>)}
-      {(draft.reusedAttachments??[]).map(item=>
-        <button type="button" key={"reuse:"+item.key} className="chat-chip" data-expired={item.expired||undefined} disabled={busy}
-          title={item.expired ? `移除已过期附件 ${item.name}` : `移除复用附件 ${item.name}`} onClick={()=>{
-          const nextReused=(draft.reusedAttachments??[]).filter(a=>a.key!==item.key);
-          update({...draft,reusedAttachments:nextReused.length?nextReused:undefined,reuseFrom:nextReused.length?draft.reuseFrom:undefined,requestId:undefined});
-          if (!nextReused.some(a=>a.expired)) setError("");
-        }}><WorkspaceIcon name="attachment"/><span className="chat-chip-text">{item.name}</span> <small>{item.expired?"已过期，请移除":"复用"}</small> <span aria-hidden="true">×</span></button>)}
-      {draft.files.map((file,index)=>
-        <button type="button" key={index} className="chat-chip" disabled={busy} title={"移除 "+file.name} onClick={()=>
-          update({...draft,files:draft.files.filter((_,i)=>i!==index),requestId:undefined})}><WorkspaceIcon name="attachment"/><span className="chat-chip-text">{file.name}</span> <span aria-hidden="true">×</span></button>)}
-    </div>}
+    <DraftAttachments draft={draft} busy={busy} update={update} setError={setError} stopVoice={stopVoice}/>
     {reedit && <div className="chat-followup-bar chat-reedit-bar" role="status">
       <span>已撤回消息{(()=>{
         const expired=reedit.attachments.filter(a=>a.expired).length;
@@ -659,14 +453,11 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
           {draft.text.endsWith("\n")&&"\u200b"}
         </div>
         <textarea id="group-chat-input" ref={input} rows={mobile?1:3} aria-label="群聊消息" disabled={disabled} readOnly={busy} aria-busy={busy}
-        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):mobile?"输入消息":"@ 选收件人 · # 引用成员 · / 引用技能"} value={draft.text}
+        maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):mobile?"输入消息":"@ 选收件人 · # 引用成员 · / 引用技能"} {...editor.props}
         aria-expanded={!!pickerMarker || skills.open} aria-controls={skills.open?skills.id:pickerMarker?"chat-recipients":undefined}
-        onCompositionStart={event=>{compositionStart.current=event.currentTarget.selectionStart;setComposing(true);}}
-        onCompositionEnd={()=>setComposing(false)}
         onScroll={event=>{if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}
-        onChange={event=>changeText(event.currentTarget)} onSelect={event=>{skills.selectionChanged(event.currentTarget);setCursor(event.currentTarget.selectionStart);}}
           onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
-        <div id="voice-surface" data-available={!disabled&&!busy&&!pendingForward&&!pendingDispatch&&
+        <div id="voice-surface" data-available={!composing&&!disabled&&!busy&&!pendingForward&&!pendingDispatch&&
           !draft.text&&!replyTarget&&!followup&&!draft.files.length&&!draft.reusedAttachments?.length}/>
       </div>
       {mobile&&recipientButton}

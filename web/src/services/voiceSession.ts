@@ -1,3 +1,4 @@
+import { stopCurrentVoice, voiceLayoutChanged } from "../store/voiceActivity";
 import {openWorkbenchSocket} from "./workbenchPage";
 import {setVoiceCallActive,voiceFeedback} from "./notificationChime";
 
@@ -145,8 +146,8 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
   function finish(message=""){
     if(ended)return;
     ended=true;forget();reset();clearTimeout(expiry);dictation?.clear();queue.clear();
-    window.removeEventListener("ff:voice-stop",cancel);
-    window.removeEventListener("ff:voice-layout",layout);
+    releaseStop();
+    releaseLayout();
     if(dictation&&listenersBound){
       window.removeEventListener("blur",onDictationBlur);
       if(mobile)document.removeEventListener("focusin",checkSelection);
@@ -494,9 +495,13 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
       finish("无法使用麦克风，请检查浏览器权限");
     }
   }
-  connect();
-  window.addEventListener("ff:voice-stop",cancel);
-  window.addEventListener("ff:voice-layout",layout);
+  const releaseStop=stopCurrentVoice.bind(()=>{
+    if(ended)return false;
+    cancel();
+    return true;
+  });
+  const releaseLayout=voiceLayoutChanged.subscribe(layout);
+  try{connect();}catch(error){finish();throw error;}
   void capture();
   return {cancel,release,setMuted,choose,action,insertPreview,authorizing:()=>authorizing,dictating:!!dictation};
 }

@@ -72,6 +72,14 @@ def verify(exe, case):
             assert len(TAG + guide) <= 200, guide
             return guide
 
+        note(platform_grant,"project","archive/old.md","OldHidden","archiveguard")
+        note(platform_grant,"project","history/ledger.md","OldLedger","archiveguard")
+        marked=note(platform_grant,"project","stale-status.md","OldFlag","archiveguard")
+        path=project/".ff-acp-knowledge"/marked["path"]
+        path.write_text(path.read_text(encoding="utf8").replace("---","---\narchived: true",1),encoding="utf8")
+        check=send(platform,"【排查】 archiveguard","manual")
+        assert "历史线索" not in guidance(receive(platform_grant,messageId=check))
+        print("PASS task guidance excludes archived and stale index entries")
         task = f"【排查】 {keyword}"
         msg = send(platform, task, "manual")
         assert receive(foreign_grant, messageId=msg) is None

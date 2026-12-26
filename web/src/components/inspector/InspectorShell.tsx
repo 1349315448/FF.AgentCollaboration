@@ -1,3 +1,4 @@
+import { bindInspector } from "../../store/layoutActivity";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 import "../../styles/inspector.css";
@@ -53,44 +54,40 @@ export function InspectorShell() {
     locate(undefined);
     setAttachments(undefined);
     select(prev=>prev==="attachments"?"files":prev);
-    const reveal=(event:Event)=>{
-      const file=(event as CustomEvent<{project:string;path:string;line?:number}>).detail;
-      navigation.openInspector();show("files");
-      locate(previous=>({...file,sequence:(previous?.sequence??0)+1}));
-    };
-    const openAttachments=(event:Event)=>{
-      const detail=(event as CustomEvent<ChatFileSelection>).detail;
-      const picked=detail.files.find(f=>f.key===detail.selected);
-      if (picked?.project && picked?.path) {
-        navigation.openInspector();show("files");
-        locate(previous=>({project:picked.project!,path:picked.path!,sequence:(previous?.sequence??0)+1}));
-        return;
+    return bindInspector(target=>{
+      switch(target.kind){
+        case "file":{
+          const {project,path,line}=target;
+          navigation.openInspector();show("files");
+          locate(previous=>({project,path,line,sequence:(previous?.sequence??0)+1}));
+          break;
+        }
+        case "attachments":{
+          const detail=target.selection;
+          const picked=detail.files.find(f=>f.key===detail.selected);
+          if(!picked)return false;
+          if(picked.project && picked.path){
+            const {project,path}=picked;
+            navigation.openInspector();show("files");
+            locate(previous=>({project,path,sequence:(previous?.sequence??0)+1}));
+          }else{
+            previousFocus.current=document.activeElement as HTMLElement|null;
+            navigation.openInspector();setAttachments(detail);show("attachments");
+          }
+          break;
+        }
+        case "document":
+          if(target.topic!==topic?.id)return false;
+          navigation.openInspector();show("docs");
+          setDocumentLink(v=>({topic:target.topic,id:target.id,sequence:v.sequence+1}));
+          break;
+        case "section":
+          if(target.section==="knowledge"&&!knowledgeUiLocal)return false;
+          navigation.openInspector();show(target.section);
+          break;
       }
-      previousFocus.current=document.activeElement as HTMLElement|null;
-      navigation.openInspector();
-      setAttachments(detail);
-      show("attachments");
-    };
-    const openDocument=(event:Event)=>{
-      const {topic:owner,id}=(event as CustomEvent<{topic:string;id:string}>).detail;
-      if (owner!==topic?.id) return;
-      navigation.openInspector();show("docs");
-      setDocumentLink(v=>({topic:owner,id,sequence:v.sequence+1}));
-    };
-    const openSection=(event:Event)=>{
-      navigation.openInspector();
-      show((event as CustomEvent<SectionId>).detail);
-    };
-    window.addEventListener("ff:open-chat-files",openAttachments);
-    window.addEventListener("ff:locate-file",reveal);
-    window.addEventListener("ff:open-document",openDocument);
-    window.addEventListener("ff:inspector-section",openSection);
-    return ()=>{
-      window.removeEventListener("ff:open-chat-files",openAttachments);
-      window.removeEventListener("ff:locate-file",reveal);
-      window.removeEventListener("ff:open-document",openDocument);
-      window.removeEventListener("ff:inspector-section",openSection);
-    };
+      return true;
+    });
   },[topic?.id]);
   useEffect(()=>{locate(undefined);setAttachments(undefined);select(prev=>prev==="attachments"?"files":prev);},[taskPath]);
 

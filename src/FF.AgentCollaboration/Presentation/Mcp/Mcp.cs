@@ -5,20 +5,6 @@ namespace FF.AgentCollaboration.Presentation.McpServer;
 
 internal static class Mcp
 {
-    internal static object Tool(string name, string description, params string[] fields) =>
-        new
-        {
-            name,
-            description,
-            inputSchema = new
-            {
-                type = "object",
-                properties = fields.ToDictionary(field => field, _ => new { type = "string" }),
-                required = fields,
-                additionalProperties = false
-            }
-        };
-
     internal static string WindowGrant() =>
         Environment.GetEnvironmentVariable("FF_P0_WINDOW_GRANT") ?? throw new InvalidOperationException("缺少窗口绑定");
 

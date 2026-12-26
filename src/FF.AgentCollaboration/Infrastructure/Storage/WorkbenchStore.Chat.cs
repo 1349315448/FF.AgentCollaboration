@@ -6,11 +6,6 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed partial class WorkbenchStore
 {
-    private sealed record ChatOrigin(string Id, string Name, string Topic, string Project)
-    {
-        internal static ChatOrigin From(AgentWindow window) => new(window.Id, window.Name, window.TopicId, window.Project);
-    }
-
     private void InitializeChat()
     {
         InitializeChatTraces();
@@ -44,115 +39,50 @@ internal sealed partial class WorkbenchStore
         InitializePeerChat();
     }
 
-    internal ChatLink[] ChatLinks(string id)
-    {
-        RegisteredProject(Topic(id).Project);
-        return Read("""
-            SELECT t.id,t.name,w.id,w.name FROM chat_group_link l
-            JOIN topics t ON t.id=CASE WHEN l.first=$p0 THEN l.second ELSE l.first END
-            LEFT JOIN windows w ON w.id=t.leader_window_id AND w.closed=0
-            WHERE (l.first=$p0 OR l.second=$p0) AND t.status='active' ORDER BY t.name
-            """,r=>new ChatLink(r.GetString(0),r.GetString(1),Optional(r,2),Optional(r,3)),id).ToArray();
-    }
+    internal ChatLink[] ChatLinks(string id) =>
+        ReadSnapshot(() => new ChatRouteRepository(Db).ChatLinks(id));
 
-    internal void SetChatLink(string from,string to,bool enabled) => Atomic(() =>
-    {
-        var source = Topic(from);
-        var target = Topic(to);
-        RegisteredProject(source.Project);
-        if (from == to) throw new WorkbenchError("请选择其他小组");
-        if (enabled && (source.Status != "active" || target.Status != "active"))
-            throw new WorkbenchError("只可关联进行中的小组",WorkbenchFailure.Conflict);
-        if (enabled) Exec("INSERT OR IGNORE INTO chat_group_link(first,second) VALUES(min($p0,$p1),max($p0,$p1))",from,to);
-        else Exec("DELETE FROM chat_group_link WHERE first=min($p0,$p1) AND second=max($p0,$p1)",from,to);
-    });
+    internal void SetChatLink(string from,string to,bool enabled) =>
+        Atomic(() => new ChatRouteRepository(Db).SetChatLink(from, to, enabled));
 
     internal bool CanContact(AgentWindow source, AgentWindow target) =>
-        source.Id != target.Id && GroupRoute(Topic(source.TopicId),source,target);
+        ReadSnapshot(() => new ChatRouteRepository(Db).CanContact(source, target));
 
-    private void RequireGroupRoute(AgentWindow source, AgentWindow target)
-    {
-        if (!CanContact(source,target))
-            throw new WorkbenchError("当前收件 Agent 不在可联系范围内", WorkbenchFailure.Forbidden);
-    }
+    private void RequireGroupRoute(AgentWindow source, AgentWindow target) =>
+        ReadSnapshot(() => new ChatRouteRepository(Db).RequireGroupRoute(source, target));
 
-    internal AgentWindow ExternalLeader(string topicId, string? expected = null)
-    {
-        var topic = Topic(topicId);
-        if (topic.Status == "active" && topic.LeaderWindowId is string leader && (expected == null || expected == leader))
-            return Window(leader);
-        throw new WorkbenchError("跨端协作需要进行中话题的当前组长",WorkbenchFailure.Forbidden);
-    }
+    internal AgentWindow ExternalLeader(string topicId, string? expected = null) =>
+        ReadSnapshot(() => new ChatRouteRepository(Db).ExternalLeader(topicId, expected));
 
-    private void RequireExternalLeader(AgentWindow window) => ExternalLeader(window.TopicId,window.Id);
+    private void RequireExternalLeader(AgentWindow window) =>
+        ReadSnapshot(() => new ChatRouteRepository(Db).RequireExternalLeader(window));
 
-    internal AgentWindow ExternalSender(string remote, string? topicId, string? windowId = null)
-    {
-        var capsule = RemoteCapsules().FirstOrDefault(r => r.Id == remote && r.Status == "approved" &&
-            (topicId == null || r.TopicId == topicId) &&
-            (windowId == null || Topic(r.TopicId).LeaderWindowId == windowId))
-            ?? throw new WorkbenchError("没有有效的跨端协作授权",WorkbenchFailure.Forbidden);
-        var leader = ExternalLeader(capsule.TopicId,windowId);
-        if (capsule.DeniedAgentIds.Contains(leader.Id) || DedicatedReader(leader.Id))
-            throw new WorkbenchError("当前组长的跨端协作权限已失效",WorkbenchFailure.Forbidden);
-        return leader;
-    }
+    internal AgentWindow ExternalSender(string remote, string? topicId, string? windowId = null) =>
+        ReadSnapshot(() => new ChatRouteRepository(Db).ExternalSender(remote, topicId, windowId));
 
-    private (string? Topic, string? Post) UserDispatchOrigin(string remote, string dispatch) => Read("""
-        SELECT p.topic,p.id FROM chat_delivery d JOIN chat_post p ON p.id=d.post
-        WHERE d.id=$p0 AND d.target=$p1 AND d.remote=1 AND p.source=$p2
-        """, r => ((string?)r.GetString(0),(string?)r.GetString(1)), dispatch,remote,InboxItem.ChatUser).SingleOrDefault();
+    internal void RequireUserRemote(string remote, string dispatch) =>
+        ReadSnapshot(() => new ChatRouteRepository(Db).RequireUserRemote(remote, dispatch));
 
-    internal void RequireUserRemote(string remote, string dispatch)
-    {
-        var (topic, _) = UserDispatchOrigin(remote,dispatch);
-        if (topic == null || Topic(topic).Status != "active" ||
-            !RemoteCapsules().Any(r => r.Id == remote && r.TopicId == topic && r.Status == "approved"))
-            throw new FederationException(403,"peer_not_approved");
-    }
+    internal void UpdateTeamContext(string grant, bool changeGoal, string? goal, TeamRoleEdit[] roles) =>
+        Atomic(() => new ChatRouteRepository(Db).UpdateTeamContext(grant, changeGoal, goal, roles));
 
-    internal void UpdateTeamContext(string grant, bool changeGoal, string? goal, TeamRoleEdit[] roles)
-    {
-        if ((!changeGoal && roles.Length == 0) || roles.Length > 50) throw new WorkbenchError("请选择要更新的目标或组员职责");
-        if (goal?.Length > 2000) throw new WorkbenchError("话题目标最多 2000 字");
-        Atomic(() =>
-        {
-            var source = Caller(grant);
-            RequireExternalLeader(source);
-            if (DedicatedReader(source.Id)) throw new WorkbenchError("专用审阅会话无团队编辑权限",WorkbenchFailure.Forbidden);
-            if (changeGoal) Exec("UPDATE topics SET goal=$p1 WHERE id=$p0",source.TopicId,goal?.Trim());
-            foreach (var edit in roles)
-            {
-                var window = Window(WorkbenchInput.Id(edit.AgentId));
-                if (window.TopicId != source.TopicId)
-                    throw new WorkbenchError("只能编辑本组成员职责",WorkbenchFailure.Forbidden);
-                Exec("UPDATE windows SET role=$p1 WHERE id=$p0 AND closed=0",window.Id,WorkbenchInput.AgentRole(edit.Role));
-            }
-        });
-    }
-
-    private void SaveChat(string id, ChatOrigin source, string body, string[] attachments, string? replyTo = null, string? requestId = null,
+    private void SaveChat(string id, ChatPostRepository.ChatOrigin source, string body, string[] attachments, string? replyTo = null, string? requestId = null,
         string? forwardedFrom = null) =>
-        Exec("INSERT INTO chat_post(id,topic,source,sender,project,body,files,reply_to,request_id,forwarded_from) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9)",
-            id,source.Topic,source.Id,source.Name,source.Project,body,JsonSerializer.Serialize(attachments),replyTo,requestId,forwardedFrom);
+        Atomic(() => new ChatPostRepository(Db).SaveChat(id, source, body, attachments, replyTo, requestId, forwardedFrom));
 
     private void LinkChat(string id, string post, string topic, string target, string name, bool remote = false) =>
-        Exec("INSERT INTO chat_delivery(id,post,topic,target,name,remote) VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
-            id,post,topic,target,name,remote);
+        Atomic(() => new ChatPostRepository(Db).LinkChat(id, post, topic, target, name, remote));
 
     internal const int ChatUploadLimit = 200 * 1024 * 1024;
-    internal const int TemporaryChatLimit = 1024 * 1024 * 1024;
-    internal string? UserChatRequest(string topic,string requestId) => Read(
-        "SELECT id FROM chat_post WHERE topic=$p0 AND source=$p1 AND request_id=$p2",
-        row=>row.GetString(0),topic,InboxItem.ChatUser,requestId).SingleOrDefault();
 
-    private string DeliverLocalChat(string post,ChatOrigin source,AgentWindow target,string text,IReadOnlyList<string> attachments,
-        string? hint,List<string> created,IReadOnlyList<string>? uploaded=null,string? replyPolicy=null)
-    {
-        var item=EnqueueLocal(source,target,text,attachments,hint,null,false,null,true,created,uploaded,replyPolicy:replyPolicy);
-        LinkChat(item.Id,post,target.TopicId,target.Id,target.Name);
-        return item.Id;
-    }
+    internal const int TemporaryChatLimit = 1024 * 1024 * 1024;
+
+    internal string? UserChatRequest(string topic,string requestId) =>
+        ReadSnapshot(() => new ChatPostRepository(Db).UserChatRequest(topic, requestId));
+
+    private string DeliverLocalChat(string post,ChatPostRepository.ChatOrigin source,AgentWindow target,string text,IReadOnlyList<string> attachments,
+        string? hint,List<string> created,IReadOnlyList<string>? uploaded=null,string? replyPolicy=null) =>
+        Atomic(() => new ChatDispatchRepository(Db).DeliverLocalChat(post, source, target, text, attachments, hint, created, uploaded, replyPolicy));
 
     internal string PostUserChat(string topicId, ChatInput input, ChatUpload[] uploads,ChatForwardSource? forwarded=null,long? reusedExpiry=null,Action? validateDispatch=null)
     {
@@ -171,7 +101,7 @@ internal sealed partial class WorkbenchStore
         string? duplicate=null;
         var created = new List<string>();
         bool retained=false;
-        using var uploadReservation = uploads.Length == 0 ? null : new ChatUploadReservation(ChatUploadDirectory(post));
+        using var uploadReservation = uploads.Length == 0 ? null : new CacheRepository.ChatUploadReservation(ChatUploadDirectory(post));
         try
         {
             if (Topic(topicId).Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
@@ -183,9 +113,9 @@ internal sealed partial class WorkbenchStore
                 if (duplicate!=null) return;
                 var topic = Topic(topicId);
                 if (topic.Status != "active") throw new WorkbenchError("请先重新打开这个话题",WorkbenchFailure.Conflict);
-                var source = new ChatOrigin(InboxItem.ChatUser,"工作台用户",topic.Id,RegisteredProject(topic.Project));
+                var source = new ChatPostRepository.ChatOrigin(InboxItem.ChatUser,"工作台用户",topic.Id,RegisteredProject(topic.Project));
                 string[] attachments = files.Select(file => ProjectFolders.Attachment(source.Project,file)).Distinct(ProjectFolders.Comparer).ToArray();
-                if (reusedExpiry<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()) throw MissingChatFile();
+                if (reusedExpiry<=DateTimeOffset.UtcNow.ToUnixTimeSeconds()) throw ChatDispatchRepository.MissingChatFile();
                 if (forwarded?.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
                     throw new WorkbenchError("原消息的临时附件已过期",WorkbenchFailure.Conflict);
                 if (input.ReplyTo is string parent && !ChatRecords(topicId,null,parent,1).Any())
@@ -211,48 +141,14 @@ internal sealed partial class WorkbenchStore
         }
     }
 
-    private string ChatUploadsRoot => Path.Combine(root,"chat-uploads");
-    private string ChatUploadDirectory(string post) => Path.Combine(ChatUploadsRoot,WorkbenchInput.Id(post));
-    private bool ChatUploadPath(string post,string path) => Guid.TryParseExact(post,"N",out _) &&
-        ProjectFolders.Same(Path.GetDirectoryName(path),ChatUploadDirectory(post));
+    private string ChatUploadDirectory(string post) =>
+        ReadSnapshot(() => new ChatUploadRepository(Db).ChatUploadDirectory(post));
 
-    private string WriteChatUpload(string post,ChatUpload upload,int index,List<string> created)
-    {
-        return WriteUpload(ChatUploadDirectory(post),upload,index,created);
-    }
+    private bool ChatUploadPath(string post,string path) =>
+        ReadSnapshot(() => new ChatUploadRepository(Db).ChatUploadPath(post, path));
 
-    private static string WriteUpload(string directory,ChatUpload upload,int index,List<string> created)
-    {
-        string name = WorkbenchInput.Text(upload.Name,"文件名",180);
-        if (name is "." or ".." || name.IndexOfAny(['/', '\\', ':']) >= 0 || name.Any(char.IsControl) ||
-            name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) throw new WorkbenchError("附件文件名无效");
-        StorageDirectories.CreatePrivateDirectory(directory);
-        using var guard = WorkspaceDirectoryGuard.Open(directory);
-        string path = Path.Combine(directory,$"{index:D2}-{name}");
-        using var file = guard.Create(path);
-        created.Add(path);
-        upload.Content.CopyTo(file);
-        return path;
-    }
-
-    private void QueueChatRemote(string post, WorkbenchTopic topic, RemoteCapsule remote, string body, bool reply,string[] files,bool temporary)
-    {
-        string id = Guid.NewGuid().ToString("N");
-        string text = "来自工作台用户：" + body;
-        string? filename = null;
-        byte[]? data = null;
-        if (System.Text.Encoding.UTF8.GetByteCount(text) > 2048)
-        {
-            filename = "handoff.md";
-            data = System.Text.Encoding.UTF8.GetBytes(text);
-            text = text[..Math.Min(text.Length,220)] + "…";
-        }
-        Exec("INSERT INTO fed_outbox(id,remote,window_id,body,name,content,expects_reply) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)",
-            id,remote.Id,InboxItem.ChatUser,text,filename,data,reply);
-        QueueGroupFiles(id,post,files,temporary);
-        Mail(topic.Id,"outgoing",InboxItem.ChatUser,remote.Id,remote.AgentName + " · " + remote.NodeName,text,taskId:id);
-        LinkChat(id,post,topic.Id,remote.Id,remote.AgentName,true);
-    }
+    private string WriteChatUpload(string post,ChatUpload upload,int index,List<string> created) =>
+        ReadSnapshot(() => new ChatUploadRepository(Db).WriteChatUpload(post, upload, index, created));
 
     internal InboxItem[] PostAgentChat(string grant, string[] targets, string body, string[] files, string? document,
         string? hint, bool allMembers, string[] external, bool supersede = false, string? replyPolicy = null)
@@ -274,10 +170,10 @@ internal sealed partial class WorkbenchStore
                 if (allMembers)
                     allowed = allowed.Where(r => r.Value.TeamMember).ToDictionary();
                 var groups=GroupRecipients(topic.Id,source.Id).ToDictionary(member=>member.Key);
-                var designatedGroups=targets.Select(GroupAddress).Where(groups.ContainsKey).Distinct().ToArray();
+                var designatedGroups=targets.Select(GroupDispatchRepository.GroupAddress).Where(groups.ContainsKey).Distinct().ToArray();
                 if (designatedGroups.Length>0 && files.Length>0 && !AttachmentPermission(source.Id))
                     throw new WorkbenchError("请由用户发送附件，或先为此 Agent 授权文件发送");
-                var addresses = targets.Where(address=>!groups.ContainsKey(GroupAddress(address)))
+                var addresses = targets.Where(address=>!groups.ContainsKey(GroupDispatchRepository.GroupAddress(address)))
                     .Select(address => (Address:address, Remote:RemoteAddress(source,address))).ToArray();
                 var requestedRemote = external.Concat(addresses.Where(item => item.Remote != null).Select(item => item.Remote!.Id)).Distinct().ToArray();
                 if (requestedRemote.Any(id => !allowed.ContainsKey(id)))
@@ -288,9 +184,9 @@ internal sealed partial class WorkbenchStore
                     : addresses.Where(item => item.Remote == null).Select(item => Recipient(source,item.Address)).DistinctBy(a => a.Id).ToArray();
                 foreach (var agent in local) RequireGroupRoute(source,agent);
                 if (local.Length + requestedRemote.Length + designatedGroups.Length == 0) throw new WorkbenchError("请选择收件 Agent");
-                var origin = ChatOrigin.From(source);
+                var origin = ChatPostRepository.ChatOrigin.From(source);
                 string[] attachments = files.Select(file => ProjectFolders.Attachment(source.Project,file)).ToArray();
-                string? path = document == null ? null : ProjectMarkdown(source.Project,topic.Folder,document);
+                string? path = document == null ? null : HandoffRepository.ProjectMarkdown(source.Project,topic.Folder,document);
                 SaveChat(post,origin,body,path == null ? attachments : [path,..attachments]);
                 foreach (var agent in local)
                 {
@@ -313,41 +209,6 @@ internal sealed partial class WorkbenchStore
         }
     }
 
-    internal InboxItem PostToUserChat(string grant, string? reference, string body, string[] files, string? document, bool final)
-    {
-        string post = Guid.NewGuid().ToString("N");
-        string? path = null;
-        Atomic(() =>
-        {
-            var source = Caller(grant);
-            var topic = Topic(source.TopicId);
-            var task = reference == null ? null : ReceivedTaskFor(source.Id,reference);
-            string? replyPost = null;
-            string destination = topic.Id;
-            if (task != null)
-            {
-                if (task.Source is not (InboxItem.ChatUser or InboxItem.ScheduleSource))
-                    throw new WorkbenchError("原消息的发件人不是工作台用户",WorkbenchFailure.Forbidden);
-                (replyPost,destination) = Read("SELECT p.id,p.topic FROM chat_post p JOIN chat_delivery d ON d.post=p.id WHERE d.id=$p0",
-                    row => (row.GetString(0),row.GetString(1)), task.Id).Single();
-                if (destination != topic.Id && !GroupRoute(Topic(destination),null,source))
-                    throw new WorkbenchError("当前小组已不能跨组回信",WorkbenchFailure.Forbidden);
-            }
-            else if (topic.Status != "active" || DedicatedReader(source.Id))
-                throw new WorkbenchError("当前 Agent 无法主动向本组交付成果",WorkbenchFailure.Forbidden);
-            path = document == null ? null : ProjectMarkdown(source.Project,topic.Folder,document);
-            var attachment = files.Select(file => ProjectFolders.Attachment(source.Project,file)).ToArray();
-            var origin = ChatOrigin.From(source);
-            SaveChat(post,origin,body,path == null ? attachment : [path,..attachment],replyPost);
-            RecordAlert(post,"reply",source.Name);
-            if (destination != topic.Id)
-                LinkChat(post,post,destination,InboxItem.ChatUser,"我");
-            if (task != null)
-            {
-                ConfirmTaskDelivered(task.Id);
-                if (task.ExpectsReply || task.Source==InboxItem.ScheduleSource) RecordTaskReply(task,final);
-            }
-        });
-        return new(post,InboxItem.ChatUser,"",body,[],path,null,"delivered");
-    }
+    internal InboxItem PostToUserChat(string grant, string? reference, string body, string[] files, string? document, bool final) =>
+        Atomic(() => new ChatDispatchRepository(Db).PostToUserChat(grant, reference, body, files, document, final));
 }

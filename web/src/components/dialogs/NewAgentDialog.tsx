@@ -1,3 +1,4 @@
+import { resetNewAgent } from "../../store/agentActivity";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { engineNames, installGuides, traeAccountNotice } from "../../services/engines";
 import { request } from "../../services/api";
@@ -10,10 +11,11 @@ export function NewAgentDialog() {
   const [feedback,setFeedback]=useState("");
   const [sending,setSending]=useState(false);
   useEffect(()=>{
-    const form=dialog.current!;
-    const reset=()=>{setExternal(false);setFeedback("");};
-    form.addEventListener("ff:new-agent",reset);
-    return ()=>form.removeEventListener("ff:new-agent",reset);
+    return resetNewAgent.bind(form=>{
+      if(form!==dialog.current)return false;
+      setExternal(false);setFeedback("");
+      return true;
+    });
   },[]);
   async function apply(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();

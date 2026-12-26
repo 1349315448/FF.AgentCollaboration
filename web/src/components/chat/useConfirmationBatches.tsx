@@ -1,3 +1,4 @@
+import { onInspectorOpened } from "../../store/layoutActivity";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { request } from "../../services/api";
@@ -77,10 +78,10 @@ export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boo
   useLayoutEffect(()=>{
     if(!reviewIds) return;
     if(!inspectorOpen || !visible || !reviewing) {close();return;}
-    const leave=(e:Event)=>{
-      if(e.type==="ff:locate-file"||e.type==="ff:open-chat-files")preview(true);
+    const release=onInspectorOpened(kind=>{
+      if(kind==="file"||kind==="attachments")preview(true);
       else setReviewIds(undefined);
-    };
+    });
     const esc=(event:KeyboardEvent)=>{
       if(event.key!=="Escape" || event.defaultPrevented || event.isComposing)return;
       if(previewing && event.target instanceof Element &&
@@ -90,11 +91,9 @@ export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boo
       if(previewing)preview(false);
       else close();
     };
-    const events=["ff:open-chat-files","ff:locate-file","ff:open-document","ff:inspector-section"];
-    events.forEach(name=>window.addEventListener(name,leave));
     window.addEventListener("keydown",esc,true);
     return ()=>{
-      events.forEach(name=>window.removeEventListener(name,leave));
+      release();
       window.removeEventListener("keydown",esc,true);
     };
   },[inspectorOpen,visible,reviewIds,reviewing,previewing]);

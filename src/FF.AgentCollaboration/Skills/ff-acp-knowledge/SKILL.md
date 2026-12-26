@@ -24,14 +24,18 @@ description: 在 FF.Agent 工作台查找项目知识、读取话题计划及个
 | 工具 | 参数与结果 |
 |---|---|
 | `kb-team-context` | 参数为空。返回当前话题组长、成员和共享计划摘要。已有个人 `MEMORY.md` 时还会返回其摘要。按任务保存的个人记录用 `kb-search` 查询。 |
-| `kb-search` | 可传 `query`、`scope`、`theme`、`keywords`、`topicId`、`limit` 和 `offset`。传 `recordsOnly=true` 浏览本话题的成员任务记录。结果含知识库相对路径、层级、标题、主题、关键词、状态、更新时间和摘要。 |
+| `kb-search` | 可传 `query`、`scope`、`theme`、`keywords`、`topicId`、`limit` 和 `offset`。传 `recordsOnly=true` 浏览本话题的成员任务记录。`includeArchived` 默认关闭。结果含知识库相对路径、层级、标题、主题、关键词、状态、更新时间和摘要。 |
 | `kb-read` | 传查询返回的相对 `path`。结果含 Markdown 原文、Frontmatter 和文档版本。 |
-| `kb-create-record` | 新建任务、交接或经验。只需 `title` 和 `content` 正文。可传 `scope`、`theme`、`keywords`、`status`、`taskId`、`replyTo`。返回相对 `path`、`id`、`created`、`version`。 |
+| `kb-create-record` | 新建任务、交接或经验。分类可传 `kind`、`domain`。只需 `title` 和 `content` 正文。可传 `scope`、`theme`、`keywords`、`status`、`taskId`、`replyTo`。返回相对 `path`、`id`、`created`、`version`。 |
 | `kb-write` | 必填 `scope`、`path`、`content`。可传 `title`、`theme`、`keywords`、`status`。更新已有总计划、团队名册或话题任务记录时，必传 `kb-read` 返回的 `version` 到 `expectedVersion`。版本冲突时重读，并合并自己的修改。 |
 
 `scope` 可取 `project`、`topic` 或 `agent`。项目知识以及当前话题的 `PLAN.md`、`TEAM.md`、`SUMMARY.md` 由人工指定的组长维护。成员在当前话题的 `records/` 记录供团队查阅的进度、证据和交付结果。用 `scope=agent` 在自己的 Agent 目录建档，保存个人排查过程与经验。组长自己的任务经验也按个人记录处理。文档的分享范围由该项目的知识库设置决定。调用窗口所能看到的内容以服务返回为准。
 
-记录新发现的模块入口、经过验证的排查结论、关键决策和能复用的任务经验。给记录填写 `theme` 与少量 `keywords`，方便后续查找。状态可用 `planned`、`working`、`done`、`blocked`。日常小改动沿用正常协作回执。
+记录新发现的模块入口、经过验证的排查结论、关键决策和能复用的任务经验。给记录填写 `theme` 与少量 `keywords`，方便后续查找。状态可用 `planned`、`working`、`done`、`blocked`、`archived`。日常小改动沿用正常协作回执。
+
+`kind` 可选 `record`（默认）、`task`、`handoff`、`experience`。仅组长可用 `rules`、`chains`、`pitfalls`、`decisions` 建立项目级记录，省略 `scope` 时这四类自动选 `project`。`domain` 是可选模块短名，限 1–32 个字母、汉字、数字、短横线或下划线，以文字或数字开头，禁用路径与设备保留名。
+
+默认检索排除完整目录段 `archive`、`archives`、`archived`、`归档`，以及项目旧稿目录 `project/history/`（忽略大小写）和标记 `status: archived` 或 `archived: true` 的文档，`archive-notes` 和 `history-notes` 仍可查。查历史传 `includeArchived=true`，仅包含原有权限内的结果。领单提示与 DSH 自动召回始终排除归档。
 
 新建默认写本话题自己的记录目录。不要传路径、时间或 YAML。宿主用本机时间生成 `YYYY-MM-DD-HHmmss-标题.md`，重名时追加 ULID 末四位。审码和验收可沿用同一 `taskId`，用 `replyTo` 指向上一环。`kb_read` 直接用返回的 `path`。交接时 `send_to_agent.document` 用项目相对路径 `.ff-acp-knowledge/<path>`。更新用 `kb-write`，保留原编号和创建时间。
 

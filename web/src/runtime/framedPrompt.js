@@ -1,3 +1,4 @@
+// @ts-check
 // 对带边框的原生输入行，审批和生成状态只读框外控件。
 const horizontal = /^\s*[─━]{3,}\s*$/;
 const firstInput = /^\s*[│┃]?\s*[>❯›](?:\s|$)/;
@@ -14,10 +15,12 @@ const envelopeId = /^MSG_ID: ([0-9a-f]{8}) \|/i;
 
 // CodeBuddy places its live spinner, optional tip and native queues directly above the editor.
 // A transcript line or a tool result between these controls and the editor ends the match.
+/** @param {string[]} lines */
 function codeBuddyRun(lines) {
   const start = lines.findLastIndex(line => buddySpinner.test(line));
   if (start < 0) return;
-  const phase = buddySpinner.exec(lines[start])[1];
+  const phase = buddySpinner.exec(lines[start])?.[1];
+  if (phase===undefined) return;
   let tip = false, section, steerId, followUpId;
   for (let i = start + 1; i < lines.length; i++) {
     const line = lines[i];
@@ -43,6 +46,7 @@ function codeBuddyRun(lines) {
   return {blocked:/^waiting for (?:permission|user)$/i.test(phase), queuedId:steerId ?? followUpId};
 }
 
+/** @param {string[]} lines @param {number} row @param {string} footer @param {import("../services/promptScreen").ScreenBuffer} buffer */
 function qwenQueuedId(lines, row, footer, buffer) {
   let i = row - 2;
   while (i >= 0 && !lines[i].trim()) i--;
@@ -59,17 +63,19 @@ function qwenQueuedId(lines, row, footer, buffer) {
 }
 
 // Windows 千问在建议首字画下划线光标。草稿移到行首也有同样光标，须核对后面每个可见字。
+/** @param {string} engine @param {import("../services/promptScreen").ScreenBuffer} buffer @param {number} row @param {number} start @param {string[]} editor @param {boolean} sendHint */
 function ghostSuggestion(engine, buffer, row, start, editor, sendHint) {
   const cursor = buffer.getLine(buffer.baseY + row)?.getCell?.(start);
   // 腾讯主题会将同一原生建议画成 243、亮黑、RGB 灰或弱化文字，硬件光标仍停在输入起点。
   const hardwarePrediction = engine === "codebuddy" && sendHint && buffer.cursorY === row && buffer.cursorX === start && !cursor?.isInverse();
   if (!hardwarePrediction && !(cursor?.isInverse() || (engine === "qwen" && cursor?.isUnderline()))) return false;
-  if (!cursor.getChars() || !editor[0].startsWith(cursor.getChars())) return false;
+  if (!cursor || !cursor.getChars() || !editor[0].startsWith(cursor.getChars())) return false;
   let mutedText = false;
   for (const [index, text] of editor.entries()) {
     if (!text) continue;
     if (index && engine !== "qwen" && !hardwarePrediction) return false;
     const line = buffer.getLine(buffer.baseY + row + index);
+    if (!line) return false;
     let x = index ? line.translateToString(true).search(/\S/) : start;
     let offset = 0;
     if (!index && !hardwarePrediction) { x += cursor.getWidth(); offset = cursor.getChars().length; }
@@ -91,6 +97,7 @@ function ghostSuggestion(engine, buffer, row, start, editor, sendHint) {
   return mutedText;
 }
 
+/** @param {string} engine @param {string[]} lines */
 export function framedInputBounds(engine, lines) {
   const zcode = engine === "zcode";
   const last = lines.findLastIndex(line => line.trim());
@@ -105,6 +112,7 @@ export function framedInputBounds(engine, lines) {
   return {zcode,last,prefix,row,bottom,framed};
 }
 
+/** @param {string} engine @param {import("../services/promptScreen").PromptScreen} term @param {number} row @param {number} left @param {number} bottom @param {string[]} editor */
 function idlePlaceholderStyle(engine, term, row, left, bottom, editor) {
   const buffer = term.buffer.active;
   let mutedCell;
@@ -113,7 +121,8 @@ function idlePlaceholderStyle(engine, term, row, left, bottom, editor) {
     const metadata = buffer.getLine(buffer.baseY + bottom - 1);
     let modelCell;
     for (let x = 0; x < (metadata?.length || 0); x++) {
-      const cell = metadata.getCell(x);
+      const cell = metadata?.getCell(x);
+      if(!cell)return false;
       if (cell.getChars() === "|") { mutedCell = cell; break; }
       if (!modelCell && /[^│┃\s]/.test(cell.getChars())) modelCell = cell;
     }
@@ -139,6 +148,7 @@ function idlePlaceholderStyle(engine, term, row, left, bottom, editor) {
   return true;
 }
 
+/** @param {string} engine @param {import("../services/promptScreen").PromptScreen} term @param {string[]} lines */
 export function readFramedPrompt(engine, term, lines) {
   const {zcode,last,prefix,row,bottom,framed} = framedInputBounds(engine, lines);
   const before = framed ? lines.slice(Math.max(0, row - 5), row - 1).filter(line => line.trim()) : [];

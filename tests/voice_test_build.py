@@ -5,7 +5,7 @@ import subprocess,sys
 target=Path(sys.argv[1]).resolve()
 target.mkdir(exist_ok=True,parents=True)
 project=Path(__file__).resolve().parents[1]/"src"/"FF.AgentCollaboration"
-text=(project/"Application/VoiceProvider.cs").read_text("utf8")
+text=(project/"Application/Voice/VoiceProvider.cs").read_text("utf8")
 source=target.parent/"VoiceProvider.test.cs"
 pin="""AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
         ServerCertificateCustomValidationCallback=(req,cert,_,_)=>req.RequestUri?.Host=="127.0.0.1" && cert!=null &&
@@ -16,9 +16,9 @@ asr=target.parent/"VoiceTranscriber.test.cs"
 tls="""AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
         SslOptions=new() {RemoteCertificateValidationCallback=(_,cert,_,_)=>cert!=null &&
             cert.GetCertHashString(System.Security.Cryptography.HashAlgorithmName.SHA256)==Environment.GetEnvironmentVariable("MOCK_CERT")}"""
-asr.write_text((project/"Application/VoiceTranscriber.cs").read_text("utf8")
+asr.write_text((project/"Application/Voice/VoiceTranscriber.cs").read_text("utf8")
     .replace("AllowAutoRedirect=false,UseCookies=false",tls)
     .replace("await ws.ConnectAsync(Address(),", 'if(Address().Host!="127.0.0.1")throw new InvalidOperationException();await ws.ConnectAsync(Address(),'),encoding="utf8")
-subprocess.run(["dotnet","build",project,"--no-restore","-c","Debug","-o",target,
+subprocess.run(["dotnet","build","/m:2",project,"--no-restore","-c","Debug","-o",target,
     "-p:CustomAfterMicrosoftCommonTargets="+str(Path(__file__).resolve().with_name("voice-loopback.targets")),
     "-p:VoiceTestSource="+str(source),"-p:AsrTestSource="+str(asr)],check=True)

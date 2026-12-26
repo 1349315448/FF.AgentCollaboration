@@ -39,7 +39,6 @@ const {origin,code,spki,output}=JSON.parse(require("node:fs").readFileSync(0,"ut
       return post.call(this,m,...rest);
     };
     if(window===top)window.RTCPeerConnection=undefined;
-    window.addEventListener("ff:voice-stop",()=>trace.push("stop"));
     window.addEventListener("blur",()=>trace.push("blur"));
   });
   p.on("pageerror",e=>errors.push(e.message));

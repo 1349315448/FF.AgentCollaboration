@@ -1,3 +1,4 @@
+import { configureAgent } from "../../store/agentActivity";
 import { useEffect, useState } from "react";
 import { engineNames } from "../../services/engines";
 import { setAgentAvatar, useStoredAvatar } from "../../services/agentAvatars";
@@ -11,9 +12,11 @@ export function AgentConfigDialog() {
   const [agentId, setAgentId] = useState<string>();
   const storedAvatar = useStoredAvatar(agentId);
   useEffect(() => {
-    const opened = (event: Event) => setAgentId((event as CustomEvent<string>).detail);
-    window.addEventListener("ff:agent-config", opened);
-    return () => window.removeEventListener("ff:agent-config", opened);
+    return configureAgent.bind(id=>{
+      if(!id)return false;
+      setAgentId(id);
+      return true;
+    });
   }, []);
   return (
     <><dialog id="pane-session-dialog" className="ui-dialog ui-dialog--medium" closedby="any" aria-labelledby="pane-session-title" onClose={() => setAgentId(undefined)}>

@@ -1,3 +1,4 @@
+import { openInspectorView } from "../../store/layoutActivity";
 import type { ReactNode } from "react";
 import { selectedTopicId, snapshot } from "../../store/workbenchStore";
 import { toast } from "../../services/feedback";
@@ -9,14 +10,14 @@ function locate(url:URL) {
   if(url.pathname==="/api/workspace/file"){
     const path=relativeFile(url.searchParams.get("path")??"");
     if(!path||url.searchParams.get("project")!==topic.project)return toast("文件路径无效或不属于当前项目","error");
-    window.dispatchEvent(new CustomEvent("ff:locate-file",{detail:{project:topic.project,path}}));
+    openInspectorView({kind:"file",project:topic.project,path});
     return;
   }
   const match=/^\/api\/topics\/([\w-]+)\/chat\/([\w-]+)\/attachments\/([\w.-]+)$/.exec(url.pathname);
   if(match?.[1]!==topic.id)return toast("附件不属于当前小组","error");
   const key=match[3];
-  window.dispatchEvent(new CustomEvent("ff:open-chat-files",{detail:{selected:key,
-    files:[{key,name:"群聊附件",route:url.pathname.slice(4)}]}}));
+  openInspectorView({kind:"attachments",selection:{selected:key,
+    files:[{key,name:"群聊附件",route:url.pathname.slice(4)}]}});
 }
 
 // 站内仅分派已知只读路由，忽略原链接上携带的下载、回调等参数。

@@ -28,9 +28,12 @@ const base=process.argv[2];
       return r.fulfill({response});
     }
     if(held){
-      const response=await r.fetch(),list=await response.json();
-      const json=list.map(row=>row.id===id?{...row,id:"a".repeat(32),source:"synthetic",sender:"其他人",body:"并发新消息"}:row);
-      return r.fulfill({response,json});
+      // This synthetic feed needs a body even when the real feed has not changed.
+      const headers={...r.request().headers()};
+      delete headers["if-none-match"];
+      const response=await r.fetch({headers}),list=await response.json();
+      const json=list.map(row=>row.id===id?{...row,id:"a".repeat(32),source:"synthetic",sender:"其他人",text:"并发新消息"}:row);
+      return r.fulfill({status:200,json});
     }
     return r.continue();
   });

@@ -1,3 +1,4 @@
+import { openInspectorView } from "../../store/layoutActivity";
 import { PreviewLink } from "../inspector/PreviewLink";
 import { ActionProgress } from "./ActionProgress";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -97,8 +98,7 @@ export function UserConfirmationCard({topic, confirmation, notice, onCustomReply
     {!compact&&<p><LinkText text={action.summary}/></p>}
     {secretCard && <dl><dt>名称</dt><dd><code>{action.secretName}</code></dd><dt>范围</dt><dd>{action.secretScope==="global"?"全局":"当前项目"}</dd>
       <dt>类型</dt><dd>{fileCard?"文件":"文本"}</dd></dl>}
-    {preview && <button type="button" className="text-button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",
-      {detail:{project:card.project,path:preview}}))}>查看文件 · {preview.split("/").at(-1)}</button>}
+    {preview && <button type="button" className="text-button" onClick={()=>card.project&&openInspectorView({kind:"file",project:card.project,path:preview})}>查看文件 · {preview.split("/").at(-1)}</button>}
     {action.details && !scheduleCard && <LazyMarkdownBody content={action.details}/>}
     {flow&&<ActionProgress card={card} route={route} notice={notice} interactive={!reviewOnly&&!locked}/>}
     {compact&&!flow&&<>

@@ -1,3 +1,4 @@
+import { teamProposal } from "../../store/agentActivity";
 import { useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useEngineQuota } from "../../services/engineQuota";
@@ -272,17 +273,16 @@ export function TeamProposalControl() {
   },[opened]);
   useEffect(()=>{
     if (!fullControlWorkbench) return;
-    const show=(event:Event)=>{
-      const id=(event as CustomEvent<string>).detail;
+    return teamProposal.bind(id=>{
       const target=snapshot?.topics.find(item=>item.id===id);
       const pending=snapshot?.teamProposals?.find(item=>item.topicId===id&&item.status==="pending");
       if (target && pending) {
         previouslyShown.current=pending.id;
         setOpened({proposal:pending,project:target.project});
+        return true;
       }
-    };
-    window.addEventListener("ff:team-proposal",show);
-    return ()=>window.removeEventListener("ff:team-proposal",show);
+      return false;
+    });
   },[snapshot]);
   if (!fullControlWorkbench) return null;
 

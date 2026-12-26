@@ -1,3 +1,4 @@
+import { onPageRetired } from "../../services/workbenchPage";
 import type { ChatArrival, ChatFlight, Receipt } from "../chat/chatModel";
 import { layout, selectedTopicId, switchingTopic, type Snapshot } from "../../store/workbenchStore";
 
@@ -49,7 +50,7 @@ function makeLayer():Layer {
   })};
   const options={signal:listeners.signal};
   window.addEventListener("resize",()=>stopLayer(layer),options);
-  window.addEventListener("ff:page-retired",()=>stopLayer(layer),options);
+  onPageRetired(()=>stopLayer(layer),options.signal);
   for (const id of ["workstation-overview","group-workspace","workspace-stage"]) {
     const node=document.getElementById(id);
     if (node) layer.visibility.observe(node,{attributes:true,attributeFilter:["hidden","inert","data-mode","data-surface","data-compact"]});

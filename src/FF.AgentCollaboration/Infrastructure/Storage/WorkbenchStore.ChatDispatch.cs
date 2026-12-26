@@ -5,15 +5,8 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed partial class WorkbenchStore
 {
-    private ChatRow OwnOrdinaryPost(string topic,string post)
-    {
-        var row=ChatRecords(topic,null,post,1,ownTopicOnly:true).SingleOrDefault()
-            ?? throw new WorkbenchError("当前小组没有这条消息",WorkbenchFailure.NotFound);
-        if (row.Kind!="post" || row.Source!=InboxItem.ChatUser || row.GroupIncoming || !row.IsOrdinary ||
-            Confirmations(topic,[post]).ContainsKey(post) || UpdateApprovals([post])[post].Any())
-            throw new WorkbenchError("只能操作自己发送的普通群聊消息",WorkbenchFailure.Forbidden);
-        return row;
-    }
+    private ChatHistoryRepository.ChatRow OwnOrdinaryPost(string topic,string post) =>
+        Atomic(() => new ChatDispatchRepository(Db).OwnOrdinaryPost(topic, post));
 
     internal void DispatchUserChat(string topicId,string post,ChatDispatchInput input)
     {
@@ -37,8 +30,8 @@ internal sealed partial class WorkbenchStore
                     throw new WorkbenchError("这条消息已有收件人，请刷新查看回执",WorkbenchFailure.Conflict);
                 var files=ChatFiles(row,topicId);
                 var paths=files.Select(file=>ChatFile(topicId,post,file.Key).Path).ToArray();
-                if (paths.Any(path=>!File.Exists(path))) throw MissingChatFile();
-                var source=new ChatOrigin(row.Source,row.Sender,topicId,RegisteredProject(topic.Project));
+                if (paths.Any(path=>!File.Exists(path))) throw ChatDispatchRepository.MissingChatFile();
+                var source=new ChatPostRepository.ChatOrigin(row.Source,row.Sender,topicId,RegisteredProject(topic.Project));
                 var delivery=new ChatInput(row.Body,targets,null,HumanPeer:input.HumanPeer,Temporary:files.Any(f=>f.ExpiresAt!=null));
                 DispatchRecipients(topic,post,source,delivery,targets,row.Body,
                     paths.Where(p=>!ChatUploadPath(post,p)).ToArray(),paths.Where(p=>ChatUploadPath(post,p)).ToArray(),created);
@@ -50,8 +43,6 @@ internal sealed partial class WorkbenchStore
             throw;
         }
     }
-
-    private static WorkbenchError MissingChatFile() => new("原附件已过期或已清理，请先移除失效附件，再重新选择或发送。",WorkbenchFailure.Conflict);
 
     internal string ReuseChatAttachments(string topic,ChatInput input,List<ChatUpload> uploads,Action? validateDispatch=null)
     {
@@ -70,36 +61,16 @@ internal sealed partial class WorkbenchStore
         foreach (string key in keys)
         {
             if (key==null || !files.TryGetValue(key,out var file) || file.ExpiresAt<=DateTimeOffset.UtcNow.ToUnixTimeSeconds())
-                throw MissingChatFile();
+                throw ChatDispatchRepository.MissingChatFile();
             var (path,name)=ChatFile(topic,post,key);
-            if (!File.Exists(path)) throw MissingChatFile();
+            if (!File.Exists(path)) throw ChatDispatchRepository.MissingChatFile();
             uploads.Add(new(name,ProjectFileBrowser.OpenVerified(path)));
             expires??=file.ExpiresAt;
         }
         return PostUserChat(topic,input with {Temporary=input.Temporary || expires.HasValue},uploads.ToArray(),reusedExpiry:expires,validateDispatch:validateDispatch);
     }
 
-    private void DispatchRecipients(WorkbenchTopic topic,string post,ChatOrigin source,ChatInput input,
-        string[] targets,string body,string[] attachments,string[] uploaded,List<string> created)
-    {
-        string topicId=topic.Id;
-        var remotes = RemoteCapsules().Where(r => r.TopicId == topicId && r.Status == "approved").ToDictionary(r => r.Id);
-        var groups=GroupRecipients(topicId).ToDictionary(member=>member.Key);
-        var local = targets.Where(id => !remotes.ContainsKey(id) && !groups.ContainsKey(id)).Select(Window).ToArray();
-        foreach (var agent in local)
-            if (!GroupRoute(topic,null,agent))
-                throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
-        if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploaded.Length != 0 || body.Length > 8000))
-            throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
-        string? hint = input.RequestReply
-            ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
-            : null;
-        foreach (var agent in local)
-            DeliverLocalChat(post,source,agent,body,attachments,hint,created,uploaded);
-        foreach (var remote in targets.Where(remotes.ContainsKey).Select(id => remotes[id]))
-            QueueChatRemote(post,topic,remote,body,input.RequestReply,[..attachments,..uploaded],input.Temporary);
-        foreach (string id in targets.Where(groups.ContainsKey))
-            QueueGroupMessage(groups[id],source,post,body,[..attachments,..uploaded],expectsReply:input.RequestReply,temporary:input.Temporary);
-        if (input.HumanPeer != null) QueueHumanChat(post,topic,input.HumanPeer,body);
-    }
+    private void DispatchRecipients(WorkbenchTopic topic,string post,ChatPostRepository.ChatOrigin source,ChatInput input,
+        string[] targets,string body,string[] attachments,string[] uploaded,List<string> created) =>
+        Atomic(() => new ChatDispatchRepository(Db).DispatchRecipients(topic, post, source, input, targets, body, attachments, uploaded, created));
 }

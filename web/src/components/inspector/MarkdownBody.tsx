@@ -1,3 +1,4 @@
+import { openInspectorView } from "../../store/layoutActivity";
 import { PreviewLink } from "../inspector/PreviewLink";
 import Markdown, {defaultUrlTransform} from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -60,8 +61,8 @@ export const MarkdownBody=memo(function MarkdownBody({content,onTaskRecords,proj
         if (external)
           return <PreviewLink href={external}>{children}</PreviewLink>;
         const file=href && project ? projectMarkdownLink(href,project) : undefined;
-        return file ? <button className="platform-file-link" type="button" title={file.path}
-          onClick={()=>window.dispatchEvent(new CustomEvent("ff:locate-file",{detail:{project,path:file.path,line:file.line}}))}>
+        return file && project ? <button className="platform-file-link" type="button" title={file.path}
+          onClick={()=>openInspectorView({kind:"file",project,path:file.path,line:file.line})}>
           {file.name}{file.line?":"+file.line:""}
         </button> : <span>{children}</span>;
       },

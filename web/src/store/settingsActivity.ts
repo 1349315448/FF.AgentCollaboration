@@ -19,3 +19,18 @@ export function subscribeSettingsActivity(listener:Listener) {
   listener(active,category);
   return ()=>{ listeners.delete(listener); };
 }
+
+type SettingsOpener = (target?:"devices")=>void;
+let opener: SettingsOpener | undefined;
+
+export function bindSettingsOpener(open:SettingsOpener) {
+  opener=open;
+  return ()=>{ if (opener===open) opener=undefined; };
+}
+
+// Acceptance is synchronous. Callers needing proof of visibility still wait for the view.
+export function openSettings(target?:"devices"):boolean {
+  if (!opener || (target!==undefined && target!=="devices")) return false;
+  opener(target);
+  return true;
+}

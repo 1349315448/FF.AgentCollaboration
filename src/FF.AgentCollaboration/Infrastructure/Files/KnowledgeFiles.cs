@@ -84,7 +84,7 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
             ?? Path.GetFileNameWithoutExtension(path);
         return new(path, file.Text, body, new(
             Field(meta, "id") ?? Convert.ToHexStringLower(SHA256.HashData(Utf8.GetBytes(path)).AsSpan(0, 12)),
-            scope, topicId, agentId, title, Field(meta, "theme"), ReadKeywords(meta), Field(meta, "owner"), Field(meta, "status"),
+            scope, topicId, agentId, title, Field(meta, "theme"), ReadKeywords(meta), Field(meta, "owner"), Status(meta),
             updated, Time(Field(meta, "created") ?? updated, file.Modified), Field(meta, "task_id"), Field(meta, "reply_to")), file.Version) { Modified = file.Modified, Size = file.Size };
     }
 
@@ -116,9 +116,9 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
             throw new WorkbenchError("请提供非空 Markdown 正文，不要填写 Frontmatter");
         var (meta, body) = Parse(content);
         string? theme = MetadataValue(input.Theme ?? Field(meta, "theme") ?? previous?.Frontmatter.Theme, 100);
-        string? status = input.Status ?? Field(meta, "status") ?? previous?.Frontmatter.Status;
-        if (status != null && status is not ("planned" or "working" or "done" or "blocked"))
-            throw new WorkbenchError("知识库状态应为 planned、working、done 或 blocked");
+        string? status = input.Status ?? Status(meta) ?? previous?.Frontmatter.Status;
+        if (status != null && status is not ("planned" or "working" or "done" or "blocked" or "archived"))
+            throw new WorkbenchError("知识库状态应为 planned、working、done、blocked 或 archived");
         string[] keywords = input.Keywords ?? (meta != null ? ReadKeywords(meta) : previous?.Frontmatter.Keywords) ?? [];
         if (keywords.Length > 30 || keywords.Any(tag => string.IsNullOrWhiteSpace(tag)))
             throw new WorkbenchError("每篇知识文档最多 30 个非空关键词");
@@ -175,6 +175,13 @@ internal sealed class KnowledgeFiles(string project, string dataDirectory)
     private static string Time(string? updated, DateTime fallback) =>
         DateTimeOffset.TryParse(updated, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
             ? Timestamp(parsed) : Timestamp(fallback);
+
+    private static string? Status(YamlMappingNode? meta)
+    {
+        string? status = Field(meta, "status");
+        return Field(meta,"archived")?.Trim().ToLowerInvariant() is "true" or "yes" or "1" ||
+            status?.Trim().ToLowerInvariant() is "archive" or "archived" or "已归档" or "归档" ? "archived" : status;
+    }
 
     private static string? Field(YamlMappingNode? map, string key) =>
         map != null && map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? (value as YamlScalarNode)?.Value : null;

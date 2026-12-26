@@ -1,3 +1,23 @@
+import { fact } from "../store/channel";
+type Revision = {epoch:string;revision:number};
+type Change = Revision & {from:number;scope:"state"|"chat"|"both";topic:string|null};
+const stateChanged=fact<Change|null>();
+const recoverDrafts=fact<Document>();
+const retired=fact();
+const locking=fact();
+const locked=fact();
+const unlocked=fact();
+const resync=fact();
+
+// Only this module can publish page lifecycle facts. Finish teardown before React unmounts.
+export const onStateChange=stateChanged.subscribe;
+export const onRecoverDrafts=recoverDrafts.subscribe;
+export const onPageRetired=retired.subscribe;
+export const beforePrivacyLock=locking.subscribe;
+export const onPrivacyLocked=locked.subscribe;
+export const onPrivacyUnlocked=unlocked.subscribe;
+export const onPortalResync=resync.subscribe;
+
 export let pageId = "";
 export let pageRetired = false;
 export const remoteWorkbench = typeof window !== "undefined" && window.location.pathname === "/portal/app" && window.parent !== window;
@@ -68,8 +88,8 @@ function retirePage() {
   if (pageRetired) return;
   pageRetired = true;
   const recovery = document.implementation.createHTMLDocument("工作台已在新页面打开");
-  window.dispatchEvent(new CustomEvent("ff:recover-drafts", { detail: recovery }));
-  window.dispatchEvent(new Event("ff:page-retired"));
+  recoverDrafts.publish(recovery);
+  retired.publish();
   if (recovery.body.childElementCount) {
     // 仅把尚未保存的文字留给用户复制，不将其写回项目或上传给宿主。
     const heading = recovery.createElement("h1");
@@ -89,18 +109,16 @@ export async function openWorkbenchPage(start: () => void) {
   if (!response.ok) throw new Error("无法连接工作台，请刷新页面重试。");
   pageId = await response.json();
   const eventUrl = "/api/events?page=" + encodeURIComponent(pageId) + "&scoped=1";
-  type Revision = {epoch:string;revision:number};
-  type Change = Revision & {from:number;scope:"state"|"chat"|"both";topic:string|null};
   let cursor:Revision|undefined;
   function invalidate(data:string) {
     let change:Change|undefined;
     if(data!=="state") {
       try { change=JSON.parse(data); } catch { /* Legacy full refresh below. */ }
     }
-    const continuous=change && cursor && cursor.epoch===change.epoch &&
-      change.from===cursor.revision && change.revision>cursor.revision;
+    const delta=change && cursor && cursor.epoch===change.epoch &&
+      change.from===cursor.revision && change.revision>cursor.revision ? change : null;
     cursor=change;
-    if(started) window.dispatchEvent(new CustomEvent("ff:state-changed",{detail:continuous ? change : null}));
+    if(started) stateChanged.publish(delta);
     else { started=true;start(); }
   }
   let started = false;
@@ -125,9 +143,10 @@ export async function openWorkbenchPage(start: () => void) {
         retirePage();
       } else if (event.data === "locked") {
         document.documentElement.inert = false;
-        window.dispatchEvent(new Event("ff:privacy-locked"));
+        locking.publish();
+        locked.publish();
       } else if (event.data === "state" || event.data.startsWith("{")) {
-        window.dispatchEvent(new Event("ff:privacy-unlocked"));
+        unlocked.publish();
         document.documentElement.inert = false;
         invalidate(event.data);
       }
@@ -162,7 +181,16 @@ export async function openWorkbenchPage(start: () => void) {
     }
   });
   window.addEventListener("pagehide", stopListening);
-  if (remoteWorkbench) window.addEventListener("ff:portal-resync",listen);
+  // The separately deployed Portal still sends this DOM event. Inbound only.
+  if(remoteWorkbench){
+    const reconnect=()=>{
+      if(pageRetired)return;
+      listen();
+      resync.publish();
+    };
+    window.addEventListener("ff:portal-resync",reconnect);
+    onPageRetired(()=>window.removeEventListener("ff:portal-resync",reconnect));
+  }
   window.addEventListener("pageshow", event => {
     if (event.persisted && !pageRetired) {
       document.documentElement.inert = true;

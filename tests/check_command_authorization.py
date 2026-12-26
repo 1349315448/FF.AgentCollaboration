@@ -28,7 +28,7 @@ def build(source, case, *dependencies):
         <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App"/></ItemGroup></Project>""",encoding="utf8")
     config=folder/"NuGet.Config"
     config.write_text("<configuration><packageSources><clear/></packageSources></configuration>",encoding="utf8")
-    subprocess.run(["dotnet","build",folder/"Fixture.csproj","--configfile",config,"--disable-build-servers","-v:q"],
+    subprocess.run(["dotnet","build","/m:2",folder/"Fixture.csproj","--configfile",config,"--disable-build-servers","-v:q"],
                    check=True,timeout=75)
     return folder/"bin/Debug/net10.0/Fixture.dll"
 
@@ -39,7 +39,7 @@ def verify(exe, case, output, baseline):
     right_project.mkdir()
     pair=build(Path(__file__).with_name("GroupShareFixture.cs"),case)
     workstation=build(Path(__file__).with_name("WorkstationTaskFixture.cs"),case)
-    reconciler=Path(__file__).resolve().parents[1]/"src/FF.AgentCollaboration/Application/WindowActivityReconciler.cs"
+    reconciler=Path(__file__).resolve().parents[1]/"src/FF.AgentCollaboration/Application/Workspace/WindowActivityReconciler.cs"
     activity_fixture=build(Path(__file__).with_name("WindowActivityFixture.cs"),case,reconciler)
     subprocess.run(["dotnet",activity_fixture],check=True,timeout=15)
 

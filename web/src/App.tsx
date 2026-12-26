@@ -1,3 +1,4 @@
+import { mobileSurfaceCommand } from "./store/layoutActivity";
 import { useCallback, useEffect, useState } from "react";
 import { useMobileViewport } from "./services/mobileViewport";
 import { TopBar } from "./components/layout/TopBar";
@@ -31,12 +32,11 @@ export function App() {
   const mobile=useMobileViewport();
   const openMobileSettings = useCallback(()=>setMobileSurface("settings"),[]);
   useEffect(()=>{
-    const onSurface=(event:Event)=>{
-      const next=(event as CustomEvent<MobileSurface>).detail;
-      if (next==="chat" || next==="terminal" || next==="topics" || next==="settings") setMobileSurface(next);
-    };
-    window.addEventListener("ff:mobile-surface",onSurface);
-    return ()=>window.removeEventListener("ff:mobile-surface",onSurface);
+    return mobileSurfaceCommand.bind(next=>{
+      if(next!=="chat" && next!=="terminal" && next!=="topics" && next!=="settings")return false;
+      setMobileSurface(next);
+      return true;
+    });
   },[]);
   function toggleInspector() {
     if (mobile && (mobileSurface==="topics" || mobileSurface==="settings")) {

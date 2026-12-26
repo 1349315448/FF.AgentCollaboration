@@ -50,7 +50,7 @@ if (args.Length > 6)
     var method=bench.GetType().GetMethod("WithPeerActivity",flags,[state.GetType(),contract])!;
     Console.WriteLine(JsonSerializer.Serialize(method.Invoke(bench,[state,payload]),json));
 }
-else Console.WriteLine(JsonSerializer.Serialize(Call(bench,"Snapshot",topic,6),json));
+else Console.WriteLine(JsonSerializer.Serialize(Call(bench,"Snapshot",topic,6,false),json));
 
 public class IdlePlatformProcess : DispatchProxy
 {

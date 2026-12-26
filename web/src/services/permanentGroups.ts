@@ -1,3 +1,4 @@
+import { command } from "../store/channel";
 import {request} from "./api";
 import {confirmAction} from "./feedback";
 import type {Activity} from "../store/workbenchStore";
@@ -99,9 +100,12 @@ export async function endGroupCollaboration(group:GroupCollaborationView) {
 
 export interface GroupCollaborationEntry {topicId:string;action:"share"|"join"|"manage";link?:string}
 
+export type CollaborationRequest={id?:string;tab:"local"|"external"|"people";member?:string;entry?:GroupCollaborationEntry};
+const collaboration=command<CollaborationRequest>();
+export const bindCollaboration=collaboration.bind;
 export function openGroupCollaboration(id?:string,tab:"local"|"external"|"people"="external",member?:string,
   entry?:GroupCollaborationEntry) {
-  window.dispatchEvent(new CustomEvent("ff:group-collaboration",{detail:{id,tab,member,entry}}));
+  return collaboration.request({id,tab,member,entry});
 }
 
 export function approvedGroupRecipients(groups:GroupCollaborationView[]|undefined,topic:string,actor?:string) {

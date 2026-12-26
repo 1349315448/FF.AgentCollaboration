@@ -1,3 +1,4 @@
+import { openInspectorView } from "../../store/layoutActivity";
 import {ApiDownload} from "../PortalMedia";
 import {useEffect,useState} from "react";
 import {request} from "../../services/api";
@@ -50,6 +51,6 @@ export function MailDetail({reference}:{reference:string}){
       await request("/windows/"+detail.target+"/inbox/"+id+"/acknowledge",{method:"POST"});
       setDetail({...detail,acknowledged:true});
     },"已忽略")}>忽略</button>}
-    {peer?.kind==="audit"&&<button onClick={()=>window.dispatchEvent(new CustomEvent("ff:inspector-section",{detail:"changes"}))}>查看变更</button>}</div>
+    {peer?.kind==="audit"&&<button onClick={()=>openInspectorView({kind:"section",section:"changes"})}>查看变更</button>}</div>
     {note&&<p role="status">{note}</p>}</section>;
 }

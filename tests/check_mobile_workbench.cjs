@@ -469,6 +469,16 @@ async function desktop(browser) {
   const page=await context.newPage();
   try {
     await installFixtures(page,false);
+    await page.route(url=>/^\/api\/topics\/[^/]+\/chat$/.test(url.pathname),async route=>{
+      if(route.request().method()!=="GET")return route.continue();
+      const headers={...route.request().headers()};
+      delete headers["if-none-match"];
+      const response=await route.fetch({headers});
+      const posts=await response.json();
+      const post=posts.find(item=>item.text===message);
+      if(post)post.attachments=[{name:"示例.md",key:"preview"}];
+      return route.fulfill({json:posts});
+    });
     await page.goto(base);
     const shell=page.locator("#topic-shell");
     await page.getByText(message,{exact:true}).waitFor();
@@ -483,20 +493,16 @@ async function desktop(browser) {
     await card.getByText("用户已选择：本机试用",{exact:true}).waitFor();
     const toggle=page.locator("#toggle-inspector");
     const inspector=page.locator("#inspector-shell");
-    const showAttachment=()=>page.evaluate(()=>window.dispatchEvent(new CustomEvent("ff:open-chat-files",{
-      detail:{selected:"preview",files:[{name:"示例.md",key:"preview",route:"/fixture-preview"}]}
-    })));
-    await page.route("**/api/fixture-preview?view=text",route=>route.fulfill({
+    const showAttachment=()=>page.locator(".chat-attachments").getByText("示例.md",{exact:true}).first().click();
+    await page.route("**/attachments/preview?view=text",route=>route.fulfill({
       json:{kind:"text",path:"示例.md",content:"隔离附件"}
     }));
-    assert.equal(await toggle.getAttribute("aria-pressed"),"false");
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false");
     await showAttachment();
-    const previewHeading=inspector.locator(".inspector-preview-heading");
-    const back=previewHeading.getByRole("button",{name:"返回",exact:true});
+    const back=inspector.getByRole("button",{name:"关闭附件预览",exact:true});
     await back.waitFor();
-    assert.equal(await toggle.getAttribute("aria-pressed"),"true");
-    assert.equal(await previewHeading.evaluate(node=>node.firstElementChild?.textContent),"返回");
-    assert.equal(await inspector.getByRole("button",{name:/关闭/}).count(),1);
+    assert.equal(await toggle.getAttribute("aria-expanded"),"true");
+    assert.equal(await inspector.getByRole("button",{name:"关闭右侧抽屉",exact:true}).count(),1);
     await inspector.getByText("隔离附件",{exact:true}).waitFor();
     await page.screenshot({path:path.join(screenshots,"1280x800-附件预览.png")});
     await back.click();
@@ -505,7 +511,7 @@ async function desktop(browser) {
     await back.waitFor();
     await inspector.getByRole("button",{name:"关闭右侧抽屉"}).click();
     await inspector.waitFor({state:"hidden"});
-    assert.equal(await toggle.getAttribute("aria-pressed"),"false");
+    assert.equal(await toggle.getAttribute("aria-expanded"),"false");
     await toggle.click();
     await inspector.getByRole("tab",{name:"文件",exact:true}).waitFor();
     assert.equal(await back.count(),0);

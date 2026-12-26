@@ -3,7 +3,7 @@ import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
 import { ChatActivity } from "./ChatActivity";
 import { ChatRecentNav } from "./ChatRecentNav";
-import { fullControlWorkbench, pageId, remoteWorkbench } from "../../services/workbenchPage";
+import { fullControlWorkbench, pageId, remoteWorkbench, onStateChange, beforePrivacyLock, onPrivacyUnlocked } from "../../services/workbenchPage";
 import { flushSync } from "react-dom";
 import { chatReads, navigation, peerAgentPresence, remoteOnline } from "../../services/navigation";
 import { useWorkbench, type Topic } from "../../store/workbenchStore";
@@ -202,12 +202,11 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
       });
       return task;
     };
-    const onStateChanged=(event:Event)=>{
-      const change=(event as CustomEvent).detail;
+    const releaseState=onStateChange(change=>{
       if(change?.scope==="state" || (change?.topic && change.topic!==topic.id))return;
       if(task){pending=true;return;}
       if(scheduled==null)scheduled=window.setTimeout(()=>{void read();},160);
-    };
+    });
     const scheduleTrailing=()=>{
       const elapsed=Date.now()-lastSuccessAt;
       if(elapsed>=1000){void read(true);return;}
@@ -230,19 +229,18 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
     };
     const reads={initial:read(true),refresh:read,settle,get showFailure(){return showFailure;},scheduleRetry};
     chatReads.set(topic.id,reads);
-    window.addEventListener("ff:state-changed",onStateChanged);
     document.addEventListener("visibilitychange",onResume);
     window.addEventListener("online",onOnline);
-    window.addEventListener("ff:privacy-locked",onLocked);
-    window.addEventListener("ff:privacy-unlocked",onUnlocked);
+    const releaseBeforeLock=beforePrivacyLock(onLocked);
+    const releaseOnPrivacyUnlocked=onPrivacyUnlocked(onUnlocked);
     return ()=>{
       control.abort();window.clearTimeout(scheduled);window.clearTimeout(retry);window.clearTimeout(trailing);
       if(chatReads.get(topic.id)===reads)chatReads.delete(topic.id);
-      window.removeEventListener("ff:state-changed",onStateChanged);
+      releaseState();
       document.removeEventListener("visibilitychange",onResume);
       window.removeEventListener("online",onOnline);
-      window.removeEventListener("ff:privacy-locked",onLocked);
-      window.removeEventListener("ff:privacy-unlocked",onUnlocked);
+      releaseBeforeLock();
+      releaseOnPrivacyUnlocked();
     };
   },[sync,topic.id]);
   const bottom=useCallback(()=>{if(list.current)list.current.scrollTop=list.current.scrollHeight;atBottom.current=true;setUnread(0);},[]);
@@ -259,7 +257,7 @@ function Group({topic,visible,drafts,listener,changed,sentApplication,target,cle
       list.current.scrollTop=restoreTop.current.top+list.current.scrollHeight-restoreTop.current.height;restoreTop.current=null;
     }else if(atBottom.current)list.current.scrollTop=list.current.scrollHeight;
     for(const post of pendingFlights.current.splice(0))
-      window.dispatchEvent(new CustomEvent("ff:chat-flight",{detail:post}));
+      navigation.playChatFlight(post);
     animateWorkstationArrivals(pendingArrivals.current.splice(0));
   },[posts,history]);
   useEffect(()=>{

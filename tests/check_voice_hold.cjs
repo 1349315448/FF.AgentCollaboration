@@ -183,7 +183,7 @@ require("fs").mkdirSync(out,{recursive:true});
             const saved=await (await fetch(url,{headers})).json();
             const response=await fetch(url,{method:"PUT",headers,body:JSON.stringify({...saved,enabled,dictationEnabled})});
             if(!response.ok||!(await response.json()).hasKey)throw Error("isolated settings save failed");
-            window.dispatchEvent(new Event("ff:voice-settings"));
+            document.dispatchEvent(new Event("visibilitychange"));
           },[view,assistant,typing]);
           await wait(([a,d])=>!!document.querySelector(".voice-command")===a&&!!document.querySelector(".voice-toggle")===d,[assistant,typing]);
           if(!assistant)await p.keyboard.press("Alt+Space");

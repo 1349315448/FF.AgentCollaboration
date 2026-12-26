@@ -28,8 +28,8 @@ with tempfile.TemporaryDirectory() as root:
         with stream:
             setting=dict(mode="custom",steps=17)
             assert http(base,options(leader),setting,"PUT",**headers)[0]==400
-            assert http(base,options(windows[0]),setting,"PUT",**headers)==(200,setting)
-            assert read(windows[0])==setting and read(windows[1])["mode"]=="standard"
+            assert http(base,options(windows[0]),setting,"PUT",**headers)==(200,dict(setting,recall=True))
+            assert read(windows[0])==dict(setting,recall=True) and read(windows[1])["mode"]=="standard"
             print("PASS isolated windows and non-DSH refusal")
         for path in ("/api/engines","/api/engines/capabilities"):
             status,items=http(base,path,timeout=60)
@@ -47,6 +47,6 @@ with tempfile.TemporaryDirectory() as root:
     with host(exe,state,project,startup_timeout=150) as base:
         headers,stream=page(base)
         with stream:
-            assert read(windows[0])==setting and read(windows[1])["mode"]=="standard"
+            assert read(windows[0])==dict(setting,recall=True) and read(windows[1])["mode"]=="standard"
             assert http(base,options(windows[0]),dict(mode="standard",steps=17),"PUT",**headers)[1]["steps"]==0
             print("PASS per-window persistence across restart and disable")

@@ -1,3 +1,4 @@
+import { composeChat } from "../../services/chatCommands";
 import { useId, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { canSendChat } from "../../store/workbenchStore";
@@ -50,12 +51,10 @@ export function ChatForwardDialog({topic,post,targets,onClose,onSent}:{
     if(!chosen.length||busy||!canSendChat(topic))return;
     const raw=post.text.replace(/\s+/g," ").trim();
     const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
-    window.dispatchEvent(new CustomEvent("ff:chat-forward-compose",{detail:{
-      topic,postId:post.id,summary,attachmentCount:post.attachments.length,
-      targets:chosen.filter(target=>target.kind!=="human").map(target=>target.key),
-      humanPeer:chosen.find(target=>target.kind==="human")?.key,
-      recipientLabel:chosen.map(target=>target.name).join("、")
-    }}));
+    if(!composeChat(topic,{kind:"forward",postId:post.id,summary,attachmentCount:post.attachments.length,textOnly})){
+      setError("暂时无法转发，请检查当前草稿。");
+      return;
+    }
     onClose();
   }
 

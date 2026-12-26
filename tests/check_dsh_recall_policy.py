@@ -56,12 +56,18 @@ foreach(var key in args.Skip(3)) {
                 title=name+extra,content="PRIVATE_BODY",status="done"),**{"X-FF-Window-Grant":grants[int(other)]})
             return project/".ff-acp-knowledge"/result["path"]
         write("ValidDemo")
+        call("agent/commands/kb_write",dict(scope="project",path="archives/PastDemo.md",title="PastDemo",
+             content="PRIVATE_BODY",status="done"),**{"X-FF-Window-Grant":grants[0]})
+        call("agent/commands/kb_write",dict(scope="project",path="history/ledger.md",title="LedgerDemo",
+             content="PRIVATE_BODY",status="done"),**{"X-FF-Window-Grant":grants[0]})
+        flagged=write("MarkedDemo")
+        flagged.write_text(flagged.read_text(encoding="utf8").replace("---","---\narchived: true",1),encoding="utf8")
         write("OtherDemo",other=True)
         write("PrivateDemo"," 密钥")
         write("RetiredDemo"," 已过期")
         stale=write("StaleDemo")
         stale.write_text(stale.read_text(encoding="utf8").replace("StaleDemo","ChangedDemo"),encoding="utf8")
-        subprocess.run(["dotnet",case/"bin/Debug/net10.0/policy.dll",exe,root,ids[0],"ValidDemo","OtherDemo","PrivateDemo","RetiredDemo","StaleDemo"],check=True)
+        subprocess.run(["dotnet",case/"bin/Debug/net10.0/policy.dll",exe,root,ids[0],"PastDemo","LedgerDemo","MarkedDemo","ValidDemo","OtherDemo","PrivateDemo","RetiredDemo","StaleDemo"],check=True)
 
 
 if __name__=="__main__":

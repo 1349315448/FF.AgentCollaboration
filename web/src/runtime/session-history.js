@@ -1,3 +1,4 @@
+import { configureAgent } from "../store/agentActivity";
 import { request } from "../services/api";
 import { engineCapabilities, terminalModes } from "./create.js";
 import { checkAccount, accountReady, openEngineLogin } from "./engine-login.js";
@@ -48,7 +49,7 @@ function openPaneSessions(pane, tab = "history") {
   updateConfigEngine();
   const context = byId("pane-session-context");
   context.title = context.textContent = engineNames[pane.agent.engine] + " · " + pane.agent.project;
-  window.dispatchEvent(new CustomEvent("ff:agent-config", { detail: pane.agent.id }));
+  if(!configureAgent.request(pane.agent.id))return;
   dialog.showModal();
   byId("pane-session-new").hidden = true;
   showConfigTab(tab);

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 def verify_records(exe, root, url, directory, index, member, leader, outsider, cli, selector):
     args = dict(title="库表 / 核对:交接?", content="隔离建档验证", keywords=["交接"], theme="建档",
                 taskId="5b4b2345", replyTo="b623cd1f", status="done")
-    with subprocess.Popen([exe, "workbench-mcp", root, "--notify-port", str(urlsplit(url).port)],
+    with subprocess.Popen([*(["dotnet",exe] if exe.suffix==".dll" else [exe]), "workbench-mcp", root, "--notify-port", str(urlsplit(url).port)],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8",
                           env=dict(os.environ, FF_P0_WINDOW_GRANT=member)) as process:
         def rpc(name, **fields):
@@ -29,7 +29,12 @@ def verify_records(exe, root, url, directory, index, member, leader, outsider, c
 
         help_text = rpc("collab_help", command="kb-create-record")["content"][0]["text"]
         assert json.loads(help_text)["inputSchema"]["required"] == ["title", "content"]
-        for extra in [dict(path="../escape.md"), dict(created="today"), dict(scope="project"),
+        fields=json.loads(help_text)["inputSchema"]["properties"]
+        assert "rules" in fields["kind"]["enum"] and "domain" in fields
+        assert "includeArchived" in json.loads(rpc("collab_help",command="kb-search")["content"][0]["text"])["inputSchema"]["properties"]
+        for extra in [dict(kind="rules"),dict(kind="rules",scope="agent"),dict(kind="chains",scope="topic"),
+                      dict(domain="../bad"),dict(domain="abc/xyz"),dict(domain="a"*33),dict(domain="CON"),dict(kind="unknown"),
+                      dict(path="../escape.md"), dict(created="today"), dict(scope="project"),
                       dict(topicId="other"), dict(agentId=leader), dict(content="---\nid: bad\n---\nx")]:
             assert rpc("collab_call", command="kb_create_record", args=args | extra)["isError"]
         created = [tool("kb_create_record", **args) for _ in range(5)]
@@ -74,6 +79,19 @@ def verify_records(exe, root, url, directory, index, member, leader, outsider, c
             cli(member,"kb_write",True,scope="topic",path=row["path"],content="不能代写",expectedVersion=row["version"])
         assert any(hit["path"]==row["path"] for hit in cli(who,"kb_search",scope=scope,query="隔离建档验证"))
 
+    for kind in ["rules","chains","pitfalls","decisions"]:
+        item=cli(leader,"kb_create_record",kind=kind,domain="知识库",title="验收",content="scope fixture")
+        assert item["path"].startswith("project/"+kind+"/") and "知识库" in item["path"]
+        assert cli(member,"kb_read",path=item["path"])["version"]==item["version"]
+    item=cli(member,"kb_create_record",kind="handoff",domain="Portal_2",title="交接",content="archivefixture")
+    assert "/records/成员-"+member[:6]+"/" in item["path"] and "-handoff-Portal_2-交接.md" in item["path"]
+    history=cli(member,"kb_create_record",title="已结",content="archivefixture",status="archived")
+    assert [x["path"] for x in cli(member,"kb_search",**selector,query="archivefixture",limit=1)]==[item["path"]]
+    assert len(cli(member,"kb_search",**selector,query="archivefixture",includeArchived=True))==2
+    assert not cli(outsider,"kb_search",query="archivefixture",includeArchived=True)
+    cli(outsider,"kb_search",True,**selector,includeArchived=True)
+    assert cli(member,"kb_read",path=history["path"])["version"]==history["version"]
+    print("PASS kind and domain validation, project leader, archived records and outsider isolation")
     legacy=Path(path).with_name("old.md").as_posix()
     original=b"---\nid: old-id\nupdated: 2020-12-01\n---\nhistorical"
     (directory/legacy).write_bytes(original)

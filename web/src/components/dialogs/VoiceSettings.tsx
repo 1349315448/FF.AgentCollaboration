@@ -1,3 +1,4 @@
+import { voiceSettingsChanged } from "../../store/voiceActivity";
 import {SettingsTabs} from "./SettingsTabs";
 import { useEffect, useState } from "react";
 import { request } from "../../services/api";
@@ -133,7 +134,7 @@ function Service(){
     try{
       set(await request<Options>("/voice/settings",{method:"PUT",headers:headers(),body:{...settings,
         allowedTopicIds:settings.allowedTopicIds.filter(id=>topics.some(t=>t.id===id)),apiKey:key||undefined,clearKey:clear}}));
-      window.dispatchEvent(new Event("ff:voice-settings"));
+      voiceSettingsChanged.publish();
       replace("");remove(false);edited(false);message(switching?"已切换，下次通话使用新配置":"已保存语音设置");
     }catch(e){fail(true);message((e as Error).message);}finally{saving(false);}
   }

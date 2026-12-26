@@ -1,3 +1,4 @@
+import { agentFocused } from "../store/agentActivity";
 import { byId } from "./dom.js";
 import { navigation } from "../services/navigation";
 import { confirmAction } from "../services/feedback";
@@ -72,7 +73,7 @@ async function focusAgent(id) {
   } else if (tiles && previousAgent !== id && !collapsed && !wasHidden && !isLayoutAnimating()) {
     transitionFocus(pane.element, "agent");
   }
-  window.dispatchEvent(new CustomEvent("ff:agent-focused",{detail:{topic:pane.agent.topicId,path:pane.agent.project}}));
+  agentFocused.publish({topic:pane.agent.topicId,path:pane.agent.project});
   if (pane.view.agent.online) pane.term.focus();
   else pane.element.querySelector(".start-pane").focus();
 }
@@ -337,7 +338,6 @@ function layoutPanes(moving = null) {
   if (focusMotion && !focusMotion.effect.target.getClientRects().length) focusMotion.cancel();
   if (moving && !reducedMotion.matches) {
     // 动画期间暂缓工具栏测量与 xterm/ConPTY fit，保证两段式动画全程零变形、满帧运行。
-    window.dispatchEvent(new Event("ff:layout-changed"));
     moving.element.scrollIntoView({block:"nearest", inline:"nearest"});
     animatePaneLayout(before, moving, ids, refitPanes, movingCollapsed, placeholder);
     return;
@@ -346,7 +346,6 @@ function layoutPanes(moving = null) {
   for (const id of ids) fitPaneToolbar(panes.get(id));
   for (const pane of refitPanes) fitPane(pane);
   if (!moving) return;
-  window.dispatchEvent(new Event("ff:layout-changed"));
   moving.element.scrollIntoView({block:"nearest", inline:"nearest"});
   animatePaneLayout(before, moving, [], [], movingCollapsed, null);
 }
@@ -441,7 +440,6 @@ function animatePaneLayout(before, moving, deferredIds = [], deferredRefits = []
         }
       }
       placeholder.remove();
-      window.dispatchEvent(new Event("ff:layout-changed"));
       if (!canceled && !reducedMotion.matches) {
         animateSiblingsTranslate(siblingBefore, moving);
       }
@@ -549,7 +547,6 @@ function attachLayoutControls() {
     saveLayout();
     renderLayout();
     publishFrame();
-    window.dispatchEvent(new Event("ff:layout-changed"));
   };
   const modes=["chat","workstation","tiles"];
   const effectiveWorkspaceMode=()=>narrow.matches && layout?.workspaceMode==="chat" ? "workstation" : layout?.workspaceMode;
@@ -666,7 +663,6 @@ function attachDivider(divider, area, resize) {
     delete area.dataset.dragging;
     renderLayout();
     saveLayout();
-    window.dispatchEvent(new Event("ff:layout-changed"));
     schedulePendingFits();
   });
   divider.addEventListener("keydown", event => {

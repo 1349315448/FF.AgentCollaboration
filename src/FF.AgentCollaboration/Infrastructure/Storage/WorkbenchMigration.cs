@@ -65,6 +65,7 @@ internal static class WorkbenchMigration
             using (var snapshot = Open(staging, SqliteOpenMode.ReadWriteCreate))
             {
                 source.BackupDatabase(snapshot);
+                WorkbenchStore.Schema.CheckVersion(snapshot);
                 CopyFederationDocuments(snapshot,old,data);
                 string destination = Path.Combine(data, "handoffs");
                 string previous = Path.Combine(old, "handoffs");
@@ -146,12 +147,7 @@ internal static class WorkbenchMigration
         catch (IOException) { throw new WorkbenchError("旧工作台正在使用数据目录，请退出旧实例后再启动迁移", WorkbenchFailure.Conflict); }
     }
 
-    private static SqliteConnection Open(string path, SqliteOpenMode mode)
-    {
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = mode, Pooling = false }.ToString());
-        connection.Open();
-        return connection;
-    }
+    private static SqliteConnection Open(string path, SqliteOpenMode mode) => WorkbenchStore.Schema.Open(path, mode);
 
     private static void ClearStaging(string staging)
     {

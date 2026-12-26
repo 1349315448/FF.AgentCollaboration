@@ -57,7 +57,7 @@ def verify_leader(exe, case):
         assert http(url, route, {"windowId": first}, "PUT", Origin="http://wrong.test")[0] == 403
         assert_leader(None)
 
-        with subprocess.Popen([exe, "workbench-mcp", root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        with subprocess.Popen([*(["dotnet",exe] if exe.suffix==".dll" else [exe]), "workbench-mcp", root], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, encoding="utf8", env=dict(os.environ, FF_P0_WINDOW_GRANT=first)) as process:
             try:
                 def rpc(method, params=None):
@@ -99,7 +99,7 @@ def verify_leader(exe, case):
                                   (first, second)).fetchone()[0] == 2
                 invocation = json.dumps({"id": 1, "jsonrpc": "2.0", "method": "initialize"}) + "\n"
                 initialized = subprocess.run(
-                    [exe, "workbench-mcp", root], input=invocation, text=True, encoding="utf8", capture_output=True,
+                    [*(["dotnet",exe] if exe.suffix==".dll" else [exe]), "workbench-mcp", root], input=invocation, text=True, encoding="utf8", capture_output=True,
                     env=dict(os.environ, FF_P0_WINDOW_GRANT=first), check=True, timeout=15
                 )
                 assert "你是本话题组长" in json.loads(initialized.stdout)["result"]["instructions"]

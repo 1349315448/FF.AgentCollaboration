@@ -42,14 +42,14 @@ internal sealed partial class WorkbenchStore
                     string directory = Path.Combine(batch,category);
                     KnowledgeFiles.EnsureDirectory(directory);
                     if (!directories.Contains(directory)) directories.Add(directory);
-                    WriteUpload(directory,upload,created.Count,created);
+                    ChatUploadRepository.WriteUpload(directory,upload,created.Count,created);
                 }
             }
             Atomic(() =>
             {
                 if (AlreadySent()) return;
                 var window = Recipient();
-                var source = new ChatOrigin(InboxItem.PaneUser,"工作台用户",window.TopicId,RegisteredProject(LogicalProject(window.Project)));
+                var source = new ChatPostRepository.ChatOrigin(InboxItem.PaneUser,"工作台用户",window.TopicId,RegisteredProject(LogicalProject(window.Project)));
                 MarkInterruptTakeover(target);
                 EnqueueLocal(source,window,body,[],null,null,false,null,true,created,created.ToArray(),id);
                 retained = true;

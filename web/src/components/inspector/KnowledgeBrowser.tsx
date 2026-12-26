@@ -29,6 +29,8 @@ function markdown(document:KnowledgeDocument) {
 export default function KnowledgeBrowser({project,topic,mode}:{project:string;topic?:string;mode:KnowledgeMode}) {
   const {snapshot}=useWorkbench();
   const [query,setQuery]=useState("");
+  const [history,setHistory]=useState<{project:string;topic?:string}>();
+  const includeArchived=history?.project===project && history.topic===topic;
   const [recordTopic,setRecordTopic]=useState<string>();
   const [offset,setOffset]=useState(0);
   const [more,setMore]=useState(false);
@@ -53,6 +55,7 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
     const timer=setTimeout(()=>{
       const params:Record<string,string>=recordsOnly ? {query:query.trim(),limit:String(recordsPageSize+1),recordsOnly:"true",offset:String(offset)}
         : {query:query.trim(),limit:"100"};
+      if(includeArchived) params.includeArchived="true";
       const url=knowledgeUrl("search",project,topic,params);
       request<Entry[]>(url,{signal:control.signal}).then(rows=>{
         if (!control.signal.aborted) {
@@ -64,7 +67,7 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
       }).finally(()=>{if (!control.signal.aborted) setSearching(false);});
     },query?180:0);
     return ()=>{clearTimeout(timer);control.abort();};
-  },[project,topic,mode,query,revision,recordsOnly,offset]);
+  },[project,topic,mode,query,revision,recordsOnly,offset,includeArchived]);
   useEffect(()=>{
     setDocument(undefined);
     setDocumentError("");
@@ -145,6 +148,8 @@ export default function KnowledgeBrowser({project,topic,mode}:{project:string;to
     <nav aria-label="知识库目录">
       <label className="tree-search"><WorkspaceIcon name="search"/><input type="search" value={query} maxLength={200}
         aria-label="搜索知识库" placeholder="搜索关键词或主题" onChange={event=>{setQuery(event.target.value);setOffset(0);}}/></label>
+      <div className="tree-options"><label><input type="checkbox" checked={includeArchived}
+        onChange={e=>{setHistory(e.target.checked?{project,topic}:undefined);setOffset(0);}}/>包含归档</label></div>
       {topic && <div className="file-actions">{recordsOnly ? <>
         <button type="button" onClick={()=>{setRecordTopic(undefined);setOffset(0);}}>返回全部文档</button>
         <button type="button" disabled={searching} onClick={()=>setRevision(value=>value+1)}>刷新记录</button>

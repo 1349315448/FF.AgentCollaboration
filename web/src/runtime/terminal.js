@@ -1,3 +1,4 @@
+import { startReplay, writeFrame } from "../services/terminalReplay";
 import { readFramedPrompt } from "./framedPrompt.js";
 import { readDshPrompt } from "./dshPrompt.js";
 import { foldedCodexChars } from "./codexPaste.js";
@@ -77,28 +78,12 @@ function connect(pane) {
       const boundary = JSON.parse(event.data);
       if (boundary.type === "mention-ready") { showPeers(pane, boundary.request); return; }
       // 先用 ConPTY 的实际尺寸解码历史光标定位，仅在重放结束后允许可见窗格调整宿主。
-      pane.term.resize(boundary.cols, boundary.rows);
-      pane.replayThrough = boundary.replayThrough;
-      pane.replaying = pane.replayThrough > 0;
+      startReplay(pane,boundary);
       if (!pane.replaying) fitPane(pane);
       return;
     }
-    const revision = Number(new DataView(event.data).getBigInt64(0, true));
     const keepBottom = pane.view?.effectiveTerminalMode === "platform" && (pane.replaying || atTerminalBottom(pane.term));
-    pane.term.write(new Uint8Array(event.data, 8), () => {
-      if (pane.socket !== socket) return;
-      pane.revision = revision;
-      if (pane.replaying && revision >= pane.replayThrough) {
-        pane.replaying = false;
-        fitPane(pane);
-        if (keepBottom) pane.term.scrollToBottom();
-        reportPrompt(pane);
-        return;
-      }
-      if (keepBottom) pane.term.scrollToBottom();
-      if (pane.replaying) return;
-      schedulePromptReport(pane);
-    });
+    writeFrame(pane,socket,event.data,keepBottom,fitPane,reportPrompt,schedulePromptReport);
   });
 }
 

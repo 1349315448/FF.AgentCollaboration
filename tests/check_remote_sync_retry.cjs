@@ -9,6 +9,7 @@ const [base,out]=process.argv.slice(2);
   const errors=[];
   page.on("pageerror",e=>errors.push(e.message));
   let phase="start",state=0,chat=0;
+  await page.addInitScript(require("./workbench_events.cjs"));
   await page.addInitScript(()=>{
     window.warnings=[];
     new MutationObserver(()=>{
@@ -41,7 +42,7 @@ const [base,out]=process.argv.slice(2);
       await page.screenshot({path:path.join(out,"sync-"+name+"-"+color+".png")});
     }
   };
-  const notify=()=>p.evaluate(()=>dispatchEvent(new Event("ff:state-changed")));
+  const notify=()=>p.evaluate(()=>window.fixtureRefresh());
   await el("body:not([data-starting]) #connection[data-state=online]").waitFor({state:"attached",timeout:30000});
   await el("#group-chat-input").waitFor();
   assert(state>=3&&chat>=3);

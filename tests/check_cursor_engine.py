@@ -36,14 +36,17 @@ def verify(executable, case):
         initial = next(item for item in http(base, "/api/engines?detail=true", timeout=25)[1] if item["engine"] == "cursor")
         assert not initial["installed"] or Path(initial["path"]) != fixture, initial
         if not initial["installed"]:
-            status, response = http(base, "/api/engines/cursor/install", method="POST")
-            assert status == 400 and "官方安装指南" in response["error"], response
+            # Use detection only. The install endpoint runs the vendor installer.
+            status, response = http(base, "/api/engines/cursor/installed")
+            assert status == 200 and response["ready"] is False, response
         # Prefer the official installation folder regardless of PATH contents or stale shell state.
         candidate = local / "cursor-agent" / "agent.exe"
         candidate.parent.mkdir()
         shutil.copyfile(fixture, candidate)
         details = next(item for item in http(base, "/api/engines?detail=true", timeout=25)[1] if item["engine"] == "cursor")
         assert Path(details["path"]) == candidate and details["version"] == "2026.11.01-fixture", details
+        status, response = http(base, "/api/engines/cursor/installed")
+        assert status == 200 and response["ready"] is True, response
         catalog = http(base, "/api/engines/capabilities")[1]["cursor"]
         assert {mode["id"] for mode in catalog["modes"]} == {"ask", "plan"} and catalog["startupApproval"]["auto"] == "--force", catalog
         assert http(base, "/api/quota/cursor")[1]["supported"] is False

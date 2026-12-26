@@ -210,5 +210,4 @@ async function fly(from, anchors) {
   }));
 }
 
-window.addEventListener("ff:chat-flight", event => void flyMessage(event.detail));
 export { animateGroupHandoffs, flyMessage, messageAnchor };

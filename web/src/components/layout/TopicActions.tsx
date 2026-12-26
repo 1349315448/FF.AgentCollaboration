@@ -1,3 +1,4 @@
+import { teamProposal } from "../../store/agentActivity";
 import {navigation} from "../../services/navigation";
 import {openGroupCollaboration} from "../../services/permanentGroups";
 import {useWorkbench,type Topic} from "../../store/workbenchStore";
@@ -12,7 +13,7 @@ export function TopicActions({topic,onCache}:{topic:Topic;onCache?:()=>void}) {
     {active&&<>
       <button type="button" onClick={()=>openGroupCollaboration(undefined,"external",undefined,{topicId:topic.id,action:"manage"})}>协作</button>
       {onCache&&<button type="button" onClick={onCache}>物理缓存清理</button>}
-      {proposal&&<button type="button" onClick={()=>window.dispatchEvent(new CustomEvent("ff:team-proposal",{detail:topic.id}))}>团队提案</button>}
+      {proposal&&<button type="button" onClick={()=>teamProposal.request(topic.id)}>团队提案</button>}
     </>}
     <button type="button" onClick={()=>navigation.archiveTopic(topic.id)}>{active?"归档":"重开"}</button>
     {!active&&<button type="button" className="danger" onClick={()=>navigation.removeTopic(topic.id)}>删除</button>}

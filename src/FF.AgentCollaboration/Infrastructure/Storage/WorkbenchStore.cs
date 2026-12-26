@@ -4,44 +4,34 @@ using FF.AgentCollaboration.Infrastructure.Files;
 namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 // [01、03、04] 窗口启动配置、Grant 及收件均由同一个本机 SQLite 数据库管理。
-internal sealed partial class WorkbenchStore(string root, bool create = false, string? databaseFile = null) : LocalState(databaseFile ?? Path.Combine(root, "workbench.sqlite"), create)
+internal sealed partial class WorkbenchStore(string root, bool create = false, string? databaseFile = null)
+    : LocalState(databaseFile ?? Path.Combine(root, "workbench.sqlite"), create, Schema)
 {
+    private StoreSession Db => Borrow(root);
+
     internal string DataDirectory => root;
-    private string LegacyHandoffs => Path.Combine(root, "handoffs");
+
+    private string LegacyHandoffs =>
+        ReadSnapshot(() => new StorageDirectoryRepository(Db).LegacyHandoffs);
+
     internal long DataVersion => Read("PRAGMA data_version", row => row.GetInt64(0)).Single();
-    private string? handoffDirectory;
-    private string Handoffs => handoffDirectory ??= CurrentHandoffs();
-    private string CurrentHandoffs(string? fallback = null) => Read("SELECT value FROM settings WHERE key='handoffs'", row => row.GetString(0)).SingleOrDefault() ?? fallback ?? LegacyHandoffs;
+
+    private string CurrentHandoffs(string? fallback = null) =>
+        ReadSnapshot(() => new StorageDirectoryRepository(Db).CurrentHandoffs(fallback));
 
     internal void Initialize(string? requestedProject, string handoffs, string archiveRoot, bool standalone,
         bool keepArchive = false, bool keepHandoffs = false, bool projectArchives = false)
     {
-        Exec("PRAGMA journal_mode=WAL");
-        Atomic(() =>
+        InitializeSchema(version =>
         {
-            var columns = Read("PRAGMA table_info(windows)", row => row.GetString(1));
-            bool upgrade = columns.Count != 0 && !columns.Contains("auto_receive");
-            if (upgrade) Exec("ALTER TABLE windows RENAME TO chat_windows");
+            if (version == 0) MigrateLegacyWindows();
+            // 已有版本的库仍会补齐缺列、恢复投递和授权状态。不能按版本跳过启动修复。
             Exec("""
-                CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS windows(
-                    id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE, engine TEXT NOT NULL, project TEXT NOT NULL,
-                    model TEXT, session TEXT, effort TEXT, mode TEXT, grant_hash TEXT,
-                    auto_receive INTEGER NOT NULL DEFAULT 0, online INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0
-                );
                 CREATE UNIQUE INDEX IF NOT EXISTS terminal_open_history ON windows(engine, session) WHERE closed=0 AND session IS NOT NULL;
-                CREATE TABLE IF NOT EXISTS inbox(
-                    id TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL, sender TEXT NOT NULL,
-                    text TEXT NOT NULL, files TEXT NOT NULL, document INTEGER NOT NULL, return_hint TEXT, state TEXT NOT NULL,
-                    document_ref TEXT
-                );
                 CREATE INDEX IF NOT EXISTS terminal_waiting_inbox ON inbox(target)
                     WHERE state IN ('pending','writing','delivery_uncertain');
                 """);
-            if (upgrade) Exec("""
-                INSERT INTO windows(id,name,engine,project,model,session)
-                SELECT id,name,engine,project,model,session FROM chat_windows
-                """);
+            var columns = Read("PRAGMA table_info(windows)", row => row.GetString(1));
             // [T04–T05] 旧记录沿用自身 ID。新引用记录保存项目路径或托管文档的原始 ID。
             if (!Read("PRAGMA table_info(inbox)", row => row.GetString(1)).Contains("document_ref"))
                 Exec("ALTER TABLE inbox ADD COLUMN document_ref TEXT");
@@ -73,8 +63,9 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeSecrets();
             InitializeEmailWindows();
             InitializeDevices();
-            if (!Read("PRAGMA table_info(windows)", row => row.GetString(1)).Contains("role"))
-                Exec("ALTER TABLE windows ADD COLUMN role TEXT; ALTER TABLE windows ADD COLUMN new_session_pending INTEGER NOT NULL DEFAULT 0");
+            if (!columns.Contains("role")) Exec("ALTER TABLE windows ADD COLUMN role TEXT");
+            if (!columns.Contains("new_session_pending"))
+                Exec("ALTER TABLE windows ADD COLUMN new_session_pending INTEGER NOT NULL DEFAULT 0");
             if (!columns.Contains("launch_model_pending"))
                 Exec("""
                     ALTER TABLE windows ADD COLUMN launch_model_pending INTEGER NOT NULL DEFAULT 0;
@@ -128,11 +119,11 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             InitializeInterrupts();
             InitializeIdleSleep(columns);
             Exec("UPDATE inbox SET native_offer=NULL WHERE state='pending' AND native_offer IN ('queued','immediate')");
+            Exec("CREATE TABLE IF NOT EXISTS released_sessions(window_id TEXT PRIMARY KEY,session TEXT NOT NULL)");
+            Exec("CREATE TABLE IF NOT EXISTS task_workspaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,topic TEXT NOT NULL,project TEXT NOT NULL,path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL)");
+            InitializeUpdateAuthorizations();
+            InitializeChatChanges();
         });
-        Exec("CREATE TABLE IF NOT EXISTS released_sessions(window_id TEXT PRIMARY KEY,session TEXT NOT NULL)");
-        Exec("CREATE TABLE IF NOT EXISTS task_workspaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,topic TEXT NOT NULL,project TEXT NOT NULL,path TEXT NOT NULL UNIQUE,branch TEXT NOT NULL)");
-        InitializeUpdateAuthorizations();
-        InitializeChatChanges();
         foreach (string id in Read("""
             SELECT DISTINCT t.id FROM topics t JOIN windows w ON w.topic_id=t.id
             WHERE t.status='finished' AND (w.closed=0 OR w.session IS NOT NULL)
@@ -145,69 +136,18 @@ internal sealed partial class WorkbenchStore(string root, bool create = false, s
             });
     }
 
-    private bool CustomPaths => Read("SELECT 1 FROM settings WHERE key='custom_paths'", row => row.GetInt32(0)).Count != 0;
-    private void SaveArchiveRoot(string directory) =>
-        Exec("INSERT OR REPLACE INTO settings(key,value) VALUES('archive_root',$p0)", directory);
+    private bool CustomPaths =>
+        ReadSnapshot(() => new StorageDirectoryRepository(Db).CustomPaths);
 
     internal void SetPaths(string? archive, string? handoffs)
     {
         string archiveRoot = StorageDirectories.PrepareDirectory(archive), handoffRoot = StorageDirectories.PrepareDirectory(handoffs);
-        Atomic(() =>
-        {
-            ChangeHandoffDirectory(handoffRoot);
-            SaveArchiveRoot(archiveRoot);
-            Exec("INSERT OR IGNORE INTO settings VALUES('custom_paths','1')");
-        });
+        Atomic(() => new StorageDirectoryRepository(Db).SavePaths(archiveRoot, handoffRoot));
     }
 
-    internal (string Archive, string Handoffs) Directories => (ArchiveRoot, Handoffs);
+    internal (string Archive, string Handoffs) Directories =>
+        ReadSnapshot(() => new StorageDirectoryRepository(Db).Directories);
 
-    private List<string> RegisteredHandoffs() =>
-        Read("SELECT DISTINCT coalesce(document_ref,id) FROM inbox WHERE document=1", row => row.GetString(0));
-
-    private void RestoreHandoffsOnStartup(string directory)
-    {
-        Directory.CreateDirectory(directory);
-        if (ProjectFolders.Same(Handoffs, directory)) return;
-        foreach (string reference in RegisteredHandoffs().Where(reference => !Path.IsPathFullyQualified(reference)))
-            CopyRegisteredHandoff(reference, directory);
-        SaveHandoffDirectory(directory);
-    }
-
-    private void ChangeHandoffDirectory(string directory)
-    {
-        // 用户主动改目录时一并归集旧话题的托管正文，校验目标文件内容。
-        bool changingRoot = !ProjectFolders.Same(Handoffs, directory);
-        foreach (string reference in RegisteredHandoffs().Where(reference => changingRoot || Path.IsPathFullyQualified(reference)))
-            CopyRegisteredHandoff(reference, directory);
-        SaveHandoffDirectory(directory);
-    }
-
-    private void CopyRegisteredHandoff(string reference, string directory)
-    {
-        bool absolute = Path.IsPathFullyQualified(reference);
-        string id = absolute ? Path.GetFileNameWithoutExtension(reference) : reference;
-        if (!Guid.TryParseExact(id, "N", out _)) throw new WorkbenchError("托管交接文档编号无效", WorkbenchFailure.Conflict);
-        string oldPath = DocumentPath(Handoffs, reference);
-        string newPath = DocumentPath(directory, id);
-        bool available = WorkbenchMigration.TryCopyExistingFile(oldPath, newPath) || File.Exists(newPath);
-        if (!available)
-            Console.Error.WriteLine($"历史交接文档 {id} 缺失，保留原引用并继续。");
-        if (absolute || !available)
-        {
-            RememberHandoffs(Path.GetDirectoryName(oldPath)!);
-            Exec("UPDATE inbox SET document_ref=$p0 WHERE document=1 AND coalesce(document_ref,id)=$p1",
-                available ? id : oldPath, reference);
-        }
-    }
-
-    private void SaveHandoffDirectory(string directory)
-    {
-        if (!ProjectFolders.Same(Handoffs, directory)) RememberHandoffs(Handoffs);
-        Exec("INSERT INTO settings VALUES('handoffs',$p0) ON CONFLICT(key) DO UPDATE SET value=excluded.value", directory);
-        handoffDirectory = directory;
-    }
-
-    private void RememberHandoffs(string path) =>
-        Exec("INSERT OR IGNORE INTO settings VALUES('handoffs.previous.' || $p0,$p0)", path);
+    private void RestoreHandoffsOnStartup(string directory) =>
+        Atomic(() => new StorageDirectoryRepository(Db).RestoreHandoffsOnStartup(directory));
 }

@@ -6,6 +6,7 @@ const [base,out=__dirname]=process.argv.slice(2);
  try{
  for(const [width,height] of [[1440,900],[1040,800],[390,844]]){
   const page=await browser.newPage({viewport:{width,height},hasTouch:width<768});
+  await page.addInitScript(require("./workbench_events.cjs"));
   await page.addInitScript(()=>{
     let copied;
     Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{copied=text},readText:async()=>copied}});
@@ -48,7 +49,12 @@ const [base,out=__dirname]=process.argv.slice(2);
     await page.goto(base);
     await el("#connection[data-state=online]").waitFor();
     await page.waitForTimeout(350);
-    await page.evaluate(()=>dispatchEvent(new CustomEvent("ff:open-settings",{detail:"devices"})));
+    if(width<768) await el(".mobile-navigation button").filter({hasText:"设置"}).click();
+    else {
+      await el("#open-settings").click();
+      await el("#settings-category-general[aria-pressed=true]").waitFor();
+    }
+    await page.getByRole("button",{name:/^远程与设备/}).first().click();
     await btn("重试").waitFor();
     assert(await btn("生成一次性钥匙").isDisabled());
     fail=false;await btn("重试").click();
@@ -56,7 +62,7 @@ const [base,out=__dirname]=process.argv.slice(2);
     await shot("empty");
     await box.locator("input[type=password]").fill("123456");
     await btn("保存锁屏码").click();
-    empty=false;await page.evaluate(()=>dispatchEvent(new Event("ff:state-changed")));
+    empty=false;await page.evaluate(()=>window.fixtureRefresh());
     await box.getByText("随身手机").waitFor();
     assert(await btn("断开").last().isDisabled());assert(await btn("断开").first().isEnabled());
     await btn("吊销").first().click();

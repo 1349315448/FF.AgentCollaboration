@@ -391,6 +391,7 @@ async function verify() {
     let platformWorking=true;
     let testOfficeExtension=false;
     page.on("pageerror",error=>errors.push(error.message));
+    await page.addInitScript(require("./workbench_events.cjs"));
     await page.addInitScript(({topic,project})=>{
       const key=project.startsWith("/")?project:project.toLowerCase().replaceAll("/","\\");
       localStorage.setItem("lx.agent.workbench.selectedTopic."+key,topic);
@@ -439,13 +440,13 @@ async function verify() {
       await card(platform).waitFor();
       // The native desk going idle proves xterm replay has been applied before checking the platform desk.
       await page.waitForFunction(id=>{
-        window.dispatchEvent(new Event("ff:state-changed"));
+        window.fixtureRefresh();
         return document.querySelector('[data-workstation="'+id+'"]')?.dataset.supervision==="idle";
       },native,{polling:150});
       assert.equal(await card(platform).getAttribute("data-supervision"),"working");
       assert.equal(await card(platform).locator(".cubicle-scene").getAttribute("data-pose"),"typing");
       platformWorking=false;
-      await page.evaluate(()=>window.dispatchEvent(new Event("ff:state-changed")));
+      await page.evaluate(()=>window.fixtureRefresh());
       await card(platform).and(page.locator('[data-supervision="idle"]')).locator('.cubicle-scene[data-pose="phone"]').waitFor();
       assert.deepEqual(errors,[]);
       console.log("PASS platform desk follows the protocol while native desk follows the idle xterm prompt");

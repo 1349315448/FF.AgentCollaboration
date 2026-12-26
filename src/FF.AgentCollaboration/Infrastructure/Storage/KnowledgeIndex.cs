@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Files;
@@ -8,9 +9,9 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 // Markdown 是源数据，本表可丢弃。以文件时间和大小同步，FTS5 仅索引真正发生变化的文档。
 internal sealed class KnowledgeIndex : IDisposable
 {
-    private const string Schema = """
-        PRAGMA journal_mode=MEMORY;
-        PRAGMA trusted_schema=OFF;
+    // v1 仅表示已经按归档规则失效过缓存，不保证有建档排序列。v2 包含完整的索引结构。
+    private static readonly SqliteSchema Schema = new("知识索引", 2);
+    private const string Tables = """
         CREATE TABLE IF NOT EXISTS documents(
             path TEXT NOT NULL UNIQUE, modified INTEGER NOT NULL, size INTEGER NOT NULL, scope TEXT NOT NULL,
             topic_id TEXT, agent_id TEXT, title TEXT NOT NULL, theme TEXT, keywords TEXT NOT NULL,
@@ -23,37 +24,55 @@ internal sealed class KnowledgeIndex : IDisposable
 
     private KnowledgeIndex(string path,bool readOnly=false)
     {
-        database = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
-            Pooling = false, DefaultTimeout = readOnly ? 1 : 5
-        }.ToString());
+        database = Schema.Open(path, readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate, readOnly ? 1 : 5);
         try
         {
-            database.Open();
-            if (readOnly)
-            {
-                using var trust=Command("PRAGMA trusted_schema=OFF");
-                trust.ExecuteNonQuery();
-                return;
-            }
-            using var command = Command(Schema);
-            command.ExecuteNonQuery();
-            using var columns = Command("SELECT 1 FROM pragma_table_info('documents') WHERE name='created_at'");
-            if (columns.ExecuteScalar() == null)
-                Transaction(() =>
-                {
-                    using var migrate = Command("""
-                        ALTER TABLE documents ADD COLUMN created_at TEXT;
-                        ALTER TABLE documents ADD COLUMN document_id TEXT;
-                        UPDATE documents SET modified=-1;
-                        """);
-                    migrate.ExecuteNonQuery();
-                });
-            using var verify = Command("SELECT rowid FROM knowledge_fts LIMIT 1");
-            verify.ExecuteScalar();
+            using var trust = Command("PRAGMA trusted_schema=OFF");
+            trust.ExecuteNonQuery();
+            if (readOnly) return;
+            CheckDocuments();
+            using var journal = Command("PRAGMA journal_mode=MEMORY");
+            journal.ExecuteNonQuery();
+            Schema.Migrate(database, Transaction, InitializeIndex);
         }
         catch { database.Dispose(); throw; }
+    }
+
+    private HashSet<string> CheckDocuments()
+    {
+        if (SqliteSchema.IsEmpty(database)) return [];
+        var columns = SqliteSchema.Columns(database, "documents");
+        if (!columns.IsSupersetOf(["path", "modified", "size", "scope",
+                "topic_id", "agent_id", "title", "theme", "keywords", "owner", "status", "updated_at"]))
+            throw new WorkbenchError("无法识别知识索引结构。", WorkbenchFailure.Conflict);
+        return columns;
+    }
+
+    private void InitializeIndex(int version)
+    {
+        var columns = CheckDocuments();
+        using var fts = Command("SELECT type FROM pragma_table_list WHERE schema='main' AND name='knowledge_fts'");
+        var existing = fts.ExecuteScalar();
+        if (existing is not (null or "virtual"))
+            throw new WorkbenchError("无法识别知识全文索引结构。", WorkbenchFailure.Conflict);
+        bool invalidate = version == 0 || existing == null;
+        using var command = Command(Tables);
+        command.ExecuteNonQuery();
+        if (columns.Count > 0)
+            foreach (string column in new[] { "created_at", "document_id" })
+            {
+                if (columns.Contains(column)) continue;
+                using var add = Command($"ALTER TABLE documents ADD COLUMN {column} TEXT");
+                add.ExecuteNonQuery();
+                invalidate = true;
+            }
+        if (invalidate)
+        {
+            using var refresh = Command("UPDATE documents SET modified=-1");
+            refresh.ExecuteNonQuery();
+        }
+        using var verify = Command("SELECT rowid,title,theme,keywords,owner,body FROM knowledge_fts LIMIT 1");
+        verify.ExecuteScalar();
     }
 
     // Task delivery can use the current index without waiting for a Markdown scan or repair.
@@ -97,14 +116,30 @@ internal sealed class KnowledgeIndex : IDisposable
         try { return Run(); }
         catch (SqliteException error) when (error.SqliteErrorCode is 11 or 26)
         {
-            // Db 及其 sidecars 均为这个索引专用。路径在有目录句柄保护的情况下重新核对。
-            foreach (var suffix in new[] { "", "-journal", "-wal", "-shm" })
-            {
-                string item = path + suffix;
-                TopicArchive.CheckPath(item);
-                File.Delete(item);
-            }
+            // 路径、文件身份与版本全部复核完毕才能删除第一个文件。
+            string[] suffixes = ["", "-journal", "-wal", "-shm"];
+            foreach (var suffix in suffixes) TopicArchive.CheckPath(path + suffix);
+            CheckRebuildVersion(path);
+            foreach (var suffix in suffixes) File.Delete(path + suffix);
             return Run();
+        }
+    }
+
+    private static void CheckRebuildVersion(string path)
+    {
+        // 截断或页数损坏时，SQLite 在返回 PRAGMA 之前就可能报 11/26。
+        // 只用文件头中的大端 user_version 拒绝不兼容版本，绝不用它决定迁移起点。
+        using (var handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            WorkspaceDirectoryGuard.VerifyFile(handle, path);
+            Span<byte> header = stackalloc byte[64];
+            if (RandomAccess.Read(handle, header, 0) == header.Length && header.StartsWith("SQLite format 3\0"u8))
+                Schema.RequireSupported(BinaryPrimitives.ReadInt32BigEndian(header[60..]));
+        }
+        // 尚未合并的页面可能有更新的版本。无法读取已提交版本时原样保留，不能猜测 WAL 内容。
+        if (new FileInfo(path + "-wal") is { Exists: true, Length: > 0 })
+        {
+            using var reader = Schema.Open(path, SqliteOpenMode.ReadOnly, timeout: 5);
         }
     }
 
@@ -212,6 +247,17 @@ internal sealed class KnowledgeIndex : IDisposable
             ("$scope",query.Scope), ("$topic",query.TopicId), ("$agent",query.AgentId), ("$caller",caller?.Id),
             ("$theme",query.Theme), ("$limit",Math.Clamp(query.Limit ?? 50, 1, 100)), ("$offset", query.Offset)
         };
+        if (!query.IncludeArchived)
+        {
+            predicates.Add("lower(trim(coalesce(d.status,''))) NOT IN ('archive','archived','归档','已归档')");
+            predicates.Add("substr(lower(d.path),1,16) <> 'project/history/'");
+            foreach (string segment in new[] { "archive", "archives", "archived", "归档" })
+            {
+                string name = "$archive" + parameters.Count;
+                predicates.Add($"instr('/'||lower(d.path),{name})=0");
+                parameters.Add((name,"/"+segment+"/"));
+            }
+        }
         if (recordsPrefix != null)
         {
             predicates.Add("d.scope='topic' AND substr(d.path,1,length($records))=$records COLLATE NOCASE");

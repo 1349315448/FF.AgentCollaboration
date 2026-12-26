@@ -1,3 +1,4 @@
+import { insertInPane } from "../services/paneCommands";
 import { request } from "../services/api";
 import { byId, feedback, node, setBusy } from "./dom.js";
 import { composerTarget } from "./mentions.js";
@@ -18,8 +19,7 @@ async function loadShortcuts(pane, menu) {
       button.addEventListener("click", () => {
         menu.hidePopover();
         if (toComposer || pane.surface?.dataset.conversation) {
-          pane.element.dispatchEvent(new CustomEvent("ff:pane-insert", { detail: { text: command, kind: "text" } }));
-          return;
+          return insertInPane.request(pane.element,{ text: command, kind: "text" });
         }
         paneAction(pane, () => insert(pane, command));
       });

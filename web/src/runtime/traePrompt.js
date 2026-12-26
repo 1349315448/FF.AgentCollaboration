@@ -1,11 +1,15 @@
+// @ts-check
 const topRule = /^─{3,}(?:\s.+\s─+)?$/;
 const bottomRule = /^─{3,}$/;
 const dialogFooter = /^(?:enter (?:confirm|continue(?: and create sandbox)?|select)\s*\|\s*esc (?:quit|go back|cancel)|\[press any key to continue\])$/i;
 const execution = /^\s*[^\w\s▍>❯›]\s.+\((?:\d+[hms]\s*)+[•·]\s*esc to interrupt\)\s*$/i;
 const queueHeader = /^\s*Send after tool call\s*·\s*esc to send now\s*·\s*↑ to edit\s*$/i;
+/** @type {WeakMap<import("../services/promptScreen").PromptScreen,{text:string;echo?:string|null;confirmed?:boolean;count:number}>} */
 const suggestions = new WeakMap();
 
+/** @param {import("../services/promptScreen").PromptScreen} term */
 export function forgetTraeSuggestion(term) { suggestions.delete(term); }
+/** @param {import("../services/promptScreen").PromptScreen} term */
 export function invalidateTraeDraft(term) {
   const previous = suggestions.get(term);
   if (previous) {
@@ -15,6 +19,7 @@ export function invalidateTraeDraft(term) {
 }
 
 // TRAE fullscreen uses ❯ between rules. Its inline TUI still uses the Codex-style ›.
+/** @param {import("../services/promptScreen").PromptScreen} term @param {string[]} lines */
 export function readTraePrompt(term, lines) {
   const unavailable = {empty:false, clear:false, draft:false, screen:"unknown"};
   const last = lines.findLastIndex(line => line.trim());
@@ -54,10 +59,10 @@ export function readTraePrompt(term, lines) {
   // native user transcript row echoes the draft. This also covers a human-started turn.
   let previous = suggestions.get(term);
   if (suggestion && previous?.text !== text) {
-    previous = {text};
+    previous = {text,count:0};
     suggestions.set(term, previous);
   }
-  const echoes = prefix => lines.slice(0, row - 1).filter(line => line.trimStart().startsWith("▍ " + prefix)).length;
+  const echoes = (/** @type {string} */ prefix) => lines.slice(0, row - 1).filter(line => line.trimStart().startsWith("▍ " + prefix)).length;
   if (previous && atStart && previous.text === text && previous.echo) {
     previous.confirmed ||= echoes(previous.echo) > previous.count ||
       (!!queuedId && /^MSG_ID:\s*([0-9a-f]{8})$/i.exec(previous.echo)?.[1]?.toLowerCase() === queuedId);

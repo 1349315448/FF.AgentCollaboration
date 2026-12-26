@@ -1,10 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using FF.AgentCollaboration.Application;
 using FF.AgentCollaboration.Domain;
 using FF.AgentCollaboration.Infrastructure.Processes;
 using FF.AgentCollaboration.Infrastructure.Windows;
-using FF.AgentCollaboration.Presentation;
 
 namespace FF.AgentCollaboration.Engines;
 
@@ -166,14 +164,14 @@ internal static partial class PlatformTerminalHost
         if (argv[1]!="agent" || !IsInstalledWorkbench(argv[0])) return false;
         if (argv is [_,_, "--help"]) return true;
         string command=argv[2].Replace('-','_');
-        if (!AgentOperations.Commands.TryGetValue(command,out var definition)) return false;
+        if (!AgentCommands.All.TryGetValue(command,out var definition)) return false;
         if (argv is [_,_,_, "--help"]) return true;
         if (command is not (CollaborationTools.Receive or CollaborationTools.ReportTask or CollaborationTools.ListWindows
             or CollaborationTools.KnowledgeTeam or CollaborationTools.KnowledgeSearch or CollaborationTools.KnowledgeRead
             or CollaborationTools.ReadSkill or CollaborationTools.ReadKnowledgeSkill or CollaborationTools.ReadDevelopmentSkill
             or CollaborationTools.ReadTeamSkill)) return false;
         if (argv is [_,_,_, "--stdin"]) return true; // The CLI validates the child process's own stdin.
-        try { AgentCli.Arguments(argv[3..],definition["inputSchema"]!); return true; }
+        try { AgentCommandInput.Parse(argv[3..],definition["inputSchema"]!); return true; }
         catch (Exception error) when (error is ArgumentException or JsonException or FormatException or InvalidOperationException or WorkbenchError)
         { return false; }
     }

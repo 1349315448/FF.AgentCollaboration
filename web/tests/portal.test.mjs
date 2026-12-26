@@ -7,6 +7,10 @@ import ts from "typescript";
 const assets = new URL("../../src/FF.AgentCollaboration.Signaling/PortalAssets/", import.meta.url);
 const workerSource = readFileSync(new URL("worker.js", assets), "utf8");
 const clientSource = readFileSync(new URL("client.js", assets), "utf8");
+const channel={};
+const channelSource=readFileSync(new URL("../src/store/channel.ts", import.meta.url),"utf8");
+runInContext(ts.transpileModule(channelSource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+  createContext({exports:channel,reportError:error=>{throw error;}}));
 const pageSource = readFileSync(new URL("../src/services/workbenchPage.ts", import.meta.url), "utf8");
 const pageModule = ts.transpileModule(pageSource, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const apiSource = readFileSync(new URL("../src/services/api.ts", import.meta.url), "utf8");
@@ -74,7 +78,7 @@ function loadPageEvents() {
     message(data) { this.onmessage({ data }); }
   }
   const exports = {};
-  runInContext(pageModule, createContext({ exports, window, EventTarget, Event, CustomEvent, EventSource: Source,
+  runInContext(pageModule, createContext({ require:()=>channel, exports, window, EventTarget, Event, CustomEvent, EventSource: Source,
     fetch: async path => { requests.push(path); return { ok: true, json: async () => "original-view" }; },
     document: { addEventListener() {}, getElementById: () => connection, documentElement: {},
       implementation: { createHTMLDocument: () => ({ body: { childElementCount: 0 } }) } }
@@ -364,7 +368,7 @@ test("remote chat and pane attachments use page-read chunks, independent of fetc
     setTimeout,clearTimeout}));
   const api={};
   runInContext(apiModule,createContext({exports:api,window,FormData,Headers,URLSearchParams,
-    require:key=>key==="./portalUpload"?upload:{pageId:"current-view",remoteWorkbench:true},
+    require:key=>key==="./portalUpload"?upload:{pageId:"current-view",remoteWorkbench:true,beforePrivacyLock(){},onPageRetired(){}},
     fetch:()=>assert.fail("an attachment entered fetch"),
   }));
   const id="abcd".repeat(8);
@@ -496,7 +500,7 @@ test("full-control UI recognizes loopback and the remote iframe", () => {
     const window = { location: { hostname, pathname } };
     window.parent = iframe ? {} : window;
     const exports = {};
-    runInContext(pageModule, createContext({ window, exports, EventTarget }));
+    runInContext(pageModule, createContext({ require:()=>channel, window, exports, EventTarget }));
     return [exports.fullControlWorkbench, exports.remoteWorkbench];
   }
   assert.deepEqual(capabilities("127.0.0.1", "/"), [true, false]);
@@ -508,7 +512,7 @@ test("full-control UI recognizes loopback and the remote iframe", () => {
 test("a closed EventSource reconnects once with the original view after its worker stops", async () => {
   const page = loadPageEvents();
   let starts = 0, refreshes = 0;
-  page.window.addEventListener("ff:state-changed", () => refreshes++);
+  page.exports.onStateChange(() => refreshes++);
   await page.exports.openWorkbenchPage(() => starts++);
   const original = page.sources[0];
   original.message("state");
@@ -676,4 +680,34 @@ test("reused sync counts real state/chat bytes, ignores stale requests and never
   timeout();
   await assert.rejects(fresh,/加载超时/);
   assert.equal(timers.size,0);
+});
+
+test("one Portal resync, scoped revisions, privacy teardown, recovery before final retirement",async()=>{
+  const {exports:page,window,sources}=loadPageEvents();
+  const calls=[];
+  page.onPrivacyLocked(()=>calls.push("screen"));
+  page.beforePrivacyLock(()=>calls.push("mic"));
+  page.onPrivacyUnlocked(()=>calls.push("unlock"));
+  page.onPortalResync(()=>calls.push("resync"));
+  page.onRecoverDrafts(doc=>{assert(doc.body);calls.push("drafts");});
+  page.onPageRetired(()=>calls.push("retire"));
+  const release=page.onStateChange(change=>calls.push(change?.scope??"full"));
+  await page.openWorkbenchPage(()=>calls.push("start"));
+  const emit=(source,from)=>source.message(JSON.stringify({epoch:"t",revision:from+1,from,scope:"chat",topic:"A"}));
+  emit(sources[0],0);
+  sources[0].message("locked");
+  const reconnect=()=>window.dispatchEvent(new Event("ff:portal-resync"));
+  reconnect();
+  assert.equal(sources.length,2);
+  sources[0].message("replaced");
+  assert(!page.pageRetired);
+  emit(sources[1],1);
+  emit(sources[1],3);
+  release();
+  emit(sources[1],4);
+  sources[1].message("replaced");
+  reconnect();
+  emit(sources[1],5);
+  assert.equal(sources.length,2);
+  assert.deepEqual(calls,["unlock","start","mic","screen","resync","unlock","chat","unlock","full","unlock","drafts","retire"]);
 });

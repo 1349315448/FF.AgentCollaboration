@@ -40,92 +40,46 @@ internal sealed partial class WorkbenchStore
             END;
         """);
 
-    internal string? SecretAccessRevision(string id) => Read(
-        "SELECT revision FROM plugin_access_epochs WHERE window_id=$p0",row=>row.GetString(0),id).SingleOrDefault();
+    internal string? SecretAccessRevision(string id) =>
+        ReadSnapshot(() => new PluginRepository(Db).SecretAccessRevision(id));
 
     internal sealed record ToolGrant(string Id,string Project,string WindowId,string WindowName,string PluginId,
         string Server,string Tool,[property:System.Text.Json.Serialization.JsonIgnore] string ScopeHash,string Profile,bool Enabled,string? Description,
         [property:System.Text.Json.Serialization.JsonIgnore] string? TargetRevision=null);
 
     internal void SaveToolDescription(string scope,string text) =>
-        Exec("INSERT OR REPLACE INTO plugin_tool_descriptions VALUES($p0,$p1)",scope,text);
+        Atomic(() => new PluginGrantRepository(Db).SaveToolDescription(scope, text));
 
-    internal bool OperationsEnabled(string project,string plugin) => Read(
-        "SELECT enabled FROM plugin_operation_switch WHERE project=$p0 AND plugin=$p1",r=>r.GetBoolean(0),project,plugin)
-        .DefaultIfEmpty(true).Single();
+    internal bool OperationsEnabled(string project,string plugin) =>
+        ReadSnapshot(() => new PluginGrantRepository(Db).OperationsEnabled(project, plugin));
 
     internal void SetOperations(string project,string plugin,bool enabled) =>
-        Exec("INSERT OR REPLACE INTO plugin_operation_switch VALUES($p0,$p1,$p2)",project,plugin,enabled?1:0);
+        Atomic(() => new PluginGrantRepository(Db).SetOperations(project, plugin, enabled));
 
-    // Old grants stay scoped to their original window.
-    private const string AllGrants="WITH grants AS (SELECT *,'' AS profile FROM plugin_tool_grants UNION ALL SELECT * FROM plugin_operations) ";
+    internal ToolGrant[] ToolGrants() =>
+        ReadSnapshot(() => new PluginGrantRepository(Db).ToolGrants());
 
+    internal string? GrantedTool(string hash) =>
+        ReadSnapshot(() => new PluginGrantRepository(Db).GrantedTool(hash));
 
-    internal ToolGrant[] ToolGrants() => Read(AllGrants+"""
-        SELECT g.id,g.project,g.window_id,w.name,g.plugin,g.server,g.tool,g.scope_hash,g.profile,coalesce(s.enabled,1),d.description
-        FROM grants g LEFT JOIN plugin_tool_descriptions d ON d.scope_hash=g.scope_hash JOIN windows w ON w.id=g.window_id LEFT JOIN plugin_operation_switch s
-        ON s.project=g.project AND s.plugin=g.plugin WHERE w.closed=0 ORDER BY g.id
-        """,r=>new ToolGrant(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),
-            r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7),r.GetString(8),r.GetBoolean(9),Optional(r,10))).ToArray();
+    internal void RememberTool(string project,string window,string plugin,string profile,string server,string tool,string hash) =>
+        Atomic(() => new PluginGrantRepository(Db).RememberTool(project, window, plugin, profile, server, tool, hash));
 
-    internal string? GrantedTool(string hash) => Read(AllGrants+"""
-        SELECT g.id FROM grants g LEFT JOIN plugin_operation_switch s ON s.project=g.project AND s.plugin=g.plugin
-        WHERE g.scope_hash=$p0 AND coalesce(s.enabled,1)=1
-        """,r=>r.GetString(0),hash).SingleOrDefault();
+    internal void ForgetTool(string id) =>
+        Atomic(() => new PluginGrantRepository(Db).ForgetTool(id));
 
-    internal void RememberTool(string project,string window,string plugin,string profile,string server,string tool,string hash)
-    {
-        if(profile=="") Exec("DELETE FROM plugin_tool_grants WHERE project=$p0 AND window_id=$p1 AND plugin=$p2 AND server=$p3 AND tool=$p4",
-            project,window,plugin,server,tool);
-        Exec("INSERT OR REPLACE INTO plugin_operations VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)",
-            Guid.NewGuid().ToString("N"),project,window,plugin,server,tool,hash,profile);
-    }
-
-    internal void ForgetTool(string id)
-    {
-        Exec("DELETE FROM action_targets WHERE id=$p0",id);
-        Exec("DELETE FROM plugin_tool_grants WHERE id=$p0",id);
-        Exec("DELETE FROM plugin_operations WHERE id=$p0",id);
-    }
-
-    private const string PluginColumns="revision,manifest,package,sha256,bindings";
-
-    private static ManagedPlugin ReadPlugin(Microsoft.Data.Sqlite.SqliteDataReader row) => new(
-        JsonSerializer.Deserialize<PluginManifest>(row.GetString(1))!,row.GetString(0),row.GetString(2),
-        row.GetString(3),JsonSerializer.Deserialize<PluginBinding[]>(row.GetString(4))!);
-
-    internal ManagedPlugin[] InstalledPlugins() => Read($"SELECT {PluginColumns} FROM managed_plugins ORDER BY id",ReadPlugin).ToArray();
+    internal ManagedPlugin[] InstalledPlugins() =>
+        ReadSnapshot(() => new PluginRepository(Db).InstalledPlugins());
 
     internal ManagedPlugin? FindPlugin(string id) =>
-        Read($"SELECT {PluginColumns} FROM managed_plugins WHERE id=$p0",ReadPlugin,id).SingleOrDefault();
+        ReadSnapshot(() => new PluginRepository(Db).FindPlugin(id));
 
     internal void ChangePlugin(Action change) => Atomic(change);
 
     internal void SavePluginCore(ManagedPlugin plugin,string? previousRevision,
-        IReadOnlyList<(ManagedSkill Skill,Dictionary<string,byte[]> Files)> skills)
-    {
-        string id=plugin.Manifest.Id;
-        if(FindPlugin(id)?.Revision!=previousRevision) throw PluginChanged();
-        Exec("""
-            INSERT INTO managed_plugins VALUES($p0,$p1,$p2,$p3,$p4,$p5)
-            ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,manifest=excluded.manifest,
-                package=excluded.package,sha256=excluded.sha256,bindings=excluded.bindings
-            """,id,plugin.Revision,JsonSerializer.Serialize(plugin.Manifest),plugin.Package,
-            plugin.Sha256,JsonSerializer.Serialize(plugin.Bindings));
-        var previous=Skills().Where(s=>s.PluginId==id).ToDictionary(s=>s.Name,StringComparer.OrdinalIgnoreCase);
-        foreach(var (skill,files) in skills)
-        {
-            previous.Remove(skill.Name,out var prior);
-            SaveSkillCore(prior==null?skill:skill with {Id=prior.Id},files,prior?.Revision);
-        }
-        foreach(var skill in previous.Values) RetireSkill(skill.Id,skill.Revision);
-    }
+        IReadOnlyList<(ManagedSkill Skill,Dictionary<string,byte[]> Files)> skills) =>
+        Atomic(() => new PluginRepository(Db).SavePluginCore(plugin, previousRevision, skills));
 
-    internal void DeletePluginCore(string id,string revision)
-    {
-        if(Exec("DELETE FROM managed_plugins WHERE id=$p0 AND revision=$p1",id,revision)!=1) throw PluginChanged();
-        foreach(var skill in Skills().Where(s=>s.PluginId==id)) RetireSkill(skill.Id,skill.Revision);
-    }
-
-    private static WorkbenchError PluginChanged() => new("插件已变更，请重新打开配置",WorkbenchFailure.Conflict);
+    internal void DeletePluginCore(string id,string revision) =>
+        Atomic(() => new PluginRepository(Db).DeletePluginCore(id, revision));
 }

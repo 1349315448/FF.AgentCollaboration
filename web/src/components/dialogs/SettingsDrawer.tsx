@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { setSettingsActive } from "../../store/settingsActivity";
+import { bindSettingsOpener, setSettingsActive } from "../../store/settingsActivity";
 import { MobileSettingsIndex, settingsLabels, type SettingsCategory } from "./MobileSettings";
 import { SettingsContent } from "./SettingsContent";
 
@@ -30,20 +30,15 @@ export function SettingsDrawer({mobile,mobileActive,openMobile}:{
     setDesktopOpen(false);
     if (!mobile) select(null);
   }
-  useEffect(() => {
-    const open = (event:Event) => {
-      const devices = (event as CustomEvent).detail === "devices";
-      if (devices) select("devices");
-      if (mobile) openMobile();
-      else {
-        if (!devices && !desktop.current?.open) select("general");
-        if (desktopOpen && !desktop.current?.open) desktop.current?.showModal();
-        setDesktopOpen(true);
-      }
-    };
-    window.addEventListener("ff:open-settings",open);
-    return ()=>window.removeEventListener("ff:open-settings",open);
-  },[mobile,openMobile,desktopOpen]);
+  useLayoutEffect(()=>bindSettingsOpener(target=>{
+    if (target==="devices") select("devices");
+    if (mobile) openMobile();
+    else {
+      if (!target && !desktop.current?.open) select("general");
+      if (desktopOpen && !desktop.current?.open) desktop.current?.showModal();
+      setDesktopOpen(true);
+    }
+  }),[mobile,openMobile,desktopOpen]);
 
   useLayoutEffect(() => {
     const dialog = desktop.current;

@@ -138,6 +138,16 @@ def verify_library(exe, case):
         call(member,"kb_write",True,scope="topic",path=b["path"],content="跨成员覆盖",expectedVersion=b["version"])
         from check_knowledge_records import verify_records
         verify_records(exe, runtime, url, directory, index_path(project, runtime), member, leader, outsider, call, selector)
+        for sub in ["archive","deep/Archives","archived","HiStory","history-notes","current/history","archive-notes","current","marker","status"]:
+            f=directory/"project"/sub/"test.md"
+            f.parent.mkdir(exist_ok=True,parents=True)
+            marker={"marker":"archived: true","status":"status: archived"}.get(sub,"status: done")
+            f.write_text("---\n"+marker+"\n---\n# pagefixture",encoding="utf8")
+        shown=search(query="pagefixture")
+        assert {r["path"] for r in shown}=={"project/archive-notes/test.md","project/current/test.md","project/history-notes/test.md","project/current/history/test.md"},shown
+        assert [search(query="pagefixture",limit=1,offset=i)[0]["path"] for i in range(len(shown))]==[r["path"] for r in shown]
+        assert len(search(query="pagefixture",includeArchived="true"))==10
+        print("PASS HTTP history opt-in, exact segments, markers and pagination")
         policy = call(leader, "kb_write", scope="project", path="policy.md", content="所有话题可读取")
         assert call(outsider, "kb_read", path=policy["path"])["body"].strip()=="所有话题可读取"
         hits = search(topicId=topic, query="确认回执", theme="消息投递", keywords=["协议"])
@@ -194,7 +204,7 @@ def verify_library(exe, case):
         call(leader, "kb_team_context", True)
         guide = mcp(exe, runtime, leader, "read_team_skill")
         assert not guide.get("isError") and guide["content"][0]["text"].splitlines() == (exe.parent / "plugins/skills/ff-team-member/SKILL.md").read_text(encoding="utf8").splitlines()
-        initialized = subprocess.run([exe, "workbench-mcp", runtime], text=True, encoding="utf8", capture_output=True,
+        initialized = subprocess.run([*(["dotnet",exe] if exe.suffix==".dll" else [exe]), "workbench-mcp", runtime], text=True, encoding="utf8", capture_output=True,
             input=json.dumps({"id":1,"jsonrpc":"2.0","method":"initialize"})+"\n",
             env=dict(os.environ,FF_P0_WINDOW_GRANT=leader),check=True,timeout=15)
         instructions = json.loads(initialized.stdout)["result"]["instructions"]

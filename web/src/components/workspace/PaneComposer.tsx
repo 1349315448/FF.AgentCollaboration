@@ -1,3 +1,4 @@
+import { insertInPane, pickPaneFiles } from "../../services/paneCommands";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
 import { useMobileViewport } from "../../services/mobileViewport";
@@ -123,10 +124,9 @@ export function PaneComposer() {
   useEffect(()=>{
     const root=editor.current?.closest(".pane");
     if (!root) return;
-    const onInsert=(event:Event)=>{
-      const detail=(event as CustomEvent<{text?:string;kind?:"mention"|"text"}>).detail;
-      const raw=detail?.text??"";
-      if (!raw || pending.current) return;
+    return insertInPane.bind(root,detail=>{
+      const raw=detail.text;
+      if(!raw || pending.current || !editor.current || agent?.dedicatedReadOnly)return false;
       const current=textRef.current;
       const field=editor.current;
       const rawStart=field ? selection.current.start : current.length;
@@ -150,9 +150,8 @@ export function PaneComposer() {
         editor.current?.focus();
         editor.current?.setSelectionRange(position,position);
       });
-    };
-    root.addEventListener("ff:pane-insert",onInsert);
-    return ()=>root.removeEventListener("ff:pane-insert",onInsert);
+      return true;
+    });
   },[pane?.id,agent?.dedicatedReadOnly]);
 
   function changed() {
@@ -347,7 +346,7 @@ export function PaneComposer() {
           }
           if(chord==="Alt+Shift+F"){
             e.preventDefault();
-            e.currentTarget.closest(".pane")?.dispatchEvent(new Event("ff:pane-open-files"));
+            pickPaneFiles.request(e.currentTarget.closest(".pane"));
             return;
           }
           if(e.key==="Escape" && (emojiOpen || memberOpen)){e.preventDefault();closeMembers();setEmojiOpen(false);return;}

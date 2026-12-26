@@ -7,30 +7,14 @@ internal sealed record TaskWorkspace(string Id, string Name, string Topic, strin
 
 internal sealed partial class WorkbenchStore
 {
-    internal List<TaskWorkspace> TaskWorkspaces() => Read(
-        "SELECT id,name,topic,project,path,branch FROM task_workspaces ORDER BY rowid",
-        row => new TaskWorkspace(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4), row.GetString(5)));
+    internal List<TaskWorkspace> TaskWorkspaces() =>
+        ReadSnapshot(() => new ProjectPreferenceRepository(Db).TaskWorkspaces());
 
     internal string LogicalProject(string path) =>
-        TaskWorkspaces().FirstOrDefault(item => ProjectFolders.Same(item.Path,path))?.Project ?? path;
+        ReadSnapshot(() => new ProjectPreferenceRepository(Db).LogicalProject(path));
 
-    internal string WorkspacePath(string path)
-    {
-        var workspace = TaskWorkspaces().FirstOrDefault(item => ProjectFolders.Same(item.Path,path));
-        if (workspace is null) return RegisteredProject(path);
-        RegisteredProject(workspace.Project);
-        var resolved = ProjectFolders.Resolve(workspace.Path);
-        var metadata = Path.Combine(resolved,".git");
-        if (!File.Exists(metadata) || !ProjectFolders.Same(KnowledgeGitRules.LinkedMetadata(metadata), CommonGitDirectory(workspace.Project)))
-            throw new WorkbenchError("任务工作区与原仓库的 Git 绑定已失效",WorkbenchFailure.Conflict);
-        return resolved;
-    }
-
-    private static string CommonGitDirectory(string project)
-    {
-        var metadata=Path.Combine(project,".git");
-        return File.Exists(metadata) ? KnowledgeGitRules.LinkedMetadata(metadata) : metadata;
-    }
+    internal string WorkspacePath(string path) =>
+        ReadSnapshot(() => new ProjectPreferenceRepository(Db).WorkspacePath(path));
 
     internal async Task<TaskWorkspace> CreateTaskWorkspace(string id, string? requestedName, CancellationToken ct)
     {
@@ -45,12 +29,12 @@ internal sealed partial class WorkbenchStore
         Directory.CreateDirectory(workspaceRoot);
         using var directory=WorkspaceDirectoryGuard.Open(workspaceRoot);
         var workspace=new TaskWorkspace(workspaceId,name,topic.Id,project,Path.Combine(workspaceRoot,workspaceId),"ff/task-"+workspaceId);
-        Exec("INSERT INTO task_workspaces VALUES($p0,$p1,$p2,$p3,$p4,$p5)",
-            workspace.Id,workspace.Name,workspace.Topic,workspace.Project,workspace.Path,workspace.Branch);
+        Atomic(() => new ProjectPreferenceRepository(Db).AddWorkspace(workspace));
         try { await new GitWorkspaceService(project).CreateWorktree(workspace.Path,workspace.Branch,ct); }
         catch
         {
-            if (!File.Exists(Path.Combine(workspace.Path,".git"))) Exec("DELETE FROM task_workspaces WHERE id=$p0",workspace.Id);
+            if (!File.Exists(Path.Combine(workspace.Path,".git")))
+                Atomic(() => new ProjectPreferenceRepository(Db).ForgetWorkspace(workspace.Id));
             throw;
         }
         return workspace;

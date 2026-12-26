@@ -302,6 +302,10 @@ Qoder 读取原生账户积分，Copilot 显示账户返回的请求额度。Ope
 
 原组长交代在办事项、负责人、原消息编号和待验收的证据。接任者从同一份计划核对进度，继续跟踪在途任务。其他组员照常向原发件人回执，必要时把结果同步给新组长。话题计划和团队结论随话题交接，每个 Agent 的个人经验仍归自己。
 
+`kind` 可选 `record`（默认）、`task`、`handoff`、`experience`。仅组长可用 `rules`、`chains`、`pitfalls`、`decisions` 建立项目级记录，省略 `scope` 时这四类自动选 `project`。`domain` 是可选模块短名，限 1–32 个字母、汉字、数字、短横线或下划线，以文字或数字开头，禁用路径与设备保留名。例如 `FF.AgentCollaboration agent kb-create-record --kind handoff --domain portal --title 联调 --content 已核对入口`。
+
+知识库页面勾选「包含归档」可查历史。默认检索排除完整目录段 `archive`、`archives`、`archived`、`归档`，以及项目旧稿目录 `project/history/`（忽略大小写）和标记 `status: archived` 或 `archived: true` 的文档，`archive-notes` 和 `history-notes` 仍可查。查历史传 `includeArchived=true`，仅包含原有权限内的结果。领单提示与 DSH 自动召回始终排除归档。
+
 新建记录可用 `FF.AgentCollaboration agent kb-create-record --title 交接 --content 已完成回归`。默认保存到当前小组自己的记录目录。文件名按本机时间生成 `YYYY-MM-DD-HHmmss-标题.md`，重名时追加 ULID 末四位。新文件自动记录 UTC 毫秒时间和编号，旧文件不改名。可用 `taskId` 串联同一任务，`replyTo` 标注上一环。知识库内用返回的相对路径；发给其他成员时，`document` 用 `.ff-acp-knowledge/<返回的 path>`。
 
 组员开工后，在本话题的 `records/` 中写自己的任务计划和进度。右侧知识库打开总计划，点「成员任务记录」即可按成员查看、搜索和翻页。更新任务记录不会改写总计划。两人同时保存同一文档时，工作台提示后保存的一方重读并合并。

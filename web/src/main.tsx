@@ -1,7 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { App } from "./App";
-import { openWorkbenchPage,remoteWorkbench } from "./services/workbenchPage";
+import { openWorkbenchPage,remoteWorkbench,onPrivacyLocked,onPrivacyUnlocked } from "./services/workbenchPage";
 import { PrivacyScreen } from "./components/dialogs/PrivacyScreen";
 import "./styles/workbench.css";
 import "./styles/tokens.css";
@@ -11,13 +11,13 @@ import "./styles/mobile.css";
 
 const root = createRoot(document.getElementById("root")!);
 let locked=false, started=false;
-window.addEventListener("ff:privacy-locked",()=>{
+onPrivacyLocked(()=>{
   if(locked)return;
   locked=true;
   document.body.removeAttribute("data-starting");
   flushSync(()=>root.render(<PrivacyScreen/>));
 });
-window.addEventListener("ff:privacy-unlocked",()=>{
+onPrivacyUnlocked(()=>{
   if(!locked)return;
   locked=false;
   // 浏览器先前已运行的终端模块需随卸载后页面重新初始化。

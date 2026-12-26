@@ -33,10 +33,11 @@ async function run() {
       assert(result.ok(),await result.text());
       await settings.waitFor({state:"hidden"});
     }
-    const projectRow=page.locator("#current-project .project-select");
+    const projectRow=page.locator("#project-switcher-trigger");
     async function openProjectSettings() {
-      await projectRow.click({button:"right"});
-      await page.locator("#current-project").getByRole("button",{name:"项目设置",exact:true}).click();
+      await projectRow.click();
+      await page.getByLabel(/的项目操作$/).first().click();
+      await page.getByRole("button",{name:"项目设置",exact:true}).click();
     }
     assert(!fs.existsSync(vault(original)),"legacy registration must leave the project unchanged");
     await openProjectSettings();
@@ -57,6 +58,7 @@ async function run() {
     assert.equal(fs.readFileSync(index,"utf8"),preserved);
 
     const folder=page.locator("#folder-dialog");
+    await projectRow.click();
     await page.locator("#add-project").click();
     await folder.getByLabel("文件夹路径").fill(project);
     await folder.getByRole("button",{name:"打开",exact:true}).click();
@@ -90,34 +92,32 @@ async function run() {
     assert.notEqual(reopened.terminal,initial.terminal);
     assert((await configure({updateModel:true,model:null})).ok());
     assert.equal((await view()).agent.model??null,null);
-    await page.locator('.topic-choice[data-topic="'+topic.id+'"] .topic-label').click();
+    await page.locator('.topic-tab[data-topic="'+topic.id+'"]').click();
     const confirmation=page.locator("#topic-leader-dialog");
-    const flags=id=>[
-      page.locator('.tree-agent[data-agent="'+id+'"] .leader-flag'),
-      page.locator('.topic-agent-tag[data-agent="'+id+'"] .leader-flag'),
-      page.locator('[data-window="'+id+'"] .pane-header .leader-flag')
-    ];
+    await page.locator('#workspace-mode-switch [data-mode="tiles"]').click();
+    const flag=id=>header(id).locator(".leader-flag");
     const header=id=>page.locator('[data-window="'+id+'"] .pane-header');
+    await header(first.id).locator(".pane-header-more").click();
     await header(first.id).getByRole("button",{name:"设为组长",exact:true}).click();
     await confirmation.getByRole("heading",{name:"设置话题组长"}).waitFor();
     assert.equal((await state()).topics.find(t=>t.id===topic.id).leaderWindowId??null,null);
     await confirmation.getByRole("button",{name:"确认",exact:true}).click();
-    for (const flag of flags(first.id)) await flag.waitFor();
+    await flag(first.id).waitFor();
+    await header(second.id).locator(".pane-header-more").click();
     await header(second.id).getByRole("button",{name:"设为组长",exact:true}).click();
     await confirmation.getByRole("heading",{name:"移交话题组长"}).waitFor();
     await confirmation.getByRole("button",{name:"确认",exact:true}).click();
-    for (const flag of flags(second.id)) await flag.waitFor();
-    for (const flag of flags(first.id)) await flag.waitFor({state:"detached"});
-    await header(second.id).locator(".rename-agent").click();
-    await page.locator("#agent-config-basic").getByRole("button",{name:"取消组长",exact:true}).click();
+    await flag(second.id).waitFor();
+    await flag(first.id).waitFor({state:"detached"});
+    await header(second.id).locator(".pane-header-more").click();
+    await header(second.id).getByRole("button",{name:"取消组长",exact:true}).click();
     await confirmation.getByRole("heading",{name:"取消话题组长"}).waitFor();
     await confirmation.getByRole("button",{name:"确认",exact:true}).click();
-    for (const flag of flags(second.id)) await flag.waitFor({state:"detached"});
-    const agentSettings=page.locator("#pane-session-dialog");
-    if (await agentSettings.isVisible()) await agentSettings.getByRole("button",{name:"关闭会话记录"}).click();
-    console.log("PASS Chromium leader confirmation, transfer and removal across the tree, top bar and pane");
+    await flag(second.id).waitFor({state:"detached"});
+    console.log("PASS Chromium leader confirmation, transfer and removal in the terminal header");
 
     const knowledgeTab=page.getByRole("tab",{name:"知识库",exact:true});
+    if (!await knowledgeTab.isVisible()) await page.locator("#toggle-inspector").click();
     await knowledgeTab.click();
     await page.getByRole("tab",{name:"知识库",selected:true}).waitFor();
     const search=async (term,check=rows=>rows.some(entry=>entry.path==="project/review.md"))=>{
@@ -130,6 +130,23 @@ async function run() {
       assert(response.ok(),await response.text());
       assert(check(await response.json()));
     };
+    const history=page.getByRole("checkbox",{name:"包含归档"});
+    assert.equal(await history.isChecked(),false);
+    const archived=path.join(vault(project),"project","archive");
+    fs.mkdirSync(archived,{recursive:true});
+    fs.writeFileSync(path.join(archived,"old.md"),"# ArchiveFixture");
+    fs.mkdirSync(path.join(vault(project),"project","history"),{recursive:true});
+    fs.writeFileSync(path.join(vault(project),"project","history","ledger.md"),"# ArchiveFixture");
+    await search("ArchiveFixture",rows=>rows.length===0);
+    await history.check();
+    const historical=page.locator('button[title^="project/archive/old.md"]');
+    const ledger=page.locator('button[title^="project/history/ledger.md"]');
+    await historical.waitFor();
+    await ledger.waitFor();
+    await history.uncheck();
+    await historical.waitFor({state:"detached"});
+    await ledger.waitFor({state:"detached"});
+    console.log("PASS archive visibility opt-in and reset");
     await search("KnowledgeShunt");
     const tree=page.getByRole("navigation",{name:"知识库目录"});
     const candidates=tree.locator('button[title^="project/review.md"]');
@@ -166,7 +183,7 @@ async function run() {
     await tree.getByRole("button",{name:"旧计划"}).click();
     await preview.getByRole("button",{name:"成员任务记录"}).click();
     await tree.getByRole("button",{name:"并发验收"}).waitFor();
-    await views.getByRole("button",{name:"交接文档"}).click();
+    await page.locator("#inspector-tab-docs").click();
     await page.getByRole("navigation",{name:"话题文档"}).waitFor();
     console.log("PASS Chromium Markdown browse/search, source editing and handoff document view");
   } finally {

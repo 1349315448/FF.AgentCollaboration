@@ -1,3 +1,5 @@
+import { onPageRetired } from "../services/workbenchPage";
+import { mobileSurfaceCommand } from "../store/layoutActivity";
 import { request } from "../services/api";
 import { confirmAction } from "../services/feedback";
 import { openCreate } from "./create.js";
@@ -21,7 +23,7 @@ function shortProjectName(path) {
 }
 function focusChatSurface() {
   navigation.showWorkspaceSurface("chat");
-  window.dispatchEvent(new CustomEvent("ff:mobile-surface", { detail: "chat" }));
+  mobileSurfaceCommand.request("chat");
 }
 function selectProject(path, knowledgeMode) {
   const version = ++selectionVersion;
@@ -104,7 +106,7 @@ function endNavigation() {
     flushSync(publishFrame);
   }
 }
-window.addEventListener("ff:page-retired", () => { selectionVersion++; endNavigation(); }, {once:true});
+onPageRetired(() => { selectionVersion++; endNavigation(); });
 
 // 切换仅接受当前快照中的已登记小组。导航版本、目标和首次聊天读取都必须仍一致。
 async function voiceTopic(id,signal) {

@@ -58,3 +58,13 @@ test("only a claimed Codex message can own a single folded editor block", () => 
   assert.equal(parse("[Pasted Content 1400 chars] [Pasted Content 1250 chars]"),0);
   assert.equal(foldedCodexChars("copilot",{state:"writing"},"[Pasted Content 1400 chars]"),undefined);
 });
+
+test("missing focus, malformed legacy ratios and empty workspaces retain safe defaults",()=>{
+  assert.equal(activeTerminal([],{}),undefined);
+  assert.equal(restoredWorkstation({workspaceMode:"workstation"},["a"]),null);
+  assert.equal(workspacePreferences({workspaceMode:"code",codeAgentRatio:NaN,agentInspectorRatio:.46}).agentInspectorRatio,.46);
+  assert.equal(workspacePreferences({agentInspectorRatio:Infinity}).agentInspectorRatio,.32);
+  assert.deepEqual(terminalTiles([],0,0,null),{columns:1,visible:[]});
+  const ids=Object.freeze(["one","two"]);
+  assert.deepEqual(terminalTiles(ids,300,150,"missing"),{columns:1,visible:["one"]});
+});

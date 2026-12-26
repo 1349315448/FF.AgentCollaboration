@@ -1,7 +1,7 @@
 import { animateGroupHandoffs } from "./activity.js";
 import { animateWorkstationSnapshot } from "../components/workspace/workstationFx";
 import { request } from "../services/api";
-import { pageId, pageRetired, remoteWorkbench } from "../services/workbenchPage";
+import { pageId, pageRetired, remoteWorkbench, onPageRetired, onStateChange, onPortalResync } from "../services/workbenchPage";
 import { chatReads } from "../services/navigation";
 import { byId, feedback, setBusy } from "./dom.js";
 import { attachLayoutControls, renderLayout } from "./layout.js";
@@ -22,13 +22,13 @@ let portalSyncVersion = 0;
 let portalRetryAttempts = 0;
 let portalSyncInFlight = false;
 let workbenchStarted = false;
-window.addEventListener("ff:page-retired", () => {
+onPageRetired(() => {
   portalSyncVersion++;
   clearTimeout(retrySnapshot);
   clearTimeout(retryPortalSync);
   removeMissingWindows(new Set());
   if (byId("engine-login-dialog")?.open) byId("engine-login-dialog").close();
-}, {once:true});
+});
 function showSnapshotRetry(message = "") {
   byId("connection-retry-text").textContent = message;
   byId("connection-retry").hidden = !message;
@@ -187,8 +187,8 @@ document.querySelectorAll("dialog").forEach(dialog => dialog.addEventListener("c
   if (dialog.dataset.busy === "true") event.preventDefault();
 }));
 function listenForChanges() {
-  window.addEventListener("ff:state-changed", event => {
-    if(event.detail?.scope==="chat")return;
+  onStateChange(change => {
+    if(change?.scope==="chat")return;
     if (nextRefresh) return;
     const debounce = new Promise(resolve => setTimeout(resolve, 70));
     nextRefresh = debounce.then(async () => {
@@ -211,7 +211,7 @@ function startWorkbench() {
       clearTimeout(retrySnapshot);
       void refresh();
     });
-    window.addEventListener("ff:portal-resync", () => { void syncPortal(true); });
+    onPortalResync(() => { void syncPortal(true); });
     void syncPortal();
   } else {
     document.body.removeAttribute("data-starting");

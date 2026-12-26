@@ -1,6 +1,6 @@
 import { request } from "../../services/api";
 import { confirmAction } from "../../services/feedback";
-import { pageRetired } from "../../services/workbenchPage";
+import { pageRetired, onRecoverDrafts } from "../../services/workbenchPage";
 import { useSyncExternalStore } from "react";
 
 export interface FileView { path:string; fullPath?:string; kind:"text"|"image"|"video"|"binary"|"large"|"ppt"|"excel"|"pdf"|"legacy-ppt"; size:number; content?:string; mtimeUtc:string }
@@ -66,8 +66,7 @@ export function useEditor(project:string) {
   const session = editor(project);
   return {session,tab:useSyncExternalStore(session.subscribe,session.read)};
 }
-window.addEventListener("ff:recover-drafts", event => {
-  const recovery = (event as CustomEvent<Document>).detail;
+onRecoverDrafts(recovery => {
   for (const session of sessions.values()) {
     const tab=session.state;
     if (tab && dirty(tab)) {

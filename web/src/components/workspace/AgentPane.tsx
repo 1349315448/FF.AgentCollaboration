@@ -1,3 +1,4 @@
+import { showPaneTerminal } from "../../services/paneCommands";
 import { useLayoutEffect, useState } from "react";
 import { PaneContext, PaneViewContext, type PanePresentation } from "./panePresentation";
 import { PaneHeader } from "./PaneHeader";
@@ -13,7 +14,7 @@ export function AgentPane({element, slot, presentation, revealId}: Props) {
   const conversation=platform && !preferTerminal;
   const showTerminal=()=>{
     setPreferTerminal(true);
-    requestAnimationFrame(()=>element.dispatchEvent(new Event("ff:terminal-view")));
+    requestAnimationFrame(()=>showPaneTerminal.request(element));
   };
   useLayoutEffect(() => {
     if (element.parentElement !== slot) slot.append(element);

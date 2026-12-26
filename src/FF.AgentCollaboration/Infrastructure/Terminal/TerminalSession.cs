@@ -152,7 +152,7 @@ internal sealed partial class TerminalSession : IDisposable
             if (ControlName!=null || !Online) return null;
             bool rendering=awaitingScreenSince is long since && Stopwatch.GetElapsedTime(since)<Quiet;
             return screens.Any(p=>viewers.ContainsKey(p.Key) && p.Value.Revision>=nextPromptRevision &&
-                (p.Value.Revision==revision || rendering) && IsReadyScreen(p.Value.Screen)) ? ViewState().Activity : null;
+                (p.Value.Revision==revision || rendering) && TerminalActivity.IsReadyScreen(p.Value.Screen)) ? ViewState().Activity : null;
         }
     }
 
@@ -433,16 +433,10 @@ internal sealed partial class TerminalSession : IDisposable
             // 没有浏览器观察者时无法取得原生画面，沿用各引擎原有回退，避免无人观察时改变投递排期。
             bool observed = viewers.Count != 0;
             if (!startupConfirmed && observed && (inputReady || keyboardVersion != 0 || visibleDrafts.Count != 0 ||
-                screens.Any(p => viewers.ContainsKey(p.Key) && IsReadyScreen(p.Value.Screen))))
+                screens.Any(p => viewers.ContainsKey(p.Key) && TerminalActivity.IsReadyScreen(p.Value.Screen))))
                 startupConfirmed = true;
-            string baseActivity = visible.Screen switch
-            {
-                "blocked" => "waiting",
-                _ when observed && !startupConfirmed => "starting",
-                "running" or "active" => "working",
-                "draft" or "idle" => "idle",
-                _ => visible.Idle || inputReady || !workingWithoutPrompt ? "idle" : "working"
-            };
+            string baseActivity = TerminalActivity.Classify(visible.Screen, visible.Idle, inputReady,
+                observed, startupConfirmed, workingWithoutPrompt);
             string activity = baseActivity;
             if (baseActivity == "idle")
             {
@@ -525,9 +519,6 @@ internal sealed partial class TerminalSession : IDisposable
     }
 
     // 原生解析器确认过的画面才算就绪信号；"unknown" 与缺省值都不是。
-    private static bool IsReadyScreen(string? screen) =>
-        screen is "blocked" or "running" or "active" or "draft" or "idle" or "clear";
-
     internal void SetMentionPicker(int viewer, bool open, int request)
     {
         lock (outputLock)
@@ -570,13 +561,8 @@ internal sealed partial class TerminalSession : IDisposable
     internal string DeliveryWaitReason()
     {
         lock (outputLock)
-        {
-            if (mentionPickers.Count != 0) return "成员选择器已打开";
-            if (composingViewers.Count != 0) return "输入法正在组字";
-            if (draftMayContainText) return "终端有待发送草稿";
-            if (KeyboardWait > TimeSpan.Zero) return "刚有键盘输入";
-            return viewers.Count == 0 ? "原生终端需展开窗格" : "等待可写输入提示";
-        }
+            return TerminalActivity.WaitReason(mentionPickers.Count != 0, composingViewers.Count != 0,
+                draftMayContainText, KeyboardWait > TimeSpan.Zero, viewers.Count != 0);
     }
 
     // 当前编号出现在原生队列，只能证明 CLI 暂存了这条消息。

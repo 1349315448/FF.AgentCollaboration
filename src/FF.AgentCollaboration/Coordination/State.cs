@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using FF.AgentCollaboration.Infrastructure.Storage;
+using Microsoft.Data.Sqlite;
 
 namespace FF.AgentCollaboration.Coordination;
 
@@ -12,21 +13,41 @@ internal sealed record TurnEvidence(string EventId, string? NativeTurn, string? 
 // SQLite 是交付文档和投递状态的权威源；Markdown 仅用于查看和交接。
 internal sealed class State : LocalState
 {
+    private static readonly SqliteSchema Schema = new("P0", 1, RecognizeLegacy);
     internal string Root { get; }
 
-    internal State(string root, bool create = false) : base(Path.Combine(root, "state.sqlite"), create)
+    internal State(string root, bool create = false) : base(Path.Combine(root, "state.sqlite"), create, Schema)
     {
         Root = Path.GetFullPath(root);
-        if (create) Initialize();
+        try
+        {
+            if (create || SchemaVersion == 0) Initialize(create);
+        }
+        catch { Dispose(); throw; }
     }
 
     private static string Nonce() => Guid.NewGuid().ToString("N");
 
-    private void Initialize()
+    private static void RecognizeLegacy(SqliteConnection db)
     {
-        Exec("PRAGMA journal_mode=WAL");
-        Atomic(() =>
+        if (SqliteSchema.IsEmpty(db)) return;
+        if (!SqliteSchema.Columns(db, "windows").IsSupersetOf(["name", "session", "marker", "model", "grant_hash"]) ||
+            !SqliteSchema.Columns(db, "tasks").IsSupersetOf(["id", "origin", "worker", "challenge", "document", "result", "verification"]) ||
+            !SqliteSchema.Columns(db, "events").IsSupersetOf(["id", "task", "phase", "target", "state", "attempts", "turn", "started", "history_matches"]))
+            throw new InvalidOperationException("无法识别 P0 验收数据库结构。");
+    }
+
+    private void Initialize(bool create)
+    {
+        InitializeSchema(version =>
         {
+            // 旧库恢复只补版本。重新生成挑战、凭据或投递事件会破坏原来的验收和认领状态。
+            if (!create)
+            {
+                if (version == 0 && Read("PRAGMA table_info(events)", row => row.GetString(1)).Count == 0)
+                    throw new InvalidOperationException("无法恢复未初始化的 P0 验收数据库。");
+                return;
+            }
             Exec("""
                 CREATE TABLE windows(name TEXT PRIMARY KEY, session TEXT UNIQUE, marker TEXT NOT NULL, model TEXT, grant_hash TEXT);
                 CREATE TABLE tasks(id TEXT PRIMARY KEY, origin TEXT NOT NULL, worker TEXT NOT NULL, challenge TEXT NOT NULL,

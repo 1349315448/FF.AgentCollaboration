@@ -1,11 +1,14 @@
+// @ts-check
 // Older Copilot versions paint this instruction in the composer. A normal draft can
 // contain the identical text, so help text alone is insufficient even with the caret at Home.
 const helpText = "Type @ to mention files, # for issues/PRs, / for commands, or ? for shortcuts".replace(/\s/g, "");
 
+/** @param {string} text */
 export function matchesCopilotHint(text) {
   return text.replace(/\s/g, "") === helpText;
 }
 
+/** @param {import("../services/promptScreen").PromptScreen} term @param {string[]} lines @param {number} row @param {number} bottom */
 export function isCopilotPlaceholder(term, lines, row, bottom) {
   const buffer = term.buffer.active;
   const prompt = lines.slice(row, bottom).map(line => line.replace(/^[>❯│┃]\s?/, ""));

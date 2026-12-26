@@ -32,7 +32,7 @@ internal sealed partial class WorkbenchStore
                 throw new WorkbenchError("单次发送的附件总量不得超过 20 MiB，Markdown 仍限 1 MiB");
             var bytes = new byte[(int)file.Length];
             file.ReadExactly(bytes);
-            ValidatePeerBytes(name, bytes);
+            PeerFileRepository.ValidatePeerBytes(name, bytes);
             attachments.Add(new(Guid.NewGuid().ToString("N"), name, bytes));
         }
         string body = messageId == null ? WorkbenchInput.Text(text, "消息", 8000) : "补充附件";
@@ -60,90 +60,27 @@ internal sealed partial class WorkbenchStore
         return new { id, status = status == "pending" ? "queued" : status };
     }
 
-    internal List<PeerAttachmentApproval> AttachmentApprovals() => Read("""
-        SELECT o.id,w.id,w.name,r.agent||' · '||r.name,
-            (SELECT json_group_array(name) FROM fed_send_file f WHERE f.dispatch=o.id),o.attach_to
-        FROM fed_outbox o JOIN fed_remote r ON r.id=o.remote JOIN windows w ON w.id=o.window_id AND w.closed=0
-        WHERE o.state='awaiting_user' ORDER BY o.rowid
-        """, r => new PeerAttachmentApproval(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3),
-        JsonSerializer.Deserialize<string[]>(r.GetString(4))!, Optional(r,5)));
+    internal List<PeerAttachmentApproval> AttachmentApprovals() =>
+        ReadSnapshot(() => new PeerAttachmentRepository(Db).AttachmentApprovals());
 
     internal bool AttachmentPermission(string window) =>
-        Read("SELECT 1 FROM fed_attachment_right WHERE window=$p0", _ => true, window).Any();
+        ReadSnapshot(() => new PeerAttachmentRepository(Db).AttachmentPermission(window));
 
     internal void RevokeAttachmentPermission(string window) =>
-        Exec("DELETE FROM fed_attachment_right WHERE window=$p0", Window(WorkbenchInput.Id(window)).Id);
+        Atomic(() => new PeerAttachmentRepository(Db).RevokeAttachmentPermission(window));
 
-    internal void DecideAttachment(string request, string action) => Atomic(() =>
-    {
-        string id = WorkbenchInput.Id(request);
-        var item = AttachmentApprovals().FirstOrDefault(entry => entry.Id == id)
-            ?? throw new WorkbenchError("附件请求已处理", WorkbenchFailure.Conflict);
-        if (action == "reject")
-        {
-            Exec("UPDATE fed_outbox SET state='rejected' WHERE id=$p0", id);
-            Exec("DELETE FROM fed_send_file WHERE dispatch=$p0", id);
-            return;
-        }
-        if (action is not ("once" or "always")) throw new WorkbenchError("请选择授权方式");
-        if (action == "always") Exec("INSERT OR IGNORE INTO fed_attachment_right VALUES($p0)", item.AgentId);
-        Exec("UPDATE fed_outbox SET state='pending' WHERE id=$p0", id);
-    });
+    internal void DecideAttachment(string request, string action) =>
+        Atomic(() => new PeerAttachmentRepository(Db).DecideAttachment(request, action));
 
     internal List<OutgoingAttachment> OutgoingAttachments(string dispatch) =>
-        Read("SELECT id,name,CASE WHEN disk_size IS NULL THEN content END,temporary FROM fed_send_file WHERE dispatch=$p0 ORDER BY rowid",
-            r => new OutgoingAttachment(r.GetString(0),r.GetString(1),r.IsDBNull(2)?null:(byte[])r[2],r.GetBoolean(3)), dispatch);
+        ReadSnapshot(() => new PeerAttachmentRepository(Db).OutgoingAttachments(dispatch));
 
-    private string[] BindAttachments(PeerGrant grant, string dispatch, string original, string local, string[] ids)
-    {
-        if (ids.Length == 0) return [];
-        if (!grant.AllowUpload) throw new FederationException(403, "upload_disabled");
-        return ids.Select(file =>
-        {
-            string path = BindPeerFile(grant.Id, file, dispatch);
-            Exec("INSERT OR IGNORE INTO fed_attachment VALUES($p0,$p1,$p2,$p3)", dispatch, file, original, local);
-            return path;
-        }).ToArray();
-    }
+    private object ReceiveSupplement(PeerGrant grant, PeerMessage input, string? sender) =>
+        Atomic(() => new PeerAttachmentRepository(Db).ReceiveSupplement(grant, input, sender));
 
-    private object ReceiveSupplement(PeerGrant grant, PeerMessage input, string? sender)
-    {
-        string original = WorkbenchInput.Id(input.AttachTo);
-        if (input.Id == original) throw new FederationException(409, "file_parent_conflict");
-        string local = Read("""
-            SELECT i.local FROM fed_incoming i JOIN fed_request r ON r.id=i.request AND r.grant_id=i.grant_id
-            WHERE i.grant_id=$p0 AND i.request=$p1 AND r.sender IS $p2
-            """, r => r.GetString(0), grant.Id, original, sender).SingleOrDefault() ??
-            throw new FederationException(403, "file_parent_unavailable");
-        var prior = Read("SELECT local,file FROM fed_attachment WHERE dispatch=$p0 AND original=$p1 ORDER BY file",
-            r => (r.GetString(0), r.GetString(1)), input.Id, original);
-        if (prior.Count != 0)
-        {
-            if (prior.Any(item => item.Item1 != local) ||
-                !prior.Select(item => item.Item2).SequenceEqual(input.AttachmentIds!.Order(StringComparer.Ordinal)))
-                throw new FederationException(409, "attachment_id_conflict");
-            return new { input.Id, status = "accepted", permissionMode = grant.PermissionMode };
-        }
-        var paths = BindAttachments(grant, input.Id, original, local, input.AttachmentIds!);
-        var existing = Preview(local).Files;
-        Exec("UPDATE inbox SET files=$p1 WHERE id=$p0", local,
-            JsonSerializer.Serialize(existing.Concat(paths).Distinct(StringComparer.OrdinalIgnoreCase)));
-        return new { input.Id, status = "accepted", permissionMode = grant.PermissionMode };
-    }
+    internal object MailAttachments(long seq) =>
+        ReadSnapshot(() => new PeerAttachmentRepository(Db).MailAttachments(seq));
 
-    internal object MailAttachments(long seq) => Read("""
-        SELECT f.id,f.name,f.size FROM fed_mail m JOIN fed_attachment a ON a.local=m.task_id JOIN fed_file f ON f.id=a.file
-        WHERE m.seq=$p0 AND m.kind='incoming' ORDER BY a.rowid
-        """, r => new { id=r.GetString(0), name=r.GetString(1), bytes=r.GetInt64(2) }, seq);
-
-    internal (string Name,Stream Content) MailAttachment(long seq, string id)
-    {
-        var found = Read("""
-            SELECT f.name,f.relative FROM fed_mail m JOIN fed_attachment a ON a.local=m.task_id JOIN fed_file f ON f.id=a.file
-            WHERE m.seq=$p0 AND m.kind='incoming' AND f.id=$p1 AND (f.expires_at IS NULL OR f.expires_at>unixepoch())
-            """, r => (r.GetString(0), r.GetString(1)), seq, WorkbenchInput.Id(id)).SingleOrDefault();
-        if (found.Item1 == null) throw new FederationException(404, "file_expired");
-        var path = PeerPath(found.Item2);
-        return (found.Item1,ProjectFileBrowser.OpenVerified(path));
-    }
+    internal (string Name,Stream Content) MailAttachment(long seq, string id) =>
+        ReadSnapshot(() => new PeerAttachmentRepository(Db).MailAttachment(seq, id));
 }

@@ -1,7 +1,8 @@
+import { voiceLayoutChanged, voiceSettingsChanged } from "../store/voiceActivity";
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from "react";
 import {createPortal} from "react-dom";
 import {request} from "../services/api";
-import {pageId,fullControlWorkbench} from "../services/workbenchPage";
+import { pageId,fullControlWorkbench, onPageRetired, beforePrivacyLock, onPrivacyUnlocked } from "../services/workbenchPage";
 import type {StepStatus} from "../services/voiceQueue";
 import {callVoice,type RecallState} from "../services/voiceSession";
 import type {Composition} from "../services/voiceEditor";
@@ -114,8 +115,7 @@ export function VoiceControl({settings}:{settings:boolean}){
   useEffect(()=>{
     function layout(){setSlot(document.getElementById("voice-tools-slot"));}
     layout();
-    window.addEventListener("ff:voice-layout",layout);
-    return ()=>window.removeEventListener("ff:voice-layout",layout);
+    return voiceLayoutChanged.subscribe(layout);
   },[]);
   useEffect(()=>{
     if(!fullControlWorkbench)return;
@@ -145,22 +145,22 @@ export function VoiceControl({settings}:{settings:boolean}){
     let locked=false;
     function lock(){locked=true;seq++;enable(false);setInput(false);close();}
     function unlock(){if(locked){locked=false;refresh();}}
-    window.addEventListener("ff:page-retired",lock);
-    // main.tsx unmounts the workbench synchronously in its bubble listener.
-    window.addEventListener("ff:privacy-locked",lock,true);
-    window.addEventListener("ff:privacy-unlocked",unlock);
+    const releaseOnPageRetired=onPageRetired(lock);
+    // Release the microphone before main.tsx synchronously unmounts the workbench.
+    const releaseBeforePrivacyLock=beforePrivacyLock(lock);
+    const releaseOnPrivacyUnlocked=onPrivacyUnlocked(unlock);
     if(el)observer.observe(el,{attributes:true,attributeFilter:["data-state"]});
     refresh();
-    window.addEventListener("ff:voice-settings",changed);
+    const releaseSettings=voiceSettingsChanged.subscribe(changed);
     document.addEventListener("visibilitychange",visibility);
     window.addEventListener("pagehide",close,true);
     window.addEventListener("offline",close);
     return ()=>{
       seq++;call.current?.cancel();observer.disconnect();
-      window.removeEventListener("ff:page-retired",lock);
-      window.removeEventListener("ff:privacy-locked",lock,true);
-      window.removeEventListener("ff:privacy-unlocked",unlock);
-      window.removeEventListener("ff:voice-settings",changed);
+      releaseOnPageRetired();
+      releaseBeforePrivacyLock();
+      releaseOnPrivacyUnlocked();
+      releaseSettings();
       document.removeEventListener("visibilitychange",visibility);
       window.removeEventListener("pagehide",close,true);
       window.removeEventListener("offline",close);

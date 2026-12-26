@@ -115,6 +115,17 @@ const server=createServer((request,response)=>{
   const browser=await chromium.launch({executablePath:process.env.CHROME_PATH});
   try {
     const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true});
+    // Observe actual SSE arrival, without depending on an implementation-specific UI event.
+    await page.addInitScript(()=>{
+      const Native=window.EventSource;
+      window.EventSource=class extends Native{
+        constructor(url,options){
+          super(url,options);
+          if(new URL(url,location.href).pathname==="/api/events")
+            this.addEventListener("message",()=>{window.fixtureMessages=(window.fixtureMessages||0)+1;});
+        }
+      };
+    });
     const errors=[];
     page.on("pageerror",error=>errors.push(error.message));
     page.setDefaultTimeout(7000);
@@ -164,12 +175,19 @@ const server=createServer((request,response)=>{
     }
     const first=await nextResponse("initial");
     assert(await mask.isVisible());
-    await frame.locator("body").evaluate(()=>{
-      window.addEventListener("ff:state-changed",()=>{document.body.dataset.fixtureNotified="true";},{once:true});
-    });
+    const frameBody=frame.locator("body");
+    async function notify(){
+      const count=await frameBody.evaluate(()=>window.fixtureMessages);
+      event();
+      // The cold-start iframe can still be hidden and have no animation frames.
+      for(let i=0;i<100;i++){
+        if(await frameBody.evaluate(()=>window.fixtureMessages)>count)return;
+        await page.waitForTimeout(40);
+      }
+      throw Error("no SSE received; prior messages="+count+", server streams="+clients.size);
+    }
     holdSnapshot=true;
-    event();
-    await frame.locator('body[data-fixture-notified="true"]').waitFor({state:"attached"});
+    await notify();
     json(first,[message(1,"首轮较旧的数据")]);
     const trailing=await nextResponse("trailing update");
     assert(await mask.isVisible(),"the older response withdrew the loading mask");
@@ -178,7 +196,7 @@ const server=createServer((request,response)=>{
     await frame.getByText("首屏最新消息",{exact:true}).waitFor({state:"attached"});
     assert(await mask.isVisible(),"the chat was ready but a workbench snapshot was still pending");
     // Another SSE arrives after the chat queue drained, while the snapshot is still pending.
-    await frame.locator("body").evaluate(()=>window.dispatchEvent(new Event("ff:state-changed")));
+    await notify();
     holdSnapshot=false;
     latestSnapshot();
     snapshots.splice(0).forEach(send=>send());
@@ -191,6 +209,7 @@ const server=createServer((request,response)=>{
     await input.fill("未发送草稿");
 
     holdSnapshot=true;
+    const beforeReuse=subscriptions;
     await page.evaluate(()=>{void window.testReconnect();});
     const sendState=await nextResponse("reused state",snapshots);
     assert(!(await mask.isVisible()),"warm reconnect does not cover the existing document");
@@ -210,6 +229,7 @@ const server=createServer((request,response)=>{
     json(retry,[message(3,"重连后的新消息")]);
     await frame.getByText("重连后的新消息",{exact:true}).waitFor();
     assert.equal(await input.inputValue(),"未发送草稿");
+    assert.equal(subscriptions,beforeReuse+1,"one new event stream per reused iframe");
     await frame.locator(".activity-toggle.activity-small").click();
     await frame.locator(".activity-shade").waitFor();
     await frame.locator(".mobile-navigation").getByText("成员与终端",{exact:true}).click();
