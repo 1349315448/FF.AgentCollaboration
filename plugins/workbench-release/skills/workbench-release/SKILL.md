@@ -23,7 +23,7 @@ FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --s
 
 在「设置 → 插件管理 → 已安装」打开当前项目的「操作授权」，选定配置和窗口，分别核对每个操作。未勾选的操作每次询问。授权参数可变，涉及签名、推送和发布时只选受信任的运维窗口。在「已授权」中按配置、窗口和用途搜索，暂停保留选择，撤销删除选择。一次批准计划不会新增长期授权。升级插件后重新核对。
 
-工作台发布插件 1.2.0 和 1.3.0 使用工作台网关 `call_plugin_tool`，传 `pluginId=ff-workbench-release`、`server=workbench-release`、`tool=release_plan`。参数示例仅供预检。
+工作台发布插件 1.2.0、1.3.0 和 1.3.1 使用工作台网关 `call_plugin_tool`，传 `pluginId=ff-workbench-release`、`server=workbench-release`、`tool=release_plan`。参数示例仅供预检。`notes` 须为 1–1000 字符、无首尾空白与控制字符（含 U+0080–U+009F 与 BOM），且至少含 2 个汉字（BMP 基本区或扩展 A 区）。
 
 ```json
 {"product":"workbench","version":"1.2.3","notes":"修复问题","steps":"package_local,sign_offline,sign_online"}
@@ -38,7 +38,7 @@ FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --s
 
 ## 清理 GitHub 历史发布
 
-清理 GitHub 历史发布须使用配套宿主和发布插件 1.3.0。通过 `call_plugin_tool` 调 `ff-workbench-release` 的 `workbench-release` 服务、`clean_github_releases` 工具。`workbenchMin`、`signalingMin` 分别指定工作台、信令最低保留版本，至少填一项，含本版，未填的产品全部保留。先预览，再经用户明确要求以原参数附加 `planId` 申请一张汇总卡。逐次确认，不走长期授权。拒绝、变化或失败即停，结果不明先核实，禁止自动重试。只删所列 Release 及附件，不删标签、源码或本地文件。
+清理 GitHub 历史发布须使用配套宿主和发布插件 1.3.0 或 1.3.1。通过 `call_plugin_tool` 调 `ff-workbench-release` 的 `workbench-release` 服务、`clean_github_releases` 工具。`workbenchMin`、`signalingMin` 分别指定工作台、信令最低保留版本，至少填一项，含本版，未填的产品全部保留。先预览，再经用户明确要求以原参数附加 `planId` 申请一张汇总卡。逐次确认，不走长期授权。拒绝、变化或失败即停，结果不明先核实，禁止自动重试。只删所列 Release 及附件，不删标签、源码或本地文件。
 
 例如合并预览传 `{"workbenchMin":"1.3.10","signalingMin":"1.0.20"}`。只清工作台则仅传 `{"workbenchMin":"1.3.10"}`。复用当前项目和窗口的 `RELEASE_REPO` 与托管 `GITHUB_TOKEN`，不传仓库、URL、发布 ID 或凭据。插件自动分页，按数字段比较 `v` 和 `signaling-v` 正式版本。始终保留 GitHub Latest、每个产品的最高正式版、草稿、预发布、桌面壳、其他标签、不可变及附件上传未完成的发布。
 

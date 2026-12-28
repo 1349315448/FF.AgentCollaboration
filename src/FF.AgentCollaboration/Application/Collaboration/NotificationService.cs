@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace FF.AgentCollaboration.Application;
 
-internal sealed record OfflineNotice(string? Kind,string? Title,string? Summary,string? DedupeKey=null);
+internal sealed record OfflineNotice(string? Kind,string? Title,string? Summary,string? DedupeKey=null,string? TaskId=null);
 internal sealed record NotificationDelivery(bool Sent,string? Reason=null);
 internal delegate Task<NotificationDelivery> NotificationSender(string title,string summary,CancellationToken ct);
 
@@ -33,7 +33,14 @@ internal sealed class NotificationService(WorkbenchStartup startup,WorkbenchEven
             throw new WorkbenchError("邮件通知类型无效");
         string title = WorkbenchInput.Text(notice.Title,"邮件主题",120).ReplaceLineEndings(" ");
         string summary = WorkbenchInput.Text(notice.Summary,"邮件摘要",1000);
+        CompliancePolicy.RequireNoPlaintextSecret(title,"title","邮件未发送");
+        CompliancePolicy.RequireNoPlaintextSecret(summary,"summary","邮件未发送");
         string? dedupeKey = notice.DedupeKey == null ? null : WorkbenchInput.Text(notice.DedupeKey,"通知去重键",120);
+        string? taskId = notice.TaskId == null ? null : WorkbenchInput.Text(notice.TaskId,"taskId",32);
+        CompliancePolicy.RequireNoPlaintextSecret(dedupeKey,"dedupeKey","邮件未发送");
+        CompliancePolicy.RequireNoPlaintextSecret(taskId,"taskId","邮件未发送");
+        using (var checkDb = new WorkbenchStore(startup.Root))
+            checkDb.VerifyEmailTaskBinding(topic,notice.Kind,taskId,dedupeKey);
         var send=channel.Prepare();
         if (send==null) return new(false,"not_configured");
         if (events.HasUnlockedPage) return new(false,"ui_active");

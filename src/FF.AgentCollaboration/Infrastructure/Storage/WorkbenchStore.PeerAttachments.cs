@@ -36,6 +36,7 @@ internal sealed partial class WorkbenchStore
             attachments.Add(new(Guid.NewGuid().ToString("N"), name, bytes));
         }
         string body = messageId == null ? WorkbenchInput.Text(text, "消息", 8000) : "补充附件";
+        CompliancePolicy.RequireNoPlaintextSecret(body, "message", "附件未发送");
         string id = Guid.NewGuid().ToString("N");
         string status = "";
         Atomic(() =>

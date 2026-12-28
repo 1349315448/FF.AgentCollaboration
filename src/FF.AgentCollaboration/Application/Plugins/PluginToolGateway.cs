@@ -105,9 +105,9 @@ internal sealed partial class PluginToolGateway(WorkbenchStartup startup,Workben
             var fields=PluginToolPolicy.Fields(context.Plugin,context.Window,server,call.Tool,call.Arguments,targetDigest,approval.Expiry);
             bool planOnly=PlanPlugin(context.Plugin)&&ReleaseInputs.Operations.Contains(call.Tool);
             bool remember=!planOnly && db.OperationsEnabled(context.Project,call.Plugin);
-            id=db.RequestUserConfirmation(grant,(_,_,_)=>new(ConfirmationKind,"确认插件操作",
+            id=db.RequestUserConfirmation(grant,null,null,null,(_,_,_)=>new(ConfirmationKind,"确认插件操作",
                 planOnly ? "仅允许本次预检。长期授权请使用插件管理。" : remember ? "请核对本次调用的参数和目标。" : "始终允许已关闭，批准后执行一次。",
-                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields,PluginId:call.Plugin){CanRemember=remember,Operation=operation});
+                ConfirmLabel:remember?"仅允许本次":"确认并执行",RejectLabel:"拒绝",Fields:fields,PluginId:call.Plugin){CanRemember=remember,Operation=operation}).Id;
             pending.Add(id,approval);
             events.Changed();
         }

@@ -20,25 +20,35 @@ internal static class HandoffService
             throw new WorkbenchError("请用 replyTo 指定回信对应的 MSG_ID");
         if (target == InboxItem.ChatUserAddress)
             return state.PostToUserChat(grant,replyTo,message,[],null,finalReply ?? true,sameTopicOnly:true);
-        return state.Send(grant,target,message,[],null,null,false,replyTo,finalReply ?? true,
+        var sent=state.Send(grant,target,message,[],null,null,false,replyTo,finalReply ?? true,
             InboxItem.ValidateReplyPolicy(replyPolicy),sameTopicOnly:true);
+        return sent with { ComplianceWarning = CompliancePolicy.MessageNoiseWarning(message, toUser: false) };
     }
 
     internal static object Broadcast(WorkbenchStore state, string grant, string? text, string? document, string[] files,
         string? hint, string[] externalTargets, string? replyPolicy)
     {
-        var local = state.PostAgentChat(grant,[],Message(text,document,files),files,document,NormalizeHint(hint),
+        string body = Message(text,document,files);
+        var local = state.PostAgentChat(grant,[],body,files,document,NormalizeHint(hint),
             allMembers:true,external:externalTargets.Select(WorkbenchInput.Id).ToArray(),replyPolicy:replyPolicy);
-        return DeliveryList(local);
+        return DeliveryList(local, CompliancePolicy.MessageNoiseWarning(body, toUser: false));
     }
 
     internal static object SendGroup(WorkbenchStore state, string grant, string[] targets, string? text, string? document,
-        string[] files, string? hint, bool supersede, string? replyPolicy) => DeliveryList(state.PostAgentChat(grant, targets.Select(target =>
-            WorkbenchInput.Text(target,"收件 Agent",160)).ToArray(),Message(text,document,files),files,document,NormalizeHint(hint),
-            allMembers:false,external:[],supersede:supersede,replyPolicy:replyPolicy));
+        string[] files, string? hint, bool supersede, string? replyPolicy)
+    {
+        string body = Message(text,document,files);
+        var items = state.PostAgentChat(grant, targets.Select(target =>
+            WorkbenchInput.Text(target,"收件 Agent",160)).ToArray(),body,files,document,NormalizeHint(hint),
+            allMembers:false,external:[],supersede:supersede,replyPolicy:replyPolicy);
+        return DeliveryList(items, CompliancePolicy.MessageNoiseWarning(body, toUser: false));
+    }
 
-    private static object DeliveryList(InboxItem[] items) =>
-        new { deliveries = items.Select(item => new { item.Id, item.Target, status = "queued" }).ToArray() };
+    private static object DeliveryList(InboxItem[] items, string? warning = null)
+    {
+        var deliveries = items.Select(item => new { item.Id, item.Target, status = "queued" }).ToArray();
+        return warning == null ? new { deliveries } : new { deliveries, warning };
+    }
 
     internal static InboxItem Send(WorkbenchStore state, string grant, string? targetValue, string? messageValue,
         string? documentValue, string? resendValue, string[] files, string? hint, bool supersedePrevious, string? replyTo=null, bool? finalReply=null, string? replyPolicy=null)
@@ -62,9 +72,10 @@ internal static class HandoffService
                 throw new WorkbenchError("回复工作台用户时请关联 MSG_ID；主动交付时请附上文件或网址");
             return state.PostToUserChat(grant,replyTo,message,files,documentValue,finalReply ?? true);
         }
-        return state.SendGroupCollaboration(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply,replyPolicy)
+        var sent=state.SendGroupCollaboration(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply,replyPolicy)
             ?? state.SendFederated(grant,target,message,files,documentValue,hint,supersedePrevious,replyTo,finalReply,replyPolicy)
             ?? state.Send(grant, target, message, files, hint, documentValue, supersedePrevious,replyTo,finalReply??true,replyPolicy);
+        return sent with { ComplianceWarning = CompliancePolicy.MessageNoiseWarning(message, toUser: false) };
     }
 
     private static bool HasDeliveryLink(string message) =>
@@ -75,13 +86,18 @@ internal static class HandoffService
     private static string Message(string? text, string? document, string[] files)
     {
         if (files.Length > 20) throw new WorkbenchError("一次最多附带 20 个文件");
-        return WorkbenchInput.Text(text, document == null ? "消息" : "文档摘要", document == null ? 120_000 : 500);
+        string message = WorkbenchInput.Text(text, document == null ? "消息" : "文档摘要", document == null ? 120_000 : 500);
+        CompliancePolicy.RequireNoPlaintextSecret(message, document == null ? "message" : "summary", "消息未发送");
+        return message;
     }
 
     private static string? NormalizeHint(string? hint)
     {
         hint = hint?.Trim();
         if (string.IsNullOrEmpty(hint) || hint.Equals("false", StringComparison.OrdinalIgnoreCase)) return null;
-        return hint.Equals("true", StringComparison.OrdinalIgnoreCase) ? ReturnHint : WorkbenchInput.Text(hint, "回送提示", 1_000);
+        if (hint.Equals("true", StringComparison.OrdinalIgnoreCase)) return ReturnHint;
+        string value = WorkbenchInput.Text(hint, "回送提示", 1_000);
+        CompliancePolicy.RequireNoPlaintextSecret(value, "autoReturnHint", "消息未发送");
+        return value;
     }
 }

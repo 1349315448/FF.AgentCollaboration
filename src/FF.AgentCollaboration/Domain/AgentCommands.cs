@@ -68,7 +68,8 @@ internal static class AgentCommands
                 {
                     kind = new { type = "string", @enum = new[] { "decision_needed", "confirmation_card", "task_completed", "blocked" } },
                     title = new { type = "string", maxLength = 120 }, summary = new { type = "string", maxLength = 1000 },
-                    dedupeKey = new { type = "string", maxLength = 120 }
+                    dedupeKey = new { type = "string", maxLength = 120 },
+                    taskId = new { type = "string", maxLength = 32, description = "Optional user task MSG_ID bound to task_completed notifications." }
                 },
                 required = new[] { "kind", "title", "summary" }, additionalProperties = false
             }
@@ -96,6 +97,7 @@ internal static class AgentCommands
                     pluginId = new { type = "string", maxLength = 64 },
                     deleteData = new { type = "boolean", description = "Delete plugin data when uninstalling. Defaults to false." },
                     targetWindowId = new { type = "string", description = "Full ID of a writable local window in the current group. Defaults to yourself." },
+                    requestId = new { type = "string", maxLength = 64, description = "Optional idempotency key (1-64 ASCII letters, digits, '-' or '_'). Same key + same payload returns the existing card status; different payload conflicts." },
                     schedule = new { type="object", properties=new {
                         name=new {type="string",maxLength=120}, target=new {type="string",description="Exact local Agent window ID in the current group."},
                         kind=new {type="string",@enum=new[] {"once","interval","cron"}}, message=new {type="string",maxLength=6000},

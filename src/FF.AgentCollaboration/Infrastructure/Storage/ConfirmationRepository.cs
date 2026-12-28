@@ -6,16 +6,41 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed class ConfirmationRepository(StoreSession db)
 {
-    internal string RequestUserConfirmation(string grant, Func<AgentWindow,string,string,UserConfirmationRequest> freeze)
+    internal (string Id, string Status, bool Reused) RequestUserConfirmation(string grant, string? requestId, string? inputHash,
+        Action<AgentWindow,string>? authorize, Func<AgentWindow,string,string,UserConfirmationRequest> freeze)
     {
         string id = Guid.NewGuid().ToString("N");
         var caller = new WindowRepository(db).Caller(grant);
         if (new PeerAccessRepository(db).DedicatedReader(caller.Id))
             throw new WorkbenchError("专用审阅终端不能申请本机确认", WorkbenchFailure.Forbidden);
         var topic = new TopicRepository(db).Topic(caller.TopicId);
-        var frozen = freeze(caller,topic.Project,id);
+        authorize?.Invoke(caller, topic.Project);
+        // 在冻结/暂存（例如插件安装占用 8 张容量上限）前先查幂等记录，避免重试产生孤立快照或误报容量已满。
+        if (requestId != null && inputHash != null)
+        {
+            var existing = db.Read("""
+                SELECT r.payload_hash, r.confirmation_id, c.status
+                FROM confirmation_requests r LEFT JOIN user_confirmations c ON c.id=r.confirmation_id
+                WHERE r.topic=$p0 AND r.requester=$p1 AND r.request_id=$p2
+                """, row => (Hash: row.GetString(0), Id: row.GetString(1), Status: Optional(row, 2) ?? "unknown"),
+                caller.TopicId, caller.Id, requestId).SingleOrDefault();
+            if (existing.Id != null)
+            {
+                if (!string.Equals(existing.Hash, inputHash, StringComparison.Ordinal))
+                    throw CompliancePolicy.CardError("CARD_REQUEST_ID_CONFLICT", "requestId",
+                        "该请求号已用于不同内容的确认卡片", "更换新的 requestId 或保持原请求参数不变",
+                        WorkbenchFailure.Conflict);
+                return (existing.Id, existing.Status, true);
+            }
+        }
+        var frozen = freeze(caller,topic.Project,id) with { RequestId = requestId };
         WriteConfirmation(id,ChatPostRepository.ChatOrigin.From(caller),topic.Project,frozen);
-        return id;
+        if (requestId != null && inputHash != null)
+            db.Exec("""
+                INSERT INTO confirmation_requests(topic,requester,request_id,payload_hash,confirmation_id)
+                VALUES($p0,$p1,$p2,$p3,$p4)
+                """, caller.TopicId, caller.Id, requestId, inputHash, id);
+        return (id, "pending", false);
     }
 
     internal string RequestPluginSecret(string topicId,UserConfirmationRequest request)

@@ -43,19 +43,30 @@ internal static class AgentOperations
             case CollaborationTools.RequestUserConfirmation:
                 var confirmation = input.Deserialize<UserConfirmationRequest>(KnowledgeJson)
                     ?? throw new WorkbenchError("缺少确认卡片参数");
+                var requestId = CompliancePolicy.CheckCardRequestId(confirmation.RequestId);
+                CompliancePolicy.RequireCardSecrets(confirmation);
                 // Kind-specific builders reconstruct the card. Preserve the same validated warning for all of them.
                 var riskNote = string.IsNullOrWhiteSpace(confirmation.RiskNote)
-                    ? null : WorkbenchInput.Text(confirmation.RiskNote,"风险说明",1000);
-                return JsonSerializer.Serialize(new
-                {
-                    id = state.RequestUserConfirmation(grant,(window,project,confirmationId)=>(confirmation.Kind switch {
-                        "secret_create" => SecretVault.SecretCard(state,window,confirmation),
-                        "schedule_create" => TaskSchedulerService.Card(state,window,confirmation),
-                        "plugin_install" or "plugin_uninstall" or "plugin_grant" => PluginService.Card(state,window,confirmation,confirmationId),
-                        _ => ConfirmationExecution.Validate(confirmation,project)
-                    }) with { RiskNote = riskNote }),
-                    status = "pending"
-                });
+                    ? null : CompliancePolicy.CheckCardText("riskNote",confirmation.RiskNote,1000);
+                string? requestHash = requestId == null ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                    JsonSerializer.SerializeToUtf8Bytes(new {
+                        project = state.LogicalProject(caller.Project),
+                        request = confirmation with { RequestId = null, RiskNote = riskNote }
+                    }, KnowledgeJson)));
+                var (cardId, cardStatus, reused) = state.RequestUserConfirmation(grant,requestId,requestHash,
+                    (window,_) => {
+                        if (confirmation.Kind == "secret_create" && confirmation.PluginId == null)
+                            SecretVault.RequireAgent(state,window,manage:true);
+                    },
+                    (window,project,confirmationId)=>(confirmation.Kind switch {
+                    "secret_create" => SecretVault.SecretCard(state,window,confirmation),
+                    "schedule_create" => TaskSchedulerService.Card(state,window,confirmation),
+                    "plugin_install" or "plugin_uninstall" or "plugin_grant" => PluginService.Card(state,window,confirmation,confirmationId),
+                    _ => ConfirmationExecution.Validate(confirmation,project)
+                }) with { RiskNote = riskNote });
+                return reused
+                    ? JsonSerializer.Serialize(new { id = cardId, status = cardStatus, reused = true })
+                    : JsonSerializer.Serialize(new { id = cardId, status = cardStatus });
             case CollaborationTools.ListSecrets:
                 return JsonSerializer.Serialize(SecretVault.AgentCatalog(state,caller),KnowledgeJson);
             case CollaborationTools.ListSchedules:
@@ -268,7 +279,15 @@ internal static class AgentOperations
         input["autoReturnHint"] is JsonValue value && value.TryGetValue<bool>(out var reply)
             ? reply.ToString() : (string?)input["autoReturnHint"];
 
-    private static string Queued(InboxItem delivery) =>
-        delivery.QueueHint == null ? JsonSerializer.Serialize(new { id = delivery.Id, status = delivery.State == "delivered" ? "delivered" : "queued", document = delivery.Document })
-        : JsonSerializer.Serialize(new { id = delivery.Id, status = "queued", document = delivery.Document, hint = delivery.QueueHint });
+    private static string Queued(InboxItem delivery)
+    {
+        string status = delivery.State == "delivered" ? "delivered" : "queued";
+        if (delivery.QueueHint == null && delivery.ComplianceWarning == null)
+            return JsonSerializer.Serialize(new { id = delivery.Id, status, document = delivery.Document });
+        if (delivery.ComplianceWarning == null)
+            return JsonSerializer.Serialize(new { id = delivery.Id, status = "queued", document = delivery.Document, hint = delivery.QueueHint });
+        if (delivery.QueueHint == null)
+            return JsonSerializer.Serialize(new { id = delivery.Id, status, document = delivery.Document, warning = delivery.ComplianceWarning });
+        return JsonSerializer.Serialize(new { id = delivery.Id, status = "queued", document = delivery.Document, hint = delivery.QueueHint, warning = delivery.ComplianceWarning });
+    }
 }

@@ -84,10 +84,18 @@ async function packageFiles(directory, repo, version, product = 'workbench') {
   }));
 }
 
+const RELEASE_NOTES_MAX = 1000;
+const RELEASE_NOTES_MIN_HAN = 2;
+
 function notesText(notes) {
-  assert(typeof notes === 'string' && notes.trim().length <= 8000 && /\p{Script=Han}/u.test(notes),
-    '请填写 8000 字符以内、可读的中文发布说明');
-  return notes.trim();
+  assert(typeof notes === 'string' && notes.length > 0 && !/^[\s\ufeff]|[\s\ufeff]$/.test(notes) && !/[\x00-\x1f\x7f-\x9f]/.test(notes),
+    `[RELEASE_NOTES_INVALID] notes：发布说明为空、含首尾空白或控制字符。修复：填写不含控制字符与首尾空白的中文发布说明（1–${RELEASE_NOTES_MAX} 字符，至少 ${RELEASE_NOTES_MIN_HAN} 个汉字）；未生成清单。`);
+  assert(notes.length <= RELEASE_NOTES_MAX,
+    `[RELEASE_NOTES_INVALID] notes：当前 ${notes.length}/${RELEASE_NOTES_MAX} 字符。修复：精简至 ${RELEASE_NOTES_MAX} 字符以内且保留至少 ${RELEASE_NOTES_MIN_HAN} 个汉字；未生成清单。`);
+  const hanCount = (notes.match(/[\u3400-\u4dbf\u4e00-\u9fff]/g) || []).length;
+  assert(hanCount >= RELEASE_NOTES_MIN_HAN,
+    `[RELEASE_NOTES_INVALID] notes：当前仅含 ${hanCount}/${RELEASE_NOTES_MIN_HAN} 个汉字。修复：补充简洁可读的中文发布说明（至少 ${RELEASE_NOTES_MIN_HAN} 个汉字）；未生成清单。`);
+  return notes;
 }
 
 function decodeEnvelope(raw) {

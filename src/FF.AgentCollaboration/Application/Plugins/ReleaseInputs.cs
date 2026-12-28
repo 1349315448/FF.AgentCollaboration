@@ -45,8 +45,8 @@ internal sealed class ReleaseInputs
         Steps=Text(args,"steps").Split(',');
         if(!Regex.IsMatch(Version,@"\A(0|[1-9][0-9]{0,8})(\.(0|[1-9][0-9]{0,8})){2,3}\z")||
            !Regex.IsMatch(Repo,@"\A[a-zA-Z0-9-]{1,39}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}\z")||
-           Notes!=Notes.Trim()||Notes.Length>1000||!Regex.IsMatch(Notes,@"[\u4e00-\u9fff]")||Notes.Any(char.IsControl)||
            Product is not ("workbench" or "signaling")||!Operations.Where(Steps.Contains).SequenceEqual(Steps))throw Invalid();
+        CompliancePolicy.CheckReleaseNotes(Notes, WorkbenchFailure.Conflict);
         package=Steps.Contains("package_local");
         bool signaling=Product=="signaling";
         bool publish=Steps.Any(x=>x.StartsWith("publish_"));

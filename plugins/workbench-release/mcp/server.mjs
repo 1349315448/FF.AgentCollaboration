@@ -17,7 +17,7 @@ function planned(product,args) {
   return publish({...args,directory:planDirectory(product,args.version)});
 }
 
-await serve('workbench-release', '1.3.0', {
+await serve('workbench-release', '1.3.1', {
   clean_github_releases: tool('盘点绑定仓库的历史发布。至少填写一种最低保留版（含），不填的产品不动。提交原参数及 planId 申请一次确认，不删 Git 标签。', {
     workbenchMin:version, signalingMin:version, planId:text,
   }, [], cleanHistory),

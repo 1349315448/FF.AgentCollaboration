@@ -25,6 +25,8 @@
 
 两种入口都在当前工作台创建待确认卡片。若引擎在发卡前因工具审批拦截 MCP，改用 CLI 发卡，再由用户在群聊处理。若已返回卡片 ID，沿用该卡片。
 
+- 可传可选幂等键 `requestId`（1–64 位字母、数字、`-` 或 `_`）：同小组同窗口同键同载荷返回原卡状态（`reused: true`，不重复提醒）；同键异载荷报 `409 [CARD_REQUEST_ID_CONFLICT]`；不按标题合并。
+- 校验失败返回 `[规则码] 字段：实长/上限。修复：…；未建卡。`（例如 `CARD_LABEL_LIMIT` 会精确指出 `choices[1].label`）。明文密钥会被 `[SECRET_DETECTED]` 阻断且不回显原文。
 - `fields: [{label, value, code?}]` 可展示最多 12 项。`code: true` 用代码样式。
 - `approval` 可传 2 至 6 个 `choices: [{id, label, style?}]`。ID 必须唯一。样式可用 `default`、`primary`、`secondary`、`danger`。
 - 用户选择后返回 `result.choiceId`。省略 `choices` 时沿用确认与拒绝。按钮文案可通过 `confirmLabel`、`rejectLabel` 设置。
@@ -45,7 +47,7 @@
 - 向用户交付整项任务 `task_completed`
 - 需要用户处理登录、授权或严重阻塞 `blocked`
 
-内部派单、审核、测试往来和普通进度禁止发邮件。返回 `not_configured`、`ui_active` 或 `cooldown` 时结束本次发信。
+内部派单、审核、测试往来和普通进度禁止发邮件。`task_completed` 可选传 `taskId`（用户原任务的 `MSG_ID`）；若 `taskId` 或 `dedupeKey` 指向内部 Agent 派单，会被 `[EMAIL_INTERNAL_PROGRESS_BLOCKED]` 阻断。标题与摘要中的明文密钥会被 `[SECRET_DETECTED]` 阻断且不回显原文。返回 `not_configured`、`ui_active` 或 `cooldown` 时结束本次发信。
 
 ## 更新后接续
 

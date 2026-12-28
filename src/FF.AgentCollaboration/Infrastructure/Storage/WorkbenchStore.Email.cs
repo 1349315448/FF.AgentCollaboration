@@ -9,6 +9,9 @@ internal sealed partial class WorkbenchStore
         );
         """);
 
+    internal void VerifyEmailTaskBinding(string topic, string kind, string? taskId, string? dedupeKey) =>
+        ReadSnapshot(() => { new NotificationRepository(Db).VerifyEmailTaskBinding(topic, kind, taskId, dedupeKey); return true; });
+
     internal bool ClaimEmailWindow(string topic, string kind, string? dedupe) =>
         Atomic(() => new NotificationRepository(Db).ClaimEmailWindow(topic, kind, dedupe));
 

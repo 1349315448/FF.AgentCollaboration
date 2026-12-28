@@ -103,6 +103,20 @@ internal sealed class HandoffRepository(StoreSession db)
         var source = sender();
         var original = db.Read($"SELECT {InboxRepository.InboxColumns} FROM inbox WHERE id=$p0 AND source=$p1",
             new InboxRepository(db).ReadInboxItem(), originalId, source.Id).SingleOrDefault() ?? throw new WorkbenchError("只能重发自己发出的消息", WorkbenchFailure.Forbidden);
+        CompliancePolicy.RequireNoPlaintextSecret(original.Text, "message", "消息未重发");
+        CompliancePolicy.RequireNoPlaintextSecret(original.ReturnHint, "autoReturnHint", "消息未重发");
+        if (!original.ProjectDocument && original.Document != null)
+        {
+            string? docRef = db.Read("SELECT coalesce(document_ref,id) FROM inbox WHERE id=$p0 AND document=1",
+                r => Optional(r, 0), originalId).SingleOrDefault();
+            if (docRef != null)
+            {
+                string managedPath = StorageDirectoryRepository.DocumentPath(new StorageDirectoryRepository(db).Handoffs, docRef);
+                TopicArchive.CheckPath(managedPath);
+                if (File.Exists(managedPath))
+                    CompliancePolicy.RequireNoPlaintextSecret(File.ReadAllText(managedPath), "message", "消息未重发");
+            }
+        }
         var recipient = target == null ? new WindowRepository(db).Window(original.Target) : Recipient(source, target);
         new ChatRouteRepository(db).RequireGroupRoute(source,recipient);
         if (original.ProjectDocument) ProjectMarkdown(source.Project, new TopicRepository(db).Topic(source.TopicId).Folder, original.Document!);

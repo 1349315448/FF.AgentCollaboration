@@ -104,7 +104,7 @@ def check(exe, root):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        root = Path(temp)
+        root = Path(temp).resolve()
         for name in ("HOME","USERPROFILE","LOCALAPPDATA","APPDATA"):
             (root/name).mkdir()
             os.environ[name] = str(root/name)

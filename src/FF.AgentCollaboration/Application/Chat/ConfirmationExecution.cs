@@ -33,62 +33,101 @@ internal static class ConfirmationExecution
 
     internal static UserConfirmationRequest Validate(UserConfirmationRequest input, string project)
     {
-        string title = WorkbenchInput.Text(input.Title, "标题", 120);
-        string summary = WorkbenchInput.Text(input.Summary, "操作说明", 2000);
-        string confirm = Optional(input.ConfirmLabel, "确认按钮", 24) ?? (input.Kind switch
+        if (input.Kind is not ("approval" or "local_command" or "release_sign"))
+            throw CompliancePolicy.CardError("CARD_KIND_INVALID", "kind", "确认类型无效", "改为 release_sign、local_command 或 approval");
+        string title = CompliancePolicy.CheckCardText("title", input.Title, 120);
+        string summary = CompliancePolicy.CheckCardText("summary", input.Summary, 2000);
+        CompliancePolicy.RequireNoPlaintextSecret(title, "title", "未建卡");
+        CompliancePolicy.RequireNoPlaintextSecret(summary, "summary", "未建卡");
+        string confirm = OptionalCardText("confirmLabel", input.ConfirmLabel, 24) ?? (input.Kind switch
         {
             "release_sign" => "确认并签名",
             "local_command" => "确认并执行",
             _ => "确认"
         });
-        string reject = Optional(input.RejectLabel, "拒绝按钮", 24) ?? "拒绝";
+        string reject = OptionalCardText("rejectLabel", input.RejectLabel, 24) ?? "拒绝";
         var request = new UserConfirmationRequest(input.Kind, title, summary, ConfirmLabel: confirm, RejectLabel: reject,
             Fields: ValidateFields(input.Fields), Choices: ValidateChoices(input.Kind,input.Choices));
         return input.Kind switch
         {
-            "approval" => request with { Details = Optional(input.Details, "详情", 6000) },
+            "approval" => request with { Details = CheckedOptionalSecret("details", input.Details, 6000) },
             "local_command" => request with
             {
-                Command = WorkbenchInput.Text(input.Command, "命令", 12000),
+                Command = CheckedRequiredSecret("command", input.Command, 12000, allowBareKeyHeader: true),
                 WorkingDirectory = ProjectPath(project, project, input.WorkingDirectory ?? project, directory: true)
             },
             "release_sign" => request with
             {
-                PayloadPath = ProjectPath(project, Path.Combine(project, "output"), WorkbenchInput.Text(input.PayloadPath, "待签文件", 4096)),
+                PayloadPath = ProjectPath(project, Path.Combine(project, "output"), CompliancePolicy.CheckCardText("payloadPath", input.PayloadPath, 4096)),
                 ExpectedSha256 = Digest(input.ExpectedSha256),
-                Version = Optional(input.Version, "版本", 80),
-                KeyName = Optional(input.KeyName, "CNG 密钥名称", 200) ?? ReleaseKey,
+                Version = OptionalCardText("version", input.Version, 80),
+                KeyName = OptionalCardText("keyName", input.KeyName, 200) ?? ReleaseKey,
                 PublicKeyPath = ProjectPath(project, project, input.PublicKeyPath ?? "docs/update-public.pem"),
                 TrustAnchorSha256 = Digest(input.TrustAnchorSha256 ?? ReleaseAnchor)
             },
-            _ => throw new WorkbenchError("确认类型必须是 release_sign、local_command 或 approval")
+            _ => throw CompliancePolicy.CardError("CARD_KIND_INVALID", "kind", "确认类型无效", "改为 release_sign、local_command 或 approval")
         };
     }
+
+    private static string CheckedRequiredSecret(string field, string? value, int limit, bool allowBareKeyHeader = false)
+    {
+        string text = CompliancePolicy.CheckCardText(field, value, limit);
+        CompliancePolicy.RequireNoPlaintextSecret(text, field, "未建卡", allowBareKeyHeader);
+        return text;
+    }
+
+    private static string? CheckedOptionalSecret(string field, string? value, int limit)
+    {
+        string? text = OptionalCardText(field, value, limit);
+        CompliancePolicy.RequireNoPlaintextSecret(text, field, "未建卡");
+        return text;
+    }
+
+    private static string? OptionalCardText(string field, string? value, int limit) =>
+        string.IsNullOrWhiteSpace(value) ? null : CompliancePolicy.CheckCardText(field, value, limit);
 
     private static ConfirmationField[]? ValidateFields(ConfirmationField[]? fields)
     {
         if (fields is null or {Length:0}) return null;
-        if (fields.Length > 12 || fields.Any(field=>field==null))
-            throw new WorkbenchError("卡片最多支持 12 个有效详情字段");
-        return fields.Select(field=>new ConfirmationField(
-            WorkbenchInput.Text(field.Label,"详情标签",40),
-            WorkbenchInput.Text(field.Value,"详情值",2000),field.Code)).ToArray();
+        if (fields.Length > 12)
+            throw CompliancePolicy.CardError("CARD_FIELDS_LIMIT", "fields", $"当前 {fields.Length}/12 项", "精简至 12 个详情字段以内");
+        var result = new ConfirmationField[fields.Length];
+        for (int i = 0; i < fields.Length; i++)
+        {
+            var field = fields[i] ?? throw CompliancePolicy.CardError("CARD_FIELD_REQUIRED", $"fields[{i}]", "字段为空", "移除空字段对象");
+            string label = CompliancePolicy.CheckCardText($"fields[{i}].label", field.Label, 40);
+            string value = CompliancePolicy.CheckCardText($"fields[{i}].value", field.Value, 2000);
+            CompliancePolicy.RequireNoPlaintextSecret(label, $"fields[{i}].label", "未建卡");
+            CompliancePolicy.RequireNoPlaintextSecret(value, $"fields[{i}].value", "未建卡");
+            result[i] = new ConfirmationField(label, value, field.Code);
+        }
+        return result;
     }
 
     private static ConfirmationChoice[]? ValidateChoices(string? kind, ConfirmationChoice[]? choices)
     {
         if (choices is null or {Length:0}) return null;
-        if (kind != "approval") throw new WorkbenchError("多选项仅用于授权决策卡");
-        if (choices.Length is <2 or >6 || choices.Any(choice=>choice==null ||
-            choice.Id is not {Length:>0 and <=40} || choice.Id.Any(ch=>!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_')) ||
-            choice.Style is not (null or "default" or "primary" or "secondary" or "danger")) ||
-            choices.Select(choice=>choice.Id).Distinct(StringComparer.Ordinal).Count()!=choices.Length)
-            throw new WorkbenchError("请提供 2 至 6 个有效且不重复的决策选项");
-        return choices.Select(choice=>choice with { Label=WorkbenchInput.Text(choice.Label,"选项文字",24) }).ToArray();
+        if (kind != "approval")
+            throw CompliancePolicy.CardError("CARD_CHOICES_NOT_ALLOWED", "choices", "多选项仅用于 approval 授权决策卡", "移除 choices 或改用 kind=approval");
+        if (choices.Length is <2 or >6)
+            throw CompliancePolicy.CardError("CARD_CHOICES_COUNT", "choices", $"当前 {choices.Length}/2–6 项", "提供 2 至 6 个决策选项");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var result = new ConfirmationChoice[choices.Length];
+        for (int i = 0; i < choices.Length; i++)
+        {
+            var choice = choices[i] ?? throw CompliancePolicy.CardError("CARD_FIELD_REQUIRED", $"choices[{i}]", "选项为空", "移除空选项对象");
+            if (choice.Id is not {Length:>0 and <=40} || choice.Id.Any(ch=>!char.IsAsciiLetterOrDigit(ch) && ch is not ('-' or '_')))
+                throw CompliancePolicy.CardError("CARD_CHOICE_ID_INVALID", $"choices[{i}].id", $"长度 {choice.Id?.Length ?? 0}/40 或含非法字符", "仅使用 1–40 位字母、数字、短横线或下划线");
+            if (!seen.Add(choice.Id))
+                throw CompliancePolicy.CardError("CARD_CHOICE_ID_DUPLICATE", $"choices[{i}].id", "与前项选项 id 重复", "为每个选项分配唯一 id");
+            if (choice.Style is not (null or "default" or "primary" or "secondary" or "danger"))
+                throw CompliancePolicy.CardError("CARD_CHOICE_STYLE_INVALID", $"choices[{i}].style", $"取值 {choice.Style} 不受支持", "改为 default、primary、secondary 或 danger");
+            string label = CompliancePolicy.CheckCardText($"choices[{i}].label", choice.Label, 24, "缩短标签文字并保留原 id");
+            CompliancePolicy.RequireNoPlaintextSecret(label, $"choices[{i}].label", "未建卡");
+            result[i] = choice with { Label = label };
+        }
+        return result;
     }
-
-    private static string? Optional(string? value, string label, int limit) =>
-        string.IsNullOrWhiteSpace(value) ? null : WorkbenchInput.Text(value, label, limit);
 
     private static string Digest(string? digest)
     {

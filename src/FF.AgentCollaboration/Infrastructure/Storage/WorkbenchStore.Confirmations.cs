@@ -12,10 +12,16 @@ internal sealed partial class WorkbenchStore
             result TEXT
         );
         CREATE INDEX IF NOT EXISTS pending_confirmation_alerts ON user_confirmations(id) WHERE status='pending';
+        CREATE TABLE IF NOT EXISTS confirmation_requests(
+            topic TEXT NOT NULL, requester TEXT NOT NULL, request_id TEXT NOT NULL,
+            payload_hash TEXT NOT NULL, confirmation_id TEXT NOT NULL,
+            PRIMARY KEY(topic, requester, request_id)
+        );
         """);
 
-    internal string RequestUserConfirmation(string grant, Func<AgentWindow,string,string,UserConfirmationRequest> freeze) =>
-        Atomic(() => new ConfirmationRepository(Db).RequestUserConfirmation(grant, freeze));
+    internal (string Id, string Status, bool Reused) RequestUserConfirmation(string grant, string? requestId, string? inputHash,
+        Action<AgentWindow,string>? authorize, Func<AgentWindow,string,string,UserConfirmationRequest> freeze) =>
+        Atomic(() => new ConfirmationRepository(Db).RequestUserConfirmation(grant, requestId, inputHash, authorize, freeze));
 
     internal string RequestPluginSecret(string topicId,UserConfirmationRequest request) =>
         Atomic(() => new ConfirmationRepository(Db).RequestPluginSecret(topicId, request));

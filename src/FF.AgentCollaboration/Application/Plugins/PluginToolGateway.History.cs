@@ -13,10 +13,10 @@ internal sealed partial class PluginToolGateway
 
     private static string HistoryScope(WorkbenchStore db,Context context,ManagedMcp server,string grant,JsonObject args)
     {
-        if(context.Plugin.Manifest.Version!="1.3.0" || server.Name!=ReleaseInputs.Server ||
+        if(context.Plugin.Manifest.Version is not ("1.3.0" or "1.3.1") || server.Name!=ReleaseInputs.Server ||
            args.Any(p=>p.Key is not ("workbenchMin" or "signalingMin" or "planId") ||
                        p.Value is not JsonValue v || !v.TryGetValue<string>(out _)))
-            throw new WorkbenchError("请使用配套发布插件 1.3.0，仅传最低保留版本和可选 planId");
+            throw new WorkbenchError("请使用配套发布插件 1.3.0 或 1.3.1，仅传最低保留版本和可选 planId");
         return Fingerprint(new {grant,context.Window.Id,revision=Revision(context,server),
             access=db.SecretAccessRevision(context.Window.Id),workbench=args["workbenchMin"],signaling=args["signalingMin"]});
     }

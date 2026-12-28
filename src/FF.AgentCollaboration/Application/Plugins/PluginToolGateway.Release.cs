@@ -12,14 +12,14 @@ internal sealed partial class PluginToolGateway
     private readonly Dictionary<string,Plan> plans=new();
     private readonly SemaphoreSlim releasing=new(1,1);
     private static bool PlanPlugin(ManagedPlugin p) =>
-        p.Manifest.Id==ReleaseInputs.Plugin && p.Manifest.Version is "1.2.0" or "1.3.0";
+        p.Manifest.Id==ReleaseInputs.Plugin && p.Manifest.Version is "1.2.0" or "1.3.0" or "1.3.1";
 
     // Release capabilities are host privileges. An unrelated import with a matching ID must not acquire them.
     private static void VerifyReleaseCode(string root,ManagedPlugin plugin)
     {
         PluginArchive.VerifyInstalled(root,plugin);
         string[] files=["ff-plugin.json","mcp/stdio.mjs","mcp/cache.mjs","mcp/github.mjs","mcp/manifest.mjs","mcp/server.mjs"];
-        bool history=plugin.Manifest.Version=="1.3.0";
+        bool history=plugin.Manifest.Version is "1.3.0" or "1.3.1";
         if(history) files=[..files,"mcp/history.mjs"];
         using var digest=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
         foreach(string file in files)
@@ -30,7 +30,11 @@ internal sealed partial class PluginToolGateway
             using var text=new StreamReader(input);
             digest.AppendData(System.Text.Encoding.UTF8.GetBytes(text.ReadToEnd().Replace("\r\n","\n")));
         }
-        string trusted=history ? "6DD4CC488C94909DA25C56509B92D3830DB1A9DDB06F95EEF69C545C3EB59001" : "3D5C73948BEDE19794F60DEF39608703680D90E5ACEFB55A985EA473F6E2CF85";
+        string trusted=plugin.Manifest.Version switch {
+            "1.3.1" => "E36EED096161DA2650A7BADA54E87AFFC8EBAFCC550AD033B9123D377FD818C9",
+            "1.3.0" => "6DD4CC488C94909DA25C56509B92D3830DB1A9DDB06F95EEF69C545C3EB59001",
+            _ => "3D5C73948BEDE19794F60DEF39608703680D90E5ACEFB55A985EA473F6E2CF85"
+        };
         if(Convert.ToHexString(digest.GetHashAndReset())!=trusted)
             throw new WorkbenchError("发布插件源码未通过核对，请导入配套版本",WorkbenchFailure.Forbidden);
     }
@@ -99,7 +103,7 @@ internal sealed partial class PluginToolGateway
     private JsonObject QueueRelease(WorkbenchStore db,Pending expected,UserConfirmationRequest request)
     {
         CheckQueue(expected.Window);
-        string id=db.RequestUserConfirmation(expected.Grant,(_,_,_)=>request);
+        string id=db.RequestUserConfirmation(expected.Grant,null,null,null,(_,_,_)=>request).Id;
         pending.Add(id,expected);
         events.Changed();
         return new(){["status"]="awaiting_user",["confirmationId"]=id};

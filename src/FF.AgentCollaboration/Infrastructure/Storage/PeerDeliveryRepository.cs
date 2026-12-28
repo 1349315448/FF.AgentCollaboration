@@ -73,7 +73,15 @@ internal sealed class PeerDeliveryRepository(StoreSession db)
             r => (Remote: r.GetString(0), Body: r.GetString(1), Name: Optional(r, 2), Available: r.GetBoolean(3)), original, caller.Id).SingleOrDefault();
         if (prior.Remote == null) return null;
         new ChatRouteRepository(db).RequireExternalLeader(caller);
+        CompliancePolicy.RequireNoPlaintextSecret(prior.Body, "message", "消息未重发");
         if (prior.Name != null && !prior.Available) throw new WorkbenchError("原附件已过期，请重新提供文档");
+        if (string.Equals(prior.Name, "handoff.md", StringComparison.OrdinalIgnoreCase) && prior.Available)
+        {
+            byte[]? full = db.Read("SELECT content FROM fed_outbox WHERE id=$p0",
+                r => r.IsDBNull(0) ? null : (byte[])r.GetValue(0), original).SingleOrDefault();
+            if (full != null)
+                CompliancePolicy.RequireNoPlaintextSecret(Encoding.UTF8.GetString(full), "message", "消息未重发");
+        }
         var remote = RemoteAddress(caller, address ?? prior.Remote) ?? throw new WorkbenchError("请指定已批准的远程胶囊");
         string id = Guid.NewGuid().ToString("N");
         new WindowRepository(db).Caller(grant);

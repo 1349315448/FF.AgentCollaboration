@@ -39,7 +39,7 @@ internal static class AgentCommandEndpoints
                 if (state.DedicatedReader(caller.Id))
                     throw new WorkbenchError("专用审阅终端不能发送用户邮件",WorkbenchFailure.Forbidden);
                 var result=await notifications.Notify(caller.TopicId,new((string?)input["kind"],(string?)input["title"],
-                    (string?)input["summary"],(string?)input["dedupeKey"]),context.RequestAborted);
+                    (string?)input["summary"],(string?)input["dedupeKey"],(string?)input["taskId"]),context.RequestAborted);
                 return Respond(DeliveryInbox.Describe(state,caller.Id,System.Text.Json.JsonSerializer.Serialize(result,
                     System.Text.Json.JsonSerializerOptions.Web)));
             }
@@ -56,7 +56,8 @@ internal static class AgentCommandEndpoints
                 return Respond(activePull ? DeliveryInbox.Describe(state,caller.Id,body) : new(body));
             }
             var reply=AgentOperations.Call(startup.Root,grant,name,input,context.Connection.LocalPort);
-            if (name == CollaborationTools.RequestUserConfirmation && (string?)JsonNode.Parse(reply.Body)?["id"] is string card)
+            if (name == CollaborationTools.RequestUserConfirmation && JsonNode.Parse(reply.Body) is JsonObject createdCard &&
+                (bool?)createdCard["reused"] != true && (string?)createdCard["id"] is string card)
                 notifications.QueueConfirmation(caller.TopicId,card,(string)input["title"]!);
             return Respond(reply,DeliveryInbox.IsTextCommand(name));
         });

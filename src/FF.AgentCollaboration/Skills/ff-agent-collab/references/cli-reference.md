@@ -31,7 +31,7 @@
 
 | 命令 | 用法 |
 | --- | --- |
-| `request-user-confirmation` | 必填 `kind`、`title`、`summary`。支持普通审批、密钥、定时、插件、本机执行和发布签名。可选 fields、choices 等见 `cards-and-workflows`。返回 `pending` 及卡片 ID。 |
+| `request-user-confirmation` | 必填 `kind`、`title`、`summary`。支持普通审批、密钥、定时、插件、本机执行和发布签名。可选 `requestId` 幂等键（同键同载荷返回 `reused: true`，异载荷 `409`）、fields、choices 等见 `cards-and-workflows`。返回 `pending` 及卡片 ID。 |
 | `list-secrets` | 空参数。获准管理或访问后，查询全局与项目密钥元数据。文件项包含文件名、类型和字节数。 |
 | `list-schedules` | 空参数。查本组任务、启停、次数和下次触发。专用审阅窗不可查。 |
 | `list-plugins` | 空参数。查插件元数据、项目启用、窗口授权与缺项。专用审阅窗不可查。 |
@@ -40,7 +40,7 @@
 | `call-plugin-tool` | `--pluginId ff-workbench-release --server workbench-release --tool verify_signed_manifest`。参数用 `--arguments` 或 `--stdin` 传 JSON。返回 `awaiting_user` 时等原卡回执。 |
 | `continue-session` | 用 CLI 实际占用。80% 起保存个人检查点，90% 起先用原生压缩。复测仍高、压缩失败或已满时，带交接摘要和个人记录路径安排空闲接续；响应用户点击「交接并创建会话」时可直接传 `title`（末尾带 `-使用中`）、`summary` 和 `knowledgePath`。返回 `checkpoint`、`prefer_native_compaction` 或 `awaiting_idle` 等状态。 |
 | `resume-after-restart` / `workbench-update` | 登记重启接续，或查版本、申请更新和重启。见 `cards-and-workflows`。 |
-| `notify-user-email` | 填 `kind`、`title`、`summary`。可用 `dedupeKey` 去重。限制见 `cards-and-workflows`。 |
+| `notify-user-email` | 填 `kind`、`title`、`summary`。可用 `dedupeKey` 去重、`taskId` 绑定用户原任务（`task_completed` 会同时独立核验两者，阻断内部派单与明文密钥）。限制见 `cards-and-workflows`。 |
 | `finish-topic` | 获准结束当前组后调用。填最多 2000 字符的 summary。返回归档和释放结果。 |
 | `list-available-engines` | 空参数。查安装、缓存的登录、额度和模型。未检查项显示未知。 |
 | `propose-team-agents` | 本组长使用。填 `summary` 和 1 至 8 名 `members`。成员名须组内唯一，填 `name`、`role`（≤ 200 字）和 `taskSummary`（≤ 500 字）。可给 `suggestedEngine`、`suggestedModel`、`suggestedEffort`。返回 `proposalId`、`count` 和待确认状态。 |

@@ -24,7 +24,8 @@ internal sealed record UserConfirmationRequest(string? Kind, string? Title, stri
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PluginId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? DeleteData = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TargetWindowId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmation? Plugin = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PluginConfirmation? Plugin = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RequestId = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool CanRemember { get; init; }
