@@ -4,7 +4,7 @@ import {currentNotices,finishFlash,inIsland,muteNotices,subscribeNotices,syncSco
 import {fullControlWorkbench} from "./workbenchPage";
 import {settingsActive,subscribeSettingsActivity} from "../store/settingsActivity";
 import {useCompactViewport,useMobileViewport} from "./mobileViewport";
-import {cardInView,notifyChime,shouldAnnounce,unlockChimes} from "./notificationChime";
+import {cardInView,notifyChime,shouldAnnounce,bindChimeGestures} from "./notificationChime";
 import {toast} from "./feedback";
 
 const expires=(a:GlobalNotice)=>Date.parse(a.createdAt??"")+86_400_000;
@@ -26,14 +26,7 @@ export function useIslandNotices({chatVisible,onJump}:IslandProps){
     frame.workspaceMode==="tiles" && frame.tilesChatHidden);
   const viewed=chatVisible && !hidden && !settings && !frame.switchingTopic ? frame.selectedTopicId : undefined;
   const alerts=frame.snapshot?.alerts;
-  useEffect(()=>{
-    window.addEventListener("pointerdown",unlockChimes);
-    window.addEventListener("keydown",unlockChimes);
-    return ()=>{
-      window.removeEventListener("pointerdown",unlockChimes);
-      window.removeEventListener("keydown",unlockChimes);
-    };
-  },[]);
+  useEffect(bindChimeGestures,[]);
   const [seen,setSeen]=useState(seenInterrupts);
   const jump=useRef(onJump);
   useLayoutEffect(()=>{jump.current=onJump;},[onJump]);

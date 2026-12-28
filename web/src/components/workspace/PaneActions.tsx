@@ -5,6 +5,7 @@ import { navigation } from "../../services/navigation";
 import { useWorkbench } from "../../store/workbenchStore";
 import { AvatarPicker } from "../common/AvatarPicker";
 import { TopicLeaderButton } from "../dialogs/TopicLeaderDialog";
+import { HandoffSessionButton } from "../dialogs/HandoffSessionDialog";
 import { PeerBadge } from "../federation/Federation";
 import { WorkspaceIcon } from "../layout/WorkspaceIcon";
 
@@ -38,6 +39,7 @@ export function PaneActions({id, card=false, children}:{id?:string;card?:boolean
         }} />
       </div>}
       <button className="text-button pane-sessions" type="button" onClick={()=>id && navigation.showAgentHistory(id)}>会话记录</button>
+      {id && <HandoffSessionButton agentId={id} />}
       <button className="text-button pane-settings" type="button" onClick={()=>id && navigation.configureAgent(id)}><WorkspaceIcon name="settings"/>Agent 设置</button>
       {children}
       <button className="ui-button ui-button--danger ui-button--compact close-pane" type="button" onClick={()=>id && navigation.removeAgent(id)}>移除 Agent</button>

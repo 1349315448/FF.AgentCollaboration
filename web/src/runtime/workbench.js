@@ -9,7 +9,8 @@ import { applyMentionShortcut, picking, renderPeers } from "./mentions.js";
 import { makePane, updatePane } from "./pane.js";
 import { loadQuota } from "./quota.js";
 import { panes, removeMissingWindows } from "../services/terminalRegistry";
-import { isDialogOpen, selectedTopicId, setSnapshot, snapshot } from "../store/workbenchStore";
+import { redundantClockFrame } from "../store/frameClock";
+import { displayedSnapshot, isDialogOpen, selectedTopicId, setSnapshot, snapshot, switchingTopic } from "../store/workbenchStore";
 import { cachedPrompt, syncTerminal } from "./terminal.js";
 import { attachTopicControls, renderTopics } from "./topics.js";
 
@@ -34,7 +35,7 @@ function showSnapshotRetry(message = "") {
   byId("connection-retry").hidden = !message;
 }
 
-function refresh() {
+function refresh(background = false) {
   const connection = byId("connection");
   if (pageRetired || !connection) return Promise.resolve();
   if (!refreshing) {
@@ -56,8 +57,18 @@ function refresh() {
         for (const view of data.windows) syncTerminal(panes.get(view.agent.id), view);
       } else {
         normalizeActivities(data);
-        render();
-        if (picking) renderPeers();
+        if (background === true && samePanes && !switchingTopic && !picking && !stateFailures &&
+            !document.body.hasAttribute("data-starting") && redundantClockFrame(displayedSnapshot(), snapshot)) {
+          for (const view of data.windows) {
+            const pane = panes.get(view.agent.id);
+            syncTerminal(pane, view);
+            void pane.resumeSavedDraft();
+            pane.scheduleDraftDelivery?.();
+          }
+        } else {
+          render();
+          if (picking) renderPeers();
+        }
       }
       animateGroupHandoffs(data, previous?.recentHandoffs);
       animateWorkstationSnapshot(data,previous,requestedTopic);
@@ -195,7 +206,7 @@ function listenForChanges() {
       // 事件若落在快照请求途中，再取一次，避免使用提交前的旧结果。
       await refreshing;
       nextRefresh = undefined;
-      return refresh();
+      return refresh(change?.scope==="state");
     });
   });
 }

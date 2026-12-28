@@ -83,7 +83,7 @@ internal sealed partial class Workbench : BackgroundService
         finally { updatingEngines.TryRemove(engine, out _); }
     }
 
-    internal async Task ChangeHistory(string windowId, string action, HistoryAction input, CancellationToken ct)
+    internal async Task<string?> ChangeHistory(string windowId, string action, HistoryAction input, CancellationToken ct)
     {
         if (action is not ("archive" or "restore" or "delete")) throw new WorkbenchError("未知会话操作");
         string session = WorkbenchInput.Text(input.Session, "会话 ID", 256);
@@ -100,13 +100,21 @@ internal sealed partial class Workbench : BackgroundService
             if (item.MayBeInUse) throw new WorkbenchError("会话已绑定或可能仍在运行，请先切换或关闭对应终端", WorkbenchFailure.Conflict);
             if ((action == "archive" && input.Archived) || (action == "restore" && !input.Archived))
                 throw new WorkbenchError("会话归档状态已变化，请刷新列表", WorkbenchFailure.Conflict);
+            string? warning = null;
             if (engine.Capabilities.NativeArchive || action == "delete")
             {
                 using var deadline = SessionCatalog.Deadline(ct);
+                if (engine.Capabilities.NativeArchive && action is ("archive" or "restore"))
+                {
+                    string targetTitle = SessionTitles.WithStatus(item.Name, active: action == "restore", fallback: item.Id);
+                    if (!await TryRenameHistory(engine, item.Id, targetTitle, deadline.Token))
+                        warning = $"会话已{(action == "archive" ? "归档" : "还原")}，但原生客户端未接受将标题改为「{targetTitle}」，请到原生客户端手动核对。";
+                }
                 await engine.ChangeHistory(item.Id, action, deadline.Token);
             }
             // Copilot 无原生归档 API；仅归档标记留在工作台，删除始终由原生 CLI 执行。
             if (!engine.Capabilities.NativeArchive) state.SetArchive(window.Engine, item.Id, action == "archive");
+            return warning;
         }
         finally { lifecycle.Release(); }
     }
@@ -350,7 +358,7 @@ internal sealed partial class Workbench : BackgroundService
         string? newTitle = null;
         if (window.Session == null)
         {
-            newTitle = continuation?.Title ?? state.Topic(window.TopicId).Name + "-" + window.Name;
+            newTitle = continuation?.Title ?? SessionTitles.WithStatus(state.Topic(window.TopicId).Name + "-" + window.Name, active: true, fallback: window.Name);
             window = window with { SessionTitle = newTitle };
             if (forkSource!=null || (engine.CreatesSessionBeforeLaunch && (mode!="platform" || window.Engine=="dsh")))
             {

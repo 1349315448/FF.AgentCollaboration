@@ -7,7 +7,7 @@ import { AgentPane } from "../components/workspace/AgentPane";
 import { subscribeTheme, terminalTheme } from "./theme";
 import { terminalFont } from "./terminalFont";
 
-interface TerminalHandle { dispose(): void; open(element: HTMLElement): void; loadAddon(addon: FitHandle): void; options: { cursorBlink: boolean; theme: Record<string, string> } }
+interface TerminalHandle { readonly element?: HTMLElement; dispose(): void; open(element: HTMLElement): void; loadAddon(addon: FitHandle): void; options: { cursorBlink: boolean; theme: Record<string, string> } }
 interface FitHandle { fit(): void }
 interface PaneHost {
   root: Root; element: HTMLElement; slot: HTMLElement; presentation?: PanePresentation;
@@ -33,16 +33,51 @@ export function mountTerminal(container: HTMLElement) {
   const root = createRoot(element);
   const host = { root, element, slot: container };
   renderPane(host);
+  const viewport = element.querySelector<HTMLElement>(".terminal-viewport")!;
+  return { ...host, viewport, ...createTerminal() };
+}
+
+function createTerminal(cursorBlink=true) {
   const term = new Terminal({
-    ...terminalFont, cursorBlink: true, scrollback: 4000, minimumContrastRatio: 4.5,
+    ...terminalFont, cursorBlink, scrollback: 4000, minimumContrastRatio: 4.5,
     theme: terminalTheme(),
     windowsPty: { backend: "conpty" }
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  const viewport = element.querySelector<HTMLElement>(".terminal-viewport")!;
-  term.open(viewport);
-  return { ...host, term, fit, viewport };
+  return { term, fit };
+}
+
+interface TerminalPane {
+  element: HTMLElement;
+  surface: HTMLElement;
+  viewport: HTMLElement;
+  term: TerminalHandle;
+  fit: FitHandle;
+  bindInput(): void;
+}
+
+function measurable(pane: TerminalPane) {
+  return !pane.element.hidden && !pane.surface.hidden && document.visibilityState === "visible" &&
+    pane.viewport.clientWidth > 0 && pane.viewport.clientHeight > 0;
+}
+
+// open() attaches the renderer. The VT decoder, buffer and onData already work without it.
+export function openTerminal(pane: TerminalPane) {
+  if (pane.term.element) return true;
+  if (!measurable(pane)) return false;
+  pane.term.open(pane.viewport);
+  return true;
+}
+
+// xterm has no public detach. Replace an attached renderer only at a fresh stream
+// boundary, where the host replays the terminal anyway. Never discard a live buffer on hide.
+export function detachForReplay(pane: TerminalPane) {
+  if (!pane.term.element || measurable(pane)) return;
+  const next = createTerminal(pane.term.options.cursorBlink);
+  pane.term.dispose();
+  Object.assign(pane, next);
+  pane.bindInput();
 }
 
 function renderPane(host: PaneHost) {
@@ -73,7 +108,6 @@ export function removeMissingWindows(ids: Set<string>) {
     clearTimeout(pane.promptTimer);
     clearTimeout(pane.reconnectTimer);
     if (pane.fitRaf) cancelAnimationFrame(pane.fitRaf);
-    clearTimeout(pane.reconnectTimer);
     pane.observer.disconnect();
     const socket = pane.socket;
     pane.socket = undefined;

@@ -1,3 +1,4 @@
+import { findMessage } from "./ChatWindow";
 import { ToolProgress } from "../common/ToolProgress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
@@ -119,11 +120,21 @@ function TraceCard({topic, postId, receipt, multi,pending}:{pending:string[];top
   },[]);
 
   useEffect(()=>{
-    if (!isRunning || !summary?.startedAtUtc) return;
-    setNow(Date.now());
-    const timer=window.setInterval(()=>setNow(Date.now()),1000);
-    return ()=>window.clearInterval(timer);
-  },[isRunning, summary?.startedAtUtc]);
+    if (!isRunning || !inView || !summary?.startedAtUtc) return;
+    let timer:number|undefined;
+    const resume=()=>{
+      clearInterval(timer);
+      if(document.visibilityState!=="visible")return;
+      setNow(Date.now());
+      timer=window.setInterval(()=>setNow(Date.now()),1000);
+    };
+    resume();
+    document.addEventListener("visibilitychange",resume);
+    return ()=>{
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange",resume);
+    };
+  },[isRunning, inView, summary?.startedAtUtc]);
 
   useEffect(()=>{
     if (!isRunning || !inView) return;
@@ -181,9 +192,11 @@ function TraceCard({topic, postId, receipt, multi,pending}:{pending:string[];top
           if(!open) toggle();setLocate(n=>n+1);
         }}>失败 {summary.failedTools}</button>}
         {isRunning && !!pending.length && <button type="button" className="text-button" title="定位此窗口待确认消息" onClick={()=>{
-          const target=document.querySelector<HTMLElement>('#group-chat [data-message="'+CSS.escape(pending[pendingIndex%pending.length])+'"]');
-          target?.scrollIntoView({block:"center"});
-          if(target){target.tabIndex=-1;target.focus({preventScroll:true});}
+          findMessage(document.querySelector("#group-chat .chat-thread"),pending[pendingIndex%pending.length],target=>{
+            target.scrollIntoView({block:"center"});
+            target.tabIndex=-1;
+            target.focus({preventScroll:true});
+          });
           setPendingIndex(n=>n+1);
         }}>待确认 {pending.length}</button>}
       </div>}

@@ -328,8 +328,9 @@ async function runSessionAction(action, session) {
       await refresh();
       if (panes.has(pane.agent.id)) focusAgent(pane.agent.id);
     } else {
-      await request(windowRoute(pane) + "/history/" + action, {method:"POST", body:{session:session.id, archived:showArchivedSessions, engine:byId("config-engine").value}});
+      const result = await request(windowRoute(pane) + "/history/" + action, {method:"POST", body:{session:session.id, archived:showArchivedSessions, engine:byId("config-engine").value}});
       await loadDrawerHistory();
+      if (result?.warning) feedback("pane-session-error", result.warning);
     }
   } catch (error) {
     await loadDrawerHistory();

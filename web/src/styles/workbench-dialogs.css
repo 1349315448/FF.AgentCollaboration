@@ -89,4 +89,13 @@ textarea { padding:5px 9px; resize: vertical; min-height: 64px; }
   .topic-navigation { gap:3px; }
 }
 
+#handoff-session-dialog:modal { overscroll-behavior: contain; }
+#handoff-session-dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.handoff-context { display: block; margin-top: 3px; color: var(--muted); }
+.handoff-desc, .handoff-notice { margin: 0; font-size: var(--font-control); line-height: 1.5; color: var(--muted); }
+.handoff-notice { color: var(--text); }
+.handoff-manual-toggle { font-size: var(--font-control); color: var(--muted); }
+.handoff-manual-toggle > summary { cursor: pointer; user-select: none; }
+.handoff-manual-fields { display: grid; gap: 10px; margin-top: 10px; }
+
 .project-summary { color:var(--muted); font-size:var(--font-caption); line-height:1.35; font-variant-numeric:tabular-nums; }

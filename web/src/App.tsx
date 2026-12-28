@@ -10,6 +10,7 @@ import { EmptyWorkspace } from "./components/workspace/EmptyWorkspace";
 import { GlobalIsland } from "./components/GlobalIsland";
 import { GroupChat } from "./components/chat/GroupChat";
 import { AgentConfigDialog } from "./components/dialogs/AgentConfigDialog";
+import { HandoffSessionDialog } from "./components/dialogs/HandoffSessionDialog";
 import { TopicDialog } from "./components/dialogs/TopicDialog";
 import { NewAgentDialog } from "./components/dialogs/NewAgentDialog";
 
@@ -99,6 +100,7 @@ export function App() {
         <MobileNavigation surface={mobileSurface} select={setMobileSurface}/>
       </div>
       <AgentConfigDialog />
+      <HandoffSessionDialog />
       <TopicDialog />
       <NewAgentDialog />
 

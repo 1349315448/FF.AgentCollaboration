@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { findMessage } from "./ChatWindow";
+import { useEffect, useMemo, useState } from "react";
 import { request } from "../../services/api";
 import { openChatRecipient } from "../../services/navigation";
 import { engineLogoSvg } from "../../services/engineLogos";
@@ -60,7 +61,7 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
     const member=members.find(w=>w.agent.id===person.key);
     return member ? member.agent.online : person.activity && !["offline","finished"].includes(person.activity);
   }).length;
-  const {pending,liveTasks,files}=chatOverview(posts,presence);
+  const {pending,liveTasks,files}=useMemo(()=>chatOverview(posts,presence),[posts,presence]);
 
   useEffect(()=>{
     if(!drawer)return;
@@ -84,7 +85,7 @@ export function ChatActivity({topic,posts,targets,presence,collapsed,drawer,clos
       {entries.map(({post,label,meta},index)=><div key={post.id+":"+index} className="chat-overview-row">
       <button type="button" title={label+" · "+meta} onClick={()=>{
         close();
-        document.querySelector('#group-chat [data-message="'+CSS.escape(post.id)+'"]')?.scrollIntoView({block:"center"});
+        findMessage(document.querySelector("#group-chat .chat-thread"),post.id,el=>el.scrollIntoView({block:"center"}));
       }}>
         {isFiles && <span className="chat-activity-file-icon" aria-hidden="true"><WorkspaceIcon name="docs"/></span>}
         <span>{label}</span><small>{meta}</small>

@@ -242,6 +242,13 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         return id;
     }
 
+    internal override bool SupportsNativeRename => true;
+    internal override async Task RenameSession(string id, string title, CancellationToken ct)
+    {
+        await Start(null, ct);
+        await Rpc.Request("thread/name/set", new { threadId = id, name = title }, ct);
+    }
+
     internal override async Task ChangeHistory(string id, string action, CancellationToken ct)
     {
         await Start(null, ct);

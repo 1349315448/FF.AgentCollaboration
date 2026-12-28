@@ -28,6 +28,7 @@ internal sealed record EngineCapabilities(string ModeLabel, EngineMode[] Modes, 
 {
     public bool SupportsPlatformTerminal { get; init; }
     public bool SupportsNativeTerminal { get; init; } = true;
+    public bool SupportsAutoContinuation { get; init; } = true;
     public string DefaultTerminalMode { get; init; } = "native";
     public string? PlatformTerminalNote { get; init; }
     public StartupApproval? StartupApproval { get; init; }

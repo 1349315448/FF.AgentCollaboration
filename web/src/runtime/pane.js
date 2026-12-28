@@ -27,7 +27,7 @@ document.addEventListener("pointerdown", event => {
       !input.closest(".terminal-viewport").contains(event.target)) input.blur();
 }, {capture:true});
 function makePane(agent) {
-  const { root, element, term, fit, viewport, slot } = mountTerminal(byId("panes"));
+  const { root, element, term: initialTerm, fit, viewport, slot } = mountTerminal(byId("panes"));
   element.dataset.window = agent.id;
   element.dataset.engine = agent.engine;
   const surface = element.querySelector(".terminal-surface");
@@ -54,12 +54,12 @@ function makePane(agent) {
   const preferences = actions.querySelector(".pane-preferences");
   more.popoverTargetElement = moreMenu;
   const toolbarItems = Array.from(actions.children).filter(item => item !== more && item.matches("button, .pane-preferences"));
-  const pane = { root, slot, agent, element, term, fit, surface, actions, more, moreMenu, toolbarItems, preferences,
+  const pane = { root, slot, agent, element, term: initialTerm, fit, viewport, surface, actions, more, moreMenu, toolbarItems, preferences,
     generation:undefined, revision:0 };
   showPaneTerminal.bind(element,()=>{
     fitPane(pane);
-    if(pane.view?.effectiveTerminalMode==="platform")term.scrollToBottom();
-    term.focus();
+    if(pane.view?.effectiveTerminalMode==="platform")pane.term.scrollToBottom();
+    pane.term.focus();
     return true;
   });
   const reading = surface.querySelector(".reading-toggle");
@@ -71,25 +71,25 @@ function makePane(agent) {
   function readHistory() { setReading(true); surface.focus({preventScroll:true}); }
   if (scrollableEngine) {
     viewport.addEventListener("click", event => {
-      if (!pane.view?.agent.online || term.hasSelection() || term.modes.mouseTrackingMode !== "none") return;
+      if (!pane.view?.agent.online || pane.term.hasSelection() || pane.term.modes.mouseTrackingMode !== "none") return;
       const screen = event.target.closest(".xterm-screen");
       if (!screen) return;
-      const rect = screen.getBoundingClientRect(), buffer = term.buffer.active;
-      const y = Math.floor((event.clientY - rect.top) * term.rows / rect.height) + buffer.viewportY - buffer.baseY;
-      const lines = Array.from({length:term.rows}, (_,i)=>buffer.getLine(buffer.baseY+i)?.translateToString(true) || "");
+      const rect = screen.getBoundingClientRect(), buffer = pane.term.buffer.active;
+      const y = Math.floor((event.clientY - rect.top) * pane.term.rows / rect.height) + buffer.viewportY - buffer.baseY;
+      const lines = Array.from({length:pane.term.rows}, (_,i)=>buffer.getLine(buffer.baseY+i)?.translateToString(true) || "");
       const {row,bottom,framed} = framedInputBounds(agent.engine, lines);
       // 原生选择菜单和文本拖选仍归 CLI。只把明确的历史输出与输入框分开。
       if (y < 0 || (framed && bottom > row && y < row - 1)) readHistory();
     });
   }
   function pageHistory(page) {
-    if (term.buffer.active.type === "normal") term.scrollPages(page);
+    if (pane.term.buffer.active.type === "normal") pane.term.scrollPages(page);
     else if (pane.agent.engine === "qwen") sendBytes(pane, bytes.encode(page < 0 ? "\x1b[5~" : "\x1b[6~"));
   }
   surface.querySelector(".terminal-paging").onclick = event => {
     const button = event.target.closest("button");
     if (!button || !pane.view?.agent.online) return;
-    if (button === reading && reading.getAttribute("aria-pressed") === "true") { setReading(false); term.focus(); return; }
+    if (button === reading && reading.getAttribute("aria-pressed") === "true") { setReading(false); pane.term.focus(); return; }
     readHistory();
     if (button.dataset.page) pageHistory(Number(button.dataset.page));
   };
@@ -98,11 +98,11 @@ function makePane(agent) {
   });
   surface.addEventListener("keydown", event => {
     if (event.target !== surface || !scrollableEngine || event.isComposing) return;
-    if (event.key === "F6" || event.key === "Enter") { setReading(false); term.focus(); }
+    if (event.key === "F6" || event.key === "Enter") { setReading(false); pane.term.focus(); }
     else if (event.key === "PageUp" || event.key === "PageDown") pageHistory(event.key === "PageUp" ? -1 : 1);
     else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       const up = event.key === "ArrowUp";
-      if (term.buffer.active.type === "normal") term.scrollLines(up ? -1 : 1);
+      if (pane.term.buffer.active.type === "normal") pane.term.scrollLines(up ? -1 : 1);
       else if (agent.engine === "qwen") sendBytes(pane, bytes.encode(up ? "\x1b[1;2A" : "\x1b[1;2B"));
     } else return;
     event.preventDefault();
@@ -112,6 +112,7 @@ function makePane(agent) {
     if (event.target.closest("button:not(.shortcuts-toggle), input") && moreMenu.matches(":popover-open")) moreMenu.hidePopover();
   });
   pane.observer = new ResizeObserver(() => {
+    if (pane.element.hidden || pane.surface.hidden) return;
     if (isLayoutAnimating()) {
       pane.pendingFit = true;
       return;
@@ -119,7 +120,7 @@ function makePane(agent) {
     if (pane.fitRaf) return;
     pane.fitRaf = requestAnimationFrame(() => {
       pane.fitRaf = 0;
-      if (!panes.has(agent.id)) return;
+      if (panes.get(agent.id)!==pane || pane.element.hidden || pane.surface.hidden) return;
       if (isLayoutAnimating()) {
         pane.pendingFit = true;
         return;
@@ -133,35 +134,39 @@ function makePane(agent) {
   document.fonts?.ready.then(() => {
     if (panes.get(agent.id) === pane && viewport.isConnected) fitPane(pane);
   });
-  term.onData(text => {
-    text = text.replace(replayReports, "");
-    if (text) sendBytes(pane, bytes.encode(text));
-  });
-  term.onBinary(text => {
-    const data = text.replace(replayReports, "");
-    if (data) sendBytes(pane, Uint8Array.from(data, character => character.charCodeAt(0)));
-  });
-  term.attachCustomKeyEventHandler(event => {
-    if (event.type !== "keydown" || event.isComposing || event.keyCode === 229 || !pane.view?.agent.online) return true;
-    if (scrollableEngine && event.key === "F6" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
-      readHistory();
-      event.preventDefault();
-      return false;
-    }
-    if (event.key === "Escape" && picking?.pane === pane && !mentionPicker.open) {
+  pane.bindInput = () => {
+    const { term } = pane;
+    term.onData(text => {
+      text = text.replace(replayReports, "");
+      if (text) sendBytes(pane, bytes.encode(text));
+    });
+    term.onBinary(text => {
+      const data = text.replace(replayReports, "");
+      if (data) sendBytes(pane, Uint8Array.from(data, character => character.charCodeAt(0)));
+    });
+    term.attachCustomKeyEventHandler(event => {
+      if (event.type !== "keydown" || event.isComposing || event.keyCode === 229 || !pane.view?.agent.online) return true;
+      if (scrollableEngine && event.key === "F6" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+        readHistory();
+        event.preventDefault();
+        return false;
+      }
+      if (event.key === "Escape" && picking?.pane === pane && !mentionPicker.open) {
+        if (term._core) term._core._keyDownSeen = false;
+        finishPicker();
+        event.preventDefault();
+        return false;
+      }
+      const chord = mentionChord(event);
+      if (chord === mentionShortcut) openPeers(pane);
+      else if (chord === "Alt+Shift+F") openFiles(pane);
+      else return true;
       if (term._core) term._core._keyDownSeen = false;
-      finishPicker();
       event.preventDefault();
       return false;
-    }
-    const chord = mentionChord(event);
-    if (chord === mentionShortcut) openPeers(pane);
-    else if (chord === "Alt+Shift+F") openFiles(pane);
-    else return true;
-    if (term._core) term._core._keyDownSeen = false;
-    event.preventDefault();
-    return false;
-  });
+    });
+  };
+  pane.bindInput();
 
   labelMentionButton(pane);
   const mentionButton = element.querySelector(".insert-agent");

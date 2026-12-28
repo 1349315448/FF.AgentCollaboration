@@ -25,7 +25,7 @@
 
 聊天操作按小组调用 `services/chatCommands.ts`，同步接收与投递成功分开判定。`useComposerInput` 在中文组词期间由输入框暂存中间字串，结束或失焦时提交完整编辑，切组卸载只保存原组未被替换的草稿。`useComposerCommands` 校验当前接收者和目标，`useChatDelivery` 保持原请求号与异步回执，语音写入仍由 `voiceEditor` 核验实际内容和焦点。
 
-布局、成员、窗格、语音、页面生命周期按域提供类型化命令或事实，见[迁移表](events.md)。工作台不派发 `ff:*`。独立门禁复用 iframe 时仅由 `workbenchPage.ts` 单向接入重同步。锁屏先停麦清缓存再卸载，退役先回收草稿再释放资源。`terminalRegistry.ts` 管 xterm 生命周期，`terminalReplay.ts` 在同一连接的写回调推进水位。六份 `*Prompt.js` 启用 `@ts-check`，共用 `promptScreen.ts` 屏幕类型，保留各引擎判定。麦克风采集和音频流仍由 `voiceMicrophone.ts` 与 `voiceSession.ts` 管理，高频数据不进入 React 状态。
+布局、成员、窗格、语音、页面生命周期按域提供类型化命令或事实，见[迁移表](events.md)。工作台不派发 `ff:*`。独立门禁复用 iframe 时仅由 `workbenchPage.ts` 单向接入重同步。锁屏先停麦清缓存再卸载，退役先回收草稿再释放资源。`terminalRegistry.ts` 管 xterm 生命周期，`terminalReplay.ts` 仅在相同连接和终端代次的 xterm 写回调推进水位。仅平台终端隐藏窗格或收起表面时暂存 VT 字节，展开按历史边界分段补写。每窗格上限 512 KiB，超限释放缓冲，展开一次重新订阅宿主的模式与最近回放。原生 PTY 在未挂载渲染器时也按宿主行列立即解码并上报提示符，首次可测量才打开 xterm 视图。收起时保留原缓冲；若隐藏期间建立新流，已挂载的终端在重放边界重建解码器并重绑键入，避免隐藏测字。自动投递与平台草稿独立。六份 `*Prompt.js` 启用 `@ts-check`，共用 `promptScreen.ts` 屏幕类型，保留各引擎判定。麦克风采集和音频流仍由 `voiceMicrophone.ts` 与 `voiceSession.ts` 管理，高频数据不进入 React 状态。
 
 | 层级 | 目录 | 职责与边界 |
 | --- | --- | --- |
@@ -33,6 +33,11 @@
 | **State / Store** | `web/src/store/` | 强类型领域状态唯一真相源；**禁止再新增 `ff:*` 全局 CustomEvent** |
 | **UI 组件与基础控件** | `web/src/components/` | React + TypeScript 实现全部新功能，复用通用弹窗/表单/确认/Toast 控件；**禁止再往无类型 `web/src/runtime/*.js` 加新业务** |
 | **Terminal Adapter** | `web/src/services/terminalRegistry.ts` | 隔离 xterm.js、ConPTY 字节流、重放与平台终端富视图适配，不直接操纵外部 DOM ID |
+
+群聊历史由 `GroupChat` 保留已加载的数据。`chatHistory.ts` 按消息 ID 和完整返回内容复用未变项，`ChatWindow` 只挂载阅读窗口、回执和必要交互行。按 ID 记录可见消息的纵向偏移，补页前后校正距离。仅在滚动条直接落到整屏占位区时按缓存行高或 105 px 估算定位。引用、群概览、提醒及回执通过 `findMessage` 先挂载再定位，批量审批子项按确认 ID 定位，选择状态由父级持有。
+成员计时不单独驱动消息列表。`frameClock.ts` 只在后台状态增量的其他字段完全一致、秒表已覆盖计时变化时复用已发布画面，继续同步终端与草稿。权限、投递、终端代际及未识别字段变化均走完整刷新。隐藏终端跳过视图测量，保留连接、原生提示符处理与回放水位，退役时释放资源。
+
+通知音频由真实点击或按键触发预热。等待输入、组词、指针与滚轮活动停稳 400 毫秒后再尝试空闲初始化，临时监听随结束、隐藏、关闭提示音或通话释放。等待期间新到的可响通知可提前初始化，旧通知不补播。浏览器挂起音频时，下次手势可再次解锁。
 
 ### 1.3 跨平台与跨端边界
 

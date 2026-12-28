@@ -1,4 +1,4 @@
-import { startReplay, writeFrame } from "../services/terminalReplay";
+import { deferTerminal, resetReplay, resumeFrames, startReplay, writeFrame } from "../services/terminalReplay";
 import { readFramedPrompt } from "./framedPrompt.js";
 import { readDshPrompt } from "./dshPrompt.js";
 import { foldedCodexChars } from "./codexPaste.js";
@@ -11,7 +11,7 @@ import { request } from "../services/api";
 import { openWorkbenchSocket } from "../services/workbenchPage";
 import { showPeers } from "./mentions.js";
 import { clearSubmitError, windowRoute } from "./pane.js";
-import { panes } from "../services/terminalRegistry";
+import { detachForReplay, openTerminal, panes } from "../services/terminalRegistry";
 import { selectedTopicId } from "../store/workbenchStore";
 import { refresh } from "./workbench.js";
 
@@ -27,8 +27,17 @@ function atTerminalBottom(term) {
   const buffer = term.buffer.active;
   return buffer.type !== "normal" || buffer.viewportY >= buffer.baseY - 1;
 }
+function followTerminal(pane) {
+  return pane.view?.effectiveTerminalMode === "platform" && (pane.replaying || atTerminalBottom(pane.term));
+}
+
+export function resumeTerminal(pane) {
+  resumeFrames(pane, () => followTerminal(pane), fitPane, reportPrompt, schedulePromptReport, connect);
+}
+
 function fitPane(pane) {
-  if (document.visibilityState !== "visible" || pane.replaying || pane.surface.hidden || pane.element.hidden || pane.agent.topicId !== selectedTopicId) return;
+  if (document.visibilityState !== "visible" || pane.surface.hidden || pane.element.hidden || pane.agent.topicId !== selectedTopicId) return;
+  if (!openTerminal(pane) || pane.replaying) return;
   if (isLayoutAnimating()) { pane.pendingFit = true; return; }
   const width = Math.min(pane.element.clientWidth, document.documentElement.clientWidth);
   if (width < 240) return;
@@ -56,9 +65,9 @@ function connect(pane) {
   pane.generation = pane.view.terminal;
   pane.runningUntil = 0;
   pane.sentSize = undefined;
-  pane.replaying = true;
-  pane.revision = 0;
+  resetReplay(pane);
   pane.draftRevision = undefined;
+  detachForReplay(pane);
   pane.term.reset();
   if (pane.agent.engine === "traecli") forgetTraeSuggestion(pane.term);
   if (!pane.generation) return;
@@ -78,11 +87,13 @@ function connect(pane) {
       const boundary = JSON.parse(event.data);
       if (boundary.type === "mention-ready") { showPeers(pane, boundary.request); return; }
       // 先用 ConPTY 的实际尺寸解码历史光标定位，仅在重放结束后允许可见窗格调整宿主。
+      // The pane may have collapsed after connect() and before the header arrived.
+      detachForReplay(pane);
       startReplay(pane,boundary);
       if (!pane.replaying) fitPane(pane);
       return;
     }
-    const keepBottom = pane.view?.effectiveTerminalMode === "platform" && (pane.replaying || atTerminalBottom(pane.term));
+    const keepBottom = !deferTerminal(pane) && followTerminal(pane);
     writeFrame(pane,socket,event.data,keepBottom,fitPane,reportPrompt,schedulePromptReport);
   });
 }
@@ -310,9 +321,11 @@ function readNativePrompt(pane) {
 }
 
 function syncTerminal(pane, view) {
+  const wasPlatform = pane.view?.effectiveTerminalMode === "platform";
   pane.agent = view.agent;
   pane.view = view;
   if (pane.generation !== view.terminal) connect(pane);
+  else if (wasPlatform && view.effectiveTerminalMode !== "platform") resumeTerminal(pane);
   const writing = view.inbox.some(item => item.state === "writing");
   const pending = view.inbox.some(item => item.state === "pending");
   if (view.effectiveTerminalMode !== "platform" && view.agent.online && !pane.replaying && pane.revision > 0 && (writing || !view.inputReady)) {

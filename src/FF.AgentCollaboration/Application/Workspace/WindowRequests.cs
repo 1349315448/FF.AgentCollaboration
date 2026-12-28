@@ -6,6 +6,7 @@ internal sealed record TerminalInput(string? Text, string? MessageId, Domain.Man
 internal sealed record AgentConfiguration(string? Name, string? Role, string? Engine, string? SessionMode, string? SessionId,
     string? Model, string? Effort, string? Mode, string? Approval, bool UpdateModel = false, bool? AutoStart = null, bool? AllowPlatformUpdate = null, string? TerminalMode = null, bool RetryPlatform = false, bool? AutoBatch = null);
 internal sealed record ChangeSession(bool NewSession, string? Session);
+internal sealed record RequestHandoff(string? Note = null, string? Title = null, string? Summary = null);
 internal sealed record HistoryAction(string? Session, bool Archived, string? Engine = null);
 internal sealed record ChangeAutoReceive(bool? Enabled, string? Mode, bool? Batch = null);
 internal sealed record FailedTurnRetryPreference(bool? Enabled);

@@ -10,6 +10,86 @@ namespace FF.AgentCollaboration.Application;
 
 internal sealed partial class Workbench
 {
+    internal async Task<object> RequestHandoff(string id, RequestHandoff input, CancellationToken ct)
+    {
+        string? note = string.IsNullOrWhiteSpace(input.Note) ? null : WorkbenchInput.Text(input.Note, "补充交接重点", 2000);
+        string? title = string.IsNullOrWhiteSpace(input.Title) ? null : WorkbenchInput.Text(input.Title, "新会话标题", 120);
+        string? summary = string.IsNullOrWhiteSpace(input.Summary) ? null : WorkbenchInput.Text(input.Summary, "交接摘要", 12000);
+        await lifecycle.WaitAsync(ct);
+        try
+        {
+            using var state = new WorkbenchStore(Root);
+            var window = state.Window(id);
+            if (state.DedicatedReader(id))
+                throw new WorkbenchError("专用审阅会话不能交接新建会话", WorkbenchFailure.Forbidden);
+            if (state.Topic(window.TopicId).Status != "active")
+                throw new WorkbenchError("已归档小组不能交接新建会话", WorkbenchFailure.Conflict);
+            if (state.SessionContinuations().Any(job => job.Window == window.Id))
+                throw new WorkbenchError("当前会话正在交接中，请等待完成", WorkbenchFailure.Conflict);
+            using var engine = Engine.Create(window.Engine, window.Project);
+            if (!engine.Capabilities.Allows("new"))
+                throw new WorkbenchError("当前引擎不支持新建会话");
+            if (summary != null)
+            {
+                string continuationId = state.ScheduleManualContinuation(window.Id, summary, title);
+                events.Changed();
+                return new { mode = "manual", continuationId, status = "queued" };
+            }
+            if (!terminals.TryGetValue(window.Id, out var terminal) || !terminal.Online)
+                throw new WorkbenchError("终端离线，请先启动 Agent 后再发起交接", WorkbenchFailure.Conflict);
+            bool autoSwitch = engine.CreatesSessionBeforeLaunch && window.Session != null && engine.Capabilities.Allows("resume");
+            if (autoSwitch && state.HasPendingHandoffRequest(window.Id))
+                throw new WorkbenchError("已通知 Agent 整理交接，请等待响应；若旧会话已卡死，可展开「手动填写摘要直接交接」", WorkbenchFailure.Conflict);
+            if (autoSwitch) state.MarkHandoffRequested(window.Id);
+            string messageId = Guid.NewGuid().ToString("N");
+            try
+            {
+                state.PostPaneMessage(window.Id, messageId, BuildHandoffPrompt(autoSwitch, note), []);
+            }
+            catch
+            {
+                if (autoSwitch) state.ClearHandoffRequest(window.Id);
+                throw;
+            }
+            events.Changed();
+            return new { mode = autoSwitch ? "auto" : "prompt", messageId, status = "requested" };
+        }
+        finally { lifecycle.Release(); }
+    }
+
+    private static string BuildHandoffPrompt(bool autoSwitch, string? note)
+    {
+        string extra = note == null ? "" : $"\n用户补充交接重点：{note}\n";
+        if (autoSwitch)
+            return "【交接并创建新会话】用户请求整理当前对话并开启新会话。" + extra +
+                "请按以下步骤完成交接（不要等待额外确认）：\n" +
+                "1. 若当前上下文允许且有必要，先尝试原生压缩；\n" +
+                "2. 将当前目标、已完成进展、关键改动/文件、未完成待办、待回复 MSG_ID 写入个人知识库检查点（kb-create-record，scope=agent）；\n" +
+                "3. 为新会话拟定简洁标题（概括当前要继续的任务，末尾必须带 `-使用中`，例如：`模块名-待办摘要-使用中`）；\n" +
+                "4. 调用 `continue_session`（`nativeCompaction` 填 `compacted` / `failed` / `unavailable` 之一，`usagePercent` 填实际占用，不确定时可省略），传入 `title`、`summary` 和 `knowledgePath`。\n" +
+                "平台收到后会在你本轮空闲时自动备份并开启新会话、投递交接文档，并将原会话标题改为 `-已归档` 后归档。";
+        return "【交接并创建新会话】用户请求整理当前对话并准备切换到新会话。" + extra +
+            "当前引擎暂不支持平台在启动前预分配会话编号，请按以下步骤完成：\n" +
+            "1. 将当前目标、已完成进展、关键改动/文件、未完成待办、待回复 MSG_ID 写入个人知识库检查点（kb-create-record，scope=agent）；\n" +
+            "2. 为新会话拟定简洁标题（概括当前要继续的任务，末尾必须带 `-使用中`，例如：`模块名-待办摘要-使用中`）；\n" +
+            "3. 若当前会话具备原生会话管理接口，请将原会话标题末尾改为 `-已归档` 并设为归档，并在回复中给出交接摘要、推荐新标题及知识库记录路径。";
+    }
+
+    private async Task<bool> TryRenameHistory(Engine engine, string sessionId, string title, CancellationToken ct)
+    {
+        if (!engine.SupportsNativeRename) return true;
+        try
+        {
+            await engine.RenameSession(sessionId, title, ct);
+            return true;
+        }
+        catch (Exception error) when (!ct.IsCancellationRequested && error is not OutOfMemoryException)
+        {
+            logger.LogWarning("Could not rename session {Session}: {Type}", sessionId, error.GetType().Name);
+            return false;
+        }
+    }
+
     private readonly ConcurrentDictionary<string,byte> backingUpSessions=new();
 
     private async Task ContinueSessions(WorkbenchStore state,CancellationToken ct)
@@ -60,7 +140,11 @@ internal sealed partial class Workbench
                             if (engine.Capabilities.NativeArchive)
                             {
                                 using var timeout=SessionCatalog.Deadline(ct);
+                                string archivedTitle=SessionTitles.WithStatus(job.OldTitle ?? job.Title,active:false,fallback:job.OldSession);
+                                bool renamed=await TryRenameHistory(engine,job.OldSession,archivedTitle,timeout.Token);
                                 await engine.ChangeHistory(job.OldSession,"archive",timeout.Token);
+                                if (!renamed)
+                                    state.RecordHandoffWarning(window,$"已归档原会话「{job.OldTitle ?? job.OldSession}」，但原生客户端未接受将标题改为「{archivedTitle}」，请到原生客户端手动核对。");
                             }
                             else state.SetArchive(job.Engine,job.OldSession,true);
                             state.FinishContinuation(job,true);

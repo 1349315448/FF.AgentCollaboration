@@ -127,6 +127,7 @@ function buildFrame() {
     inspectorWide:(layout?.agentInspectorRatio??.32)>.52 };
 }
 let frame = buildFrame();
+export function displayedSnapshot(){return frame.snapshot;}
 const listeners = new Set<() => void>();
 function subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 function read() { return frame; }
@@ -135,3 +136,4 @@ export function publishFrame() {
   listeners.forEach(listener => listener());
 }
 export function useWorkbench() { return useSyncExternalStore(subscribe, read); }
+export function useInspectorOpen() { return useSyncExternalStore(subscribe,()=>frame.inspectorOpen); }

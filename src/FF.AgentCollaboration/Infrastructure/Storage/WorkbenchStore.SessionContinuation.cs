@@ -17,8 +17,24 @@ internal sealed partial class WorkbenchStore
             WHERE stage IN ('queued','starting','handoff');
         """);
 
-    internal string ScheduleSessionContinuation(string grant,string summary,string? knowledgePath) =>
-        Atomic(() => new ContinuationRepository(Db).ScheduleSessionContinuation(grant, summary, knowledgePath));
+    internal void MarkHandoffRequested(string windowId) =>
+        Atomic(() => new ContinuationRepository(Db).MarkHandoffRequested(windowId));
+
+    internal void ClearHandoffRequest(string windowId) =>
+        Atomic(() => new ContinuationRepository(Db).ClearHandoffRequest(windowId));
+
+    internal bool HasPendingHandoffRequest(string windowId) =>
+        Atomic(() => new ContinuationRepository(Db).HasPendingHandoffRequest(windowId));
+
+    internal (string Status, string? Id) ScheduleSessionContinuation(string grant, decimal? usage, string? compaction,
+        string? summary, string? knowledgePath, string? title = null) =>
+        Atomic(() => new ContinuationRepository(Db).ScheduleSessionContinuation(grant, usage, compaction, summary, knowledgePath, title));
+
+    internal string ScheduleManualContinuation(string windowId, string summary, string? title = null) =>
+        Atomic(() => new ContinuationRepository(Db).ScheduleManualContinuation(windowId, summary, title));
+
+    internal void RecordHandoffWarning(AgentWindow window, string message) =>
+        Atomic(() => new ContinuationRepository(Db).RecordHandoffWarning(window, message));
 
     internal List<SessionContinuation> SessionContinuations() =>
         ReadSnapshot(() => new ContinuationRepository(Db).SessionContinuations());

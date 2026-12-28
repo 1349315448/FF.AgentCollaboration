@@ -87,10 +87,11 @@
 .chat-empty {width:fit-content;margin:24px auto;color:var(--muted);font-size:var(--font-control);text-align:center}
 .chat-history {display:block;margin:0 auto 12px;color:var(--muted)}
 .chat-message {min-width:0;margin:0 0 14px}
+.chat-thread > [data-gap] {pointer-events:none;overflow-anchor:none}
 .chat-message time {font-variant-numeric:tabular-nums;white-space:nowrap}
 .chat-message.chat-fold {margin-bottom:5px}
-.chat-fold button {display:flex;align-items:center;gap:6px;width:100%;min-width:0;text-align:left;font-size:12px;line-height:1.6;padding:6px 8px;border-radius:8px;border:1px solid var(--line-soft);background:var(--wash);color:var(--muted)}
-.chat-fold button:hover {border-color:var(--line)}
+.chat-fold button {display:flex;align-items:center;gap:6px;width:100%;min-width:0;text-align:left;font-size:12px;line-height:1.6;padding:4px 2px;border-radius:8px;border:0;background:transparent;color:var(--muted)}
+.chat-fold button:hover {background:color-mix(in srgb,var(--text) 4%,transparent)}
 .chat-fold strong,.fold-summary {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-fold strong {max-width:32%;color:var(--text)}
 .chat-fold small,.chat-fold time,.chat-fold button>span:last-child {flex:none;font-size:11px}

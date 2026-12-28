@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FF.AgentCollaboration.Domain;
 using static FF.AgentCollaboration.Infrastructure.Storage.LocalState;
 
@@ -5,29 +6,106 @@ namespace FF.AgentCollaboration.Infrastructure.Storage;
 
 internal sealed class ContinuationRepository(StoreSession db)
 {
-    internal string ScheduleSessionContinuation(string grant,string summary,string? knowledgePath)
+    private const long HandoffRequestTtlSeconds = 1800;
+    private sealed record HandoffRequestTicket(string Engine, string Session, string GrantHash, long RequestedAt);
+    private static string HandoffRequestKey(string windowId) => "handoff_request." + windowId;
+
+    private string? CurrentGrantHash(string windowId) =>
+        db.Read("SELECT grant_hash FROM windows WHERE id=$p0 AND closed=0", r => Optional(r, 0), windowId).SingleOrDefault();
+
+    internal void MarkHandoffRequested(string windowId)
     {
-        string id="";
-        var caller=new WindowRepository(db).Caller(grant);
-        if (new PeerAccessRepository(db).DedicatedReader(caller.Id)) throw new WorkbenchError("专用审阅会话不能自动接续",WorkbenchFailure.Forbidden);
-        var topic=new TopicRepository(db).Topic(caller.TopicId);
-        if (caller.Session==null || topic.Status!="active")
-            throw new WorkbenchError("当前会话尚未绑定，或小组已归档",WorkbenchFailure.Conflict);
-        using var engine=Engines.Engine.Create(caller.Engine,caller.Project);
+        var window = new WindowRepository(db).Window(windowId);
+        string? grantHash = CurrentGrantHash(windowId);
+        if (window.Session == null || string.IsNullOrEmpty(grantHash))
+            throw new WorkbenchError("当前会话未就绪，无法登记交接请求", WorkbenchFailure.Conflict);
+        var ticket = new HandoffRequestTicket(window.Engine, window.Session, grantHash, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        new SettingRepository(db).SetSetting(HandoffRequestKey(windowId), JsonSerializer.Serialize(ticket));
+    }
+
+    internal void ClearHandoffRequest(string windowId) =>
+        new SettingRepository(db).SetSetting(HandoffRequestKey(windowId), "");
+
+    private HandoffRequestTicket? ReadTicket(string windowId)
+    {
+        string? raw = new SettingRepository(db).Setting(HandoffRequestKey(windowId));
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try { return JsonSerializer.Deserialize<HandoffRequestTicket>(raw); }
+        catch (JsonException) { return null; }
+    }
+
+    internal bool HasPendingHandoffRequest(string windowId)
+    {
+        var window = new WindowRepository(db).Window(windowId);
+        return HasValidTicket(window);
+    }
+
+    private bool HasValidTicket(AgentWindow window)
+    {
+        var ticket = ReadTicket(window.Id);
+        if (ticket == null) return false;
+        string? grantHash = CurrentGrantHash(window.Id);
+        long age = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - ticket.RequestedAt;
+        bool valid = ticket.Engine == window.Engine &&
+            ticket.Session == window.Session &&
+            !string.IsNullOrEmpty(grantHash) &&
+            ticket.GrantHash == grantHash &&
+            age is >= 0 and <= HandoffRequestTtlSeconds;
+        if (!valid) ClearHandoffRequest(window.Id);
+        return valid;
+    }
+
+    internal (string Status, string? Id) ScheduleSessionContinuation(string grant, decimal? usage, string? compaction,
+        string? summary, string? knowledgePath, string? title = null)
+    {
+        var caller = new WindowRepository(db).Caller(grant);
+        if (new PeerAccessRepository(db).DedicatedReader(caller.Id))
+            throw new WorkbenchError("专用审阅会话不能自动接续", WorkbenchFailure.Forbidden);
+        bool userRequested = HasValidTicket(caller);
+        if (!userRequested)
+        {
+            if (usage == null && compaction != "context_limit") return ("usage_unknown", null);
+            if (usage < 80) return ("continue_current", null);
+            if (usage < 90) return ("checkpoint", null);
+            if (compaction is null or "untried") return ("prefer_native_compaction", null);
+        }
+        string validatedSummary = WorkbenchInput.Text(summary, "新会话交接摘要", 12000);
+        return ("awaiting_idle", ScheduleContinuation(caller, validatedSummary, knowledgePath, title));
+    }
+
+    internal string ScheduleManualContinuation(string windowId, string summary, string? title = null)
+    {
+        var window = new WindowRepository(db).Window(windowId);
+        return ScheduleContinuation(window, summary, null, title);
+    }
+
+    private string ScheduleContinuation(AgentWindow caller, string summary, string? knowledgePath, string? title)
+    {
+        string id = "";
+        if (new PeerAccessRepository(db).DedicatedReader(caller.Id)) throw new WorkbenchError("专用审阅会话不能自动接续", WorkbenchFailure.Forbidden);
+        var topic = new TopicRepository(db).Topic(caller.TopicId);
+        if (caller.Session == null || topic.Status != "active")
+            throw new WorkbenchError("当前会话尚未绑定，或小组已归档", WorkbenchFailure.Conflict);
+        using var engine = Engines.Engine.Create(caller.Engine, caller.Project);
         if (!engine.CreatesSessionBeforeLaunch || !engine.Capabilities.Allows("new") || !engine.Capabilities.Allows("resume"))
             throw new WorkbenchError("当前引擎的会话编号暂无法在启动前确定，请使用原生压缩或手动新建会话");
-        string? existing=db.Read("""
+        string? existing = db.Read("""
             SELECT id FROM session_continuation WHERE window_id=$p0 AND stage IN ('queued','starting','handoff')
-            """,row=>row.GetString(0),caller.Id).SingleOrDefault();
-        if (existing!=null) { id=existing; return id; }
-        long sequence=db.Read("SELECT count(*)+2 FROM session_continuation WHERE window_id=$p0",row=>row.GetInt64(0),caller.Id).Single();
-        id=Guid.NewGuid().ToString("N");
+            """, row => row.GetString(0), caller.Id).SingleOrDefault();
+        if (existing != null) { ClearHandoffRequest(caller.Id); id = existing; return id; }
+        long sequence = db.Read("SELECT count(*)+2 FROM session_continuation WHERE window_id=$p0", row => row.GetInt64(0), caller.Id).Single();
+        string resolvedTitle = SessionTitles.WithStatus(title, active: true, $"{topic.Name}-{caller.Name}-{sequence:D2}");
+        id = Guid.NewGuid().ToString("N");
         db.Exec("""
             INSERT INTO session_continuation(id,window_id,engine,old_session,old_title,title,summary,knowledge_path)
             VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)
-            """,id,caller.Id,caller.Engine,caller.Session,caller.SessionTitle,$"{topic.Name} · {caller.Name} · {sequence:D2}",summary,knowledgePath);
+            """, id, caller.Id, caller.Engine, caller.Session, caller.SessionTitle, resolvedTitle, summary, knowledgePath);
+        ClearHandoffRequest(caller.Id);
         return id;
     }
+
+    internal void RecordHandoffWarning(AgentWindow window, string message) =>
+        new ChatPostRepository(db).SaveChat(Guid.NewGuid().ToString("N"), new(InboxItem.RestartSource, "会话接续", window.TopicId, window.Project), message, []);
 
     internal List<SessionContinuation> SessionContinuations() => db.Read("""
         SELECT j.id,j.window_id,j.engine,j.old_session,j.old_title,j.title,j.summary,j.knowledge_path,j.new_session,j.stage,j.started_at

@@ -13,6 +13,7 @@ export interface EngineCapabilities {
   sessionActions: string[];
   models: boolean;
   efforts: boolean;
+  supportsAutoContinuation?: boolean;
   startupApproval?: {ask:string; auto:string; description:string};
 }
 
@@ -33,11 +34,11 @@ export function saveDshCredentials(apiKey:string) {
 export const accountReady = (account:EngineAccount) => account.status==="authenticated" || account.status==="configured";
 
 let capabilities: Promise<Record<string, EngineCapabilities>> | undefined;
-export function engineCapabilities() {
+export function engineCapabilities(): Promise<Record<string, EngineCapabilities>> {
   return capabilities ??= fetch("/api/engines/capabilities").then(response => {
-    if (response.status === 404) return {};
+    if (response.status === 404) return {} as Record<string, EngineCapabilities>;
     if (!response.ok) throw new Error("无法读取引擎能力");
-    return response.json();
+    return response.json() as Promise<Record<string, EngineCapabilities>>;
   }).catch(error => { capabilities = undefined; throw error; });
 }
 

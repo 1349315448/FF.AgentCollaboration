@@ -93,11 +93,8 @@ internal static class AgentOperations
                 string? compaction=(string?)input["nativeCompaction"];
                 if (usage is <0 or >100 || compaction is not (null or "untried" or "compacted" or "failed" or "unavailable" or "context_limit"))
                     throw new WorkbenchError("请填写当前 CLI 实际观察到的上下文用量");
-                if (usage==null && compaction!="context_limit") return """{"status":"usage_unknown"}""";
-                if (usage<80) return """{"status":"continue_current"}""";
-                if (usage<90) return """{"status":"checkpoint"}""";
-                if (compaction is null or "untried") return """{"status":"prefer_native_compaction"}""";
-                string summary=WorkbenchInput.Text((string?)input["summary"],"新会话交接摘要",12000);
+                string? rawSummary=(string?)input["summary"];
+                string? sessionTitle=string.IsNullOrWhiteSpace((string?)input["title"]) ? null : WorkbenchInput.Text((string?)input["title"],"新会话标题",120);
                 string? knowledgePath=(string?)input["knowledgePath"];
                 if (knowledgePath!=null)
                 {
@@ -106,7 +103,10 @@ internal static class AgentOperations
                         throw new WorkbenchError("请提供自己的知识库交接记录",WorkbenchFailure.Forbidden);
                     knowledgePath=checkpoint.Path;
                 }
-                return JsonSerializer.Serialize(new {id=state.ScheduleSessionContinuation(grant,summary,knowledgePath),status="awaiting_idle"});
+                var (contStatus, contId) = state.ScheduleSessionContinuation(grant,usage,compaction,rawSummary,knowledgePath,sessionTitle);
+                return contId == null
+                    ? JsonSerializer.Serialize(new { status = contStatus })
+                    : JsonSerializer.Serialize(new { id = contId, status = contStatus });
             case CollaborationTools.ResumeAfterRestart:
                 return JsonSerializer.Serialize(new { id=state.SaveRestartTask(grant,WorkbenchInput.Text((string?)input["message"],"恢复任务",4000)),
                     status="awaiting_restart" });

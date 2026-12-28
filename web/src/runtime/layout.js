@@ -4,7 +4,7 @@ import { navigation } from "../services/navigation";
 import { confirmAction } from "../services/feedback";
 import { movePane, panes } from "../services/terminalRegistry";
 import { layout, publishFrame, selectedTopicId, snapshot } from "../store/workbenchStore";
-import { fitPane } from "./terminal.js";
+import { fitPane, resumeTerminal } from "./terminal.js";
 import { restoredWorkstation, terminalTileLimit, terminalTiles, workspacePreferences } from "./workspaceModes.js";
 
 const layoutKey = "lx.agent.workbench.layout";
@@ -320,6 +320,7 @@ function layoutPanes(moving = null) {
       tag.querySelector(".member-name")?.setAttribute("aria-expanded",String(expanded));
     }
     pane.surface.hidden = collapsed;
+    if (!collapsed && refit) resumeTerminal(pane);
     const wantBlink = !collapsed;
     if (pane.term.options.cursorBlink !== wantBlink) pane.term.options.cursorBlink = wantBlink;
     const toggle = el.querySelector(".toggle-collapse");
@@ -459,6 +460,7 @@ function animatePaneLayout(before, moving, deferredIds = [], deferredRefits = []
 }
 
 function fitPaneToolbar(pane) {
+  if (pane.element.hidden || pane.surface.hidden) return;
   const {actions, more, moreMenu, toolbarItems, preferences} = pane;
   const notice = actions.querySelector(".continuation-status");
   const gap = pane.toolbarGap ?? (pane.toolbarGap = parseFloat(getComputedStyle(actions).columnGap) || 0);

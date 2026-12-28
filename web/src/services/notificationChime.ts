@@ -8,20 +8,77 @@ export function chimeSettings():ChimeSettings {
     return Object.fromEntries(Object.entries(defaults).map(([k,v])=>[k,typeof stored[k]==="boolean"?stored[k]:v])) as unknown as ChimeSettings;
   }catch{return {...defaults};}
 }
-export function saveChimes(value:ChimeSettings){localStorage.setItem(key,JSON.stringify(value));}
+export function saveChimes(value:ChimeSettings){
+  localStorage.setItem(key,JSON.stringify(value));
+  if(!value.enabled)pendingWarmup?.cancel();
+}
 let active=false,audio:AudioContext|undefined,last=-Infinity;
 const tones={approval:[523,698],interrupt:[330,247],reply:[660]};
 const sounding=new Set<OscillatorNode>();
 export function voiceCallActive(){return active;}
 export function setVoiceCallActive(value:boolean){
   active=value;
-  if(value)for(const node of sounding)node.stop();
+  if(value){
+    pendingWarmup?.cancel();
+    for(const node of sounding)node.stop();
+  }
 }
 function context(){
   if(!audio || audio.state==="closed")audio=new AudioContext();
   return audio;
 }
-// Unlock only during a real gesture. Never replay queued sounds on a later gesture.
+// A short idle gap between composition events is not enough for cold audio startup.
+// Only a real click/key can arm it. A fresh notification can use that grant early.
+let pendingWarmup:{cancel:()=>void;warm:()=>void}|undefined;
+export function bindChimeGestures(){
+  const activity=["pointermove","pointerdown","input","compositionupdate","wheel"];
+  let timer:number|undefined,idle:number|undefined,quietUntil=0;
+  function cancel(){
+    if(timer!==undefined)window.clearTimeout(timer);
+    if(idle!==undefined)window.cancelIdleCallback(idle);
+    timer=idle=undefined;
+    for(const type of activity)window.removeEventListener(type,postpone,true);
+    if(pendingWarmup?.cancel===cancel)pendingWarmup=undefined;
+  }
+  function warm(){
+    cancel();
+    if(!document.hidden)unlockChimes();
+  }
+  function postpone(event:Event){
+    if(event.isTrusted)quietUntil=performance.now()+400;
+  }
+  function checkQuiet(){
+    timer=idle=undefined;
+    const remaining=quietUntil-performance.now();
+    if(remaining>0)timer=window.setTimeout(checkQuiet,remaining);
+    else if(typeof window.requestIdleCallback==="function"){
+      idle=window.requestIdleCallback(()=>{
+        if(performance.now()<quietUntil)checkQuiet();
+        else warm();
+      },{timeout:500});
+    }else warm();
+  }
+  function gesture(event:Event){
+    if(!event.isTrusted || active || audio?.state==="running" || document.hidden)return;
+    // Some browsers only allow resume() synchronously during the next gesture.
+    if(audio && audio.state!=="closed"){unlockChimes();return;}
+    postpone(event);
+    if(pendingWarmup || !chimeSettings().enabled)return;
+    pendingWarmup={cancel,warm};
+    for(const type of activity)window.addEventListener(type,postpone,{capture:true,passive:true});
+    checkQuiet();
+  }
+  window.addEventListener("click",gesture,true);
+  window.addEventListener("keydown",gesture,true);
+  document.addEventListener("visibilitychange",cancel);
+  return ()=>{
+    cancel();
+    window.removeEventListener("click",gesture,true);
+    window.removeEventListener("keydown",gesture,true);
+    document.removeEventListener("visibilitychange",cancel);
+  };
+}
+
 export function unlockChimes(){
   if(active || !chimeSettings().enabled || typeof AudioContext==="undefined")return;
   try{
@@ -53,12 +110,14 @@ async function playChime(kind:ChimeKind,voiceResult=false){
   });
 }
 export function notifyChime(kinds:string[],now=performance.now()){
-  if(active || now-last<10000 || audio?.state!=="running")return;
+  if(active || now-last<10000 || (!pendingWarmup && audio?.state!=="running"))return;
   const config=chimeSettings();
   if(!config.enabled)return;
   const kind=(["interrupt","approval","reply"] as const).find(k=>config[k] &&
     (kinds.includes(k) || k==="reply" && kinds.includes("completed")));
   if(!kind)return;
+  pendingWarmup?.warm();
+  if(audio?.state!=="running")return;
   last=now;
   void previewChime(kind).catch(()=>console.warn("提示音播放失败"));
 }

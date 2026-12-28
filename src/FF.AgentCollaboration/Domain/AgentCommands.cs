@@ -137,10 +137,11 @@ internal static class AgentCommands
         new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. If a reply was requested send the final result with send-to-agent and replyTo instead of completed.",
             inputSchema=new { type="object", properties=new { messageId=new {type="string"}, status=new {type="string", @enum=new[]{"working","replying","need_info","completed"}} },
                 required=new[]{"messageId","status"}, additionalProperties=false } },
-        new { name=CollaborationTools.ContinueSession, description="Check the current conversation's observed context usage or schedule a safe continuation of this Agent's own conversation. Prefer native compaction. Use the real context usage reported by this CLI, not subscription quota. Omit usagePercent only when the engine explicitly reports that context is exhausted. Include a handoff summary only when scheduling.",
+        new { name=CollaborationTools.ContinueSession, description="Check the current conversation's observed context usage or schedule a safe continuation of this Agent's own conversation. Prefer native compaction when self-initiated. When replying to a user-requested handoff, pass a concise title for the new session ending with -使用中 along with the handoff summary. Use the real context usage reported by this CLI, not subscription quota. Omit usagePercent only when the engine explicitly reports that context is exhausted or when fulfilling a user-requested handoff.",
             inputSchema=new {type="object",properties=new {
                 usagePercent=new {type="number",minimum=0,maximum=100},
                 nativeCompaction=new {type="string",@enum=new[]{"untried","compacted","failed","unavailable","context_limit"}},
+                title=new {type="string",maxLength=120,description="Optional concise title for the new session ending with -使用中."},
                 summary=new {type="string",maxLength=12000},knowledgePath=new {type="string",maxLength=512}},
                 additionalProperties=false} },
         new { name=CollaborationTools.ResumeAfterRestart, description="Save a task for this Agent's current session. The user must select it for an update or restart. It is delivered only after the new host confirms that operation. Calling again replaces this Agent's unassigned draft.",

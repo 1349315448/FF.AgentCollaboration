@@ -112,7 +112,7 @@ export function ConfirmationBatch({topic,cards,anchors,notice,busy,decide,select
       {cards.map((c,index)=>{
         const open=!!close||expanded===c.id;
         const label=summary(c);
-        return <div className="confirmation-row" key={c.id} data-message={!close&&index?anchors.get(c.id):undefined}>
+        return <div className="confirmation-row" key={c.id} data-card={!close?c.id:undefined} data-message={!close&&index?anchors.get(c.id):undefined}>
           <div className="confirmation-line">
             <input type="checkbox" aria-label={"选择第 "+(index+1)+" 项"} checked={selection.get(c.id)===true} disabled={busy}
               onChange={e=>select([c],e.target.checked)}/>

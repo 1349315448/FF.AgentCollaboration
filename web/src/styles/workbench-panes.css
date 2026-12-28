@@ -82,8 +82,8 @@
   box-shadow: var(--shadow-floating);
 }
 .pane-header-more-menu:popover-open { display: grid; }
-.pane-header-more-menu :is(.pane-sessions,.pane-settings,.close-pane) { justify-content:flex-start; }
-.pane-header-more-menu .pane-settings svg { width:13px; height:13px; }
+.pane-header-more-menu :is(.pane-sessions,.pane-handoff,.pane-settings,.close-pane) { justify-content:flex-start; }
+.pane-header-more-menu :is(.pane-handoff,.pane-settings) svg { width:13px; height:13px; }
 .pane-header-more-menu :is(.approval-current,.mcp-restart) { padding-inline:6px; }
 .pane-header-more-menu .pane-leader-action { justify-content: flex-start; width: 100%; padding: 4px 6px; font-size:var(--font-control); }
 .pane-header-more-menu .pane-leader-action svg { display: block; }

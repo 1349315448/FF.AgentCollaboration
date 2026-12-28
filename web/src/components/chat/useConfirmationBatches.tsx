@@ -3,12 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { request } from "../../services/api";
 import { navigation } from "../../services/navigation";
-import { useWorkbench } from "../../store/workbenchStore";
+import { useInspectorOpen } from "../../store/workbenchStore";
 import { ConfirmationBatch, confirmationGroups, useBatchSelection } from "./ConfirmationBatch";
 import type { ChatPost, UserConfirmation } from "./chatModel";
 
 export function useConfirmationBatches(topic:string,posts:ChatPost[],visible:boolean,notice:(message:string)=>void) {
-  const {inspectorOpen}=useWorkbench();
+  const inspectorOpen=useInspectorOpen();
   const [previewing,preview]=useState(false);
   const [reviewIds,setReviewIds]=useState<string[]>();
   const [issue,setIssue]=useState<{id:string;message:string;remaining:string[]}>();

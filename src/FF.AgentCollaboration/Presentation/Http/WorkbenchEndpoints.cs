@@ -179,7 +179,10 @@ internal static class WorkbenchEndpoints
         app.MapGet("/api/engines/capabilities", () => WorkbenchEnvironment.Engines.ToDictionary(name => name, name =>
         {
             using var adapter = Engine.Create(name, Directory.GetCurrentDirectory());
-            return PlatformTerminalHost.Capabilities(name,adapter.Capabilities) with { StartupApproval = StartupApproval.For(name) };
+            return PlatformTerminalHost.Capabilities(name,adapter.Capabilities) with {
+                StartupApproval = StartupApproval.For(name),
+                SupportsAutoContinuation = adapter.CreatesSessionBeforeLaunch
+            };
         }));
         app.MapGet("/api/engines/{engine}/account", (string engine, string project, SessionCatalog catalog, CancellationToken ct) =>
             catalog.Account(EngineNames.Require(engine), ProjectFolders.Resolve(project), ct));
@@ -243,8 +246,8 @@ internal static class WorkbenchEndpoints
         app.MapPost("/api/windows/{id}/history/{action}", async (string id, string action, HistoryAction input,
             Workbench workbench, CancellationToken cancellation) =>
         {
-            await workbench.ChangeHistory(WorkbenchInput.Id(id), action, input, cancellation);
-            return Results.NoContent();
+            string? warning = await workbench.ChangeHistory(WorkbenchInput.Id(id), action, input, cancellation);
+            return warning == null ? Results.NoContent() : Results.Ok(new { warning });
         });
         app.MapPost("/api/windows/{id}/mention", async (string id, MentionTarget input, Workbench workbench, CancellationToken ct) =>
         {
@@ -280,6 +283,9 @@ internal static class WorkbenchEndpoints
             await workbench.SwitchSession(WorkbenchInput.Id(id), request, cancellation);
             return Results.NoContent();
         });
+        app.MapPost("/api/windows/{id}/handoff", async (string id, RequestHandoff request, Workbench workbench, CancellationToken cancellation) =>
+            Results.Ok(await workbench.RequestHandoff(WorkbenchInput.Id(id), request, cancellation)))
+            .RequirePage("请从工作台页面操作会话交接");
         app.MapPut("/api/windows/{id}/config", async (string id, AgentConfiguration request, Workbench workbench, CancellationToken ct) =>
         {
             string window=WorkbenchInput.Id(id);

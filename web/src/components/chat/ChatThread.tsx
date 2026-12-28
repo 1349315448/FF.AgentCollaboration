@@ -3,7 +3,8 @@ import { composeChat } from "../../services/chatCommands";
 import {attachmentRoute} from "../../services/chatAttachment";
 import {toast} from "../../services/feedback";
 import {ApiImage, ApiDownload} from "../PortalMedia";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
+import { ChatWindow, findMessage } from "./ChatWindow";
 import { isOpenQuestion } from "./chatModel";
 import { activityLabels, chatReads, navigation } from "../../services/navigation";
 import { copyText } from "../../services/clipboard";
@@ -154,8 +155,8 @@ function UpdateApproval({approval,notice}:{approval:UpdateAuthorization;notice:(
   </div>;
 }
 
-export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, canReply, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
-  topic:string; visible:boolean; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean; canReply:boolean;
+function Thread({topic,follow,receipt, visible, posts, busy, loadOlder, hasOlder, canReply, applications,agentApplications,groupApplications,groupPresence, members, presence, targets, onScroll, listRef, notice}:{
+  topic:string; follow:React.RefObject<boolean>; receipt?:string; visible:boolean; posts:ChatPost[]; busy:boolean; loadOlder:()=>void; hasOlder:boolean; canReply:boolean;
   applications:Map<string,string>; agentApplications:Map<string,string>; groupApplications:Map<string,GroupCollaborationView>; members:Set<string>;
   groupPresence?:Record<string,string>;
   presence:Map<string,ChatPresence>;
@@ -165,7 +166,12 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
   const [expanded,setExpanded]=useState(()=>new Set<string>());
   const [cancellingIds,setCancellingIds]=useState<Set<string>>(()=>new Set());
   const batch=useConfirmationBatches(topic,posts,visible,notice);
-  const owners=traceOwners(posts);
+  const rows=useMemo(()=>batch.current.filter(p=>{
+    const card=p.confirmation;
+    const group=card&&batch.groups.get(card.id);
+    return !group || group[0].id===card?.id;
+  }),[batch.current,batch.groups]);
+  const owners=useMemo(()=>traceOwners(posts),[posts]);
   const pendingByWindow=new Map<string,string[]>();
   for (const p of batch.current) {
     const card=p.confirmation;
@@ -175,12 +181,15 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       pendingByWindow.set(card.requester,ids);
     }
   }
-  const quoted=new Map(posts.map(post=>[post.id,post]));
+  const quoted=useMemo(()=>{
+    const byId=new Map(posts.map(post=>[post.id,post]));
+    for(const post of posts) for(const receipt of post.receipts) byId.set(receipt.id,post);
+    return byId;
+  },[posts]);
   const names=new Map<string,string>();
   for (const target of targets) if (!names.has(target.key)) names.set(target.key,target.name);
   const sendable=new Map(targets.filter(target=>target.kind==="agent"&&!target.referenceOnly).map(target=>[target.key,target.name]));
   const references=targets.map(target=>"#"+target.name.slice(1));
-  for(const post of posts) for(const receipt of post.receipts) quoted.set(receipt.id,post);
   function locate(post:ChatPost,file:Attachment) {
     openInspectorView({kind:"attachments",selection:{
       selected:file.key,files:post.attachments.map(f=>({name:f.name,key:f.key,route:attachmentRoute(topic,post.id,f.key),project:f.project,path:f.path}))
@@ -219,14 +228,15 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
       setCancellingIds(prev=>{ const next=new Set(prev); next.delete(post.id); return next; });
     }
   }
-  return <div className="chat-thread" aria-label="群聊消息" ref={listRef} onScroll={onScroll} aria-busy={busy}>
+  return <ChatWindow follow={follow} list={listRef} rows={rows} groups={batch.groups} anchors={batch.props.anchors} visible={visible} receipt={receipt}
+    onScroll={onScroll} busy={busy} header={<>
     {hasOlder&&<button className="chat-history text-button" type="button" onClick={loadOlder} disabled={busy}>查看更早消息</button>}
     {!posts.length&&busy&&<div className="chat-sync-empty" role="status" aria-live="polite"><span className="chat-sync-spinner" aria-hidden="true"/>正在同步群消息…</div>}
     {!posts.length&&!busy&&<p className="chat-empty">可以发消息，也可以 @ 组员分派任务。</p>}
     {batch.drawer}
-    {batch.current.map(post=>{
+    </>}>
+    {post=>{
       const groupCards=post.confirmation && batch.groups.get(post.confirmation.id);
-      if(groupCards && groupCards[0].id!==post.confirmation?.id) return null;
       const mine=post.source==="workbench-user" && post.kind!=="human-in" || post.source==="peer-mailbox"&&post.kind==="outgoing";
       const system=!!post.application || post.source==="workbench-system" || ["audit","blocked","permission"].includes(post.kind??"");
       const canAddress=canReply && !mine && !system && sendable.get(post.source);
@@ -249,15 +259,12 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
         else if (post.kind==="human-in" || (post.recipients==null && post.kind==="post")) destination="我";
       }
       const toMe=isReplyToUser(post,mine,system,destination,recipients);
-      const msgShortId=shortMessageId(post.id);
-      const replyShortId=shortMessageId((reply ? reply.id : undefined) ?? post.replyTo);
-      const {followupOf, body:displayText}=splitFollowupPrefix(post.text);
-      const revocable=canReply && canCancelPost(post,mine,system);
-      const dispatchable=canReply && canDispatchPost(post,topic);
-      const withdrawn=isAllCancelled(post);
-      const foldable=!mine && !toMe && !system && !post.confirmation && !post.application &&
-        !post.authorizations?.length && !withdrawn && !!destination &&
+      const mayFold=!mine && !toMe && !system && !post.confirmation && !post.application &&
+        !post.authorizations?.length && !!destination &&
         !post.receipts.some(r=>r.work==="need_info" || ["blocked","delivery_uncertain","failed"].includes(r.delivery));
+      // 全部撤回不能在摘要里露出原文。无回执的折叠行不需要做撤回判断。
+      const cancelledForFold=mayFold && post.receipts.length>0 && isAllCancelled(post);
+      const foldable=mayFold && !cancelledForFold;
       const toggle=()=>setExpanded(old=>{
         const next=new Set(old);
         if(!next.delete(post.id))next.add(post.id);
@@ -271,6 +278,12 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
           <time dateTime={post.createdAt}>{time(post.createdAt)}</time><span className="fold-control">展开</span>
         </button>
       </article>;
+      const msgShortId=shortMessageId(post.id);
+      const replyShortId=shortMessageId((reply ? reply.id : undefined) ?? post.replyTo);
+      const {followupOf, body:displayText}=splitFollowupPrefix(post.text);
+      const revocable=canReply && canCancelPost(post,mine,system);
+      const dispatchable=canReply && canDispatchPost(post,topic);
+      const withdrawn=mayFold ? cancelledForFold : isAllCancelled(post);
       function beginReply(answerChoice=false) {
         const raw=displayText.replace(/\s+/g," ").trim();
         const summary=raw.slice(0,48)+(raw.length>48?"…":"")||(post.attachments.length?`[${post.attachments.length} 个附件]`:"原消息");
@@ -297,8 +310,7 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
             {foldable&&<button className="text-button fold-control" type="button" aria-expanded="true" onClick={toggle}>收起</button>}
           </header>
           {withdrawn ? <div className="chat-withdrawn-notice" role="status">已撤回此消息</div> : <>
-          {reply?<button className="chat-quote" type="button" title={replyShortId?"跳转到原消息 #"+replyShortId:undefined} onClick={()=>listRef.current?.querySelector(
-            '[data-message="'+CSS.escape(reply.id)+'"]')?.scrollIntoView({block:"center"})}>
+          {reply?<button className="chat-quote" type="button" title={replyShortId?"跳转到原消息 #"+replyShortId:undefined} onClick={()=>findMessage(listRef.current,reply.id,el=>el.scrollIntoView({block:"center"}))}>
             {replyShortId&&<span className="chat-quote-id">#{replyShortId}</span>}
             <span className="chat-quote-text">回复 {addressLabel(reply.sender)} · {reply.text}</span>
           </button>:post.replyTo&&replyShortId?<span className="chat-quote chat-quote-orphan" title={"原消息 ID: "+post.replyTo}>
@@ -362,6 +374,8 @@ export function ChatThread({topic, visible, posts, busy, loadOlder, hasOlder, ca
           </>}
         </div>
       </article>;
-    })}
-  </div>;
+    }}
+  </ChatWindow>;
 }
+
+export const ChatThread=memo(Thread);

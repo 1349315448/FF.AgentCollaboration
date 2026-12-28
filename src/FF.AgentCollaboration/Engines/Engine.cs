@@ -25,6 +25,7 @@ internal abstract class Engine : IDisposable
     internal abstract EngineCapabilities Capabilities { get; }
     internal virtual bool CreatesSessionBeforeLaunch => true;
     internal virtual bool SupportsDedicatedReader => true;
+    internal virtual bool SupportsNativeRename => false;
     internal virtual ISubmissionReceiptSource? SubmissionReceipts(AgentWindow window) => null;
     internal abstract Task<EngineAccount> Account(CancellationToken ct);
     internal virtual string[] LoginArguments => ["login"];
@@ -39,6 +40,7 @@ internal abstract class Engine : IDisposable
     internal abstract Task<IReadOnlyList<HistorySession>> ListSessions(CancellationToken ct, bool archived);
     internal virtual bool HasNativeWriter(string id) => false;
     internal abstract Task ChangeHistory(string id, string action, CancellationToken ct);
+    internal virtual Task RenameSession(string id, string title, CancellationToken ct) => Task.CompletedTask;
     internal virtual Task<string> NewSession(string title, string? model, string? source, CancellationToken ct) =>
         Task.FromResult(Guid.NewGuid().ToString("D"));
     internal abstract List<string> NativeArguments(AgentWindow window, EngineMcp mcp, string? newTitle, string? forkSource);

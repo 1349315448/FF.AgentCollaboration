@@ -36,7 +36,7 @@
 | `list-plugin-tools` | `--pluginId ff-workbench-release`。查已授权插件的服务名、工具名和参数。 |
 | `action-plan` | 用 `--stdin` 传 JSON。先 `requestId + steps` 预检，再 `requestId + planId` 提交，仅传 `requestId` 查状态。用户明确要求续办才由原窗口传新 `requestId + resumeFrom` 预检剩余步骤。见 [插件操作](plugins.md)。 |
 | `call-plugin-tool` | `--pluginId ff-workbench-release --server workbench-release --tool verify_signed_manifest`。参数用 `--arguments` 或 `--stdin` 传 JSON。返回 `awaiting_user` 时等原卡回执。 |
-| `continue-session` | 用 CLI 实际占用。80% 起保存个人检查点，90% 起先用原生压缩。复测仍高、压缩失败或已满时，带交接摘要和个人记录路径安排空闲接续。返回 `checkpoint`、`prefer_native_compaction` 或 `awaiting_idle` 等状态。 |
+| `continue-session` | 用 CLI 实际占用。80% 起保存个人检查点，90% 起先用原生压缩。复测仍高、压缩失败或已满时，带交接摘要和个人记录路径安排空闲接续；响应用户点击「交接并创建会话」时可直接传 `title`（末尾带 `-使用中`）、`summary` 和 `knowledgePath`。返回 `checkpoint`、`prefer_native_compaction` 或 `awaiting_idle` 等状态。 |
 | `resume-after-restart` / `workbench-update` | 登记重启接续，或查版本、申请更新和重启。见 `cards-and-workflows`。 |
 | `notify-user-email` | 填 `kind`、`title`、`summary`。可用 `dedupeKey` 去重。限制见 `cards-and-workflows`。 |
 | `finish-topic` | 获准结束当前组后调用。填最多 2000 字符的 summary。返回归档和释放结果。 |
