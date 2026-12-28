@@ -84,7 +84,7 @@ internal static partial class PlatformTerminalHost
         if (window.Engine is "codex" or "traecli")
         {
             List<string> overrides=[];
-            McpConfig.AppendCodex(overrides,mcp,includeBridge:true);
+            McpConfig.AppendCodex(overrides,mcp);
             var policy=window.Approval switch {"ask"=>"on-request","auto"=>"never",_=>window.Mode};
             if (policy is "on-request" or "never") overrides.AddRange(["-c","approval_policy="+JsonSerializer.Serialize(policy)]);
             env["FF_PLATFORM_RPC_ARGS"]=JsonSerializer.Serialize(overrides);

@@ -133,7 +133,9 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
                         args = mcp.Arguments,
                         env_vars = new[] { "FF_P0_WINDOW_GRANT" },
                         enabled_tools = mcp.Tools,
-                        default_tools_approval_mode = "approve"
+                        // 独立协调器只开放传入的 P0 工具，不继承工作台协作权限。
+                        default_tools_approval_mode = "prompt",
+                        tools = mcp.Tools.ToDictionary(tool => tool, _ => new { approval_mode = "approve" })
                     }
                 }
             }
@@ -332,11 +334,6 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         if (window.Model != null) args.AddRange(["-m", window.Model]);
         if (window.Effort != null) args.AddRange(["-c", "model_reasoning_effort=" + Toml(window.Effort)]);
         if (window.Mode != null) args.AddRange(["-c", "approval_policy=" + Toml(window.Mode)]);
-        const string server = "mcp_servers.ff_collab.";
-        args.AddRange(["-c", server + "command=" + Toml(mcp.Command),
-            "-c", server + "args=[" + string.Join(',', mcp.Arguments.Select(Toml)) + "]",
-            "-c", server + "env_vars=[\"FF_P0_WINDOW_GRANT\"]",
-            "-c", server + "default_tools_approval_mode=\"approve\""]);
         McpConfig.AppendCodex(args,mcp);
         return args;
     }

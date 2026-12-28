@@ -14,8 +14,26 @@ internal static class AgentCommands
         },
         new
         {
+            name = CollaborationTools.SendLocal,
+            description = "Preferred for plain text to one local Agent in this topic, or to reply to @工作台用户 in this topic with replyTo. Does not replace pending messages. No files or external recipients.",
+            inputSchema = new
+            {
+                type = "object",
+                properties = new
+                {
+                    target = new { type = "string", description = "@name, local window ID, or @工作台用户 with replyTo." },
+                    message = new { type = "string" },
+                    replyTo = new { type = "string", description = "Original MSG_ID for a reply." },
+                    finalReply = new { type = "boolean", description = "With replyTo, false for progress, true for final results." },
+                    replyPolicy = new { type = "string", @enum = new[] { "none", "result_only", "required" } }
+                },
+                required = new[] { "target", "message" }, additionalProperties = false
+            }
+        },
+        new
+        {
             name = CollaborationTools.Send,
-            description = "Send target + message. Share Markdown from your project or topic archive with document + a summary (up to 500 characters). To resend your own message unchanged, pass resend and optionally a new target.",
+            description = "Use send_local_message for local text. Use this full tool for attachments, cross-topic or external recipients, multiple targets, broadcasts, retraction and resending. For document, include a summary of up to 500 characters.",
             inputSchema = new
             {
                 type = "object",
@@ -134,7 +152,7 @@ internal static class AgentCommands
                 server=new {type="string",maxLength=100}, tool=new {type="string",maxLength=128},
                 arguments=new {type="object",additionalProperties=true} },
                 required=new[]{"pluginId","server","tool"}, additionalProperties=false } },
-        new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. If a reply was requested send the final result with send-to-agent and replyTo instead of completed.",
+        new { name=CollaborationTools.ReportTask, description="Report starting work, waiting for clarification, or completing a received task. For a requested reply, use replyTo with send_local_message for local text or send_to_agent for other deliveries.",
             inputSchema=new { type="object", properties=new { messageId=new {type="string"}, status=new {type="string", @enum=new[]{"working","replying","need_info","completed"}} },
                 required=new[]{"messageId","status"}, additionalProperties=false } },
         new { name=CollaborationTools.ContinueSession, description="Check the current conversation's observed context usage or schedule a safe continuation of this Agent's own conversation. Prefer native compaction when self-initiated. When replying to a user-requested handoff, pass a concise title for the new session ending with -使用中 along with the handoff summary. Use the real context usage reported by this CLI, not subscription quota. Omit usagePercent only when the engine explicitly reports that context is exhausted or when fulfilling a user-requested handoff.",

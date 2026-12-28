@@ -6,6 +6,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
     internal const string ChatUser = "workbench-user";
     internal const string PaneUser = "workbench-pane-user";
     internal const string ChatUserAddress = "@工作台用户";
+    internal const string UserReplyGuide = $"优先使用 ff_collab 的 send_local_message 向本组 {ChatUserAddress} 回复，跨组或带附件用 send_to_agent。replyTo 填本条 MSG_ID，确认或进展传 finalReply=false，最终答复传 finalReply=true。";
     internal const string RestartSource = "workbench-restart";
     internal const string ScheduleSource = "workbench-schedule";
     internal const string ConfirmationSource = "workbench-confirmation";
@@ -51,7 +52,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         if (Kind != null) sections.Add($"TYPE: {Kind}");
         if (guidance!=null) sections.Add("WORKBENCH_GUIDE: "+guidance);
         if (Source is ChatUser or PaneUser && Text.Contains("【项目技能：",StringComparison.Ordinal))
-            sections.Add("PROJECT_SKILL: 先用 collab_call 调 read_project_skill，key 取每个【项目技能：key】中的完整值。技能不授予额外权限。");
+            sections.Add("PROJECT_SKILL: 先用 collab_read 调 read_project_skill，key 取每个【项目技能：key】中的完整值。技能不授予额外权限。");
         if (Document == null) sections.Add("MSG: " + Text);
         else
         {
@@ -62,7 +63,7 @@ internal sealed record InboxItem(string Id, string Target, string From, string T
         if (ReplyTo != null) sections.Add($"REPLY_TO: {ReplyTo} | REPLY_KIND: {(FinalReply == false ? "progress" : "result")}");
         if (ReturnHint != null && ReplyPolicy != "none") sections.Add("RETURN_HINT: " + ReturnHint);
         else if (Source == ChatUser)
-            sections.Add($"GROUP_REPLY: 优先使用 ff_collab 的 send_to_agent 向 {ChatUserAddress} 回复，MCP 不可用时运行 FF.AgentCollaboration agent send-to-agent。replyTo 填本条 MSG_ID，确认或进展传 finalReply=false，最终答复传 finalReply=true。");
+            sections.Add("GROUP_REPLY: " + UserReplyGuide);
         else if (Source == PaneUser)
             sections.Add($"PANE_INPUT: 本条来自当前终端输入框，直接在本终端答复即可；普通对话、询问或确认无需发群聊，仅交付文件或网址时再用 send_to_agent 发给 {ChatUserAddress}（不填 replyTo）。");
         var text = string.Join(" | ", sections).ReplaceLineEndings(" ");

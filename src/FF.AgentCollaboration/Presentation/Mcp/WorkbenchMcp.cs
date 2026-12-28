@@ -10,8 +10,27 @@ namespace FF.AgentCollaboration.Presentation.McpServer;
 internal static class WorkbenchMcp
 {
     private static readonly HttpClient Host = new(new SocketsHttpHandler { UseProxy=false, AllowAutoRedirect=false });
+    private static readonly string[] ReadCommands =
+    [
+        CollaborationTools.ListWindows, CollaborationTools.KnowledgeTeam, CollaborationTools.KnowledgeSearch,
+        CollaborationTools.KnowledgeRead, CollaborationTools.ReadSkill, CollaborationTools.ReadProjectSkill,
+        CollaborationTools.ReadTeamSkill, CollaborationTools.ReadDevelopmentSkill, CollaborationTools.ReadKnowledgeSkill
+    ];
+    private static readonly JsonObject ReadTool = JsonSerializer.SerializeToNode(new
+    {
+        name=CollaborationTools.Read,
+        description="Read skills, authorized knowledge or the current roster. Use collab_help for command arguments. Does not accept writes or allTopics=true.",
+        inputSchema=new { type="object", properties=new { command=new {type="string", @enum=ReadCommands},
+            args=new {type="object", additionalProperties=true} }, required=new[] {"command"}, additionalProperties=false }
+    })!.AsObject();
+    private static readonly JsonObject HelpTool = JsonSerializer.SerializeToNode(new
+    {
+        name=CollaborationTools.Help, description="List collaboration commands or look up a single command schema.",
+        inputSchema=new { type="object", properties=new { command=new {type="string"} }, additionalProperties=false }
+    })!.AsObject();
     private static readonly object[] Tools =
     [
+        AgentCommands.All[CollaborationTools.SendLocal],
         AgentCommands.All[CollaborationTools.Send],
         AgentCommands.All[CollaborationTools.RequestUserConfirmation],
         AgentCommands.All[CollaborationTools.NotifyUserEmail],
@@ -20,11 +39,10 @@ internal static class WorkbenchMcp
         AgentCommands.All[CollaborationTools.ListSecrets],
         AgentCommands.All[CollaborationTools.ListSchedules],
         AgentCommands.All[CollaborationTools.ListPlugins],
-        new { name="collab_call", description="Run a workbench command as this window. Use collab_help for its arguments.",
+        ReadTool, HelpTool,
+        new { name=CollaborationTools.Call, description="Run other workbench commands as this window. Prefer collab_read for knowledge, skills and the local roster.",
             inputSchema=new { type="object", properties=new { command=new {type="string"}, args=new {type="object"} },
-                required=new[] {"command"}, additionalProperties=false } },
-        new { name="collab_help", description="List collaboration commands or look up a single command schema.",
-            inputSchema=new { type="object", properties=new { command=new {type="string"} }, additionalProperties=false } }
+                required=new[] {"command"}, additionalProperties=false } }
     ];
 
     internal static Task Serve(string root, int? port)
@@ -35,20 +53,31 @@ internal static class WorkbenchMcp
         return Mcp.Serve(Tools, (name, input) =>
         {
             inboxHint=null;
-            if (name == "collab_help")
+            if (name == CollaborationTools.Help)
             {
-                var command = (string?)input["command"];
-                return command == null ? JsonSerializer.Serialize(AgentCommands.All.Keys)
-                    : Definition(command.Replace('-', '_')).ToJsonString();
+                using var state = new WorkbenchStore(root);
+                AgentOperations.Caller(state,grant);
+                AgentCommandInput.Validate(HelpTool["inputSchema"]!,input);
+                return ((string?)input["command"])?.Replace('-', '_') switch
+                {
+                    null => JsonSerializer.Serialize(AgentCommands.All.Keys),
+                    CollaborationTools.Read => ReadTool.ToJsonString(),
+                    string command => Definition(command).ToJsonString()
+                };
             }
-            if (name == "collab_call")
+            bool readOnly = name == CollaborationTools.Read;
+            if (readOnly || name == CollaborationTools.Call)
             {
+                // 新命令默认没有免提示权限。先校验枚举，再按目标命令的原始契约校验参数。
+                if (readOnly) AgentCommandInput.Validate(ReadTool["inputSchema"]!,input);
                 name = ((string?)input["command"] ?? "").Replace('-', '_');
                 input = input["args"] ?? new JsonObject();
             }
-            else if (name is not (CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets or CollaborationTools.ListSchedules or CollaborationTools.ListPlugins))
+            else if (name is not (CollaborationTools.SendLocal or CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets or CollaborationTools.ListSchedules or CollaborationTools.ListPlugins))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
             AgentCommandInput.Validate(Definition(name)["inputSchema"]!,input);
+            if (readOnly && name == CollaborationTools.ListWindows && (bool?)input["allTopics"] == true)
+                throw new WorkbenchError("只读协作入口仅支持当前小组");
             AgentReply reply;
             if (name == CollaborationTools.Receive)
             {
@@ -73,8 +102,9 @@ internal static class WorkbenchMcp
             if (caller.DedicatedReadOnly && caller.Engine=="copilot") identity += "使用 ff_agent_command 执行本机 CLI；扩展启用与首次运行由用户在原生界面确认。";
             else if (caller.IsLeader) identity += "你是本话题组长。";
             return $"当前窗口 @{caller.Name}，所属话题「{state.Topic(caller.TopicId).Name}」。{identity} "
-                + "协作优先使用 ff_collab 工具，其他操作用 collab_call，查参数用 collab_help。MCP 不可用时使用 FF.AgentCollaboration agent --help。"
-                + "收到通知先领取；用 collab_call 按需读技能或查 kb_search。组长和组员职责见 read-team-skill。";
+                + "收到通知先 receive_message。用 collab_help 查参数，collab_read 读技能、查知识及本组名单。"
+                + "本组单人纯文字或回复本组用户用 send_local_message，附件、跨组和多人用 send_to_agent。其他操作用 collab_call。"
+                + "仅 MCP 不可用时用 FF.AgentCollaboration agent --help。审批拒绝后停止，不改走 CLI。";
         },
         contextUpdate: () => inboxHint, responseWritten: written =>
         {

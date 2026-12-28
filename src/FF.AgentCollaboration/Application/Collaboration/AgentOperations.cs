@@ -196,6 +196,9 @@ internal static class AgentOperations
                 state.UpdateTeamContext(grant,input.AsObject().ContainsKey("goal"),(string?)input["goal"],
                     input["roles"]?.Deserialize<TeamRoleEdit[]>(KnowledgeJson) ?? []);
                 return "{\"status\":\"updated\"}";
+            case CollaborationTools.SendLocal:
+                return Queued(HandoffService.SendLocal(state,grant,(string?)input["target"],(string?)input["message"],
+                    (string?)input["replyTo"],(bool?)input["finalReply"],(string?)input["replyPolicy"]));
             case CollaborationTools.Send:
                 if (input["targets"] is JsonArray)
                 {

@@ -5,6 +5,10 @@ internal static class CollaborationTools
     internal const string ListWindows = "list_windows";
     internal const string ListTopicChat = "list_topic_chat";
     internal const string Send = "send_to_agent";
+    internal const string SendLocal = "send_local_message";
+    internal const string Help = "collab_help";
+    internal const string Read = "collab_read";
+    internal const string Call = "collab_call";
     internal const string RequestUserConfirmation = "request_user_confirmation";
     internal const string ListSecrets = "list_secrets";
     internal const string ListSchedules = "list_schedules";
@@ -38,6 +42,6 @@ internal static class CollaborationTools
     internal const string ProposeTeam = "propose_team_agents";
     internal const string UpdateTeam = "update_team_context";
     internal static readonly string[] Names =
-        [ListWindows, ListTopicChat, Send, Receive, ReportTask, ResumeAfterRestart, ContinueSession, WorkbenchUpdate, ShowExternalApproval, SendPeerFiles, ReadDocument, FinishTopic, ReadSkill,
+        [ListWindows, ListTopicChat, Send, SendLocal, Receive, ReportTask, ResumeAfterRestart, ContinueSession, WorkbenchUpdate, ShowExternalApproval, SendPeerFiles, ReadDocument, FinishTopic, ReadSkill,
          KnowledgeSearch, KnowledgeRead, KnowledgeCreate, KnowledgeWrite, KnowledgeTeam, ReadKnowledgeSkill, ReadTeamSkill, ReadDevelopmentSkill, ReadProjectSkill, CreateTopicCache, ReleaseTopicCache, AvailableEngines, ProposeTeam, UpdateTeam];
 }

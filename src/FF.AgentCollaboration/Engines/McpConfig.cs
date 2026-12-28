@@ -38,18 +38,21 @@ internal static class McpConfig
         return servers;
     }
 
-    internal static void AppendCodex(List<string> args,EngineMcp mcp,bool includeBridge=false)
+    // 只为工作台内置桥逐工具授权。通用写入、完整发信和托管 MCP 不继承这些例外。
+    private static readonly string[] WorkbenchApprovals =
+    [
+        CollaborationTools.Help, CollaborationTools.Read, CollaborationTools.Receive,
+        CollaborationTools.ReportTask, CollaborationTools.SendLocal, CollaborationTools.RequestUserConfirmation
+    ];
+
+    internal static void AppendCodex(List<string> args,EngineMcp mcp)
     {
         static string Map(Dictionary<string,string?> values) => "{"+string.Join(", ",values.Select(p=>Quote(p.Key)+" = "+Quote(p.Value!)))+"}";
-        if (includeBridge)
-        {
-            string launch="command = "+Quote(mcp.Command)+", args = ["+string.Join(", ",mcp.Arguments.Select(Quote))+
-                "], env_vars = [\"FF_P0_WINDOW_GRANT\"]";
-            // Only the authenticated inbox and creation of a pending card bypass the engine prompt.
-            launch+=", tools = { "+CollaborationTools.RequestUserConfirmation+" = { approval_mode = \"approve\" }, "+
-                CollaborationTools.Receive+" = { approval_mode = \"approve\" } }";
-            args.AddRange(["-c","mcp_servers.ff_collab={"+launch+"}"]);
-        }
+        if (mcp.Verb != "workbench-mcp") throw new WorkbenchError("工作台协作工具只允许使用内置桥");
+        string approvals=string.Join(", ",WorkbenchApprovals.Select(tool=>tool+" = { approval_mode = \"approve\" }"));
+        string launch="command = "+Quote(mcp.Command)+", args = ["+string.Join(", ",mcp.Arguments.Select(Quote))+
+            "], env_vars = [\"FF_P0_WINDOW_GRANT\"], default_tools_approval_mode = \"prompt\", tools = { "+approvals+" }";
+        args.AddRange(["-c","mcp_servers.ff_collab={"+launch+"}"]);
         foreach(var m in mcp.Managed)
         {
             string settings=m.Transport=="stdio"

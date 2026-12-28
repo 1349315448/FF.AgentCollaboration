@@ -60,8 +60,8 @@ internal sealed partial class Workbench : BackgroundService
         WorkbenchSnapshotQuery.Read(Root,topicId,recent,rtc.Presence,SnapshotWindow,alerts);
 
     internal WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
-        bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task) =>
-        runtime.SnapshotWindow(agent,inbox,canMerge,pendingMcp,continuation,task);
+        bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task,int unsettledDeliveries=0) =>
+        runtime.SnapshotWindow(agent,inbox,canMerge,pendingMcp,continuation,task,unsettledDeliveries);
 
     internal object DeliveryStatus(string id) => runtime.DeliveryStatus(Root,id);
 
@@ -328,7 +328,7 @@ internal sealed partial class Workbench : BackgroundService
     }
 
     private async Task<AgentWindow> Open(WorkbenchStore state, AgentWindow window, CancellationToken ct, string? forkSource = null,
-        bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false, SessionContinuation? continuation = null, string? nativeFallback = null)
+        bool reopening = false, bool restartingForSettings = false, ShareSettings? shareOnRestart = null, bool applyConfiguration = false, SessionContinuation? continuation = null, string? nativeFallback = null, bool forceContinuation = false)
     {
         terminals.TryGetValue(window.Id, out var previous);
         if (reopening && previous != null) window = TrackCopilotSession(state, window, previous);
@@ -470,9 +470,9 @@ internal sealed partial class Workbench : BackgroundService
                 {
                     if (continuation!=null)
                     {
-                        if (!previous.CanDeliver(true) || previous.ViewState().Activity!="idle")
+                        if (!forceContinuation && (!previous.CanDeliver(true) || previous.ViewState().Activity!="idle"))
                             throw new WorkbenchError("需要等当前会话空闲后接续",WorkbenchFailure.Conflict);
-                        state.StartContinuation(continuation,window.Session!);
+                        state.StartContinuation(continuation,window.Session!,force:forceContinuation);
                     }
                     else state.Offline(window.Id);
                 }, reopeningEmpty, ct);

@@ -177,7 +177,9 @@
 .terminal-actions { display: flex; flex: 1; min-width: 0; gap: 3px; align-items: center; flex-wrap: nowrap; overflow: hidden; }
 .terminal-actions > :is(button, .pane-preferences) { flex: none; white-space: nowrap; }
 .pane-preferences { display: flex; align-items: center; gap: 3px; }
-.continuation-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continuation-status { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
+.continuation-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continuation-action { flex: none; white-space: nowrap; color: var(--accent-text); }
 .terminal-actions .auto-receive { min-height: 24px; padding-inline: 4px; }
 .terminal-actions .text-button { min-height: 24px; font-size:var(--font-control); padding-inline: 2px; }
 .terminal-actions > .pane-more { margin-inline-start:auto; }

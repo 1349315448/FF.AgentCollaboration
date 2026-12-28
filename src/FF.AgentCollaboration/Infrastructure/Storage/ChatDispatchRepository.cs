@@ -34,7 +34,8 @@ internal sealed class ChatDispatchRepository(StoreSession db)
         new ChatPostRepository(db).LinkChat(id,post,topic.Id,remote.Id,remote.AgentName,true);
     }
 
-    internal InboxItem PostToUserChat(string grant, string? reference, string body, string[] files, string? document, bool final)
+    internal InboxItem PostToUserChat(string grant, string? reference, string body, string[] files, string? document, bool final,
+        bool sameTopicOnly)
     {
         string post = Guid.NewGuid().ToString("N");
         string? path = null;
@@ -49,6 +50,8 @@ internal sealed class ChatDispatchRepository(StoreSession db)
                 throw new WorkbenchError("原消息的发件人不是工作台用户",WorkbenchFailure.Forbidden);
             (replyPost,destination) = db.Read("SELECT p.id,p.topic FROM chat_post p JOIN chat_delivery d ON d.post=p.id WHERE d.id=$p0",
                 row => (row.GetString(0),row.GetString(1)), task.Id).Single();
+            if (sameTopicOnly && (destination != topic.Id || source.DedicatedReadOnly))
+                throw new WorkbenchError("只能回复当前小组的用户消息",WorkbenchFailure.Forbidden);
             if (destination != topic.Id && !new ChatLinkRepository(db).GroupRoute(new TopicRepository(db).Topic(destination),null,source))
                 throw new WorkbenchError("当前小组已不能跨组回信",WorkbenchFailure.Forbidden);
         }
@@ -93,9 +96,7 @@ internal sealed class ChatDispatchRepository(StoreSession db)
                 throw new WorkbenchError("当前收件 Agent 不在可联系范围内",WorkbenchFailure.Forbidden);
         if (input.HumanPeer != null && (targets.Length != 0 || attachments.Length + uploaded.Length != 0 || body.Length > 8000))
             throw new WorkbenchError("联系对端用户时发送 8000 字以内的文本");
-        string? hint = input.RequestReply
-            ? $"请用 FF.AgentCollaboration agent send-to-agent 向 {InboxItem.ChatUserAddress} 回报最终结果，replyTo 填本条 MSG_ID。"
-            : null;
+        string? hint = input.RequestReply ? "请回报最终结果。" + InboxItem.UserReplyGuide : null;
         foreach (var agent in local)
             DeliverLocalChat(post,source,agent,body,attachments,hint,created,uploaded);
         foreach (var remote in targets.Where(remotes.ContainsKey).Select(id => remotes[id]))

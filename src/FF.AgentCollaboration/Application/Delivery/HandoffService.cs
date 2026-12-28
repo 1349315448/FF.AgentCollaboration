@@ -8,6 +8,22 @@ internal static class HandoffService
     private const string ReturnHint = "完成后用 ff_collab 的 send_to_agent 回送结论、改动文件清单和验证结果，MCP 不可用时运行 FF.AgentCollaboration agent send-to-agent。用 document 附上验收记录，replyTo 填原消息编号。";
     internal const string AllMembers = "@全部";
 
+    // 只走本机单收件人路径，不能因地址未命中而改投联邦、关联小组或回程地址。
+    internal static InboxItem SendLocal(WorkbenchStore state, string grant, string? address, string? text,
+        string? replyTo, bool? finalReply, string? replyPolicy)
+    {
+        string target = WorkbenchInput.Text(address, "收件 Agent", 160);
+        string message = Message(text, null, []);
+        if (target == AllMembers || target.Contains('/'))
+            throw new WorkbenchError("仅支持本组单个本机收件人");
+        if (replyTo == null && (finalReply.HasValue || target == InboxItem.ChatUserAddress))
+            throw new WorkbenchError("请用 replyTo 指定回信对应的 MSG_ID");
+        if (target == InboxItem.ChatUserAddress)
+            return state.PostToUserChat(grant,replyTo,message,[],null,finalReply ?? true,sameTopicOnly:true);
+        return state.Send(grant,target,message,[],null,null,false,replyTo,finalReply ?? true,
+            InboxItem.ValidateReplyPolicy(replyPolicy),sameTopicOnly:true);
+    }
+
     internal static object Broadcast(WorkbenchStore state, string grant, string? text, string? document, string[] files,
         string? hint, string[] externalTargets, string? replyPolicy)
     {

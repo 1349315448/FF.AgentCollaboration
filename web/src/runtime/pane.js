@@ -345,6 +345,7 @@ function updatePane(pane, view) {
     ...supervisionStatus(view,snapshot),
     exitText: activity==="waking" ? "正在唤醒…" : !agent.online ? view.wakeError || (view.terminal ? "终端已退出" + (view.exitCode ? "（" + view.exitCode + "）" : "") : "") : "",
     continuation: view.continuation,
+    continuationWait: view.continuationWait ?? null,
     workingMs: view.workingMs ?? null,
     workingSince: view.workingSince ?? null,
     caption: message ? prefix + "来自 @" + message.from + " 的" + label + receipt + (inbox.length > 1 ? " · " + inbox.length + " 条" : "") : "",

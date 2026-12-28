@@ -11,7 +11,7 @@ internal sealed class WindowRuntimeQuery(WindowActivityReconciler activityState,
     Func<string, bool> backingUp, Func<string, bool> waking)
 {
     internal WindowView SnapshotWindow(AgentWindow agent,IReadOnlyList<InboxItem> inbox,bool canMerge,
-        bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task)
+        bool pendingMcp,string? continuation,(string GrantHash,long ReportedAt) task,int unsettledDeliveries=0)
     {
         var terminal = find(agent.Id);
         var (online, inputReady, activity) = terminal?.ViewState() ?? (false, false, "offline");
@@ -25,13 +25,19 @@ internal sealed class WindowRuntimeQuery(WindowActivityReconciler activityState,
         }
         string? deliveryWait=online && !inputReady && terminal is {NativeInbox:false,Enqueue:null}
             && inbox.Any(item=>item.State=="pending") ? terminal.DeliveryWaitReason() : null;
+        string? resolvedContinuation = backingUp(agent.Id) ? "backup" : continuation;
+        string? continuationWait = resolvedContinuation != "queued" ? null :
+            !online ? "终端离线" :
+            terminal!.ViewState().Activity != "idle" ? "会话仍在工作或等待审批" :
+            unsettledDeliveries > 0 ? $"有 {unsettledDeliveries} 条未确认投递" :
+            !inputReady ? terminal.DeliveryWaitReason() : null;
         return new WindowView(agent with { Online = online }, terminal?.Generation, terminal?.ExitCode,
             inputReady, activity, inbox, wakeError(agent.Id), online && pendingMcp,
             terminal?.NativeInbox == true || terminal?.Enqueue != null,
-            backingUp(agent.Id)?"backup":continuation,
+            resolvedContinuation,
             workingMs, workingSince, online ? agent.ActiveTerminalMode ?? PlatformTerminalHost.DefaultMode(agent.Engine) : null,
             terminal?.FallbackReason, online ? terminal?.PlatformStatus : null,deliveryWait,
-            canMerge,activity=="idle" && appearance.BackgroundWorking,agent.IdleSleeping);
+            canMerge,activity=="idle" && appearance.BackgroundWorking,agent.IdleSleeping,continuationWait);
     }
 
     internal static WindowActivityReconciler.Observation ObserveActivity(TerminalSession? terminal,bool online,string activity) =>

@@ -12,7 +12,8 @@ internal sealed partial class WorkbenchStore
         ReadSnapshot(() => new HandoffRepository(Db).Recipient(source, targetAddress));
 
     internal InboxItem Send(string grant, string targetAddress, string message, IReadOnlyList<string> files,
-        string? returnHint, string? document, bool supersedePrevious, string? replyTo = null, bool finalReply = true, string? replyPolicy = null)
+        string? returnHint, string? document, bool supersedePrevious, string? replyTo = null, bool finalReply = true,
+        string? replyPolicy = null, bool sameTopicOnly = false)
     {
         InboxItem? record = null;
         var createdDocuments = new List<string>();
@@ -22,6 +23,8 @@ internal sealed partial class WorkbenchStore
             {
                 var source = Caller(grant);
                 var target = Recipient(source, targetAddress);
+                if (sameTopicOnly && (target.TopicId != source.TopicId || source.DedicatedReadOnly || target.DedicatedReadOnly))
+                    throw new WorkbenchError("仅支持当前小组的本机普通窗口",WorkbenchFailure.Forbidden);
                 RequireGroupRoute(source,target);
                 string? parent = null;
                 if (replyTo != null)

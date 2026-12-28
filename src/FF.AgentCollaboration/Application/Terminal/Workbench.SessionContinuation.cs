@@ -90,6 +90,55 @@ internal sealed partial class Workbench
         }
     }
 
+    internal async Task ForceContinuation(string id, CancellationToken ct)
+    {
+        await lifecycle.WaitAsync(ct);
+        try
+        {
+            using var state = new WorkbenchStore(Root);
+            var window = state.Window(id);
+            var job = state.SessionContinuations().FirstOrDefault(item => item.Window == id)
+                ?? throw new WorkbenchError("当前没有等待中的会话接续", WorkbenchFailure.Conflict);
+            if (job.Stage != "queued")
+                throw new WorkbenchError("会话接续已开始执行，无法重复触发", WorkbenchFailure.Conflict);
+            if (window.Engine != job.Engine || window.Session != job.OldSession)
+            {
+                state.FinishContinuation(job, false);
+                events.Changed();
+                throw new WorkbenchError("当前会话已变化，原接续任务已取消", WorkbenchFailure.Conflict);
+            }
+            if (!terminals.TryGetValue(window.Id, out var terminal) || !terminal.Online)
+                throw new WorkbenchError("终端离线，请先启动 Agent 再立即接续", WorkbenchFailure.Conflict);
+            await ExecuteQueuedContinuation(state, job, window, force: true, ct);
+        }
+        finally { lifecycle.Release(); }
+    }
+
+    internal async Task CancelContinuation(string id, CancellationToken ct)
+    {
+        await lifecycle.WaitAsync(ct);
+        try
+        {
+            using var state = new WorkbenchStore(Root);
+            state.Window(id);
+            if (!state.CancelContinuation(id))
+                throw new WorkbenchError("当前没有进行中的会话接续", WorkbenchFailure.Conflict);
+            events.Changed();
+        }
+        finally { lifecycle.Release(); }
+    }
+
+    private async Task ExecuteQueuedContinuation(WorkbenchStore state, SessionContinuation job, AgentWindow window, bool force, CancellationToken ct)
+    {
+        backingUpSessions.TryAdd(window.Id, 0);
+        events.RefreshPages();
+        try { await BackupContinuation(job, window, ct); }
+        finally { backingUpSessions.TryRemove(window.Id, out _); }
+        await Open(state, window with { Session = null, SessionTitle = job.Title }, ct,
+            restartingForSettings: true, continuation: job, forceContinuation: force);
+        events.Changed();
+    }
+
     private readonly ConcurrentDictionary<string,byte> backingUpSessions=new();
 
     private async Task ContinueSessions(WorkbenchStore state,CancellationToken ct)
@@ -112,12 +161,7 @@ internal sealed partial class Workbench
                 {
                     case "queued":
                         if (terminal?.CanDeliver(true)!=true || terminal.ViewState().Activity!="idle" || state.HasUnsettledDelivery(window.Id)) break;
-                        backingUpSessions.TryAdd(window.Id,0);
-                        events.RefreshPages();
-                        try { await BackupContinuation(job,window,ct); }
-                        finally { backingUpSessions.TryRemove(window.Id,out _); }
-                        await Open(state,window with { Session=null,SessionTitle=job.Title },ct,restartingForSettings:true,continuation:job);
-                        events.Changed();
+                        await ExecuteQueuedContinuation(state,job,window,force:false,ct);
                         break;
                     case "starting":
                         if (terminal?.CanDeliver(true)==true && terminal.ViewState().Activity=="idle")

@@ -6,7 +6,7 @@ namespace FF.AgentCollaboration.Engines;
 internal static partial class PlatformTerminalHost
 {
     internal const string CollaborationIntroduction =
-        "这是工作台绑定的会话。用 ff_collab 领取 MSG_ID，collab_call 按需读技能或查知识。按 REPLY_POLICY、replyTo 回信，需确认用 request_user_confirmation；MCP 不可用用 FF.AgentCollaboration agent。";
+        "这是工作台绑定的会话。用 ff_collab 领取 MSG_ID，collab_read 读技能或查知识。本组单人文字用 send_local_message，跨组或附件用 send_to_agent。按 REPLY_POLICY、replyTo 回信。需确认用 request_user_confirmation，其他操作用 collab_call。仅 MCP 不可用时用 FF.AgentCollaboration agent，审批拒绝后停止。";
     internal const string DshIntroduction="DeepSeek 也可用 ff_agent_command。";
     internal static bool IsConversationCommand(string text) =>
         text.Trim().Split(' ',2)[0].ToLowerInvariant() is "/model" or "/effort" or "/approval" or "/reconnect";

@@ -65,6 +65,7 @@ export function HandoffSessionDialog() {
   const liveView = target ? snapshot?.windows.find(item => item.agent.id === target.agentId) : undefined;
   const online = liveView ? liveView.agent.online : (target?.online ?? false);
   const continuation = liveView?.continuation ?? target?.continuation;
+  const continuationWait = liveView?.continuationWait;
 
   useEffect(() => {
     return openHandoff.bind(detail => {
@@ -91,6 +92,22 @@ export function HandoffSessionDialog() {
   const useManual = autoSupported && manualOpen;
   const blockedByContinuation = Boolean(continuation);
   const cannotSubmit = busy || blockedByContinuation || (useManual ? !summary.trim() : !online);
+
+  async function runContinuationAction(action: "start" | "cancel") {
+    if (!target || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request(action === "start" ? `/windows/${target.agentId}/continuation/start` : `/windows/${target.agentId}/continuation`,
+        { method: action === "start" ? "POST" : "DELETE" });
+      dialog.current?.close();
+      toast(action === "start" ? `已为 @${target.name} 开始接续新会话` : `已取消 @${target.name} 的会话接续`, "success");
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "操作失败");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -139,9 +156,23 @@ export function HandoffSessionDialog() {
         </header>
         <div className="dialog-body">
           {blockedByContinuation && (
-            <p className="handoff-notice" role="status">
-              当前会话正在交接中：{continuationLabels[continuation!] ?? continuation}。请等待完成后再发起。
-            </p>
+            <div className="handoff-notice" role="status">
+              <p>
+                当前会话正在交接中：{continuation === "queued" && continuationWait
+                  ? `等待接续（${continuationWait}）`
+                  : (continuationLabels[continuation!] ?? continuation)}。
+              </p>
+              <div className="handoff-continuation-actions">
+                {continuation === "queued" && (
+                  <button type="button" className="button primary" disabled={busy || !online}
+                    onClick={() => void runContinuationAction("start")}>立即接续</button>
+                )}
+                {(continuation === "queued" || continuation === "starting" || continuation === "handoff") && (
+                  <button type="button" className="button" disabled={busy}
+                    onClick={() => void runContinuationAction("cancel")}>取消接续</button>
+                )}
+              </div>
+            </div>
           )}
           {!useManual && (
             <>

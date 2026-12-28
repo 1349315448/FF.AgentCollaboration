@@ -115,17 +115,31 @@ internal sealed class ContinuationRepository(StoreSession db)
         """,r=>new SessionContinuation(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),
         Optional(r,4),r.GetString(5),r.GetString(6),Optional(r,7),Optional(r,8),r.GetString(9),r.IsDBNull(10)?null:r.GetInt64(10)));
 
-    internal bool HasUnsettledDelivery(string window) => db.Read("""
-        SELECT 1 FROM inbox WHERE target=$p0 AND acknowledged=0 AND
-            (state IN ('writing','delivery_uncertain') OR (state='pending' AND native_offer IS NOT NULL)) LIMIT 1
-        """,_=>true,window).Any();
+    internal int UnsettledDeliveryCount(string window) => db.Read("""
+        SELECT count(*) FROM inbox WHERE target=$p0 AND acknowledged=0 AND
+            (state IN ('writing','delivery_uncertain') OR (state='pending' AND native_offer IS NOT NULL))
+        """,r=>r.GetInt32(0),window).Single();
 
-    internal void StartContinuation(SessionContinuation job,string next)
+    internal bool HasUnsettledDelivery(string window) => UnsettledDeliveryCount(window) > 0;
+
+    internal void StartContinuation(SessionContinuation job,string next,bool force=false)
     {
-        if (job.OldSession==next || HasUnsettledDelivery(job.Window) ||
+        if (job.OldSession==next || (!force && HasUnsettledDelivery(job.Window)) ||
             db.Exec("UPDATE session_continuation SET new_session=$p1,stage='starting',started_at=unixepoch() WHERE id=$p0 AND stage='queued'",job.Id,next)!=1)
             throw new WorkbenchError("有在途消息或会话接续已改变，稍后重新检查",WorkbenchFailure.Conflict);
         new WindowRepository(db).Offline(job.Window);
+    }
+
+    internal bool CancelContinuation(string windowId)
+    {
+        var active=db.Read("SELECT id FROM session_continuation WHERE window_id=$p0 AND stage IN ('queued','starting','handoff')",
+            r=>r.GetString(0),windowId);
+        ClearHandoffRequest(windowId);
+        if (active.Count==0) return false;
+        db.Exec("UPDATE session_continuation SET stage='failed' WHERE window_id=$p0 AND stage IN ('queued','starting','handoff')",windowId);
+        foreach (string id in active)
+            db.Exec("UPDATE inbox SET acknowledged=1 WHERE id=$p0 AND state='pending'",id);
+        return true;
     }
 
     internal bool IsContinuationHandoff(string id) => db.Read("""

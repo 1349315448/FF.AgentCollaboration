@@ -7,6 +7,7 @@ export interface PanePresentation extends AgentSupervision {
   quotaModel?: string | null;
   isLeader?: boolean;
   continuation?: string;
+  continuationWait?: string | null;
   workingMs?: number | null;
   workingSince?: string | null;
   platform?: { activity: Activity; status?: PlatformTerminalStatus | null; effort?: string; approval?: string; terminal?: string };

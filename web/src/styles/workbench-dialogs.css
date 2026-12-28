@@ -94,6 +94,8 @@ textarea { padding:5px 9px; resize: vertical; min-height: 64px; }
 .handoff-context { display: block; margin-top: 3px; color: var(--muted); }
 .handoff-desc, .handoff-notice { margin: 0; font-size: var(--font-control); line-height: 1.5; color: var(--muted); }
 .handoff-notice { color: var(--text); }
+.handoff-notice > p { margin: 0 0 8px; }
+.handoff-continuation-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .handoff-manual-toggle { font-size: var(--font-control); color: var(--muted); }
 .handoff-manual-toggle > summary { cursor: pointer; user-select: none; }
 .handoff-manual-fields { display: grid; gap: 10px; margin-top: 10px; }

@@ -39,11 +39,17 @@ internal sealed partial class WorkbenchStore
     internal List<SessionContinuation> SessionContinuations() =>
         ReadSnapshot(() => new ContinuationRepository(Db).SessionContinuations());
 
+    internal int UnsettledDeliveryCount(string window) =>
+        ReadSnapshot(() => new ContinuationRepository(Db).UnsettledDeliveryCount(window));
+
     internal bool HasUnsettledDelivery(string window) =>
         ReadSnapshot(() => new ContinuationRepository(Db).HasUnsettledDelivery(window));
 
-    internal void StartContinuation(SessionContinuation job,string next) =>
-        Atomic(() => new ContinuationRepository(Db).StartContinuation(job, next));
+    internal void StartContinuation(SessionContinuation job,string next,bool force=false) =>
+        Atomic(() => new ContinuationRepository(Db).StartContinuation(job, next, force));
+
+    internal bool CancelContinuation(string windowId) =>
+        Atomic(() => new ContinuationRepository(Db).CancelContinuation(windowId));
 
     internal bool IsContinuationHandoff(string id) =>
         ReadSnapshot(() => new ContinuationRepository(Db).IsContinuationHandoff(id));

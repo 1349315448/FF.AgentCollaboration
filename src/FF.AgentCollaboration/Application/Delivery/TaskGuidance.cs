@@ -8,7 +8,7 @@ namespace FF.AgentCollaboration.Application;
 
 internal static partial class TaskGuidance
 {
-    private const string Entry = "用 collab_call 读协作技能或查 kb_search";
+    private const string Entry = "用 collab_read 读协作技能或查 kb_search";
     private const int Limit = 200;
     private sealed record Route(string Skill,bool Search=false);
     private static readonly Route Develop=new("read_development_skill(kind=develop)");

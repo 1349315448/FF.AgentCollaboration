@@ -286,6 +286,16 @@ internal static class WorkbenchEndpoints
         app.MapPost("/api/windows/{id}/handoff", async (string id, RequestHandoff request, Workbench workbench, CancellationToken cancellation) =>
             Results.Ok(await workbench.RequestHandoff(WorkbenchInput.Id(id), request, cancellation)))
             .RequirePage("请从工作台页面操作会话交接");
+        app.MapPost("/api/windows/{id}/continuation/start", async (string id, Workbench workbench, CancellationToken cancellation) =>
+        {
+            await workbench.ForceContinuation(WorkbenchInput.Id(id), cancellation);
+            return Results.NoContent();
+        }).RequirePage("请从工作台页面操作会话接续");
+        app.MapDelete("/api/windows/{id}/continuation", async (string id, Workbench workbench, CancellationToken cancellation) =>
+        {
+            await workbench.CancelContinuation(WorkbenchInput.Id(id), cancellation);
+            return Results.NoContent();
+        }).RequirePage("请从工作台页面操作会话接续");
         app.MapPut("/api/windows/{id}/config", async (string id, AgentConfiguration request, Workbench workbench, CancellationToken ct) =>
         {
             string window=WorkbenchInput.Id(id);

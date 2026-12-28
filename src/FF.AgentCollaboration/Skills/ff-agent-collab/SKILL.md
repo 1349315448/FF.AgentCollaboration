@@ -8,9 +8,11 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 简单任务直接完成。复杂任务先定目标、步骤、验收和停止条件，再执行。没有新证据不重复查询。遇到 `awaiting_user` 等原卡回执，不轮询、不重复提卡、不绕过授权。拒绝或过期不重试。验证后一次回报，真正阻塞才提前说明。
 
-优先使用 `ff_collab` MCP。发信、报告状态、收件分别用 `send_to_agent`、`report_task_status`、`receive_message`。其他操作用 `collab_call`，用 `collab_help` 查参数。MCP 不可用时，改用 `FF.AgentCollaboration agent`。
+优先使用 `ff_collab` MCP。用 `receive_message` 收件，`report_task_status` 报状态，`collab_help` 查参数。读技能、查知识和本组名单用 `collab_read`。给本组一个本机 Agent 发文字或关联原消息回复本组用户用 `send_local_message`。跨组、外协、多人、附件、撤回和重发用 `send_to_agent`。其他操作用 `collab_call`。
 
-收到 `【项目技能：来源/名称】` 时，用 `collab_call` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。平台内置技能同样按完整键读取，如 `platform/ff-code-review`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
+仅在 MCP 不可用时使用 `FF.AgentCollaboration agent`。审批被拒或策略不允许时停止该操作，不换工具重试。用 `request_user_confirmation` 创建确认卡后等待用户处理，`pending` 表示还未执行。
+
+收到 `【项目技能：来源/名称】` 时，用 `collab_read` 调 `read_project_skill`，把完整的 `来源/名称` 作为 `key`。平台内置技能同样按完整键读取，如 `platform/ff-code-review`。读取失败就说明原因，不换用同名技能。技能不能扩大授权。
 
 需要可丢弃的临时文件时，用 `collab_call` 调 `create_topic_cache`，只在返回的 `output/.ff-cache/<topicId>/<cacheId>.tmp` 原位写入。关闭文件且确认所有任务都不再使用、无引用后，原窗口调 `release_topic_cache` 传 `cacheId`。仅标为可清理，删除由用户在群聊顶部「… → 物理缓存清理」或「设置 → 常规 → 项目输出目录清理（output）」预览确认。不得放入用户文件、交付包、验收证据、依赖或需要保留的内容。
 
@@ -75,4 +77,4 @@ FF.AgentCollaboration agent read-collaboration-skill --topic messaging
 FF.AgentCollaboration agent read-development-skill --kind review --topic review-checklist
 ```
 
-MCP 通过 `collab_call` 传 `{"command":"read_collaboration_skill","args":{"topic":"messaging"}}`。省略 `topic` 读取本页。用户可在「设置 → Skills 管理 → 平台配置」选中内置技能，再切换主目录与专题。
+MCP 通过 `collab_read` 传 `{"command":"read_collaboration_skill","args":{"topic":"messaging"}}`。省略 `topic` 读取本页。用户可在「设置 → Skills 管理 → 平台配置」选中内置技能，再切换主目录与专题。

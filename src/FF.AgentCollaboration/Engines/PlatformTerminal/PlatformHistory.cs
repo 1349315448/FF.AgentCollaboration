@@ -68,6 +68,8 @@ internal sealed class PlatformHistory(string? expectedSession)
         "用 collab_call 调用其他协作命令，用 collab_help 查询参数。MCP 不可用时使用 FF.AgentCollaboration agent CLI。" +
         "收到 MSG_ID 提醒时先领取正文。按 REPLY_POLICY 回复，none 无需回复，result_only 只回最终结果，required 必须回复。" +
         "回信使用信封指定的对象和 replyTo。请用户确认时发送 request_user_confirmation 卡片。";
+    private const string PriorToolIntroduction =
+        "这是工作台绑定的会话。用 ff_collab 领取 MSG_ID，collab_call 按需读技能或查知识。按 REPLY_POLICY、replyTo 回信，需确认用 request_user_confirmation；MCP 不可用用 FF.AgentCollaboration agent。";
     private const string PreviousDshIntroduction="也可用 ff_agent_command 调用当前窗口的 CLI。处理任务前加载 ff-agent-collab Skill。";
     private static readonly Regex Envelope=new(
         @"\AMSG_ID: (?<id>[a-fA-F0-9]{8}(?:[a-fA-F0-9]{24})?) \| FROM_AGENT: (?<sender>[^|\r\n]+) \| " +
@@ -77,7 +79,7 @@ internal sealed class PlatformHistory(string? expectedSession)
 
     private static string WithoutIntroduction(string text)
     {
-        string? introduction=new[] {PlatformTerminalHost.CollaborationIntroduction,PreviousIntroduction,LegacyIntroduction}
+        string? introduction=new[] {PlatformTerminalHost.CollaborationIntroduction,PriorToolIntroduction,PreviousIntroduction,LegacyIntroduction}
             .FirstOrDefault(prefix=>text.StartsWith(prefix,StringComparison.Ordinal));
         if (introduction==null) return text;
         var remainder=text.AsSpan(introduction.Length);

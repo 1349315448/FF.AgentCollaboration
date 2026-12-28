@@ -88,6 +88,8 @@ def check(exe, case):
         dispatch = user_post["receipts"][0]["id"]
         db.execute("UPDATE inbox SET state='delivered' WHERE id=?",(dispatch,))
         db.commit()
+        assert mcp(exe,root,external_key,"send_local_message",target="@工作台用户",message="禁止跨组回复",replyTo=dispatch).get("isError")
+        assert not any(post["text"]=="禁止跨组回复" for post in history(team))
         ok(external_key,"send_to_agent",target="@工作台用户",message="跨项目回用户",replyTo=dispatch)
         assert incoming(team,"跨项目回用户")["replyTo"]==user_post["id"]
         assert send(team,"专用审阅隔离", [reader])[0]==403
@@ -104,6 +106,10 @@ def check(exe, case):
         peers=json.loads(ok(member_grant,"list_windows",allTopics=True,detail=True))
         peer = next(item for item in peers if item.get("id") == external_agent)
         assert peer["name"] == "@别的项目/开发" and Path(peer["project"]) == other
+        for address in (peer["name"], external_agent):
+            assert mcp(exe,root,member_grant,"send_local_message",target=address,message="已关联仍不可直发").get("isError")
+        assert mcp(exe,root,reader_key,"send_local_message",target=external_agent,message="审阅隔离").get("isError")
+        assert db.execute("SELECT count(*) FROM inbox WHERE text IN ('已关联仍不可直发','审阅隔离')").fetchone()==(0,)
         assert not any(item.get("id")==reader for item in peers)
         assert not any(item.get("id")==external_agent for item in json.loads(ok(member_grant,"list_windows",detail=True)))
         assert mcp(exe,root,reader_key,"send_to_agent",target=member,message="专用审阅不可跨项目").get("isError")

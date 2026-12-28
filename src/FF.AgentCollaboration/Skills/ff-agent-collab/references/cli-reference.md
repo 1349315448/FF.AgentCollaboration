@@ -16,6 +16,8 @@
 
 ## 发信、回信与附件
 
+- 本组单人纯文字用 `send-local-message`，填 `target`、`message`。给本组 `@工作台用户` 回信必须带 `replyTo`。支持 `finalReply` 和 `replyPolicy`，不替换之前的消息。外协、跨组和附件走完整入口。
+
 - 用 `send-to-agent` 发新消息。单收件人填 `target`，多收件人填 `targets`。都填 `message`。多收件人各有投递编号。
 - `document` 附项目或本话题归档内已有 Markdown。带文档时正文是摘要，最多 500 字符。`files` 为发件项目内已有文件，最多 20 个。
 - 受限协助发单份 `document`。常驻协作可发 Markdown。普通文件由工作台用户发送，或在 Agent 获准后用 `files` 发送。
@@ -84,7 +86,7 @@ FF.AgentCollaboration agent finish-topic --summary "用户已验收"
 FF.AgentCollaboration agent read-collaboration-skill --topic cli-reference
 ```
 
-MCP 优先用发信、状态和收件专用工具。其他命令用 `collab_call`。可用 `collab_help` 查参数。
+MCP 用 `collab_read` 查询技能、知识和本组名单，`send_local_message` 发送本组单人文字。用 `collab_help` 查参数，其他命令用 `collab_call`。拒绝后停止，不改走 CLI。
 
 ```json
 {"command":"read_development_skill","args":{"kind":"ff-frontend-design","topic":"ui-details"}}

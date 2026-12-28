@@ -190,7 +190,8 @@ def verify(exe, case, fixture_dir=None):
         smoke=(project/"turns.fixture").read_text(encoding="utf-8")
         assert smoke.count("platform smoke")==1
         first_prompt=json.loads(smoke.splitlines()[0])["prompt"][0]["text"]
-        assert "ff_collab MCP 的 send_to_agent" in first_prompt and "MCP 不可用时" in first_prompt
+        assert "collab_read" in first_prompt and "send_local_message" in first_prompt
+        assert "send_to_agent" in first_prompt and "MCP 不可用时" in first_prompt
         assert "GROUP_REPLY: 优先使用 ff_collab" in first_prompt
         turns = project/"turns.fixture"
         before = len(turns.read_text(encoding="utf-8").splitlines())

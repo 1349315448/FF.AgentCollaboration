@@ -11,7 +11,7 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 
 ## MCP 和 CLI 操作对照
 
-在工作台绑定的 Agent 内优先使用 `ff_collab`。发信、报告状态、收件分别调用 `send_to_agent`、`report_task_status`、`receive_message`。其他操作用 `collab_call`，用 `collab_help` 查询参数。两种入口都按当前窗口的权限执行。
+在工作台绑定的 Agent 内优先使用 `ff_collab`。用 `receive_message` 收件，`report_task_status` 报告状态，`collab_help` 查询参数。MCP 的 `collab_read` 接收 `command` 和可选 `args`，仅支持 `list_windows`（本组）、`kb_search`、`kb_read`、`kb_team_context` 及读取协作、知识、团队、开发和项目技能。命令名使用下划线。其他操作保留 `collab_call`。CLI 直接使用对应子命令。审批被拒后停止，不改走 CLI。
 
 原生终端若只收到 `MSG_ID`，把这个编号作为 `messageId` 领取完整正文。返回的 `text` 保留原始换行，`message` 包含发件人、文档和附件等信封字段。工作台在工具返回正文后登记接收。
 
@@ -21,7 +21,8 @@ FF.AgentCollaboration agent send-to-agent --target "@发件人" --replyTo 1258ab
 |---|---|---|
 | `list_windows` | `list-windows` | 查本组成员，获授权后可加 --allTopics true |
 | `list_topic_chat` | `list-topic-chat` | 当前小组的红旗组长分页查询本组群聊 |
-| `send_to_agent` | `send-to-agent` | 发送、回信、撤回、重发、附件或交接 |
+| `send_local_message` | `send-local-message` | 本组普通窗口间的单人文字消息，或带 `replyTo` 回复本组用户。不替换旧消息 |
+| `send_to_agent` | `send-to-agent` | 完整发信操作，支持跨组、外协、多人、撤回、重发、附件或交接 |
 | `receive_message` | `receive-message` | 领取原生通知中的消息并登记送达 |
 | `resume_after_restart` | `resume-after-restart` | 保存重启任务 |
 | `continue_session` | `continue-session` | 检查用量或接续本窗口 |
@@ -63,7 +64,7 @@ FF.AgentCollaboration agent read-collaboration-skill --topic messaging
 FF.AgentCollaboration agent read-development-skill --kind review --topic review-checklist
 ~~~
 
-MCP 调用示例为 `collab_call` 的 `{"command":"read_collaboration_skill","args":{"topic":"messaging"}}`。用 `collab_help` 查看命令的可选参数。专题编号见各技能主目录。也可在「设置 → Skills 管理 → 平台配置」中切换正文与专题。
+MCP 调用示例为 `collab_read` 的 `{"command":"read_collaboration_skill","args":{"topic":"messaging"}}`。用 `collab_help` 查看命令的可选参数。专题编号见各技能主目录。也可在「设置 → Skills 管理 → 平台配置」中切换正文与专题。
 
 ## 隔离试用
 

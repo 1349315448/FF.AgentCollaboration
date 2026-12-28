@@ -339,6 +339,14 @@ for await(const line of readline.createInterface({input:process.stdin})){
      if(testRoutes) assert.equal(currentRoute,planRoute);
      if(engine==="copilot"){assert.equal(mode,autopilot);assert.equal(allowAll,"off");}
      if(process.env.FF_TEST_MODE)assert.equal(mode,process.env.FF_TEST_MODE);
+     if(engine==="antigravity" && process.env.TEST_AGY_DECISION){
+       collaborationPrompt=id;
+       send({id:9150,method:"session/request_permission",params:{sessionId:sid,
+         requiresExplicitConsent:process.env.TEST_AGY_EXPLICIT==="1",
+         options:[{kind:"allow_once",optionId:"once"},{kind:"allow_always",optionId:"always"}],
+         toolCall:{title:"ff_collab collab_read",rawInput:{command:"kb_search"}}}});
+       continue;
+     }
      if(process.env.TEST_CLI_PERMISSIONS){
        collaborationPrompt=id;
        checkPermission(0);
@@ -346,6 +354,13 @@ for await(const line of readline.createInterface({input:process.stdin})){
      }
      notice("session/update",{sessionId:sid,update:{sessionUpdate:"agent_message_chunk",content:{text:"CONFIRMED_FIXTURE_OUTPUT"}}});
      reply(id,{stopReason:"end_turn"});
+   }
+   if(!method && id===9150 && process.env.TEST_AGY_DECISION){
+     assert.equal(result.outcome.outcome,process.env.TEST_AGY_DECISION);
+     if(result.outcome.outcome==="selected") assert.equal(result.outcome.optionId,"once");
+     notice("session/update",{sessionId:sid,update:{sessionUpdate:"agent_message_chunk",
+       content:{type:"text",text:"AGY_DECISION_"+result.outcome.outcome}}});
+     reply(collaborationPrompt,{stopReason:"end_turn"});
    }
    if(!method && id>=9100 && id<9100+permissionChecks.length){
      const index=id-9100, expected=permissionChecks[index].allow && !process.env.TEST_CLI_SHADOW;
@@ -406,6 +421,18 @@ def verify(dll, case, port, engine, archive_only=False, mcp_only=False):
     if explicit:
         env["FF_TEST_MODE"]=env["FF_PLATFORM_ACP_MODE"]=explicit
     entry=["dotnet",dll,"platform-terminal",engine,session]
+    if mcp_only and engine=="antigravity":
+        # A tool title cannot establish the identity of a trusted server.
+        env.pop("FF_TEST_MODE")
+        env["FF_PLATFORM_ACP_MODE"]=""
+        for policy,consent,key,expect in [("ask",False,"n","cancelled"), ("ask",False,"y","selected"),
+                                          ("auto",False,"","selected"), ("auto",True,"n","cancelled")]:
+            settings=dict(env,FF_DSH_APPROVAL=policy,TEST_AGY_EXPLICIT=str(int(consent)),TEST_AGY_DECISION=expect)
+            run=subprocess.run(entry,cwd=folder,env=settings,input="hello\n"+(key+"\n" if key else "")+"/exit\n",
+                               capture_output=True,text=True,encoding="utf-8",timeout=30)
+            assert run.returncode==0 and "AGY_DECISION_"+expect in run.stdout,(run.stdout[-700:],run.stderr[-250:])
+            print("PASS Antigravity ACP",policy,"explicit" if consent else "ordinary",expect)
+        return engine
     if mcp_only:
         for key,expected in [("y","accept"),("n","decline")]:
             run=subprocess.run(entry,cwd=folder,env={**env,"TEST_MCP_ASK":expected},
@@ -634,6 +661,7 @@ if __name__=="__main__":
         try:
             if "--mcp-ask" in sys.argv:
                 verify(dll,Path(tmp),server.server_port,"codex",mcp_only=True)
+                verify(dll,Path(tmp),server.server_port,"antigravity",mcp_only=True)
                 sys.exit(0)
             if "--archive" in sys.argv:
                 for engine in ("codex","traecli"):

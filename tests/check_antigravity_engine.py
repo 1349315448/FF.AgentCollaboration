@@ -78,7 +78,7 @@ def verify(executable, case):
         query = "?" + urlencode({"project": str(project)})
         account = "/api/engines/antigravity/account" + query
         topic = http(base, "/api/topics", {"name": "AGY test", "project": str(project)})[1]
-        create = {"topic": topic["id"], "name": "Antigravity", "engine": "antigravity", "newSession": True,
+        create = {"topic": topic["id"], "name": "Antigravity", "engine": "antigravity", "newSession": True, "terminalMode":"native",
                   "model": "gemini-3.8-flash", "mode": "plan"}
         flag = project / "signed-out.fixture"
         flag.touch()

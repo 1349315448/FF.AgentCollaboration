@@ -209,6 +209,7 @@ internal sealed partial class WorkbenchStore
         }
     }
 
-    internal InboxItem PostToUserChat(string grant, string? reference, string body, string[] files, string? document, bool final) =>
-        Atomic(() => new ChatDispatchRepository(Db).PostToUserChat(grant, reference, body, files, document, final));
+    internal InboxItem PostToUserChat(string grant, string? reference, string body, string[] files, string? document, bool final,
+        bool sameTopicOnly = false) =>
+        Atomic(() => new ChatDispatchRepository(Db).PostToUserChat(grant, reference, body, files, document, final, sameTopicOnly));
 }

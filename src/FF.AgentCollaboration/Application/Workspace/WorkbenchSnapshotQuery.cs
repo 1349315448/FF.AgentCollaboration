@@ -12,7 +12,7 @@ internal static class WorkbenchSnapshotQuery
             .InformationalVersion.Split('+')[0] ?? typeof(Workbench).Assembly.GetName().Version!.ToString(3);
 
     internal delegate WindowView WindowProjection(AgentWindow agent, IReadOnlyList<InboxItem> inbox,
-        bool canMerge, bool pendingMcp, string? continuation, (string GrantHash,long ReportedAt) task);
+        bool canMerge, bool pendingMcp, string? continuation, (string GrantHash,long ReportedAt) task, int unsettledDeliveries = 0);
 
     internal static WorkbenchView Read(string root,string? topicId,int recent,
         Func<Dictionary<string,string>> presence,WindowProjection project,bool alerts=false)
@@ -20,11 +20,14 @@ internal static class WorkbenchSnapshotQuery
         using var state = new WorkbenchStore(root);
         var pendingMcps = state.McpRevisions();
         var continuations = state.SessionContinuations().ToDictionary(job=>job.Window,job=>job.Stage);
+        var unsettled = continuations.Where(pair=>pair.Value=="queued")
+            .ToDictionary(pair=>pair.Key,pair=>state.UnsettledDeliveryCount(pair.Key));
         var workingTasks = state.WorkingTaskActivity();
         var inboxes = state.SnapshotInboxes();
         var windows = inboxes.Agents.Select(agent => project(agent,inboxes.Items.GetValueOrDefault(agent.Id) ?? [],
             inboxes.Mergeable.Contains(agent.Id),pendingMcps.ContainsKey(agent.Id),
-            continuations.GetValueOrDefault(agent.Id),workingTasks.GetValueOrDefault(agent.Id))).ToArray();
+            continuations.GetValueOrDefault(agent.Id),workingTasks.GetValueOrDefault(agent.Id),
+            unsettled.GetValueOrDefault(agent.Id))).ToArray();
         var byTopic = windows.ToLookup(w => w.Agent.TopicId);
         var schedules = state.ScheduleCounts();
         var topics = state.Topics().Select(topic =>
