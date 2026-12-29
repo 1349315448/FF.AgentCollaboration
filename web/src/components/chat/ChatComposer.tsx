@@ -119,7 +119,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     const field=input.current;
     if(!field)return;
     return bindEditor({topic:topic.id,field,draft,targets,preview:setPreview,highlight:markVoice,reply:replyTarget?.id,
-      submit:()=>send(undefined,false,true),
+      submit:opId=>send(undefined,false,true,opId),
       storedDraft,
       clearIf(expected){
         if(storedDraft()!==expected || expected.delivery)return false;
@@ -239,7 +239,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     write(next,pos);
     if (expiredNames.length) setError(`原附件已过期，请先点击「×」移除过期附件（${expiredNames.join("、")}），再重新选择或直接发送。`);
   }
-  async function send(event?:FormEvent, allowGroupOnly=false, spoken=false) {
+  async function send(event?:FormEvent, allowGroupOnly=false, spoken=false,opId?:string) {
     event?.preventDefault();
     if (editor.editing() || busy || disabled || submitting.current || !canSendChat(topic.id)) return;
     skills.close();
@@ -333,7 +333,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     }
     if (human && (draft.files.length || reused.length)) {setError("跨端用户聊天支持文本。项目附件可在本群发送。");return;}
     const temporary=draft.files.reduce((size,file)=>size+file.size,0)>limitBytes;
-    const requestId=draft.requestId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+    const requestId=draft.requestId??opId??Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
     const bodyText=[draft.text,...paths.map(path=>"项目文件："+path)].filter(Boolean).join("\n");
     const text=followup ? `【追加补充（原消息 ${followup.id.slice(0,8)}）：${followup.summary}】\n${bodyText}` : bodyText;
     const payload = {

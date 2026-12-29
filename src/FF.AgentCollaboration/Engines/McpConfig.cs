@@ -42,7 +42,8 @@ internal static class McpConfig
     private static readonly string[] WorkbenchApprovals =
     [
         CollaborationTools.Help, CollaborationTools.Read, CollaborationTools.Receive,
-        CollaborationTools.ReportTask, CollaborationTools.SendLocal, CollaborationTools.RequestUserConfirmation
+        CollaborationTools.ReportTask, CollaborationTools.SendLocal, CollaborationTools.RequestUserConfirmation,
+        CollaborationTools.ListPluginTools, CollaborationTools.CallPluginTool, CollaborationTools.ActionPlan
     ];
 
     internal static void AppendCodex(List<string> args,EngineMcp mcp)

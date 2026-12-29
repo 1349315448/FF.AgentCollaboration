@@ -14,13 +14,13 @@ internal static partial class PlatformTerminalHost
     }
 
     private sealed record PaneSettings(string Cwd, string? Root, string? Control, JsonArray McpServers,
-        bool AutoApprove, bool CopilotAutopilot, string? RequestedMode)
+        string Approval, bool CopilotAutopilot, string? RequestedMode)
     {
         internal static PaneSettings Read(string engine,int port,string grant)
         {
             string? mcpConfiguration=Environment.GetEnvironmentVariable(DeepSeekEngine.McpLaunchEnvironment);
             Environment.SetEnvironmentVariable(DeepSeekEngine.McpLaunchEnvironment,null);
-            bool autoApprove=string.Equals(Environment.GetEnvironmentVariable(DeepSeekEngine.ApprovalEnvironment),"auto",StringComparison.OrdinalIgnoreCase);
+            var approval=Environment.GetEnvironmentVariable(DeepSeekEngine.ApprovalEnvironment) ?? "ask";
             Environment.SetEnvironmentVariable(DeepSeekEngine.ApprovalEnvironment,null);
             var mcpServers=JsonSerializer.Deserialize<JsonArray>(mcpConfiguration??"[]") ?? new JsonArray();
             // ACP launchers can build an isolated child environment. Pass credentials only
@@ -43,7 +43,7 @@ internal static partial class PlatformTerminalHost
             var root=Environment.GetEnvironmentVariable("FF_DSH_WORKBENCH_ROOT");
             string? control=Environment.GetEnvironmentVariable(PlatformTerminalControl.Variable);
             Environment.SetEnvironmentVariable(PlatformTerminalControl.Variable,null);
-            return new(Directory.GetCurrentDirectory(),root,control,mcpServers,autoApprove,copilotAutopilot,requestedMode);
+            return new(Directory.GetCurrentDirectory(),root,control,mcpServers,approval,copilotAutopilot,requestedMode);
         }
     }
 
@@ -206,7 +206,7 @@ internal static partial class PlatformTerminalHost
                 var nextConfigured=await ConfigureMode(next,targetSession,loaded,ct);
                 var candidateConfig=await ApplyOptions(next,targetSession,loaded,nextConfigured.Config,model,effort,ct);
                 if (engine is "codex" or "traecli")
-                    await next.Request("session/set_approval",new {sessionId=targetSession,policy=tui.AutoApprove?"never":"on-request"},ct);
+                    await next.Request("session/set_approval",new {sessionId=targetSession,policy=StartupApproval.CodexPolicy(tui.ApprovalChoice)},ct);
                 if (createdFresh) CommitSessionBinding(Session,targetSession);
                 tui.Config(candidateConfig,nextConfigured.LegacyModes);
                 rpc.Replace(next);

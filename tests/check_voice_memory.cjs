@@ -1,5 +1,5 @@
 const {chromium}=require("playwright");
-const {fakeInput,speak}=require("./voice_input.cjs");
+const {fakeInput,speak,feedback}=require("./voice_input.cjs");
 const assert=require("node:assert/strict");
 const [base,out,body]=process.argv.slice(2);
 require("fs").mkdirSync(out,{recursive:true});
@@ -37,7 +37,7 @@ require("fs").mkdirSync(out,{recursive:true});
      const field=p.locator("#group-chat-input");
      for(let count=1;count<=2;count++){
        for(let i=0;i<160 && events.filter(e=>e==="commit").length<count;i++)await p.waitForTimeout(100);
-       await p.locator(".voice-state").filter({hasText:"请补充收件人"}).waitFor();
+       await feedback(p,"请补充收件人");
        await p.waitForTimeout(800);
        assert.equal(await field.inputValue(),"");
        await p.evaluate(()=>window.framesLeft=9);

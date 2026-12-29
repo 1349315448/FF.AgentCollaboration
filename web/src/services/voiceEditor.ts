@@ -12,7 +12,7 @@ export interface Editor {
   ready:boolean; reply?:string; constrained:boolean;
   write:(draft:ChatDraft,caret:number)=>void;
   preview:(text:string)=>void; highlight?:(value:string)=>void;
-  submit:()=>Promise<boolean|undefined>;
+  submit:(opId:string)=>Promise<boolean|undefined>;
   storedDraft:()=>ChatDraft|undefined;
   clearIf:(expected:ChatDraft)=>boolean;
 }

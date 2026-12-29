@@ -140,7 +140,7 @@ my-plugin.zip
   2. 未安装 → 发 `plugin_install` 卡片（附 `.zip` 路径）请用户预览确认；
   3. 未授权 → 发 `plugin_grant` 卡片在当前项目启用并授权给目标窗口（含一步合并密钥盲用权）；
   4. 缺密钥 → 发 `secret_create` 卡片请用户在群聊录入文本或上传文件；
-  5. 用 `list_plugin_tools` 查工具。用 `call_plugin_tool` 传 `pluginId`、`server`、`tool`、可选 `arguments`。在 MCP 中走 `collab_call`，CLI 直接用对应连字符命令。高风险或未知工具返回 `awaiting_user`，等待原卡结果。签署继续使用 `release_sign`。
+  5. 用 `list_plugin_tools` 查工具。用 `call_plugin_tool` 传 `pluginId`、`server`、`tool`、可选 `arguments`。MCP 可直调这两项，旧入口 `collab_call` 仍兼容但受引擎额外审批。CLI 直接用对应连字符命令。高风险或未知工具返回 `awaiting_user`，等待原卡结果。签署继续使用 `release_sign`。
 - **设置页存量管理**：打开「设置 → 插件管理」可随时手动导入 `.zip`、调整多项目绑定、导出零密钥 `.zip` 或卸载插件。
 
 ---
@@ -214,7 +214,7 @@ my-plugin.zip
 
 ### 多步操作接入
 
-同一件事先列出所需的全部操作，经 `collab_call` 调 `action_plan`。CLI 可用 `FF.AgentCollaboration agent action-plan --stdin` 读取同一 JSON。首次预检例如查询本组成员与定时任务。
+同一件事先列出所需的全部操作，直接调用 `action_plan`。CLI 可用 `FF.AgentCollaboration agent action-plan --stdin` 读取同一 JSON。首次预检例如查询本组成员与定时任务。
 
 ```json
 {"requestId":"team-check-001","steps":[{"tool":"list_windows"},{"tool":"list_schedules"}]}

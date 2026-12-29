@@ -8,7 +8,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 简单任务直接完成。复杂任务先定目标、步骤、验收和停止条件，再执行。没有新证据不重复查询。遇到 `awaiting_user` 等原卡回执，不轮询、不重复提卡、不绕过授权。拒绝或过期不重试。验证后一次回报，真正阻塞才提前说明。
 
-优先使用 `ff_collab` MCP。用 `receive_message` 收件，`report_task_status` 报状态，`collab_help` 查参数。读技能、查知识和本组名单用 `collab_read`。给本组一个本机 Agent 发文字或关联原消息回复本组用户用 `send_local_message`。跨组、外协、多人、附件、撤回和重发用 `send_to_agent`。其他操作用 `collab_call`。
+优先使用 `ff_collab` MCP。用 `receive_message` 收件，`report_task_status` 报状态，`collab_help` 查参数。读技能、查知识和本组名单用 `collab_read`。给本组一个本机 Agent 发文字或关联原消息回复本组用户用 `send_local_message`。跨组、外协、多人、附件、撤回和重发用 `send_to_agent`。插件操作优先直调 `list_plugin_tools`、`call_plugin_tool`，多步流程用 `action_plan`，传工具本身的参数。发起确认用 `request_user_confirmation`。需要审批时等待原卡，不重复申请。其他操作用 `collab_call`。
 
 仅在 MCP 不可用时使用 `FF.AgentCollaboration agent`。审批被拒或策略不允许时停止该操作，不换工具重试。用 `request_user_confirmation` 创建确认卡后等待用户处理，`pending` 表示还未执行。
 
@@ -20,6 +20,7 @@ description: 在 FF.Agent 工作台使用窗口专属 CLI 查找协作者、交�
 
 ## 收件、回信与状态
 
+- `list_windows` 返回 `online: false` 可能是空闲自动休眠，开启自动接收时直接发消息会自动唤醒原会话，不要因此跳过派单。
 - `MSG_ID` 是原消息编号。`FROM_AGENT` 是来源，`MSG` 是正文。`SUMMARY` 和 `HANDOFF_DOC` 指向交接资料，`ATTACH_FILES` 列出附件。只有短编号的通知先用 `receive_message` 领取，CLI 可用 `receive-message --messageId <编号>`。返回 null 时结束本次检查。
 - `MSG_BATCH` 用 `batch: true` 领取。按顺序读完，再用各自编号上报和回信。接单报 `working`。缺少信息时用 `need_info`。无回信要求的任务用 `completed` 结案。其余发关联的最终回信。
 - 新建任务记录或交接文档用 `collab_call` 的 `kb_create_record`，传 `title` 和 `content`，交接时用 `.ff-acp-knowledge/<返回的 path>` 作为 `document`。详见 `read-knowledge-skill`。

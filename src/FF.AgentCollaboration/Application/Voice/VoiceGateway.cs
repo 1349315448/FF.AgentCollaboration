@@ -155,6 +155,13 @@ internal sealed partial class VoiceGateway(WorkbenchStartup startup,WorkbenchEve
         return groups;
     }
 
+    internal string? Enqueued(VoiceScope owner,VoiceRecipient target,string requestId)
+    {
+        using var db=new WorkbenchStore(startup.Root);
+        CheckRecipient(owner,target,db);
+        return db.UserChatReceipt(target.TopicId,requestId,target.Id);
+    }
+
     internal object Discover(VoiceScope owner)
     {
         using var db=new WorkbenchStore(startup.Root);

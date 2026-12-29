@@ -207,7 +207,8 @@ for await(const line of readline.createInterface({input:process.stdin})){
    }
    if(!method && id===9001) assert.equal(result.decision,"decline");
    if(!method && id===9002){
-     assert.equal(result.decision,approvalPolicy==="never"?"accept":"decline");
+     if (engine==="codex") assert.equal(approvalPolicy,"on-request");
+     assert.equal(result.decision,"decline");
      notice("item/agentMessage/delta",{threadId:sid,turnId:"turn",delta:"CONFIRMED_FIXTURE_OUTPUT"});
      notice("turn/completed",{threadId:sid,turn:{id:"turn",status:"completed"}});
    }
@@ -455,7 +456,7 @@ def verify(dll, case, port, engine, archive_only=False, mcp_only=False):
                 stdout=output,stderr=output,**launch) as pane:
             try:
                 automatic = engine == "codex"
-                pane.stdin.write(b"/approval auto\nhello\n/trace\nfollow-up\n" if automatic else b"hello\nn\nfollow-up\n")
+                pane.stdin.write(b"/approval auto\nhello\nn\n/trace\nfollow-up\n" if automatic else b"hello\nn\nfollow-up\n")
                 pane.stdin.flush()
                 deadline=time.monotonic()+18
                 while b"CANCEL_TARGET_READY" not in log.read_bytes():
@@ -465,7 +466,7 @@ def verify(dll, case, port, engine, archive_only=False, mcp_only=False):
                 pane.stdin.write(b"continue\n/exit\n");pane.stdin.flush()
                 assert pane.wait(timeout=15)==0
                 record=log.read_bytes()
-                assert (b"[\xe8\x87\xaa\xe5\x8a\xa8\xe5\xae\xa1\xe6\x89\xb9]" in record)==automatic, record[-900:]
+                assert (b"[\xe8\x87\xaa\xe5\x8a\xa8\xe5\xae\xa1\xe6\x89\xb9]" in record)==False, record[-900:]
                 for marker in (b"CONFIRMED_FIXTURE_OUTPUT",b"CANCEL_TARGET_READY",b"CONTINUED_AFTER_CANCEL"):
                     assert record.count(marker)==1,record[-700:]
                 for marker in ("FIXTURE_PREVIOUS_QUESTION","FIXTURE_PREVIOUS_ANSWER","以上为历史对话"):

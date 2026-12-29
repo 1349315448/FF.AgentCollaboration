@@ -1,3 +1,4 @@
+import { usesCodexPolicy, codexChoices } from "../services/approvalChoices";
 import { resetNewAgent } from "../store/agentActivity";
 import { taskWorkspacesChanged } from "../store/layoutActivity";
 import { request } from "../services/api";
@@ -161,6 +162,7 @@ async function loadCatalogs() {
   catalogRequest = controller;
   const engine = selectedEngine();
   byId("trae-create-notice").hidden = engine !== "traecli";
+  byId("agent-approval-hint").hidden = true;
   byId("copilot-approval-field").hidden = true;
   const sources = byId("session-source");
   let history;
@@ -219,14 +221,19 @@ async function loadCatalogs() {
     const separate = engine === "copilot" || engine === "cursor";
     byId("copilot-approval-field").hidden = !separate || !policy;
     byId("mode-label").textContent = separate ? "运行模式" : "审批权限";
-    if (policy && !separate) {
+    const codex = policy && usesCodexPolicy(engine);
+    if (codex) {
+      byId("agent-approval-hint").hidden = false;
+      for (const [value, label] of codexChoices) mode.add(new Option(label, "approval:"+value));
+      mode.value = "approval:auto";
+    } else if (policy && !separate) {
       mode.add(new Option("需要审批", "approval:ask"));
       const automatic = new Option("自动审批", "approval:auto");
       automatic.title = policy.description;
       mode.add(automatic);
     }
     for (const choice of profile?.modes || []) {
-      if (policy && !separate && [policy.ask,policy.auto].includes(choice.id)) continue;
+      if (codex || (policy && !separate && [policy.ask,policy.auto].includes(choice.id))) continue;
       mode.add(new Option(choice.label, choice.id));
     }
     mode.closest("label").hidden = !profile?.modes?.length;

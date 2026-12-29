@@ -204,10 +204,10 @@ internal static partial class PlatformTerminalHost
                 var window=db.Caller(pane.grant);
                 if (window.Session!=pane.session || window.Engine!=pane.engine || !window.PlatformInbox)
                     throw new WorkbenchError("当前绑定已经改变");
-                if (change.Action=="approval" && change.Value is "ask" or "auto")
+                if (change.Action=="approval" && (change.Value is "ask" or "auto" || (change.Value=="never" && pane.engine is "codex" or "traecli")))
                 {
                     await pane.tui.Command("/approval "+change.Value,pane.rpc,pane.session,ct);
-                    if (pane.tui.AutoApprove!=(change.Value=="auto")) throw new WorkbenchError("引擎未确认审批策略");
+                    if (pane.tui.ApprovalChoice!=change.Value) throw new WorkbenchError("引擎未确认审批策略");
                     return;
                 }
                 if (change.Action=="options")

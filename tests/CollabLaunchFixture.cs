@@ -20,20 +20,20 @@ foreach (string engineName in new[] { "codex", "traecli" })
     var native = engine.GetType().GetMethod("NativeArguments", BindingFlags.NonPublic | BindingFlags.Instance)!;
     foreach (var mode in new[] { "never", "on-request" })
     foreach (bool fresh in new[] { true, false })
-    foreach (bool explicitPolicy in new[] { false, true })
+    foreach (string? explicitPolicy in new string?[] { null, "auto", "ask", "never" })
     {
         // Native sessions have a preallocated ID, including the first launch.
         var session = Guid.NewGuid().ToString();
         var window = Make("Domain.AgentWindow", "fixture", "Agent", engineName, args[1], null, session, null,
             mode, true, true, "topic");
-        if (explicitPolicy)
-            window.GetType().GetProperty("Approval")!.SetValue(window, mode == "never" ? "auto" : "ask");
+        if (explicitPolicy != null)
+            window.GetType().GetProperty("Approval")!.SetValue(window, explicitPolicy);
         var argv = (List<string>)native.Invoke(engine, [window, mcp, null, null])!;
         if (argv[0] != "resume" || argv[1] != session) throw new Exception("Native session mismatch");
         if (fresh) window.GetType().GetProperty("Session")!.SetValue(window, null);
         var platform = launch.Invoke(null, [window, mcp, engine])!;
         var env = (IReadOnlyDictionary<string,string>)platform.GetType().GetProperty("Environment")!.GetValue(platform)!;
         var platformArgs = JsonSerializer.Deserialize<string[]>(env["FF_PLATFORM_RPC_ARGS"]);
-        Console.WriteLine(JsonSerializer.Serialize(new { engineName, mode, fresh, explicitPolicy, argv, platformArgs }));
+        Console.WriteLine(JsonSerializer.Serialize(new { engineName, mode, fresh, explicitPolicy, argv, platformArgs, startup = env["FF_DSH_APPROVAL"] }));
     }
 }

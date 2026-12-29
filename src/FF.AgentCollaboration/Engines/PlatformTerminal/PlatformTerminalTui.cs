@@ -5,9 +5,10 @@ using FF.AgentCollaboration.Shared;
 
 namespace FF.AgentCollaboration.Engines;
 
-internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoApprove,CancellationToken stopping,IPlatformTerminalExtension? extension)
+internal sealed class PlatformTerminalTui(string engine,string cwd,string approval,CancellationToken stopping,IPlatformTerminalExtension? extension)
 {
-    internal bool AutoApprove {get; private set;}=autoApprove;
+    internal string ApprovalChoice {get;private set;}=approval;
+    internal bool AutoApprove => ApprovalChoice=="auto";
     private string[] menuItems=[];
     internal int MenuSize => Menu switch {
         null => 0, "commands" or "session" => menuItems.Length, _ => Choices(Option(Menu)).Count()
@@ -76,7 +77,7 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
             VisibleChoices(modelOpt,model:true),
             (string?)effortOpt?["currentValue"],
             VisibleChoices(effortOpt,model:false),
-            AutoApprove ? "auto" : "ask");
+            ApprovalChoice);
     }
     private volatile JsonArray config=[];
     private volatile JsonObject? legacyModes;
@@ -86,7 +87,8 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     private readonly Task<ITerminalBalance?> openingBalance=extension?.FetchBalance(cwd,stopping) ?? Task.FromResult<ITerminalBalance?>(null);
     private Task<ITerminalBalance?>? latestBalance;
     private const string Muted="\x1b[90m",Reset="\x1b[0m";
-    private const string Help="/model [编号或 ID]   /effort 或 /reasoning [档位]   /approval ask|auto\n/balance 或 /usage   /thought compact|on|off   /trace [轮次]\n/session   /new   /fork   /inbox   /clear   /help   /exit\nCtrl+O 展开执行详情，Ctrl+C 中断；选择菜单直接回车返回。";
+    private string ApprovalChoices => engine is "codex" or "traecli" ? "auto|never" : "ask|auto";
+    private string Help => "/model [编号或 ID]   /effort 或 /reasoning [档位]   /approval "+ApprovalChoices+"\n/balance 或 /usage   /thought compact|on|off   /trace [轮次]\n/session   /new   /fork   /inbox   /clear   /help   /exit\nCtrl+O 展开执行详情，Ctrl+C 中断；选择菜单直接回车返回。";
 
     internal void Config(JsonNode? options, JsonObject? modes=null)
     {
@@ -272,11 +274,11 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                 Console.WriteLine($"上下文 {Usage()} · 本次 {turns} 轮 · 工具调用 {toolCount} 次");
                 break;
             case "/approval":
-                if (arg is "ask" or "auto")
+                if (arg is "ask" or "auto" || (arg=="never" && engine is "codex" or "traecli"))
                 {
                     if (engine is "codex" or "traecli")
                     {
-                        try { await rpc.Request("session/set_approval",new {sessionId=session,policy=arg=="auto"?"never":"on-request"},ct); }
+                        try { await rpc.Request("session/set_approval",new {sessionId=session,policy=StartupApproval.CodexPolicy(arg)},ct); }
                         catch (EngineRpcError error) { EngineError?.Invoke(error.ProtocolError); return true; }
                     }
                     else if (engine is "qwen" or MiniMaxEngine.Id)
@@ -302,10 +304,10 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
                         }
                         catch (EngineRpcError error) { EngineError?.Invoke(error.ProtocolError); return true; }
                     }
-                    AutoApprove=arg=="auto";
+                    ApprovalChoice=arg;
                     OptionsChanged?.Invoke(null,null,null,arg);
                 }
-                Console.WriteLine($"审批 {Approval()}   /approval ask|auto");
+                Console.WriteLine($"审批 {Approval()}   /approval {ApprovalChoices}");
                 break;
             case "/thought":
                 if (arg is "on" or "compact" or "off") Turn.Mode=arg;
@@ -334,7 +336,9 @@ internal sealed class PlatformTerminalTui(string engine,string cwd,bool autoAppr
     }
 
     private string EffortLabel() => Choices(Option("reasoning_effort")).Any() ? " · 思考 "+Selected("reasoning_effort","默认") : "";
-    private string Approval()=>AutoApprove ? "自动" : "询问";
+    private string Approval()=>engine is "codex" or "traecli"
+        ? (ApprovalChoice=="never" ? "禁止弹窗（越界直拒）" : "自动（沙箱内）")
+        : AutoApprove ? "自动" : "询问";
     private static string Clean(string? text)=>new((text??"").Where(c=>!char.IsControl(c)).ToArray());
     internal static int Width()
     {

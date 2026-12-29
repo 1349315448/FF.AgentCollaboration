@@ -1,3 +1,4 @@
+import { cardHint } from "../../services/approvalChoices";
 import { resetNewAgent } from "../../store/agentActivity";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { engineNames, installGuides, traeAccountNotice } from "../../services/engines";
@@ -101,7 +102,7 @@ export function NewAgentDialog() {
             <label className="field">终端类型<select id="agent-terminal-mode"/></label>
             <label className="field"><span>初始模型</span><select id="agent-model"></select></label>
             <label className="field"><span>推理档位</span><select id="agent-effort"></select></label>
-            <label className="field"><span id="mode-label">初始模式</span><select id="agent-mode"></select></label>
+            <label className="field"><span id="mode-label">初始模式</span><select id="agent-mode"></select><small className="field-hint" id="agent-approval-hint" hidden>禁止弹窗仅供无人值守窗口使用。{cardHint}</small></label>
             <label className="field" id="copilot-approval-field" hidden><span>审批权限</span><select id="copilot-approval"><option value="">跟随引擎默认</option><option value="ask">需要审批</option><option value="auto">自动审批</option></select></label>
           </div>
           <div className="quota-row"><div className="quota-info" id="engine-quota" role="status"></div><button className="text-button" id="refresh-quota" type="button">刷新额度</button></div>

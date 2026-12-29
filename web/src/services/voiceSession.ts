@@ -12,10 +12,11 @@ import {VoiceEdits} from "./voiceEdits";
 import {scene,composeSteps,confirmable,insertDraftText,replyPost,startDictation,type Composition} from "./voiceEditor";
 
 export type Mode="dictation"|"continuous";
-export interface RecallState {preview?:string; expired?:boolean; history:{kind:string;result:string;time:number}[];undo:boolean;target?:string}
+export interface RecallState {missing?:boolean;preview?:string; expired?:boolean; history:{kind:string;result:string;time:number}[];undo:boolean;target?:string}
 interface CallEvents {
   partial?:(text:string)=>void;
   memory?:(state:RecallState)=>void;
+  microphone:(phase:"listening"|"released")=>void;
   status:(text:string)=>void;
   link:(href:string)=>void;
   level?:(value:number)=>void;
@@ -64,8 +65,8 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
   let grant:{draft:ChatDraft;ticket:string;until:number;field:HTMLTextAreaElement}|undefined;
   let expiryHint=0;
   function forget(){
-    if(grant)grant.field.removeEventListener("blur",cancel);
-    window.removeEventListener("blur",cancel);
+    if(grant)grant.field.removeEventListener("blur",invalidate);
+    window.removeEventListener("blur",invalidate);
     grant=undefined;
     clearTimeout(expiryHint);
   }
@@ -74,8 +75,8 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
     const editor=confirmable(draft);
     if(!editor)return;
     grant={draft,ticket,until:performance.now()+15000,field:editor.field};
-    editor.field.addEventListener("blur",cancel);
-    window.addEventListener("blur",cancel);
+    editor.field.addEventListener("blur",invalidate);
+    window.addEventListener("blur",invalidate);
     expiryHint=window.setTimeout(()=>{
       forget();
       if(!ended&&!processing){queue.clear();events.status("请手动发送");}
@@ -116,7 +117,7 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
     switching?.controller.abort();switching=undefined;
     if(navigating){destination=selectedTopicId;navigating=false;}
     processing=false;
-    events.status("聆听中");events.partial?.("");
+    events.status("");events.partial?.("");
   }
   const leading:Float32Array[]=[];
   let connectTimeout=0,muted=false;
@@ -134,7 +135,7 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
       if(!submitting)interrupt(false);
       else if(capturing||queued)send("discard");
       queued=false;joined=0;
-      reset();events.level?.(0);events.partial?.("");events.status("聆听中");
+      reset();events.level?.(0);events.partial?.("");events.status("");
     }
     syncMic();
   }
@@ -174,8 +175,21 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
     socket.send(JSON.stringify({type,data,ticket,...meta}));
   }
   function checkSelection(){if(dictation && !dictation.valid())finish("草稿或光标已变更，未插入");}
+  function invalidate(){
+    if(ended||submitting)return;
+    if(!continuous||!rate){cancel();return;}
+    if(!processing&&!capturing&&!navigating&&!options&&!previous&&!grant&&!recall.preview&&destination===selectedTopicId)return;
+    if(processing||navigating)interrupt(false);
+    if(capturing)send("discard");
+    reset();detach();atOnset=undefined;joined=0;
+    destination=selectedTopicId;
+    update({preview:undefined,target:undefined,history:[]});
+    const field=document.querySelector<HTMLTextAreaElement>("#group-chat-input");
+    if(socket?.readyState===WebSocket.OPEN)
+      socket.send(JSON.stringify({type:"changed",topic:destination,empty:field?.value===""}));
+  }
   function layout(){
-    if(!navigating && selectedTopicId!==destination)cancel();
+    if(!navigating && selectedTopicId!==destination)invalidate();
   }
   function showChoices(edit?:Composition){
     options=edit;
@@ -253,7 +267,7 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
       }
       if(onset<context.sampleRate*.10)return;
       if(processing&&!submitting)interrupt(true);
-      if(!submitting){clearTimeout(flash);events.status("聆听中");}
+      if(!submitting){clearTimeout(flash);events.status("");}
       if(!queued)send("listen",undefined,atOnset);
       capturing=true;
       for(const chunk of leading)append(chunk);
@@ -284,7 +298,7 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
   }
   function release(){
     if(continuous||released||ended)return;
-    released=true;stopMic();
+    released=true;stopMic();events.microphone("released");
     clearTimeout(expiry);
     expiry=window.setTimeout(()=>finish("听写超时"),12000);
     if(authorizing)return;
@@ -298,21 +312,24 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
     if(samples<context.sampleRate*.12){finish("按住时间太短");return;}
     commit();
   }
-  let quietForget=false;
-  function insertPreview(){
-    if(!recall.preview)return;
-    if(!insertDraftText(recall.preview)){events.status("请先打开群聊输入框");return;}
-    if(!ended&&!muted&&!processing){quietForget=true;action("forget");}
-    else{detach();update({preview:undefined,target:undefined});}
-    events.status("已填入输入框");
+  function dismissPreview(insert:boolean){
+    if(ended||!continuous||!recall.preview)return;
+    if(processing){events.status("请等待本轮结束");return;}
+    if(insert&&!insertDraftText(recall.preview)){events.status("请先打开群聊输入框");return;}
+    if(capturing){send("discard");quietNeeded=context.sampleRate*.2;}
+    clearTimeout(flash);reset();detach();joined=batch=0;atOnset=undefined;
+    events.partial?.("");
+    update({preview:undefined,target:undefined});
+    send("dismissPreview",insert?"insert":"discard");
+    events.status(insert?"已填入输入框":"已丢弃待补正文");
   }
-  function resume(text:string,hint="聆听中"){
+  function resume(text:string,hint=""){
     clearTimeout(flash);
     processing=false;joined=0;events.partial?.("");
     events.status(text||hint);
     if(text)voiceFeedback();
     events.silence(-1);
-    if(text)flash=window.setTimeout(()=>{if(!processing)events.status(recall.preview?(recall.expired?"已超时，正文已保留":"待补收件人"):"聆听中");},4500);
+    if(text)flash=window.setTimeout(()=>{if(!processing)events.status(recall.preview?(recall.expired?"已超时，正文已保留":"待补收件人"):"");},4500);
   }
   function connect(){
     const channel=openWorkbenchSocket(url);
@@ -336,7 +353,8 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
         heldResult=()=>receive(e);
         return;
       }
-      if(msg.history)update({history:msg.history});
+      if(msg.history||msg.missing!==undefined)
+        update({history:msg.history??recall.history,missing:msg.missing??recall.missing});
       if(msg.type==="ready"){
         clearTimeout(connectTimeout);
         rate=msg.rate;
@@ -349,7 +367,8 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
             return;
           }
         }
-        events.status(node?(continuous?"聆听中":"听写中"):"请允许麦克风");
+        if(node&&!released)events.microphone("listening");
+        else if(authorizing)events.status("请允许麦克风");
       }else if(dictation && msg.type==="partial"){
         dictation.preview(msg.text);
       }else if(dictation && msg.type==="transcript"){
@@ -359,7 +378,7 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
         finish(dictation.insert(msg.text));
       }else if(continuous && msg.type==="forgotten"){
         detach();update({target:undefined,expired:!!recall.preview});
-        if(!processing)events.status(recall.preview?"已超时，正文已保留，可填入或复制":"聆听中");
+        if(!processing)events.status(recall.preview?"已超时，正文已保留，可填入或复制":"");
       }else if(continuous && msg.type==="compose"){
         forget();
         if(!snapshot?.valid()){finish("页面或选区已改变，未写入");return;}
@@ -397,7 +416,8 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
         // No send step exists until the matching ASR receipt arrives.
         queue.switchTo({label:"发送并核实",run:async()=>{
           submitting=true;
-          const sent=await editor.submit();
+          const sent=await editor.submit(msg.opId);
+          if(!ended)send("submitted",msg.opId);
           submitting=false;
           if(ended)return;
           if(!sent){finish("未确认入列，请核对草稿");return;}
@@ -408,14 +428,21 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
         }});
       }else if(msg.type==="stage"||msg.type==="delta"){
         clearTimeout(flash);
+        if(!capturing)events.partial?.("");
         events.status(msg.text);
       }else if(msg.type==="turn"){
         forget();
         if(msg.reset)detach();
-        update({preview:msg.preview??undefined,target:msg.reset?undefined:recall.target});
-        const label=quietForget&&msg.text==="已清除记忆，保留草稿"?"已填入输入框":msg.text;
-        if(quietForget&&msg.text==="已清除记忆，保留草稿")quietForget=false;
-        if(label)resume(label);
+        update({preview:msg.preview??undefined,expired:!!msg.expired,target:msg.reset?undefined:recall.target});
+        const label=msg.text;
+        if(label){
+          resume(label);
+          if(msg.display)requestAnimationFrame(()=>{
+            const panel=document.querySelector(".voice-stack");
+            if(!ended&&!document.hidden&&!muted&&panel?.getClientRects().length&&panel.textContent?.includes(label))
+              send("display",msg.display);
+          });
+        }
         else {
           processing=false;
           flash=window.setTimeout(()=>resume(""),1800);
@@ -489,7 +516,7 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
       node.onaudioprocess=e=>push(e.inputBuffer.getChannelData(0));
       source.connect(node);node.connect(context.destination);
       bindDictationGuards();
-      if(rate)events.status(continuous?"聆听中":"听写中");
+      if(rate){events.status("");events.microphone("listening");}
     }catch{
       authorizing=false;
       finish("无法使用麦克风，请检查浏览器权限");
@@ -497,11 +524,11 @@ export function callVoice(mode:Mode,events:CallEvents,mobile=false){
   }
   const releaseStop=stopCurrentVoice.bind(()=>{
     if(ended)return false;
-    cancel();
+    invalidate();
     return true;
   });
   const releaseLayout=voiceLayoutChanged.subscribe(layout);
   try{connect();}catch(error){finish();throw error;}
   void capture();
-  return {cancel,release,setMuted,choose,action,insertPreview,authorizing:()=>authorizing,dictating:!!dictation};
+  return {cancel,release,setMuted,choose,action,dismissPreview,authorizing:()=>authorizing,dictating:!!dictation};
 }

@@ -46,6 +46,10 @@ def verify(exe, case):
                 intro = rpc("initialize", {})["instructions"]
                 names = {item["name"] for item in rpc("tools/list", {})["tools"]}
                 assert {"collab_read", "send_local_message", "collab_call", "send_to_agent"} <= names, names
+                for tool in ("list_plugin_tools", "call_plugin_tool", "action_plan"):
+                    assert tool in names
+                    assert json.loads(call("collab_help", command=tool))["name"] == tool
+                    call(tool, True, invalidParameter=True)
                 assert "collab_read" in intro and "send_local_message" in intro
                 claimed = json.loads(call("receive_message",messageId=task[:8]))
                 assert claimed["text"] == "User task" and "send_local_message" in claimed["message"]

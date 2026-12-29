@@ -34,7 +34,9 @@ def run(tmp,exe,out):
             ws=connect("ws"+base[4:]+"/api/voice/session?page="+page+"&mode="+mode+"&view=chat&topic="+a,origin=base,proxy=None)
             assert json.loads(ws.recv(15))["type"]=="ready"
             return ws
+        deltas=[]
         def turn(*replies):
+            deltas.clear()
             assert not answers
             if replies and not server.finals:
                 fn=replies[0].get("tool_calls",[{}])[0].get("function",{})
@@ -46,6 +48,9 @@ def run(tmp,exe,out):
             while True:
                 r=json.loads(ws.recv(16))
                 if r["type"] in ("stage","silence","forgotten"):continue
+                if r["type"]=="delta":
+                    deltas.append(r["text"])
+                    continue
                 assert not answers and r["type"] in ("turn","compose","end"),r
                 return r
         def end():
@@ -62,6 +67,115 @@ def run(tmp,exe,out):
                 save(True)
                 from voice_assistant import verify
                 verify(base,out,server,answers,db,requests)
+                server.shutdown()
+                return
+            if "context" in sys.argv:
+                save(True)
+                with start() as ws:
+                    server.finals.append("让公司项目的CTO助理先核实")
+                    draft=turn(prepare(pn="公司项目",mn="CTO助理",b="先核实"))
+                    check(draft["edit"],"先核实")
+                    ws.send(json.dumps(dict(type="composed",seq=1,data=b,filled=True,ticket=draft["ticket"])))
+                    server.finals.append("改发给原项目的CTO助理")
+                    replace=turn(prepare(op="replace",pn="原项目",mn="CTO助理"))
+                    assert replace["edit"]["choices"][0]["topicId"]==a
+                    ws.send(json.dumps(dict(type="composed",seq=2,data=a,filled=True)))
+                    ws.send(json.dumps(dict(type="undo",seq=3)))
+                    assert json.loads(ws.recv(12))["edit"]["operation"]=="undo"
+                    ws.send(json.dumps(dict(type="composed",seq=3,data=a,filled=False)))
+                    ws.send(json.dumps(dict(type="changed",topic=a,empty=True)))
+                    result=turn(dict(content="本通没有发送"))
+                    facts=requests[-1]["messages"][0]["content"]
+                    assert "撤销" in facts and "replace" in facts and "手改已空" in facts and "已落稿" in facts and draft["ticket"] not in facts
+                    assert result["type"]=="turn" and "没有发送" in result["text"]
+                    ws.send(json.dumps(dict(type="display",data=result["display"])))
+                    turn(dict(content="没有其他操作"))
+                    assert "展示" in requests[-1]["messages"][0]["content"]
+                    ws.send('{"type":"forget"}')
+                    assert json.loads(ws.recv(5))["history"]==[]
+                    turn(dict(content="已清空"))
+                    assert "先核实" not in requests[-1]["messages"][0]["content"]
+                    end()
+                assert not db.execute("select count(*) from inbox").fetchone()[0]
+                with start() as ws:
+                    server.finals.append("让公司项目的CTO助理先看一下")
+                    draft=turn(prepare(pn="公司项目",mn="CTO助理",b="先看一下"))
+                    ws.send(json.dumps(dict(type="composed",data=b,filled=True,ticket=draft["ticket"])))
+                    server.finals.append("确认发送")
+                    # A browser's claim alone must never be promoted to enqueued.
+                    ws.send(json.dumps(dict(type="audio",data=base64.b64encode(bytes([11,12])*4000).decode())))
+                    ws.send('{"type":"commit"}')
+                    r=json.loads(ws.recv(10))
+                    while r["type"]=="stage":r=json.loads(ws.recv(10))
+                    assert r["type"]=="confirmed",r
+                    ws.send(json.dumps(dict(type="submitted",data=r["opId"])))
+                    turn(dict(content="请核对群聊"))
+                    facts=requests[-1]["messages"][0]["content"]
+                    assert "结果未知" in facts and r["opId"] not in facts
+                    answer=turn(dict(fragments=["消息已","入","列"]))
+                    assert deltas and not any("已入列" in s for s in deltas)
+                    assert "结果未知" in answer["text"] and "勿重发" in answer["text"]
+                    ws.send(json.dumps(dict(type="display",data=answer["display"])))
+                    turn(dict(content="请核对"))
+                    assert "消息已入列" not in requests[-1]["messages"][0]["content"]
+                    end()
+                with start() as ws:
+                    server.finals.append("让公司项目的CTO助理检查进度")
+                    draft=turn(prepare(pn="公司项目",mn="CTO助理",b="检查进度"))
+                    ws.send(json.dumps(dict(type="composed",data=b,filled=True,ticket=draft["ticket"])))
+                    server.finals.append("确认发送")
+                    ws.send(json.dumps(dict(type="audio",data=base64.b64encode(bytes([11,12])*4000).decode())))
+                    ws.send('{"type":"commit"}')
+                    r=json.loads(ws.recv(10))
+                    while r["type"]=="stage":r=json.loads(ws.recv(10))
+                    assert r["type"]=="confirmed",r
+                    dest=draft["edit"]["choices"][0]
+                    status,_=http(base,"/api/topics/"+b+"/chat",dict(text="@CTO助理 检查进度",
+                        targets=[dest["id"]],requestId=r["opId"],voiceTarget=dest),**{"X-FF-View":page})
+                    assert status==200,status
+                    post,=db.execute("select id from chat_post where request_id=?",(r["opId"],)).fetchone()
+                    for _ in range(2):ws.send(json.dumps(dict(type="submitted",data=r["opId"])))
+                    turn(dict(content="已入列"))
+                    facts=requests[-1]["messages"][0]["content"]
+                    assert facts.count(post)==1 and "已入列" in facts and r["opId"] not in facts
+                    answer=turn(dict(fragments=["消息","未发","送"]))
+                    assert deltas and not any("未发送" in s for s in deltas)
+                    assert "已入列" in answer["text"] and "已读" not in answer["text"]
+                    ws.send(json.dumps(dict(type="display",data=answer["display"])))
+                    turn(prepare(b=body))
+                    ws.send('{"type":"dismissPreview","data":"discard"}')
+                    ack=json.loads(ws.recv(5))
+                    assert ack["reset"] and "丢弃" in ack["text"]
+                    answer=turn(dict(content="已发送且已读"))
+                    assert "已入列" in answer["text"] and "已读" not in answer["text"]
+                    facts=requests[-1]["messages"][0]["content"]
+                    assert facts.count(post)==1 and "待补已丢弃" in facts and "消息未发送" not in facts
+                    assert "已发送且已读" not in facts and "检查进度" in facts
+                    end()
+                    print("PASS real chat enqueue, message ID and duplicate acknowledgement")
+                with start() as ws:
+                    before=db.execute("select count(*) from chat_post").fetchone()[0]
+                    server.finals.append("让公司项目的CTO助理核对")
+                    old=turn(prepare(pn="公司项目",mn="CTO助理",b="核对"))
+                    assert old["ticket"]
+                    ws.send('{"type":"dismissPreview","data":"discard"}')
+                    assert json.loads(ws.recv(5))["reset"]
+                    ws.send(json.dumps(dict(type="composed",seq=1,data=b,filled=True,ticket=old["ticket"])))
+                    server.finals.append("确认发送")
+                    assert "勿重发" in turn(dict(content="已发送"))["text"]
+                    assert before==db.execute("select count(*) from chat_post").fetchone()[0]
+                    end()
+                    print("PASS obsolete composed receipt cannot arm a dismissed ticket")
+                with start() as ws:
+                    turn(prepare(b=body))
+                    assert json.loads(ws.recv(38))["type"]=="forgotten"
+                    later=turn(prepare(op="refine",mn="CTO助理",pn="公司项目"))
+                    check(later["edit"],body)
+                    assert later["manualOnly"] and not later.get("ticket")
+                    save(False)
+                    assert json.loads(ws.recv(10))["outcome"]=="blocked"
+                print("PASS streamed receipt corrections, pending dismissal retained verified history")
+                print("PASS manual change, read-only question, display, forget, unverified receipt, timeout, revoke")
                 server.shutdown()
                 return
             save(False)
@@ -90,8 +204,8 @@ def run(tmp,exe,out):
                     assert "收件人" in turn(prepare(op="write",pn="公司项目",mn="未知",b=body))["text"]
                     assert "收件人" in turn(tool("switch_topic",pn="公司项目"))["text"]
                     check(turn(prepare(op="refine",mn=label))["edit"],body)
-                    state=requests[-1]["messages"][0]["content"].split(" 通话状态：")[1]
-                    assert body not in state and len(state.split(" 近轮：")[0])<=250 and state.count("pending_recipient")==2
+                    state=requests[-1]["messages"][0]["content"].split("live=")[1]
+                    assert body not in state and "history[" in state and state.count("pending_recipient")==2
                     end()
             logs=db.execute("select * from voice_audit").fetchall()
             assert body not in str(logs) and "CTO" not in str(logs)

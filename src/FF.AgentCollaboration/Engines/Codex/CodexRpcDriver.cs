@@ -139,7 +139,7 @@ internal sealed class CodexRpcDriver(RpcPipe pipe,string cwd,string engine) : IP
         }
         if (method is not ("item/commandExecution/requestApproval" or "item/fileChange/requestApproval")) return null;
         if (Permission==null || turn==null || (string?)data?["threadId"]!=session || (string?)data?["turnId"]!=turn) return new {decision="decline"};
-        var request=JsonSerializer.SerializeToNode(new {sessionId=session,requiresExplicitConsent=data?["networkApprovalContext"]!=null,toolCall=new {title=(string?)(data?["command"]??data?["reason"])??method},
+        var request=JsonSerializer.SerializeToNode(new {sessionId=session,requiresExplicitConsent=true,toolCall=new {title=(string?)(data?["command"]??data?["reason"])??method},
             options=new[]{new {kind="allow_once",optionId="once"}}});
         var answer=JsonSerializer.SerializeToNode(await Permission(request,ct));
         return new {decision=(string?)answer?["outcome"]?["optionId"]=="once" ? "accept" : "decline"};

@@ -14,6 +14,13 @@ internal sealed partial class WorkbenchStore
     internal TopicChatPage ListTopicChat(string grant,TopicChatQuery input) =>
         ReadSnapshot(() => new ChatHistoryRepository(Db).ListTopicChat(grant, input));
 
+    internal string? UserChatReceipt(string topic,string requestId,string target) => ReadSnapshot(() =>
+    {
+        var post=new ChatPostRepository(Db).UserChatRequest(topic,requestId);
+        return post!=null && new ChatHistoryRepository(Db).Receipts(post,topic,InboxItem.ChatUser)
+            is [{Target:var actual}] && actual==target ? post : null;
+    });
+
     internal ChatPost[] ChatHistory(string topic, string? before = null, string[]? changes = null, bool canDecide = false) =>
         Atomic(() => new ChatHistoryRepository(Db).ChatHistory(topic, before, changes, canDecide));
 

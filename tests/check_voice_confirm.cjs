@@ -1,5 +1,5 @@
 const {chromium}=require("playwright");
-const {fakeInput,speak}=require("./voice_input.cjs");
+const {fakeInput,speak,feedback}=require("./voice_input.cjs");
 const assert=require("node:assert/strict");
 const [base,out,other]=process.argv.slice(2);
 require("fs").mkdirSync(out,{recursive:true});
@@ -52,9 +52,9 @@ require("fs").mkdirSync(out,{recursive:true});
     assert.equal(receipt.data,other);
     assert.equal(await field.inputValue(),success?"@小林 查回执，先别改":"@小齐 请检查");
     assert.equal(writes.length,0);
-    await p.locator(".voice-current").filter({hasText:"说「确认发送」或继续修改"}).waitFor();
+    await feedback(p,"说「确认发送」或继续修改");
     assert.equal(await p.locator(".voice-pending").count(),0);
-    assert(!((await p.locator(".voice-island").innerText()).includes("下一步")));
+    assert(!((await p.locator(".voice-panel").innerText()).includes("下一步")));
     if(success)await p.screenshot({path:out+"/"+width+"-confirm.png"});
     if(scenario==="blur")await field.evaluate(f=>f.blur());
     else if(scenario==="edit")await field.pressSequentially("!");
@@ -62,6 +62,13 @@ require("fs").mkdirSync(out,{recursive:true});
       await p.getByLabel("指令步骤").click();
       await p.getByText("移除待办并结束指令").click();
     }else await next();
+    if(scenario==="blur"||scenario==="edit"){
+      await until(()=>sent.some(m=>m.type==="changed"));
+      await field.focus();
+      assert(await p.evaluate(()=>window.tracks.some(t=>t.readyState==="live")));
+      assert.equal(writes.length,0);
+      await p.keyboard.press("Escape");
+    }
     if(!success)await until(()=>p.evaluate(()=>window.tracks.every(t=>t.readyState==="ended")));
     if(success){
       await until(async()=>!(await field.inputValue()));
@@ -71,10 +78,11 @@ require("fs").mkdirSync(out,{recursive:true});
       assert.deepEqual(m.targets,[m.voiceTarget.id]);
       assert.equal(m.voiceTarget.topicId,other);
       assert(m.requestId);
+      await until(()=>sent.some(x=>x.type==="submitted"&&x.data===m.requestId));
       const listening=()=>p.getByText("聆听中",{exact:true}).waitFor();
       await listening();
       await next();
-      await p.locator(".voice-state").filter({hasText:"没有待确认的草稿"}).waitFor();
+      await feedback(p,"没有待确认的草稿");
       assert.equal(writes.length,1);
       await next();
       await until(()=>sent.filter(m=>m.type==="composed"&&m.ticket).length===2);

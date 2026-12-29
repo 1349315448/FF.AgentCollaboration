@@ -56,7 +56,7 @@ internal static partial class PlatformTerminalHost
             this.stop=stop;
             this.channel=channel;
             this.startup=startup;
-            tui=new(engine,settings.Cwd,settings.AutoApprove,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null)
+            tui=new(engine,settings.Cwd,settings.Approval,stop.Token,engine=="dsh" ? new DeepSeekTerminalExtension() : null)
             {
                 StatusChanged=channel.StatusChanged,
                 OptionsChanged=SaveOptions

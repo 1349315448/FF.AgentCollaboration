@@ -75,7 +75,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
             list is { Length: <= 200 } && list.All(item=>item!=null && item.Value?.Length is >0 and <=240 && item.Name?.Length<=240 && (item.Group==null || item.Group.Length<=120));
         if (!ValidChoices(options.Models) || !ValidChoices(options.Efforts) ||
             !PlatformOptionText.ValidId(options.CurrentModel,model:true) || !PlatformOptionText.ValidId(options.CurrentEffort) ||
-            options.Approval is not ("auto" or "ask"))
+            options.Approval is not ("auto" or "ask" or "never"))
             throw new WorkbenchError("终端可选配置格式不正确");
         terminal.PlatformOptions=options;
     }
@@ -150,7 +150,7 @@ internal sealed class PlatformTerminalCoordinator(WorkbenchStartup startup, Work
         }
         else if (action=="approval")
         {
-            if (value is not ("auto" or "ask")) throw new WorkbenchError("请选择自动审批或询问审批");
+            if (value is not ("auto" or "ask" or "never")) throw new WorkbenchError("请选择审批策略");
         }
         else if (action=="options")
         {

@@ -54,6 +54,17 @@ def mock_provider(tmp):
             item=answers.popleft()
             dynamic=callable(item)
             if dynamic:item=item(requests[-1])
+            if isinstance(item,dict) and "fragments" in item:
+                self.send_response(200)
+                self.send_header("Content-Type","text/event-stream")
+                self.end_headers()
+                for part in item["fragments"]:
+                    chunk=json.dumps(dict(choices=[dict(delta=dict(content=part))]))
+                    self.wfile.write(("data: "+chunk+"\n\n").encode())
+                    self.wfile.flush()
+                    time.sleep(.15)
+                self.wfile.write(b"data: [DONE]\n\n")
+                return
             if isinstance(item,tuple):code,body=item
             else:code,body=200,dict(choices=[dict(message=item)])
             self.send_response(code)

@@ -21,12 +21,14 @@ internal static class WindowConfiguration
             request.ForkSession ? null : session, Option(request.Effort, "推理档位"), EmptyToNull(request.Mode),
             AutoReceive: true, Online: false, TopicId: topic.Id)
         {
-            TerminalMode = PlatformTerminalHost.Preference(engine, request.TerminalMode), Approval = ValidateApproval(request.Approval), Role = WorkbenchInput.AgentRole(request.Role), LaunchModelPending = true
+            TerminalMode = PlatformTerminalHost.Preference(engine, request.TerminalMode), Approval = ValidateApproval(engine,request.Approval), Role = WorkbenchInput.AgentRole(request.Role), LaunchModelPending = true
         };
     }
 
     internal static string? EmptyToNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    internal static string? ValidateApproval(string? value) => value is null or "ask" or "auto" ? value : throw new WorkbenchError("请选择需要审批或自动审批");
+    internal static string? ValidateApproval(string engine,string? value) =>
+        value is null or "ask" or "auto" || (value=="never" && engine is "codex" or "traecli")
+            ? value : throw new WorkbenchError("请选择此引擎支持的审批模式");
 
     private static string? Option(string? option, string label, bool model = false)
     {
@@ -60,7 +62,7 @@ internal static class WindowConfiguration
             var mode = EmptyToNull(input.Mode);
             if (mode != null && !adapter.Capabilities.Modes.Any(m => m.Id == mode)) throw new WorkbenchError("该引擎不支持所选模式");
             updated = updated with { Engine = engine, Model = Option(input.Model,"模型", model: true), Effort = Option(input.Effort,"推理档位"),
-                Mode = mode, Approval = ValidateApproval(input.Approval), Session = null, SessionTitle = null, NewSessionPending = true, LaunchModelPending = true };
+                Mode = mode, Approval = ValidateApproval(engine,input.Approval), Session = null, SessionTitle = null, NewSessionPending = true, LaunchModelPending = true };
         }
         else if (input.UpdateModel)
             updated = updated with { Model = input.Model==current.Model ? current.Model : Option(input.Model, "模型", model: true),

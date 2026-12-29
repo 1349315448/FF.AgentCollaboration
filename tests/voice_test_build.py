@@ -19,6 +19,10 @@ tls="""AllowAutoRedirect=false,UseCookies=false,UseProxy=false,
 asr.write_text((project/"Application/Voice/VoiceTranscriber.cs").read_text("utf8")
     .replace("AllowAutoRedirect=false,UseCookies=false",tls)
     .replace("await ws.ConnectAsync(Address(),", 'if(Address().Host!="127.0.0.1")throw new InvalidOperationException();await ws.ConnectAsync(Address(),'),encoding="utf8")
-subprocess.run(["dotnet","build","/m:2",project,"--no-restore","-c","Debug","-o",target,
+rtc=target.parent/"VoiceRealtime.test.cs"
+rtc.write_text((project/"Application/Voice/VoiceRealtime.cs").read_text("utf8")
+    .replace("AllowAutoRedirect=false,UseCookies=false",tls)
+    .replace("await ws.ConnectAsync(Address(),", 'if(Address().Host!="127.0.0.1")throw new InvalidOperationException();await ws.ConnectAsync(Address(),'),encoding="utf8")
+subprocess.run(["dotnet","build","/m:1","-p:UseSharedCompilation=false","-p:RealtimeTestSource="+str(rtc),project,"--no-restore","-c","Debug","-o",target,
     "-p:CustomAfterMicrosoftCommonTargets="+str(Path(__file__).resolve().with_name("voice-loopback.targets")),
     "-p:VoiceTestSource="+str(source),"-p:AsrTestSource="+str(asr)],check=True)

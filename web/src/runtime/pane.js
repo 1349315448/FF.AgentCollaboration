@@ -1,3 +1,4 @@
+import { usesCodexPolicy } from "../services/approvalChoices";
 import { pickPaneFiles, showPaneTerminal } from "../services/paneCommands";
 import { request } from "../services/api";
 import { chooseApproval, labelApproval } from "./approval.js";
@@ -339,7 +340,7 @@ function updatePane(pane, view) {
     model: modelLabel(agent), modelTitle: modelTitle(agent), quotaModel: agent.sessionModel ?? agent.model,
     online: agent.online, isLeader: agent.isLeader,
     platform: agent.online && view.effectiveTerminalMode==="platform" ? {
-      activity:view.activity, status:view.platformStatus, effort:agent.effort, approval:agent.approval, terminal:view.terminal
+      activity:view.activity, status:view.platformStatus, effort:agent.effort, approval:agent.approval || (usesCodexPolicy(agent.engine) && agent.mode==="never" ? "never" : "ask"), terminal:view.terminal
     } : undefined,
     powerAction: pane.presentation?.powerAction,
     ...supervisionStatus(view,snapshot),

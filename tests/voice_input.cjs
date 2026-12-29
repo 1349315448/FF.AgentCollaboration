@@ -25,9 +25,19 @@ async function fakeInput(p){
   });
 }
 async function speak(p){
+  // The handset has dictation only. Rotate a running desktop assistant into the narrow viewport.
+  const size=p.viewportSize(),rotate=size&&size.width<768;
+  if(rotate)await p.setViewportSize({...size,width:844});
   await p.locator(".voice-command").waitFor();
   await p.keyboard.press("Alt+Space");
   await p.locator(".voice-state").filter({hasText:"聆听中"}).waitFor();
+  if(rotate)await p.setViewportSize(size);
   await p.evaluate(()=>window.framesLeft=9);
 }
-module.exports={fakeInput,speak};
+async function feedback(p,text,timeout=9500){
+  await p.locator(".voice-panel .voice-current").filter({hasText:text}).waitFor({timeout});
+  const mic=await p.locator(".voice-island").innerText();
+  if(mic.includes(text)||!["连接中","聆听中","已静音"].includes(mic.trim()))
+    throw Error("Reply leaked into microphone state: "+mic);
+}
+module.exports={fakeInput,speak,feedback};

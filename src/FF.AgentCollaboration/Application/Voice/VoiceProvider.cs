@@ -83,7 +83,13 @@ internal sealed class VoiceProvider(VoiceOptions options,object definitions,Voic
         var body=new Dictionary<string,object?> {["model"]=options.Model,["messages"]=messages,["tools"]=tools,["stream"]=true};
         if(options.Provider=="qwen")body["enable_thinking"]=false;
         else body["modalities"]=new[]{"text"};
-        using var request=new HttpRequestMessage(HttpMethod.Post,url){Content=JsonContent.Create(body)};
+        var bytes=JsonSerializer.SerializeToUtf8Bytes(body,JsonSerializerOptions.Web);
+        // Count the actual envelope, but budget acoustic context by duration rather than base64 tokens.
+        var audio=JsonSerializer.SerializeToElement(messages[1],JsonSerializerOptions.Web).GetProperty("content");
+        var audioBytes=audio is {ValueKind:JsonValueKind.Array}?audio[0].GetProperty("input_audio").GetProperty("data").GetString()!.Length:0;
+        CallContext.Budget(bytes.Length,audioBytes);
+        using var request=new HttpRequestMessage(HttpMethod.Post,url){Content=new ByteArrayContent(bytes)};
+        request.Content.Headers.ContentType=new("application/json");
         request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",options.ApiKey);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
         if(options.Provider=="qwen" && options.WorkspaceId!=null)

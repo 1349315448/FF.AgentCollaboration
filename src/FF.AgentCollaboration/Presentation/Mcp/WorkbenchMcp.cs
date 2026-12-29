@@ -39,6 +39,9 @@ internal static class WorkbenchMcp
         AgentCommands.All[CollaborationTools.ListSecrets],
         AgentCommands.All[CollaborationTools.ListSchedules],
         AgentCommands.All[CollaborationTools.ListPlugins],
+        AgentCommands.All[CollaborationTools.ListPluginTools],
+        AgentCommands.All[CollaborationTools.CallPluginTool],
+        AgentCommands.All[CollaborationTools.ActionPlan],
         ReadTool, HelpTool,
         new { name=CollaborationTools.Call, description="Run other workbench commands as this window. Prefer collab_read for knowledge, skills and the local roster.",
             inputSchema=new { type="object", properties=new { command=new {type="string"}, args=new {type="object"} },
@@ -73,7 +76,8 @@ internal static class WorkbenchMcp
                 name = ((string?)input["command"] ?? "").Replace('-', '_');
                 input = input["args"] ?? new JsonObject();
             }
-            else if (name is not (CollaborationTools.SendLocal or CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets or CollaborationTools.ListSchedules or CollaborationTools.ListPlugins))
+            else if (name is not (CollaborationTools.SendLocal or CollaborationTools.Send or CollaborationTools.ReportTask or CollaborationTools.Receive or CollaborationTools.RequestUserConfirmation or CollaborationTools.NotifyUserEmail or CollaborationTools.ListSecrets or CollaborationTools.ListSchedules or CollaborationTools.ListPlugins
+                or CollaborationTools.ListPluginTools or CollaborationTools.CallPluginTool or CollaborationTools.ActionPlan))
                 throw new WorkbenchError("请用 collab_call 执行此协作命令");
             AgentCommandInput.Validate(Definition(name)["inputSchema"]!,input);
             if (readOnly && name == CollaborationTools.ListWindows && (bool?)input["allTopics"] == true)
@@ -103,7 +107,7 @@ internal static class WorkbenchMcp
             else if (caller.IsLeader) identity += "你是本话题组长。";
             return $"当前窗口 @{caller.Name}，所属话题「{state.Topic(caller.TopicId).Name}」。{identity} "
                 + "收到通知先 receive_message。用 collab_help 查参数，collab_read 读技能、查知识及本组名单。"
-                + "本组单人纯文字或回复本组用户用 send_local_message，附件、跨组和多人用 send_to_agent。其他操作用 collab_call。"
+                + "本组单人纯文字或回复本组用户用 send_local_message，附件、跨组和多人用 send_to_agent。插件用 list_plugin_tools、call_plugin_tool，多步用 action_plan；收到 awaiting_user 等原卡。其他操作用 collab_call。"
                 + "仅 MCP 不可用时用 FF.AgentCollaboration agent --help。审批拒绝后停止，不改走 CLI。";
         },
         contextUpdate: () => inboxHint, responseWritten: written =>

@@ -85,14 +85,15 @@ internal static partial class PlatformTerminalHost
         {
             List<string> overrides=[];
             McpConfig.AppendCodex(overrides,mcp);
-            var policy=window.Approval switch {"ask"=>"on-request","auto"=>"never",_=>window.Mode};
+            var policy=StartupApproval.CodexPolicy(window.Approval,window.Mode);
             if (policy is "on-request" or "never") overrides.AddRange(["-c","approval_policy="+JsonSerializer.Serialize(policy)]);
             env["FF_PLATFORM_RPC_ARGS"]=JsonSerializer.Serialize(overrides);
         }
         env["FF_DSH_WORKBENCH_ROOT"]=mcp.Root;
         env["FF_DSH_MODEL"]=window.Model ?? "";
         env["FF_DSH_EFFORT"]=window.Effort ?? "";
-        env[DeepSeekEngine.ApprovalEnvironment]=window.Approval ?? "ask";
+        env[DeepSeekEngine.ApprovalEnvironment]=window.Approval ??
+            (window.Engine is "codex" or "traecli" && window.Mode=="never" ? "never" : "ask");
         List<string> args=["platform-terminal",window.Engine,window.Session ?? "-"];
         if (Path.GetFileNameWithoutExtension(Environment.ProcessPath)!.Equals("dotnet",StringComparison.OrdinalIgnoreCase))
             args.Insert(0,Assembly.GetExecutingAssembly().Location);

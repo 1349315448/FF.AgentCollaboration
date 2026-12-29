@@ -18,6 +18,27 @@ namespace FF.AgentCollaboration.Presentation.Http;
 
 internal static class WorkbenchHost
 {
+    // Never format the exception itself: messages, arguments and source paths may contain user data.
+    private static void Diagnose(string kind, Exception? error)
+    {
+        try
+        {
+            var method = error == null ? null : new System.Diagnostics.StackTrace(error, false).GetFrame(0)?.GetMethod();
+            var line = $"FF_HOST {kind} {DateTimeOffset.UtcNow:O} type={error?.GetType().FullName} " +
+                $"frame={method?.DeclaringType?.FullName}.{method?.Name} exit={Environment.ExitCode}";
+            Console.Error.WriteLine(line);
+        }
+        catch (Exception) { /* A failure in the last-chance diagnostic sink must not replace the original exception. */ }
+    }
+
+    static WorkbenchHost()
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            Diagnose("unhandled", args.ExceptionObject as Exception);
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+            Diagnose("unobserved", args.Exception.GetBaseException());
+    }
+
     internal static async Task Run(string root, string[] options, bool defaultCache = false)
     {
         string? project = null;

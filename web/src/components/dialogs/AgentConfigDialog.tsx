@@ -1,3 +1,4 @@
+import { cardHint } from "../../services/approvalChoices";
 import { configureAgent } from "../../store/agentActivity";
 import { useEffect, useState } from "react";
 import { engineNames } from "../../services/engines";
@@ -55,7 +56,7 @@ export function AgentConfigDialog() {
             </div>
             <div className="field-pair">
               <label className="field">运行模式<select id="config-mode"/></label>
-              <label className="field">审批权限<select id="config-approval"><option value="">跟随引擎默认</option><option value="ask">需要审批</option><option value="auto">自动审批</option></select></label>
+              <label className="field">审批权限<select id="config-approval"><option value="">跟随引擎默认</option><option value="ask">需要审批</option><option value="auto">自动审批</option></select><small className="field-hint" id="config-approval-hint" hidden>禁止弹窗仅供无人值守窗口使用。{cardHint}</small></label>
             </div>
             <small id="config-catalog-status" role="status"/>
           </div>

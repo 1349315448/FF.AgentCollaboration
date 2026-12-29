@@ -1,6 +1,6 @@
 const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
-const {fakeInput,speak}=require("./voice_input.cjs");
+const {fakeInput,speak,feedback}=require("./voice_input.cjs");
 const [base,id]=process.argv.slice(2);
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,
@@ -18,7 +18,7 @@ const [base,id]=process.argv.slice(2);
        });
      await fakeInput(p);
      await p.goto(base);
-     await p.locator(".voice-command").waitFor();
+     await p.locator("#chat-anchor").waitFor();
      const title=page=>page.locator("#chat-anchor").getAttribute("title");
      const before=await title(p);
      assert(!before.includes("目标小组"),before);
@@ -46,7 +46,7 @@ const [base,id]=process.argv.slice(2);
        continue;
      }
      await speak(p);
-     await p.locator(".voice-state").filter({hasText:/已切 目标小组/}).waitFor({timeout:9500});
+     await feedback(p,"已切 目标小组");
      await p.getByRole("button",{name:"挂断",exact:true}).click();
      await closed;
      console.log("navigation",width,before,await title(p),acks.map(a=>a.ready),errors);

@@ -86,7 +86,7 @@ FF.AgentCollaboration agent finish-topic --summary "用户已验收"
 FF.AgentCollaboration agent read-collaboration-skill --topic cli-reference
 ```
 
-MCP 用 `collab_read` 查询技能、知识和本组名单，`send_local_message` 发送本组单人文字。用 `collab_help` 查参数，其他命令用 `collab_call`。拒绝后停止，不改走 CLI。
+MCP 用 `collab_read` 查询技能、知识和本组名单，`send_local_message` 发送本组单人文字。用 `collab_help` 查参数。插件操作优先直调 `list_plugin_tools`、`call_plugin_tool`，多步流程用 `action_plan`，传工具本身的参数。发起确认用 `request_user_confirmation`。需要审批时等待原卡，不重复申请。其他命令用 `collab_call`。拒绝后停止，不改走 CLI。
 
 ```json
 {"command":"read_development_skill","args":{"kind":"ff-frontend-design","topic":"ui-details"}}

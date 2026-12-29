@@ -30,7 +30,7 @@ FF.AgentCollaboration agent list-plugin-tools --pluginId ff-workbench-release
 FF.AgentCollaboration agent call-plugin-tool --pluginId ff-workbench-release --server workbench-release --tool verify_signed_manifest
 ```
 
-MCP 用 `collab_call` 执行同名下划线命令。传入 `arguments` 对象。返回 `awaiting_user` 时等原确认卡回执。工作台在批准后执行一次。执行中断要先核对实际结果。旧版 CNG 签署仍需逐次确认。
+MCP 直接用 `list_plugin_tools` 查工具，`call_plugin_tool` 调用工具并传入 `arguments` 对象。旧入口 `collab_call` 仍兼容，受引擎额外审批。返回 `awaiting_user` 时等原确认卡回执。工作台在批准后执行一次。执行中断要先核对实际结果。旧版 CNG 签署仍需逐次确认。
 
 所有操作默认每次询问。用户可在「设置 → 插件管理 → 已安装 → 操作授权」按配置选择「始终允许」，参数可变。总开关覆盖本项目此插件全部配置。卡片授权只限当前窗口及配置。撤销入口在「设置 → 插件管理 → 已授权」。不能代用户授权。只有返回 awaiting_user 才等原卡，禁止重复调用。预览和执行可能共用工具名，仍要执行插件预检、签署与业务确认。
 
@@ -67,7 +67,7 @@ MCP 用 `collab_call` 执行同名下划线命令。传入 `arguments` 对象。
 
 ### 多步操作接入
 
-同一件事先列出所需的全部操作，经 `collab_call` 调 `action_plan`。CLI 可用 `FF.AgentCollaboration agent action-plan --stdin` 读取同一 JSON。首次预检例如查询本组成员与定时任务。
+同一件事先列出所需的全部操作，直接调用 `action_plan`。CLI 可用 `FF.AgentCollaboration agent action-plan --stdin` 读取同一 JSON。首次预检例如查询本组成员与定时任务。
 
 ```json
 {"requestId":"team-check-001","steps":[{"tool":"list_windows"},{"tool":"list_schedules"}]}

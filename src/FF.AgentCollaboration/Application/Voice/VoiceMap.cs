@@ -46,6 +46,12 @@ internal sealed record VoiceFailure([property:JsonPropertyName("er")] string Rea
 // 引用表仅存在于本轮请求。每次查询从当前授权重建可见集，不能凭旧引用扩大范围。
 internal sealed class VoiceRefs
 {
+    private long? lookup;
+    internal void ClearLookup(){Items.Clear();Manual.Clear();LastMember=null;lookup=null;}
+    internal void ExpireLookup(TimeProvider time){
+        if(lookup is {} at && time.GetElapsedTime(at)>=TimeSpan.FromSeconds(30))ClearLookup();
+    }
+    internal void NewLookup(){ClearLookup();lookup=TimeProvider.System.GetTimestamp();}
     internal (string Topic,string Member)? LastMember;
     internal readonly Dictionary<string,VoiceItem> Items=[];
     internal readonly HashSet<string> Manual=[];
@@ -53,6 +59,8 @@ internal sealed class VoiceRefs
     private readonly Dictionary<(char,string,string),string> values=[];
     internal string For(char kind,string key,string scope="")
     {
+        if(kind is 'l' or 'f')return kind+Guid.NewGuid().ToString("N")[..14];
+        if(values.Count>=8192)throw new WorkbenchError("本通引用已满，请重新开始");
         var index=(kind,key,scope);
         if(!values.TryGetValue(index,out var value))
             values[index]=value=$"{kind}{values.Count+1}-{nonce}";
@@ -223,6 +231,7 @@ internal sealed partial class VoiceMap
         if(matches.Length>1)return Ambiguous(matches.Select(Group));
         if(matches.Length!=1 || (q.TopicRef!=null && q.TopicName!=null && !topics.Any(t=>t.Ref==q.TopicRef)))return Missing();
         var topic=matches[0];
+        refs.NewLookup();
         var entries=VoiceItem.Recent(db,topic.Source.Id).ToArray();
         var rows=entries.Select(item=>{
             var id=refs.For(item.Link==null?'f':'l',item.Post,item.Key??item.Link!);
@@ -272,6 +281,7 @@ internal sealed partial class VoiceMap
                 a=refs.For('a',a.Id),tn=allowed[a.Topic].Name,t=allowed[a.Topic].Ref,
                 mn=Label(a.Sender),k=a.Kind,d=a.Kind=="approval"?"待审批":"异常停工"}),q.Cursor,true);
         }
+        if(tool=="voice_map_agents")refs.NewLookup();
         var who=q.AgentName!=null||q.AgentRef!=null;
         var found=Named(members.Where(m=>ts.Contains(m.Topic)),q)
             .OrderBy(m=>m.Name,StringComparer.Ordinal).ToArray();

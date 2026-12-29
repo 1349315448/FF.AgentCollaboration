@@ -9,7 +9,18 @@ namespace FF.AgentCollaboration.Application;
 // Disabled by default ("stream" mode). Tool execution and confirmation gates stay in the host layer.
 internal sealed class VoiceRealtime(VoiceOptions options,Uri chat,object definitions,VoiceDiagnostic diagnostic) : IDisposable
 {
-    private readonly ClientWebSocket ws=new();
+    private ClientWebSocket ws=new();
+    private int total,acoustic;
+    internal bool Rotate=>total>1100000 || total-acoustic>38000;
+    internal async Task Restart(string instructions,CancellationToken ct)
+    {
+        ws.Dispose();
+        ws=new();
+        total=acoustic=0;
+        await Open(instructions,ct);
+    }
+    internal Task Update(string instructions,CancellationToken ct)=>
+        Send("session.update",ct,session:qwen?new {instructions}:new {type="realtime",instructions});
     private readonly HttpMessageInvoker transport=new(new SocketsHttpHandler {AllowAutoRedirect=false,UseCookies=false});
     private readonly bool qwen=options.Provider=="qwen";
     internal int SampleRate=>qwen?16000:24000;
@@ -93,6 +104,9 @@ internal sealed class VoiceRealtime(VoiceOptions options,Uri chat,object definit
         if(audio!=null)frame["audio"]=audio;
         if(session!=null)frame["session"]=session;
         if(item!=null)frame["item"]=item;
+        total+=JsonSerializer.SerializeToUtf8Bytes(frame).Length;
+        acoustic+=audio?.Length??0;
+        CallContext.Budget(total,acoustic);
         return VoiceSessionService.Send(ws,frame,ct);
     }
 
@@ -104,6 +118,8 @@ internal sealed class VoiceRealtime(VoiceOptions options,Uri chat,object definit
             diagnostic.Failure(msg["error"]);
             throw new HttpRequestException();
         }
+        if(msg["delta"] is JsonValue part && part.TryGetValue<string>(out var fragment))
+            total+=System.Text.Encoding.UTF8.GetByteCount(fragment);
         return msg;
     }
 

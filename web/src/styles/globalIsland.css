@@ -3,7 +3,7 @@
   #settings-dialog .dialog-header {margin-top:var(--notice-clearance,0px)}
   .topic-shell:has(.global-island) .workbench-head .topbar-nav {flex:0 1 auto}
 }
-.global-island,.voice-island,.ui-toast:not([data-kind=error]) {
+.global-island,.voice-island,.voice-panel,.ui-toast:not([data-kind=error]) {
   position:fixed;
   margin:0;
   padding:0;
@@ -21,7 +21,7 @@
   font-size:12px;
   overflow:hidden;
 }
-:root:not([data-theme="light"]) :is(.global-island,.voice-island) {
+:root:not([data-theme="light"]) :is(.global-island,.voice-island,.voice-panel) {
   background:rgb(34 40 52 / 94%);
   border-color:rgb(255 255 255 / 26%);
   box-shadow:inset 0 1px 0 rgb(255 255 255 / 16%),0 10px 28px rgb(0 0 0 / 58%),
@@ -29,7 +29,7 @@
 }
 .global-island:has(.island-top [data-kind=approval]) {--island-ring:rgb(255 192 98 / 22%)}
 .global-island:has(.island-top [data-kind=interrupt]) {--island-ring:rgb(255 115 122 / 22%)}
-.ui-toast:not([data-kind=error]) {position:fixed;top:var(--notice-top,50px);padding:5px 11px;line-height:16px}
+.ui-toast:not([data-kind=error]) {position:fixed;top:max(var(--notice-top,50px),var(--voice-bottom,0px));padding:5px 11px;line-height:16px}
 .global-island[data-open=true], :root:not([data-theme="light"]) .global-island[data-open=true] {
   width:min(380px,calc(100vw - 24px)); max-width:none; border-radius:10px;
   background:var(--elevated); color:var(--text); border:1px solid var(--line-hover);
@@ -88,15 +88,10 @@
     --mobile-island-inset:calc(env(safe-area-inset-top,0px) + 8px);
     --mobile-island-top:calc(var(--vv-top,0px) + var(--mobile-island-inset));
     --mobile-flash-y:var(--mobile-bar-y,calc(env(safe-area-inset-top,0px) + var(--topbar-size) + 6px));
-    --mobile-voice-top:max(var(--voice-min-top,0px),calc(var(--mobile-island-inset) + var(--mobile-notice-height,0px)));
-    --mobile-islands-bottom:calc(var(--mobile-voice-top) + var(--mobile-voice-height,0px));
+    --mobile-islands-bottom:calc(var(--mobile-island-inset) + var(--mobile-notice-height,0px));
   }
   :root:has(.global-island[data-flash=true][data-open=false]) {
-    --mobile-voice-top:calc(var(--mobile-flash-y) + var(--mobile-notice-height,0px));
-  }
-  /* Wide cards start below the top bar. Viewport panning moves overlays only. */
-  :root:has(.voice-island:is([data-state=choices],[data-state=notice],[data-state=result],[data-state=queue])) {
-    --voice-min-top:50px;
+    --mobile-islands-bottom:calc(var(--mobile-flash-y) + var(--mobile-notice-height,0px));
   }
   .global-island {top:var(--mobile-island-top)}
   .global-island[data-flash=true][data-open=false] {
@@ -109,15 +104,15 @@
   }
   /* Keep compact pills between the project selector and the inspector. */
   :root {--mobile-pill-width:max(128px,calc(100vw - 212px))}
-  body:has(.global-island:not([data-flash=true]),.voice-island) .topbar .project-switcher-button {
+  body:has(.global-island:not([data-flash=true])) .topbar .project-switcher-button {
     max-width:calc((100vw - var(--mobile-pill-width)) / 2 - 15px)
   }
   .global-island[data-open=false]:not([data-flash=true]) {max-width:var(--mobile-pill-width)}
-  body:has(.global-island,.voice-island) .workbench-head .topbar {
+  body:has(.global-island) .workbench-head .topbar {
     margin-bottom:max(0px,calc(var(--mobile-islands-bottom) - var(--mobile-bar-height,var(--topbar-size)) - env(safe-area-inset-top,0px)));
   }
   /* Only large modals host this inset. Keep centred confirmations and bottom sheets in place. */
-  dialog:modal:is(#group-collaboration-dialog,#settings-dialog,#pane-session-dialog,#new-dialog,.schedule-dialog):has(> :is(.global-island,.voice-island)) {
+  dialog:modal:is(#group-collaboration-dialog,#settings-dialog,#pane-session-dialog,#new-dialog,.schedule-dialog):has(> .global-island) {
     top:var(--mobile-islands-bottom);
     max-height:calc(100dvh - var(--mobile-islands-bottom) - var(--dialog-bottom-gap,12px));
   }

@@ -34,13 +34,15 @@ def config(args):
 
 def verify(rows):
     allowed = {"collab_help", "collab_read", "receive_message", "report_task_status",
-               "send_local_message", "request_user_confirmation"}
-    assert len(rows) == 16
-    assert len({(r["engineName"],r["mode"],r["fresh"],r["explicitPolicy"]) for r in rows}) == 16
+               "send_local_message", "request_user_confirmation", "list_plugin_tools", "call_plugin_tool", "action_plan"}
+    assert len(rows) == 32
+    assert len({(r["engineName"],r["mode"],r["fresh"],r["explicitPolicy"]) for r in rows}) == 32
     for row in rows:
         native, platform = config(row["argv"]), config(row["platformArgs"])
         assert native == platform, (row["engineName"], row["mode"], row["fresh"])
-        assert native["approval_policy"] == row["mode"]
+        policy = row["explicitPolicy"]
+        assert native["approval_policy"] == (row["mode"] if not policy else "never" if policy == "never" else "on-request")
+        assert row["startup"] == (policy or ("never" if row["mode"] == "never" else "ask"))
         bridge = native["mcp_servers"]["ff_collab"]
         assert bridge["default_tools_approval_mode"] == "prompt"
         assert bridge["tools"] == {tool:{"approval_mode":"approve"} for tool in allowed}
@@ -49,7 +51,7 @@ def verify(rows):
         third = native["mcp_servers"]["third_party"]
         assert not {"tools","default_tools_approval_mode"}.intersection(third)
         assert third["env"]["FF_P0_WINDOW_GRANT"] == ""
-    print("PASS 16 launch pairs, native/platform, fresh/resumed, explicit/inherited, never/on-request, managed MCP unchanged")
+    print("PASS 32 launch pairs, native/platform, fresh/resumed, explicit/inherited, never/on-request, managed MCP unchanged")
 
 
 if __name__ == "__main__":

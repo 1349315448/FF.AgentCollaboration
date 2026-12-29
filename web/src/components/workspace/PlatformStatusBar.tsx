@@ -1,3 +1,4 @@
+import { usesCodexPolicy, codexChoices, codexChoice } from "../../services/approvalChoices";
 import { DshUsage } from "./DshUsage";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
@@ -11,7 +12,7 @@ interface PlatformOptions {
   models: OptionChoice[];
   currentEffort?: string | null;
   efforts: OptionChoice[];
-  approval: "auto" | "ask";
+  approval: "auto" | "ask" | "never";
 }
 type MenuKind = "model" | "effort" | "approval" | null;
 
@@ -61,7 +62,8 @@ export function PlatformStatusBar() {
   const description = recovery ? status?.detail ?? action : [action, running && status?.detail].filter(Boolean).join(" · ");
   const percent = status && status.size > 0 ? `${(status.used / status.size * 100).toFixed(1)}%` : null;
   const usage = percent && status ? `上下文 ${tokens(status.used)}/${tokens(status.size)} · ${percent}` : null;
-  const approvalLabel = approval === "auto" ? "自动审批" : "询问审批";
+  const selectedPolicy = usesCodexPolicy(pane.engineId) ? codexChoice(approval) : null;
+  const approvalLabel = selectedPolicy ? selectedPolicy[1] : approval === "auto" ? "自动审批" : "询问审批";
   const configuration = [pane.model, effort, approvalLabel].filter(Boolean).join(" · ");
   const lockHint = running || activity === "waiting" ? "等待本轮结束后可切换" : activity === "starting" ? "开机完成后可切换" : undefined;
 
@@ -105,7 +107,7 @@ export function PlatformStatusBar() {
   const canPickModel = status?.hasModelOptions === true;
   const canPickEffort = status?.hasEffortOptions === true;
   const activeChoices = openMenu === "model" ? options?.models ?? [] : openMenu === "effort" ? options?.efforts ?? [] : [];
-  const activeValue = openMenu === "model" ? options?.currentModel : openMenu === "effort" ? options?.currentEffort : (approval === "auto" ? "auto" : "ask");
+  const activeValue = openMenu === "model" ? options?.currentModel : openMenu === "effort" ? options?.currentEffort : selectedPolicy?.[0] ?? (approval === "auto" ? "auto" : "ask");
 
   return <div className="platform-status-bar" ref={barRef} aria-label="平台终端状态" data-phase={phase ?? activity}>
     <span className="platform-status-action" title={description}>
@@ -152,7 +154,7 @@ export function PlatformStatusBar() {
         </>}
         {(loadingConfig || canPickModel || pane.model || canPickEffort || effort) && <span className="platform-config-sep" aria-hidden="true">·</span>}
         <button type="button" className="platform-config-trigger" disabled={locked}
-          aria-haspopup="menu" aria-expanded={openMenu === "approval"} title={lockHint ?? "点击切换审批策略"}
+          aria-haspopup="menu" aria-expanded={openMenu === "approval"} title={lockHint ?? selectedPolicy?.[2] ?? "点击切换审批策略"}
           onClick={() => void toggleMenu("approval")}>
           <span>{pending === "approval" ? "切换中…" : approvalLabel}</span>
           <span className="platform-config-caret" aria-hidden="true">▾</span>
@@ -163,7 +165,7 @@ export function PlatformStatusBar() {
     {openMenu && !recovery && <div className="platform-option-menu" role="menu"
       aria-label={openMenu === "model" ? "切换模型" : openMenu === "effort" ? "切换推理档位" : "切换审批策略"}>
       {openMenu === "approval" ? <>
-        {([["auto", "自动审批", "常规工具调用自动放行"], ["ask", "询问审批", "敏感操作前弹窗确认"]] as const).map(([value, name, hint]) => (
+        {(selectedPolicy ? codexChoices : [["auto", "自动审批", "常规工具调用自动放行"], ["ask", "询问审批", "敏感操作前弹窗确认"]] as const).map(([value, name, hint]) => (
           <button key={value} type="button" role="menuitemradio" className="platform-option-item"
             aria-checked={activeValue === value} onClick={() => {
               if (activeValue === value) { setOpenMenu(null); return; }

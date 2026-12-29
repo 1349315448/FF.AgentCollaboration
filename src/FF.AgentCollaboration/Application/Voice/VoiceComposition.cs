@@ -42,6 +42,15 @@ internal sealed class VoiceComposition(bool continuous)
         chosen=null;
         updatedAt=0;
     }
+    internal static bool Resumes(VoiceRequest args)=>
+        args.Operation is "refine" or "revise" or "append" or "talk" or "replace" ||
+        args.Operation is null or "write" && string.IsNullOrWhiteSpace(args.Body) && (args.AgentName!=null||args.AgentRef!=null);
+
+    internal void RestorePreview(string body){
+        Clear();
+        updatedAt=TimeProvider.System.GetTimestamp();
+        pendingTask=new("write",body,null,[],updatedAt);
+    }
     internal bool Expire()
     {
         if(chosen!=null && Filled || updatedAt==0 || TimeProvider.System.GetElapsedTime(updatedAt)<TimeSpan.FromSeconds(30))return false;

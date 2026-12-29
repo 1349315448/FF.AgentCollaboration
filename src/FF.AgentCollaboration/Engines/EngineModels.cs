@@ -6,9 +6,16 @@ internal sealed record EngineMode(string Id, string Label);
 // 原生启动模式与工具审批在 Copilot 中相互独立。其他引擎通过其模式参数选择策略。
 internal sealed record StartupApproval(string Ask, string Auto, string Description)
 {
+    // Legacy ask and auto both permit the engine to ask for an out-of-sandbox operation.
+    internal static string? CodexPolicy(string? approval,string? mode=null) => approval switch
+    {
+        "auto" or "ask" => "on-request",
+        "never" => "never",
+        _ => mode
+    };
     internal static StartupApproval? For(string engine) => engine switch
     {
-        "codex" or "traecli" => new("on-request", "never", "在已有沙箱权限内执行，超出权限的操作会被拒绝。"),
+        "codex" or "traecli" => new("on-request", "on-request", "沙箱内自动执行，越界或提权时询问。需要授权时照常输出工作台确认卡。"),
         "copilot" => new("default", "--allow-all-tools", "允许工具自动运行，保留路径、URL 和组织策略的限制。"),
         "codebuddy" or "qoder" => new("default", "auto", "使用 CLI 的自动审批策略，高风险操作仍可能被阻止或要求确认。"),
         "qwen" => new("default", "auto", "使用千问自动审批策略；仅支持旧模式的版本会自动接受编辑，其他操作仍需确认。"),

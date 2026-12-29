@@ -401,7 +401,7 @@ internal sealed partial class Workbench : BackgroundService
         var forLaunch = applyModel || mode=="platform" ? window : window with { Model = null, Effort = null };
         if (window.Approval != null && window.Engine is not ("copilot" or "cursor" or MiniMaxEngine.Id) && StartupApproval.For(window.Engine) is { } policy)
         {
-            forLaunch = forLaunch with { Mode = window.Approval == "ask" ? policy.Ask : policy.Auto };
+            forLaunch = forLaunch with { Mode = window.Approval switch { "ask" => policy.Ask, "never" => "never", _ => policy.Auto } };
         }
         bool reopeningEmpty = reopening && newTitle == null && window.Session != null && window.Engine switch {
             "qoder" => !(await engine.ListSessions(launchTimeout.Token, false)).Any(s => s.Id == window.Session),
@@ -551,7 +551,7 @@ internal sealed partial class Workbench : BackgroundService
             bool skip = window.Engine == "antigravity" && request.Approval == "skip-permissions";
             if (skip && (current is {Online:true,ControlName:not null} || window.TerminalMode == "platform"))
                 throw new WorkbenchError("完全放行需要 Antigravity 原生终端");
-            string? policy = skip ? null : WindowConfiguration.ValidateApproval(request.Approval) ?? throw new WorkbenchError("请选择审批模式");
+            string? policy = skip ? null : WindowConfiguration.ValidateApproval(window.Engine,request.Approval) ?? throw new WorkbenchError("请选择审批模式");
             string? mode = skip ? "skip-permissions" : window.Mode == "skip-permissions" ? null : window.Mode;
             bool modeChanged = mode != window.Mode;
             window = window with { Approval = policy, Mode = mode };

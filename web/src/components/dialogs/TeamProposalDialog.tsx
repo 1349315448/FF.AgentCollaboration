@@ -1,3 +1,4 @@
+import { usesCodexPolicy, codexChoices, codexChoice } from "../../services/approvalChoices";
 import { teamProposal } from "../../store/agentActivity";
 import { useEffect, useRef, useState } from "react";
 import { request } from "../../services/api";
@@ -43,7 +44,8 @@ function MemberFields({draft, name, project, engines, capabilities, catalog, upd
   const chosenModel = catalog?.models.find(item => item.id === draft.model);
   const efforts = capabilities?.efforts === false ? [] : (chosenModel ?? catalog?.models.find(item => item.isDefault))?.efforts ?? [];
   const approval = capabilities?.startupApproval;
-  const otherModes = (capabilities?.modes ?? []).filter(mode => mode.id !== approval?.ask && mode.id !== approval?.auto);
+  const codex = usesCodexPolicy(draft.engine);
+  const otherModes = codex ? [] : (capabilities?.modes ?? []).filter(mode => mode.id !== approval?.ask && mode.id !== approval?.auto);
   return <div className="team-member-fields">
     <div className="team-member-text">
       <label className="field">成员名称<input required aria-label={name+"的成员名称"} maxLength={40} value={draft.name} onChange={event=>update({name:event.target.value})}/></label>
@@ -72,7 +74,7 @@ function MemberFields({draft, name, project, engines, capabilities, catalog, upd
         <label className="field">审批权限<select aria-label={name+"的审批权限"} value={draft.policy} disabled={!approval && !otherModes.length}
           onChange={event=>update({policy:event.target.value})}>
           <option value="">跟随引擎默认</option>
-          {approval && <><option value="ask">需要审批</option><option value="auto">{draft.engine==="copilot" ? "自动审批（允许所有工具）" : "自动审批"}</option></>}
+          {codex ? codexChoices.map(([value,label])=><option key={value} value={value}>{label}</option>) : approval && <><option value="ask">需要审批</option><option value="auto">{draft.engine==="copilot" ? "自动审批（允许所有工具）" : "自动审批"}</option></>}
           {draft.engine!=="copilot" && otherModes.map(choice=><option key={choice.id} value={"mode:"+choice.id}>{choice.label}</option>)}
         </select></label>
         {draft.engine==="copilot" && capabilities?.modes.length ? <label className="field">运行模式<select value={draft.mode}
@@ -81,7 +83,8 @@ function MemberFields({draft, name, project, engines, capabilities, catalog, upd
           {capabilities.modes.map(choice=><option key={choice.id} value={choice.id}>{choice.label}</option>)}
         </select></label> : null}
       </div>
-      {draft.policy==="auto" && approval && <small className="team-field-message">{approval.description}</small>}
+      {codex && <small className="team-field-message">{codexChoice(draft.policy)[2]}</small>}
+      {!codex && draft.policy==="auto" && approval && <small className="team-field-message">{approval.description}</small>}
       {catalog?.message ? <small className="team-field-message">{catalog.message}</small> : draft.engine && engines[draft.engine] && !catalog ?
         <small className="team-field-message">正在检查登录与模型…</small> : null}
       {catalog?.ready && draft.model && !chosenModel && <small className="team-field-message">推荐的模型不可用，已选用引擎默认。</small>}
@@ -181,7 +184,7 @@ function TeamProposalForm({proposal, project, active, close, onBusy}:{
         const efforts = profiles[engine]?.efforts===false ? [] : (chosen ?? models?.find(item=>item.isDefault))?.efforts;
         return {
           index, ...(proposal.members[index].remoteId ? {remoteId:""} : {}), name:name.trim(), role, engine, model:chosen?.id ?? null, effort:efforts?.includes(effort) ? effort : null,
-          mode:policy.startsWith("mode:") ? policy.slice(5) : mode || null, approval:policy==="ask" || policy==="auto" ? policy : null
+          mode:policy.startsWith("mode:") ? policy.slice(5) : mode || null, approval:policy==="ask" || policy==="auto" || policy==="never" ? policy : null
         };
       });
       setOutcome(await request<CreatedTeam>(route,{method:"POST",body:{members}}));

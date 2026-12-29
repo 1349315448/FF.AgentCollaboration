@@ -1,3 +1,4 @@
+import { usesCodexPolicy, codexChoices } from "../services/approvalChoices";
 import { configureAgent } from "../store/agentActivity";
 import { request } from "../services/api";
 import { engineCapabilities, terminalModes } from "./create.js";
@@ -177,9 +178,13 @@ async function updateConfigEngine() {
     terminalField.onchange=effects;
     effects();
     byId("config-retry-platform").hidden=changed || !sessionPane.view?.terminalFallbackReason;
+    const codex = usesCodexPolicy(engine);
+    const choices = codex ? codexChoices : [["ask","需要审批"],["auto","自动审批"]];
+    byId("config-approval").replaceChildren(new Option("跟随引擎默认",""), ...choices.map(([value,label])=>new Option(label,value)));
+    byId("config-approval-hint").hidden = !codex;
     byId("config-approval").closest("label").hidden=!changed || !caps?.startupApproval;
     for(const mode of caps?.modes??[]) byId("config-mode").add(new Option(mode.label,mode.id));
-    byId("config-mode").closest("label").hidden=!changed || !caps?.modes?.length;
+    byId("config-mode").closest("label").hidden=codex || !changed || !caps?.modes?.length;
     byId("config-model-fields").hidden = caps?.models === false;
     const loaded=caps?.models===false ? {models:[],currentModel:null,currentEffort:null} : await loadConfigModels(agent, engine, changed, controller.signal);
     if(controller.signal.aborted || !loaded) return;

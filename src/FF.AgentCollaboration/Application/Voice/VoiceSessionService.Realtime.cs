@@ -14,11 +14,15 @@ internal sealed partial class VoiceSessionService
     {
         var definitions=gateway.Discover(owner);
         var provider=new VoiceProvider(options,definitions,diagnostic);
-        var refs=new VoiceRefs();
+        using var memory=new CallContext(Clock);
+        var refs=memory.Refs;
+        var scene="";
         var composition=new VoiceComposition(mode=="continuous");
         var current=topicId;
         var activeView=view;
-        var instructions=VoiceProvider.Instructions(gateway.Initial(owner,refs,current,activeView,ct),options);
+        string Seed()=>VoiceProvider.Instructions(CallContext.Safe(gateway.Initial(owner,refs,current,activeView,ct)),options)
+            +memory.Prompt(scene,composition.Context,null,9000);
+        var instructions=Seed();
         using var realtime=new VoiceRealtime(options,provider.Endpoint(),definitions,diagnostic);
         await realtime.Open(instructions,ct);
 
@@ -33,33 +37,56 @@ internal sealed partial class VoiceSessionService
         var responseSeq=0;
         var hasSpeechSinceCommit=false;
         var responding=false;
+        string? responseId=null;
+        int discardedThrough=-1;
+        var itemTurns=new Dictionary<string,int>();
+        JsonObject? deferred=null;
+        (JsonObject Message,int Seq,long At)? early=null;
+        VoiceComposition? before=null;
+        async Task Restart()
+        {
+            var old=upstream;
+            await realtime.Restart(Seed(),ct);
+            try{await old;}
+            catch(Exception e) when(!ct.IsCancellationRequested && e is WebSocketException or ObjectDisposedException or OperationCanceledException)
+            { /* Closed generation cannot produce more actions. */ }
+            upstream=realtime.Next(ct);
+            responding=false;responseId=null;delta.Clear();itemTurns.Clear();
+        }
         var seenCalls=new HashSet<string>();
-        (string CallId,VoiceEdit Edit,long At)? pendingTool=null;
-        (string CallId,int Seq,long At)? pendingReceipt=null;
-        (string Text,long At)? pendingTurn=null;
-        async Task Settle(string callId,bool ok,string message)=>
-            await realtime.SendToolOutput(callId,VoiceMap.Json(new {ok,d=message}),ct);
+
+        (string? CallId,int Seq,string Topic,long At)? pendingReceipt=null;
+        (string Text,int Seq,long At)? pendingTurn=null;
+        async Task Settle(string? callId,bool ok,string message)
+        {
+            memory.Action(ok?"回执":"失败",message);
+            if(callId!=null)await realtime.SendToolOutput(callId,CallContext.Safe(VoiceMap.Json(new {ok,d=message})),ct);
+        }
+        async Task Display(string text,int number)
+        {
+            var shown=string.Concat(text.EnumerateRunes().Take(80));
+            await Send(browser,new {type="turn",seq=number,text=shown,missing=memory.MissingTranscript,display=memory.Offer(shown),
+                preview=composition.Preview??memory.Expired,expired=memory.Expired!=null},ct);
+        }
         async Task ClearPending(string reason)
         {
             pendingTurn=null;
-            if(pendingTool is {} held)
-            {
-                pendingTool=null;
-                await Settle(held.CallId,false,reason);
-            }
+            early=null;
+            if(before!=null){composition=before;before=null;}
             if(pendingReceipt is {} pr)
             {
                 pendingReceipt=null;
                 await Settle(pr.CallId,false,reason);
             }
         }
-        async Task DispatchCompose(string callId,VoiceEdit edit,int targetSeq)
+        async Task DispatchCompose(string? callId,VoiceEdit edit,int targetSeq)
         {
-            await Send(browser,new {type="compose",seq=targetSeq,edit=JsonSerializer.SerializeToElement(edit,JsonSerializerOptions.Web),manualOnly=true},ct);
+            memory.Propose(edit);
+            await Send(browser,new {type="compose",seq=targetSeq,missing=memory.MissingTranscript,edit=JsonSerializer.SerializeToElement(edit,JsonSerializerOptions.Web),manualOnly=true},ct);
             if(edit.Choices.Length>1)
                 await Settle(callId,true,"已展示同名候选，请用户点选或说明序号");
             else
-                pendingReceipt=(callId,targetSeq,Clock.GetTimestamp());
+                pendingReceipt=(callId,targetSeq,edit.Choices[0].TopicId,Clock.GetTimestamp());
         }
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
         var tick=timer.WaitForNextTickAsync(ct).AsTask();
@@ -88,19 +115,27 @@ internal sealed partial class VoiceSessionService
         while(true)
         {
             ct.ThrowIfCancellationRequested();
-            var done=await Task.WhenAny(client,upstream,tick);
+            var done=deferred!=null?upstream:await Task.WhenAny(client,upstream,tick);
             if(done==tick)
             {
                 await tick;
                 tick=timer.WaitForNextTickAsync(ct).AsTask();
-                if(pendingTool is {} waiting && Clock.GetElapsedTime(waiting.At).TotalSeconds>=6)
+                if(early is {} waiting && Clock.GetElapsedTime(waiting.At).TotalSeconds>=6 ||
+                    pendingTurn is {} held && Clock.GetElapsedTime(held.At).TotalSeconds>=6)
                 {
-                    pendingTool=null;
-                    await Settle(waiting.CallId,false,"未收到本轮语音提交，未写入草稿");
+                    discardedThrough=seq+1;
+                    pendingTurn=null;early=null;
+                    memory.Action("未确认","早到结果超时");
+                }
+                var body=composition.Preview;
+                if(composition.Expire()){
+                    memory.Retain(body);
+                    await Send(browser,new {type="forgotten"},ct);
                 }
                 if(pendingReceipt is {} receipt && Clock.GetElapsedTime(receipt.At).TotalSeconds>=5)
                 {
                     pendingReceipt=null;
+                    if(before!=null){composition=before;before=null;}
                     await Settle(receipt.CallId,false,"未收到输入框落稿回执，请检查草稿");
                 }
                 var left=options.SilenceHangupSeconds-(int)Clock.GetElapsedTime(lastSound).TotalSeconds;
@@ -126,15 +161,45 @@ internal sealed partial class VoiceSessionService
                         await realtime.AppendAudio(block,ct);
                         break;
                     case "reply":composition.ReplyPost=(string?)input["data"];break;
+                    case "display":memory.Display((string?)input["data"]);break;
+                    case "listen":
+                        if(!responding && realtime.Rotate && pendingReceipt==null)await Restart();
+                        hasSpeechSinceCommit=true;
+                        break;
+                    case "dismissPreview":
+                        var inserted=(string?)input["data"]=="insert";
+                        await ClearPending("待补已结束");
+                        discardedThrough=Math.Max(discardedThrough,seq);
+                        responding=false;responseId=null;delta.Clear();hasSpeechSinceCommit=false;
+                        composition.Clear();composition.ReplyPost=null;
+                        memory.DismissPreview(inserted);
+                        await Send(browser,new {type="turn",text=CallContext.Dismissed(inserted),reset=true,
+                            missing=memory.MissingTranscript},ct);
+                        break;
+                    case "changed":
+                    case "forget":
+                        early=null;pendingTurn=null;pendingReceipt=null;before=null;
+                        composition.Clear();composition.ReplyPost=null;hasSpeechSinceCommit=false;
+                        if((string?)input["type"]=="forget"){
+                            memory.Dispose();refs=memory.Refs;
+                            await Send(browser,new {type="turn",text="已清除记忆，保留草稿",missing=false,reset=true},ct);
+                        }else{
+                            current=(string?)input["topic"];memory.Scope(current);refs.ClearLookup();memory.TakePreview();
+                            memory.Draft((bool?)input["empty"]==true?"手改已空":"手改或失焦，未提交");
+                        }
+                        await Restart();
+                        break;
                     case "composed":
-                        current=(string?)input["data"]??current;
-                        if((bool?)input["filled"] is {} filled)composition.Filled=filled;
-                        if(pendingReceipt is {} pr && (int?)input["seq"]==pr.Seq)
+                        if(pendingReceipt is {} pr && (int?)input["seq"]==pr.Seq && (string?)input["data"]==pr.Topic)
                         {
+                            current=pr.Topic;before=null;
+                            if((bool?)input["filled"] is {} filled)composition.Filled=filled;
+                            memory.Scope(current);memory.Draft("已落稿，未发送");
                             pendingReceipt=null;
                             await Settle(pr.CallId,true,"已填入草稿，须用户手动发送");
                         }
                         break;
+                    case "undo":
                     case "choose":
                         var chooseSeq=(int?)input["seq"]??seq+1;
                         if(chooseSeq<=seq)break;
@@ -142,19 +207,20 @@ internal sealed partial class VoiceSessionService
                         hasSpeechSinceCommit=false;
                         responseSeq=seq;
                         await ClearPending("已改为手动选人");
-                        if(gateway.Compose(owner,new VoiceRequest(Operation:"choose",Ordinal:(string?)input["data"]??""),new(),composition,current,ct) is VoiceEdit chosen)
-                            await Send(browser,new {type="compose",seq,edit=JsonSerializer.SerializeToElement(chosen,JsonSerializerOptions.Web),manualOnly=true},ct);
-                        else await Send(browser,new {type="turn",seq,text="候选已失效，请重新指定"},ct);
+                        memory.Begin(seq,current);
+                        var op=(string?)input["type"]!;
+                        memory.Action(op=="undo"?"撤销请求":"选择");
+                        before=composition.Snapshot();
+                        if(gateway.Compose(owner,new VoiceRequest(Operation:op,Ordinal:(string?)input["data"]),refs,composition,current,ct) is VoiceEdit chosen)
+                            await DispatchCompose(null,chosen,seq);
+                        else {before=null;await Display("操作已失效，请重新指定",seq);}
                         break;
                     case "discard":
-                        pendingTurn=null;
-                        if(pendingTool is {} discarded)
-                        {
-                            pendingTool=null;
-                            await Settle(discarded.CallId,false,"本轮语音已丢弃，未写入草稿");
-                        }
+                        hasSpeechSinceCommit=false;
+                        await ClearPending("本轮语音已丢弃");
                         break;
                     case "interrupt":
+                        memory.Interrupt();hasSpeechSinceCommit=false;
                         if(responding){responding=false;delta.Clear();await realtime.CancelResponse(ct);}
                         await ClearPending("已被新语音打断");
                         break;
@@ -164,47 +230,63 @@ internal sealed partial class VoiceSessionService
                         if(nextSeq<=seq)break;
                         seq=nextSeq;
                         hasSpeechSinceCommit=false;
-                        responseSeq=seq;
-                        if(pendingReceipt is {} oldReceipt && oldReceipt.Seq<seq)
-                        {
-                            pendingReceipt=null;
-                            await Settle(oldReceipt.CallId,false,"操作已被新一轮语音覆盖");
+                        memory.Begin(seq,current);
+                        scene=VoiceTurn.SceneFacts(input["scene"] as JsonObject);
+                        memory.User(null);
+                        if(pendingReceipt!=null)await ClearPending("操作已被新一轮语音覆盖");
+                        await realtime.Update(Seed(),ct);
+                        if(seq<=discardedThrough){
+                            await Display("本轮未确认，请重说",seq);
+                        }else if(early is {} queued && queued.Seq==seq && Clock.GetElapsedTime(queued.At).TotalSeconds<6){
+                            deferred=queued.Message;
+                        }else if(pendingTurn is {} delayed && delayed.Seq==seq && Clock.GetElapsedTime(delayed.At).TotalSeconds<6){
+                            await Display(delayed.Text,seq);
+                        }else if(early!=null || pendingTurn!=null){
+                            memory.Action("未确认");await Display("本轮未确认，请重说",seq);
                         }
-                        if(pendingTool is {} queued)
-                        {
-                            pendingTool=null;
-                            pendingTurn=null;
-                            await DispatchCompose(queued.CallId,queued.Edit,seq);
-                        }
-                        else if(pendingTurn is {} delayed && Clock.GetElapsedTime(delayed.At).TotalSeconds<6)
-                        {
-                            pendingTurn=null;
-                            await Send(browser,new {type="turn",seq,text=delayed.Text},ct);
-                        }
-                        else pendingTurn=null;
+                        early=null;pendingTurn=null;
                         break;
                     default:break;
                 }
                 continue;
             }
-            var msg=await upstream;
-            upstream=realtime.Next(ct);
+            var replay=deferred!=null;
+            var msg=deferred??await upstream;
+            deferred=null;
+            if(!replay)upstream=realtime.Next(ct);
             var kind=(string?)msg["type"];
+            if(kind=="input_audio_buffer.committed" && (string?)msg["item_id"] is {} itemId){
+                itemTurns.TryAdd(itemId,hasSpeechSinceCommit?seq+1:seq);
+                continue;
+            }
+            if(kind=="conversation.item.input_audio_transcription.completed"){
+                if(itemTurns.Remove((string?)msg["item_id"]??"",out var original))
+                    memory.User((string?)msg["transcript"],original);
+                continue;
+            }
             if(kind=="input_audio_buffer.speech_started")
             {
                 lastSound=Clock.GetTimestamp();
                 if(responding){responding=false;delta.Clear();await realtime.CancelResponse(ct);}
                 continue;
             }
-            if(kind=="response.created"){responding=true;responseSeq=seq;delta.Clear();continue;}
+            if(kind=="response.created"){
+                if(!hasSpeechSinceCommit && seq==0)continue;
+                responding=true;responseSeq=hasSpeechSinceCommit?seq+1:seq;
+                responseId=(string?)msg["response"]?["id"];delta.Clear();continue;
+            }
+            var incoming=(string?)msg["response_id"]??(string?)msg["response"]?["id"];
+            if(!replay && (!responding || incoming!=responseId || responseSeq<seq || responseSeq<=discardedThrough ||
+                hasSpeechSinceCommit && responseSeq==seq))continue;
             if(kind is "response.output_text.delta" or "response.output_audio_transcript.delta" or "response.text.delta" or "response.audio_transcript.delta")
             {
                 var piece=(string?)msg["delta"];
-                if(string.IsNullOrEmpty(piece) || delta.Length>240)continue;
+                if(string.IsNullOrEmpty(piece))continue;
+                if(delta.Length+piece.Length>32768)throw new WorkbenchError("语音回复过长，已停止");
                 delta.Append(piece);
-                var clean=DiagnosticText.EngineMessage(delta.ToString()).Trim();
+                var clean=DiagnosticText.EngineMessage(CallContext.Safe(delta.ToString())).Trim();
                 if(responseSeq>0 && responseSeq==seq && !hasSpeechSinceCommit &&
-                    clean.Length>0 && !clean.Contains("已发送",StringComparison.Ordinal) &&
+                    clean.Length>0 && memory.ReceiptReply(clean)==null &&
                     Clock.GetElapsedTime(lastDelta)>=TimeSpan.FromMilliseconds(80))
                 {
                     lastDelta=Clock.GetTimestamp();
@@ -215,22 +297,26 @@ internal sealed partial class VoiceSessionService
             if(kind=="response.done")
             {
                 responding=false;
-                var text=DiagnosticText.EngineMessage(delta.ToString()).Trim();
+                var text=DiagnosticText.EngineMessage(CallContext.Safe(delta.ToString())).Trim();
                 delta.Clear();
-                if(text.Length>0 && !text.Contains("已发送",StringComparison.Ordinal))
+                if(text.Length>0)
                 {
-                    var clipped=string.Concat(text.EnumerateRunes().Take(80));
-                    if(seq==0 || hasSpeechSinceCommit)
-                    {
-                        if(pendingTool==null)pendingTurn=(clipped,Clock.GetTimestamp());
+                    text=memory.ReceiptReply(text)??text;
+                    memory.Generated(text,responseSeq);
+                    if(responseSeq>seq){
+                        if(early==null)pendingTurn=(text,responseSeq,Clock.GetTimestamp());
                     }
-                    else if(responseSeq==seq)
-                        await Send(browser,new {type="turn",seq=responseSeq,text=clipped},ct);
+                    else if(responseSeq==seq)await Display(text,seq);
                 }
                 continue;
             }
             if(kind=="response.function_call_arguments.done")
             {
+                if(responseSeq>seq && !replay){
+                    CallContext.Safe(VoiceMap.Json(msg));
+                    early??=(msg,responseSeq,Clock.GetTimestamp());continue;
+                }
+                CallContext.Safe(VoiceMap.Json(msg));
                 var callId=(string?)msg["call_id"]??"";
                 var name=(string?)msg["name"]??"";
                 var raw=(string?)msg["arguments"]??"";
@@ -239,36 +325,42 @@ internal sealed partial class VoiceSessionService
                     await Settle(callId,false,"不支持此操作");
                     continue;
                 }
-                if(args.Fresh=="yes")composition.Clear();
+                CallContext.Safe(VoiceMap.Json(args));
+                if(args.Fresh=="yes"){memory.TakePreview();composition.Clear();}
                 await Send(browser,new {type="stage",text=VoiceTools.Stage(name,args)},ct);
                 if(name=="voice_hangup")return Cancelled;
                 if(name=="voice_prepare_message")
                 {
-                    var editResult=gateway.Compose(owner,args,refs,composition,current,ct);
-                    if(editResult is VoiceEdit edit)
-                    {
-                        if(seq==0 || hasSpeechSinceCommit)
-                        {
-                            if(pendingTool is {} prev)await Settle(prev.CallId,false,"已替换为新的草稿请求");
-                            pendingTool=(callId,edit,Clock.GetTimestamp());
-                            pendingTurn=null;
-                        }
-                        else
-                        {
-                            await DispatchCompose(callId,edit,seq);
-                        }
+                    if(args.Operation=="forget"){
+                        memory.Dispose();refs=memory.Refs;composition.Clear();composition.ReplyPost=null;
+                        before=null;pendingReceipt=null;pendingTurn=null;early=null;
+                        await Restart();
+                        await Send(browser,new {type="turn",seq,text="已清除记忆，保留草稿",missing=false,reset=true},ct);
+                        continue;
                     }
+                    if(pendingReceipt!=null){await Settle(callId,false,"等待落稿回执");continue;}
+                    before=composition.Snapshot();
+                    if(memory.Expired!=null && VoiceComposition.Resumes(args))
+                        composition.RestorePreview(memory.TakePreview()!);
+                    if(args.Operation=="cancel")memory.TakePreview();
+                    var editResult=gateway.Compose(owner,args,refs,composition,current,ct);
+                    memory.Tool(name,args,editResult);
+                    if(editResult is VoiceEdit edit)await DispatchCompose(callId,edit,seq);
                     else
                     {
+                        before=null;
                         var prompt=editResult is VoicePrompt p?p.Message:((VoiceFailure)editResult).Message;
+                        await Display(prompt,seq);
                         await Settle(callId,false,prompt);
                     }
                     continue;
                 }
                 var result=gateway.Call(owner,name,args,refs,mode,ct,current);
+                memory.Tool(name,args,result);
                 if(result is VoiceNavigation nav)
                 {
                     var ack=await Navigate(nav);
+                    if(ack is not VoiceFailure){composition.Clear();refs.ClearLookup();memory.Scope(current);}
                     await Settle(callId,ack is not VoiceFailure,ack is VoiceFailure f?f.Message:"已切换");
                     continue;
                 }

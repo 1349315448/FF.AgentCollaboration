@@ -5,5 +5,7 @@
     <Compile Include="$(VoiceTestSource)" />
     <Compile Remove="Application/Voice/VoiceTranscriber.cs" />
     <Compile Include="$(AsrTestSource)" />
+    <Compile Remove="Application/Voice/VoiceRealtime.cs" Condition="'$(RealtimeTestSource)' != ''" />
+    <Compile Include="$(RealtimeTestSource)" Condition="'$(RealtimeTestSource)' != ''" />
   </ItemGroup>
 </Project>

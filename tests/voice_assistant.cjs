@@ -26,7 +26,7 @@ require("fs").mkdirSync(out,{recursive:true});
    await p.route("**/*",r=>new URL(r.request().url()).origin===base?r.continue():r.abort());
    await p.goto(base);
    await p.waitForSelector("#connection[data-state=online]");
-   const field=p.locator("#group-chat-input"),state=p.locator(".voice-state");
+   const field=p.locator("#group-chat-input"),state=p.locator(".voice-panel .voice-current");
    const say=async()=>{await p.waitForTimeout(850);await p.evaluate(()=>window.framesLeft=9);};
    async function check(n,text){
      for(let k=0;k<145 && times.length<n;k++)await p.waitForTimeout(100);

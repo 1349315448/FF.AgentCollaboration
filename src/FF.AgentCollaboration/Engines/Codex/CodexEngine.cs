@@ -103,7 +103,7 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         return new(code == 0 ? "authenticated" : "unknown");
     }
     private static readonly EngineCapabilities Profile = new("审批策略",
-        [new("on-request", "按需请求审批"), new("never", "不发起审批请求")],
+        [new("on-request", "自动审批（沙箱内）"), new("never", "禁止弹窗（越界直拒）")],
         ["new", "resume", "fork", "archive", "restore", "delete"], NativeArchive: true);
 
     internal async Task Start(EngineMcp? mcp, CancellationToken ct)
@@ -333,7 +333,7 @@ internal sealed class CodexEngine(string cwd, string executable = "codex") : Rpc
         args.AddRange(["--no-daemon", "-C", window.Project]);
         if (window.Model != null) args.AddRange(["-m", window.Model]);
         if (window.Effort != null) args.AddRange(["-c", "model_reasoning_effort=" + Toml(window.Effort)]);
-        if (window.Mode != null) args.AddRange(["-c", "approval_policy=" + Toml(window.Mode)]);
+        if (StartupApproval.CodexPolicy(window.Approval,window.Mode) is { } policy) args.AddRange(["-c", "approval_policy=" + Toml(policy)]);
         McpConfig.AppendCodex(args,mcp);
         return args;
     }
