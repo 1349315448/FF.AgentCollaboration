@@ -1,4 +1,5 @@
 import { stopCurrentVoice, voiceLayoutChanged } from "../../store/voiceActivity";
+import {useChatPaste} from "./useChatPaste";
 import {DraftAttachments} from "./DraftAttachments";
 import {useChatDelivery} from "./useChatDelivery";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
@@ -25,7 +26,6 @@ export { emptyDraft, type ChatDraft } from "./chatDraft";
 // A switch may unmount this composer. Keep references only as long as its exact draft lives.
 const references=new WeakMap<ChatDraft,{reply:ReplyContext|null;followup:FollowupContext|null}>();
 const limitBytes = 200 * 1024 * 1024;
-const temporaryLimit = 1024 * 1024 * 1024;
 
 export function ChatComposer({topic, targets, recentKeys=[], draft, update, storedDraft, sent, rendered, thread, archived, switching}:{
   topic:Topic; targets:ChatTarget[]; recentKeys?:string[]; draft:ChatDraft;
@@ -196,14 +196,8 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     if (mobile) input.current?.blur();
     else input.current?.focus();
   }
-  function addFiles(files:FileList | File[]) {
-    if(disabled||busy)return;
-    const combined = [...draft.files,...Array.from(files)];
-    if (combined.length>20 || combined.reduce((size,file)=>size+file.size,0)>temporaryLimit) {
-      setError("每条消息最多 20 个附件，临时传输总大小不超过 1 GiB。");return;
-    }
-    update({...draft,files:combined,requestId:undefined});setError("");
-  }
+  const {addFiles,onPaste,notice}=useChatPaste({topic:topic.id,draft,input,update,write,setError,stopVoice,
+    disabled,busy,editing:editor.editing,human:!!human,textOnly:!!(pendingForward||pendingDispatch)});
   function put(value:string) {
     const start=input.current?.selectionStart??draft.text.length, end=input.current?.selectionEnd??start;
     write(replaceText(draft,start,end,value),start+value.length);
@@ -400,6 +394,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
     <div className="chat-composer-body">
     {undoable&&<div className="chat-followup-bar"><span className={voiceAddition?"voice-added":undefined}>{voiceAddition||(draft.voiceTarget?"已填入草稿，检查后发送":"听写已插入")}</span>
       <button type="button" className="text-button" onClick={undoVoice}>撤销</button></div>}
+    {notice}
     <DraftAttachments draft={draft} busy={busy} update={update} setError={setError} stopVoice={stopVoice}/>
     {reedit && <div className="chat-followup-bar chat-reedit-bar" role="status">
       <span>已撤回消息{(()=>{
@@ -456,7 +451,7 @@ export function ChatComposer({topic, targets, recentKeys=[], draft, update, stor
         maxLength={120000} placeholder={switching?"正在切换小组":archived?"此小组已归档":pendingForward?(recipients.length?"输入转发附言（可留空直接转发）":"请 @ 选择转发对象，可附言或直接转发"):mobile?"输入消息":"@ 选收件人 · # 引用成员 · / 引用技能"} {...editor.props}
         aria-expanded={!!pickerMarker || skills.open} aria-controls={skills.open?skills.id:pickerMarker?"chat-recipients":undefined}
         onScroll={event=>{if(highlight.current)highlight.current.scrollTop=event.currentTarget.scrollTop;}}
-          onPaste={event=>{if(event.clipboardData.files.length){event.preventDefault();addFiles(event.clipboardData.files);}}} onKeyDown={onKey}/>
+        onPaste={onPaste} onKeyDown={onKey}/>
         <div id="voice-surface" data-available={!composing&&!disabled&&!busy&&!pendingForward&&!pendingDispatch&&
           !draft.text&&!replyTarget&&!followup&&!draft.files.length&&!draft.reusedAttachments?.length}/>
       </div>
