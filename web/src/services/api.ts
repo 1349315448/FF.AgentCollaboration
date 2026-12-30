@@ -1,4 +1,4 @@
-import {pageId, remoteWorkbench, beforePrivacyLock, onPageRetired} from "./workbenchPage";
+import {pageId, remoteWorkbench, beforePrivacyLock, onPageRetired, lockWorkbenchPage} from "./workbenchPage";
 import {portalAttachmentRoute,uploadPortalForm} from "./portalUpload";
 
 const bufferedFormLimit = 50 * 1024 * 1024;
@@ -101,6 +101,10 @@ export async function request<T = unknown>(path: string, { method = "GET", body,
     if (canEtag && requestEpoch !== cacheEpoch) {
       throw Object.assign(new DOMException("缓存上下文已变更", "AbortError"), { staleCache: true });
     }
+  }
+  if(response.status===423){
+    lockWorkbenchPage();
+    throw Object.assign(new Error("工作台已锁定"),{status:423});
   }
   const result = response.status === 204 ? null : await response.json().catch(() => null);
   if (canEtag && requestEpoch !== cacheEpoch) {

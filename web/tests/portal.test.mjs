@@ -60,13 +60,14 @@ function loadGate(id, onRequest, saved = null) {
   };
 }
 
-function loadPageEvents() {
+function loadPageEvents(local=false) {
   const window = Object.assign(new EventTarget(), {
     location: { pathname: "/portal/app", hostname: "signal.example.test" }, parent: {},
     close() { this.closed = true; },
     setTimeout(callback, delay) { timers.set(++timerId, { callback, delay }); return timerId; },
     clearTimeout(id) { timers.delete(id); }
   });
+  if(local)window.location.pathname="/";
   const requests = [], sources = [], timers = new Map();
   const connection = { dataset: {}, setAttribute() {} };
   let timerId = 0;
@@ -509,12 +510,44 @@ test("full-control UI recognizes loopback and the remote iframe", () => {
   assert.deepEqual(capabilities("192.168.1.3", "/"), [false, false]);
 });
 
+test("local initial lock stays gated; late remote lock or replacement clears cached reads",async()=>{
+  const local=loadPageEvents(true);
+  let starts=0;
+  await local.exports.openWorkbenchPage(()=>starts++);
+  local.sources[0].message("locked");
+  assert.equal(starts,0);
+  local.sources[0].message("state");
+  assert.equal(starts,1);
+  for(const signal of ["locked","replaced","423"]){
+    const page=loadPageEvents();
+    const api={},calls=[];
+    const window=page.window;
+    runInContext(apiModule,createContext({exports:api,window,Headers,FormData,Blob,DOMException,
+      require:()=>page.exports,fetch:async(path,options)=>{
+        calls.push(options.headers.has("If-None-Match"));
+        return calls.length===2 && signal==="423"?new Response(null,{status:423}):
+          Response.json({ok:true},{headers:{ETag:'"one"'}});
+      }, Response}));
+    let locks=0;
+    page.exports.onPrivacyLocked(()=>locks++);
+    await page.exports.openWorkbenchPage(()=>{});
+    await api.request("/state");
+    if(signal==="423")await assert.rejects(api.request("/state"),{status:423});
+    else page.sources[0].message(signal);
+    assert.equal(locks,signal==="replaced"?0:1);
+    assert.equal(page.exports.pageRetired,signal==="replaced");
+    await api.request("/state");
+    assert.equal(calls.at(-1),false,"ETag cleared "+signal);
+  }
+});
+
 test("a closed EventSource reconnects once with the original view after its worker stops", async () => {
   const page = loadPageEvents();
   let starts = 0, refreshes = 0;
   page.exports.onStateChange(() => refreshes++);
   await page.exports.openWorkbenchPage(() => starts++);
   const original = page.sources[0];
+  assert.equal(starts,1,"remote shell starts before the first event");
   original.message("state");
   original.error(0);
   assert.equal(page.timers.size, 0, "a CONNECTING stream retries natively");
@@ -529,7 +562,7 @@ test("a closed EventSource reconnects once with the original view after its work
   page.sources[1].message("state");
   assert.equal(page.exports.pageRetired, false);
   assert.equal(starts, 1);
-  assert.equal(refreshes, 1);
+  assert.equal(refreshes, 2, "first frame and reconnect both revalidate");
 });
 
 test("hiding or retiring a page stops its EventSource retry", async () => {
@@ -605,6 +638,41 @@ test("portal caches only complete hashed GET assets within the same gate and tab
   assert.equal(requests.filter(x=>x===asset).length,2);
 });
 
+test("boot milestones cover cached startup, slow page, SSE, 304 and a redacted 502 timeout",async()=>{
+  const {context}=loadGate("boot");
+  const timers=new Map(),tunnel={closed:new AbortController()};
+  let inspect;
+  const body={dataset:{},hasAttribute:()=>true};
+  const frame=Object.assign(new EventTarget(),{contentDocument:{body,getElementById:()=>null}});
+  Object.assign(context,{frame,tunnel,MutationObserver:class{
+    constructor(cb){inspect=cb;} observe(){} disconnect(){}
+  },setTimeout(fn,ms){const handle=()=>fn();timers.set(handle,ms);return handle;},clearTimeout(fn){timers.delete(fn);}});
+  const result=runInContext("waitForWorkbench(frame,tunnel,false)",context);
+  const find=ms=>Array.from(timers).find(([,time])=>time===ms)?.[0];
+  let prior=find(30000);
+  const cap=find(180000);
+  function renewed(expected=true){
+    assert.equal(prior!==find(30000),expected);
+    prior=find(30000);assert.equal(find(180000),cap);
+  }
+  const req=(path,method="GET")=>tunnel.onLoadRequest({path,method});
+  const page=req("/api/page?secret=never","POST");renewed();
+  page({type:"response",status:200});renewed();
+  page({type:"data",data:new Uint8Array(36)});renewed();
+  const events=req("/api/events?page=never");renewed();
+  events({type:"response",status:200});renewed();
+  events({type:"data",data:new Uint8Array(4)});renewed();
+  events({type:"data",data:new Uint8Array(4)});renewed(false);
+  body.dataset.portalStage="state";inspect();renewed();inspect();renewed(false);
+  req("/api/state")({type:"response",status:304});renewed();
+  body.dataset.portalStage="chat";inspect();renewed();
+  req("/api/topics/"+"b".repeat(32)+"/chat?token=never")({type:"response",status:502});renewed(false);
+  events({type:"data",data:new Uint8Array(4)});renewed(false);
+  prior();
+  await assert.rejects(result,e=>/同步群聊.*HTTP 502/.test(e.message) && !/never|bbbb|token/.test(e.message));
+  assert.equal(timers.size,0);
+});
+
 test("static bytes renew only the 30s stall deadline, not the three minute cap",async()=>{
   const {context}=loadGate("timer");
   const timers=new Map();
@@ -644,14 +712,20 @@ test("reused sync counts real state/chat bytes, ignores stale requests and never
   const text=()=>nodes.get("loading").querySelector(".portal-spinner + span").textContent;
   const percent=()=>nodes.get("transfer").querySelector("output").textContent;
   assert.match(text(),/同步工作台/);
-  assert.equal(request("/api/events"),undefined);
+  const subscription=request("/api/events");
+  subscription({type:"response",status:200});
+  subscription(data);
+  const subscribed=find(30000);
+  assert.notEqual(subscribed,initial);
+  subscription(data);
+  assert.equal(find(30000),subscribed,"heartbeats never renew load");
   assert.equal(request("/assets/app.js"),undefined);
   const failed=request("/api/state");
   failed({type:"response",status:503});failed(data);
-  assert.equal(find(30000),initial);
+  assert.equal(find(30000),subscribed);
   const state=request("/api/state?recent=30");
   state({type:"response",status:200});state(data);
-  assert.notEqual(find(30000),initial);
+  assert.notEqual(find(30000),subscribed);
   const next=find(30000);
   const chat=request("/api/topics/"+"a".repeat(32)+"/chat?limit=30");
   assert.match(text(),/同步群聊/);
@@ -709,5 +783,5 @@ test("one Portal resync, scoped revisions, privacy teardown, recovery before fin
   reconnect();
   emit(sources[1],5);
   assert.equal(sources.length,2);
-  assert.deepEqual(calls,["unlock","start","mic","screen","resync","unlock","chat","unlock","full","unlock","drafts","retire"]);
+  assert.deepEqual(calls,["start","unlock","full","mic","screen","resync","unlock","chat","unlock","full","unlock","drafts","retire"]);
 });

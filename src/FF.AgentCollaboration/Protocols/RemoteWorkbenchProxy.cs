@@ -45,7 +45,38 @@ internal static class RemoteWorkbenchProxy
         }
     }
 
-    internal static async Task Run(RemoteFrames wire,int port,Guid room,string proof,CancellationToken ct)
+    // One observation per request. Never retain the URI, headers or response body.
+    internal sealed class LoadProgress
+    {
+        internal sealed class Transfer(string stage)
+        {
+            private readonly long start=System.Diagnostics.Stopwatch.GetTimestamp();
+            internal string Stage { get; }=stage;
+            internal long ElapsedMs => (long)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            internal int Status;
+            internal long Bytes;
+        }
+
+        internal volatile Transfer? Last;
+        internal Transfer Begin(string path)
+        {
+            var stage=path switch
+            {
+                "/" => "root",
+                "/api/page" => "page",
+                "/api/events" => "events",
+                "/api/state" => "state",
+                _ when path.StartsWith("/assets/",StringComparison.Ordinal) => "asset",
+                _ when path.StartsWith("/vendor/",StringComparison.Ordinal) => "vendor",
+                _ when path.StartsWith("/api/topics/",StringComparison.Ordinal) &&
+                    path.EndsWith("/chat",StringComparison.Ordinal) => "chat",
+                _ => "other"
+            };
+            return Last=new Transfer(stage);
+        }
+    }
+
+    internal static async Task Run(RemoteFrames wire,int port,Guid room,string proof,LoadProgress progress,CancellationToken ct)
     {
         var streams=new ConcurrentDictionary<int,Exchange>();
         try
@@ -71,7 +102,7 @@ internal static class RemoteWorkbenchProxy
                     }
                     var exchange=new Exchange(ct);
                     streams[frame.Id]=exchange;
-                    exchange.Task=Process(wire,frame,uri!,room,proof,exchange,streams);
+                    exchange.Task=Process(wire,frame,uri!,room,proof,exchange,streams,progress);
                 }
                 else if (streams.TryGetValue(frame.Id,out var exchange))
                 {
@@ -94,13 +125,13 @@ internal static class RemoteWorkbenchProxy
     }
 
     private static async Task Process(RemoteFrames wire,Frame frame,Uri uri,Guid room,string proof,Exchange exchange,
-        ConcurrentDictionary<int,Exchange> streams)
+        ConcurrentDictionary<int,Exchange> streams,LoadProgress progress)
     {
         var ct=exchange.Token;
         try
         {
             if(frame.Type=="socket") await Socket(wire,frame.Id,uri,room,proof,exchange,ct);
-            else await Request(wire,frame,uri,room,proof,exchange,ct);
+            else await Request(wire,frame,uri,room,proof,exchange,progress,ct);
         }
         catch (Exception error) when (error is OperationCanceledException or WebSocketException or HttpRequestException or
             IOException or ArgumentException or InvalidOperationException)
@@ -128,9 +159,10 @@ internal static class RemoteWorkbenchProxy
             address.Scheme==origin.Scheme;
     }
 
-    private static async Task Request(RemoteFrames wire,Frame frame,Uri uri,Guid room,string proof,Exchange exchange,CancellationToken ct)
+    private static async Task Request(RemoteFrames wire,Frame frame,Uri uri,Guid room,string proof,Exchange exchange,LoadProgress progress,CancellationToken ct)
     {
         if(frame.Method is not ("GET" or "HEAD" or "POST" or "PUT" or "DELETE" or "PATCH")) throw new IOException("远程方法无效");
+        var transfer=progress.Begin(uri.AbsolutePath);
         using var request=new HttpRequestMessage(new HttpMethod(frame.Method),uri);
         request.Headers.Add("X-FF-Remote-Token",proof);
         request.Headers.Add("X-FF-Remote-Device",room.ToString("N"));
@@ -143,6 +175,8 @@ internal static class RemoteWorkbenchProxy
                 else request.Headers.TryAddWithoutValidation(key,value);
             }
         using var response=await Client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
+        transfer.Status=(int)response.StatusCode;
+        progress.Last=transfer;
         var headers=response.Headers.Concat(response.Content.Headers).Where(header=>ResponseHeaders.Contains(header.Key))
             .ToDictionary(header=>header.Key,header=>string.Join(", ",header.Value),StringComparer.OrdinalIgnoreCase);
         var staticBytes=uri.AbsolutePath.StartsWith("/assets/",StringComparison.Ordinal) ||
@@ -152,7 +186,11 @@ internal static class RemoteWorkbenchProxy
         byte[] buffer=new byte[Block];
         int count;
         while ((count=await body.ReadAsync(buffer.AsMemory(),ct)) != 0)
+        {
             await wire.Send(new {type="data",id=frame.Id,data=buffer[..count]},ct);
+            transfer.Bytes+=count;
+            progress.Last=transfer;
+        }
         await wire.Send(new {type="end",id=frame.Id},ct);
     }
 

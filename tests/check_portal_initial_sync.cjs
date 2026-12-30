@@ -6,7 +6,8 @@ const { join, resolve, extname } = require("node:path");
 const { chromium } = require("playwright");
 
 const dist = resolve(process.argv[2]);
-const proof=process.argv[3];
+const delayed=process.argv.includes("--late-events");
+const proof=delayed?undefined:process.argv[3];
 if(proof)require("node:fs").mkdirSync(proof,{recursive:true});
 const portal = resolve(__dirname, "../src/FF.AgentCollaboration.Signaling/PortalAssets");
 const topic = "a".repeat(32), project = "D:\\project";
@@ -67,6 +68,7 @@ const server=createServer((request,response)=>{
     response.writeHead(200,{"Content-Type":"text/event-stream","Cache-Control":"no-store"});
     clients.add(response);
     response.on("close",()=>clients.delete(response));
+    if(delayed){response.flushHeaders();return;}
     return response.write("retry: 100\ndata: "+(revision ? JSON.stringify({epoch:"host",revision,from:-1,scope:"both"}) : "state")+"\n\n");
   }
   if(path==="/api/initialize") return json(response,{initialized:true});
@@ -136,7 +138,32 @@ const server=createServer((request,response)=>{
       const held=new Promise(resolve=>{releaseNavigation=resolve;});
       await page.route("**/portal/app?*",async r=>{await held;await r.continue();});
     }
+    if(delayed)hold=false;
     await page.evaluate(()=>{void window.testOpen();});
+    if(delayed){
+      const start=Date.now();
+      await frame.getByText("重连后的新消息",{exact:true}).waitFor({timeout:25000});
+      await mask.waitFor({state:"hidden",timeout:3000});
+      console.log("first paint ms",Date.now()-start,stateReads,chatReads);
+      assert.equal(subscriptions,1);
+      await page.waitForTimeout(35500);
+      assert.equal(await frame.locator("body").evaluate(()=>window.fixtureMessages||0),0);
+      const states=stateReads,chats=chatReads;
+      change("chat",topic);
+      async function until(test){
+        for(let i=0;i<150 && !test();i++)await page.waitForTimeout(50);
+        assert(test());
+      }
+      await until(()=>stateReads>states && chatReads>chats);
+      await page.waitForTimeout(450);
+      const before=chatReads;
+      change("chat",topic);
+      await until(()=>chatReads>before);
+      assert.equal(subscriptions,1);
+      assert.deepEqual(errors,[]);
+      console.log("PASS 35s+ delayed first SSE, full refresh then scoped update",stateReads,chatReads);
+      return;
+    }
     await mask.waitFor();
     if(proof){
       await page.locator("#transfer").waitFor();

@@ -154,6 +154,8 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
     {
         var traceId=Convert.ToHexString(RandomNumberGenerator.GetBytes(4));
         var started=System.Diagnostics.Stopwatch.StartNew();
+        var progress=new RemoteWorkbenchProxy.LoadProgress();
+        string reason="closed";
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(stopping,connection.Lifetime.Token);
         try
         {
@@ -202,7 +204,7 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             using var rtc=bridge==null?null:await Negotiate(wire,bridge,ice,connection,traceId,lifetime.Token);
             var signal=rtc==null ? Task.CompletedTask : WatchSignal(socket,lifetime);
             using var stopWorker=rtc==null ? default : lifetime.Token.Register(rtc.Dispose);
-            try { await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,lifetime.Token); }
+            try { await RemoteWorkbenchProxy.Run(wire,await listener.Task,room,BridgeToken,progress,lifetime.Token); }
             finally
             {
                 await lifetime.CancelAsync();
@@ -213,12 +215,17 @@ internal sealed class RemoteDevices(WorkbenchStartup startup, SignalingSettings 
             JsonException or OperationCanceledException or HttpRequestException or Microsoft.Data.Sqlite.SqliteException or
             InvalidOperationException or KeyNotFoundException or FormatException)
         {
-            if(connection.Authenticated)
-                logger.LogInformation("Remote device stream closed: {TraceId} {LifetimeSeconds}s {Transport} {ErrorType}",
-                    traceId,(long)started.Elapsed.TotalSeconds,connection.Diagnostic?.Transport??"unknown",error.GetType().Name);
+            reason=error.GetType().Name;
         }
         finally
         {
+            if(connection.Authenticated)
+            {
+                var lastHttp=progress.Last;
+                logger.LogInformation("Remote device stream closed: {TraceId} {LifetimeSeconds}s {Transport} {ErrorType} stage={Stage} status={Status} bytes={Bytes} elapsedMs={ElapsedMs}",
+                    traceId,(long)started.Elapsed.TotalSeconds,connection.Diagnostic?.Transport??"unknown",reason,
+                    lastHttp?.Stage??"other",lastHttp?.Status??0,lastHttp?.Bytes??0,lastHttp?.ElapsedMs??0);
+            }
             registered?.Dispose();
             connection.Authenticated=false;
             if(connection.LastSeen is { } last)

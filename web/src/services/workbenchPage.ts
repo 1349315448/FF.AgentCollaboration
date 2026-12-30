@@ -104,8 +104,16 @@ function retirePage() {
   if (!window.closed) location.replace("/page-inactive.html");
 }
 
+export function lockWorkbenchPage() {
+  if(pageRetired)return;
+  document.documentElement.inert = false;
+  locking.publish();
+  locked.publish();
+}
+
 export async function openWorkbenchPage(start: () => void) {
   const response = await fetch("/api/page", { method:"POST", headers:{"X-FF-Page":"open"}, cache:"no-store" });
+  if(response.status===423){lockWorkbenchPage();return;}
   if (!response.ok) throw new Error("无法连接工作台，请刷新页面重试。");
   pageId = await response.json();
   const eventUrl = "/api/events?page=" + encodeURIComponent(pageId) + "&scoped=1";
@@ -142,9 +150,7 @@ export async function openWorkbenchPage(start: () => void) {
         stopListening();
         retirePage();
       } else if (event.data === "locked") {
-        document.documentElement.inert = false;
-        locking.publish();
-        locked.publish();
+        lockWorkbenchPage();
       } else if (event.data === "state" || event.data.startsWith("{")) {
         unlocked.publish();
         document.documentElement.inert = false;
@@ -198,4 +204,10 @@ export async function openWorkbenchPage(start: () => void) {
     }
   });
   listen();
+  // Only local pages need the first lock decision. A remote snapshot may beat
+  // the stream; invalidate(null) on its first revision closes that read gap.
+  if(remoteWorkbench && !started && !pageRetired) {
+    started=true;
+    start();
+  }
 }

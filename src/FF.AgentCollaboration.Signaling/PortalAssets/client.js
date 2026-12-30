@@ -485,6 +485,20 @@ function waitForWorkbench(frame,tunnel,reused=false) {
     const meter=bar.querySelector("progress"),percent=bar.querySelector("output");
     const route=document.getElementById("switch-route");
     let deadline,finished=false,phase=reused?1:0,displayed;
+    let lastStage="工作台入口",lastStatus=0,rank=0;
+    const milestones=new Set();
+    function advance(key){
+      if(key && milestones.has(key))return;
+      if(key)milestones.add(key);
+      clearTimeout(deadline);
+      deadline=setTimeout(stalled,30000);
+    }
+    function note(label,order,status=0){
+      if(order<rank)return;
+      if(lastStage!==label || status)lastStatus=status;
+      lastStage=label;
+      rank=order;
+    }
     function draw(text,value){
       progress(text,true);
       if(value===undefined) meter.removeAttribute("value");
@@ -513,24 +527,39 @@ function waitForWorkbench(frame,tunnel,reused=false) {
     function stalled(){
       if(finished)return;
       if(tunnel.rtcChannel) tunnel.loseRtc("dc_load_timeout");
-      finish(new Error("工作台加载超时，请重新连接。若内置浏览器限制页面加载，请用系统浏览器打开。"));
+      const http=lastStatus ? "HTTP "+lastStatus : "未收到响应";
+      finish(new Error("工作台加载超时（"+lastStage+" · "+http+"），请重新连接。若内置浏览器限制页面加载，请用系统浏览器打开。"));
     }
     const cap=setTimeout(stalled,180000);
     deadline=setTimeout(stalled,30000);
     tunnel.onLoadRequest=({method,path})=>{
-      if(finished || method!=="GET")return;
+      if(finished)return;
       const url=path.split("?")[0];
+      const page=method==="POST" && url==="/api/page";
+      const events=method==="GET" && url==="/api/events";
+      if(!page && method!=="GET")return;
       const stage=url==="/api/state"?1:/^\/api\/topics\/[a-f0-9]{32}\/chat$/i.test(url)?2:0;
-      if(!stage && (reused || !(url==="/" || url.startsWith("/assets/") || url.startsWith("/vendor/"))))return;
+      const asset=url==="/" || url.startsWith("/assets/") || url.startsWith("/vendor/");
+      if(!stage && !page && !events && (reused || !asset))return;
+      const label=page?"页面登记":events?"事件订阅":stage===1?"同步工作台":stage===2?"同步群聊":
+        url==="/"?"工作台入口":url.startsWith("/vendor/")?"基础资源":"工作台资源";
+      const order=stage?stage+3:events?3:page?2:url==="/"?0:1;
+      note(label,order);
+      // Cached assets never enter this tunnel. Count each boot milestone only once.
+      if(page || events)advance(label);
       sync(stage);
       let ok=false,size=0,total=0;
       const file={};
       return message=>{
         if(finished)return;
         if(message.type==="response"){
-          ok=message.status===200;
+          const status=message.status;
+          if(Number.isInteger(status) && status>=100 && status<=599)note(label,order,status);
+          ok=status===200;
+          if(ok && (page || events))advance(label+"-headers");
+          if(status===304 && (stage || asset))advance(label+"-validated");
           // Only a single file's size is known. Never invent a total for the whole page.
-          if(ok && !stage && !phase && Number.isSafeInteger(message.staticBytes) && message.staticBytes>0){
+          if(ok && asset && !phase && Number.isSafeInteger(message.staticBytes) && message.staticBytes>0){
             total=message.staticBytes;
             if(!displayed || displayed.total<total){
               displayed={file,total};
@@ -538,8 +567,8 @@ function waitForWorkbench(frame,tunnel,reused=false) {
             }
           }
         }else if(ok && message.type==="data" && message.data?.byteLength>0){
-          clearTimeout(deadline);
-          deadline=setTimeout(stalled,30000);
+          // An open event stream must not mask a stalled snapshot with heartbeats.
+          advance(events || page ? label+"-first" : undefined);
           size+=message.data.byteLength;
           if(!phase && displayed?.file===file){
             const n=Math.floor(100*size/total);
@@ -580,7 +609,15 @@ function waitForWorkbench(frame,tunnel,reused=false) {
       observer?.disconnect();
       const doc=frame.contentDocument;
       if (finished || !doc?.body) return;
-      if(doc.body.dataset?.portalStage==="chat")sync(2);
+      const stage=doc.body.dataset?.portalStage;
+      if(stage==="state" || stage==="chat"){
+        const next=stage==="state"?1:2;
+        if(next>=phase){
+          note(next===1?"同步工作台":"同步群聊",next+3);
+          advance("dom-"+stage);
+          sync(next);
+        }
+      }
       if (doc.getElementById("root")?.firstElementChild && !doc.body.hasAttribute("data-starting")) {
         finish();
         return;
@@ -648,7 +685,7 @@ async function open(ticket,relayOnly=false,heldBrowser,fallbackReason,retried=fa
     gate.hidden=false;
     button.textContent="重新连接";
     const detail=priorDisconnect ?? (/[一-鿿]/.test(error.message) ? error.message : "远程连接失败，请检查浏览器权限与网络后重新连接。");
-    if(retried) result.textContent=result.textContent.replace("，即将重连…","")+"。重连失败，请手动重连。";
+    if(retried) result.textContent=result.textContent.replace("，即将重连…","")+"。"+(detail.startsWith("工作台加载超时")?detail:"重连失败，请手动重连。");
     else result.textContent=fallbackReason ? disconnectText(fallbackReason)+"。"+detail : detail;
   } finally {
     if (!active && !relayRetry && !tunnel?.restartRequested) releaseBrowser?.();
